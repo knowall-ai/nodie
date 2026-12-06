@@ -11,6 +11,7 @@ const { Logger } = require('./lib/logger');
 const { Diagnostics } = require('./lib/diagnostics');
 const { dragPosition } = require('./lib/window-drag');
 const { launch, parseSay, Announcements } = require('./lib/announcements');
+const { parsePresence } = require('./lib/presence');
 launch(app, process.argv, start);
 function start() {
     const store = new Store();
@@ -307,6 +308,15 @@ function start() {
     process.once('SIGTERM', () => app.quit());
     process.once('SIGINT', () => app.quit());
     app.on('second-instance', (_event, commandLine, _directory, additionalData) => {
+        let presence = null;
+        try { presence = parsePresence(commandLine, additionalData); }
+        catch { logger.write('warn', 'presence.dropped', { code: 'invalid' }); return; }
+        if (presence) {
+            // The TV launcher says whether Nod.ie is on screen: no show/focus, unlike a bare second launch.
+            logger.write('info', `presence.${presence}`);
+            if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('presence', presence);
+            return;
+        }
         try {
             const command = parseSay(commandLine, additionalData);
             if (command) { announcements.offer(command.say); return; }

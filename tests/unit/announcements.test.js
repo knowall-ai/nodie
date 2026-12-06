@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const { EventEmitter } = require('node:events');
 const { validateSay, parseSay, launch, Announcements } = require('../../lib/announcements');
+const { parsePresence } = require('../../lib/presence');
 const { synthesize, packText, unpack } = require('../../lib/announcement-tts');
 const schema = require('../../lib/config-schema');
 
@@ -177,11 +178,18 @@ test('actual second-instance handler routes say without showing a window or appl
     const source = fs.readFileSync('main.js', 'utf8');
     const handler = source.slice(source.indexOf("    app.on('second-instance'"), source.lastIndexOf('\n}'));
     const app = new EventEmitter(), offered = [], logs = [];
-    vm.runInNewContext(handler, { app, parseSay, announcements: { offer: text => offered.push(text) }, logger: { write: (...args) => logs.push(args) } });
+    const sent = [], window = { isDestroyed: () => false, webContents: { send: (...args) => sent.push(args) }, show: () => assert.fail('presence showed the window'), focus: () => assert.fail('presence focused the window') };
+    vm.runInNewContext(handler, { app, parseSay, parsePresence, mainWindow: window, announcements: { offer: text => offered.push(text) }, logger: { write: (...args) => logs.push(args) } });
     app.emit('second-instance', {}, ['nodie', '--say', 'fallback', '--tv', '--keep-awake'], '.', { say: 'doorbell' });
     app.emit('second-instance', {}, ['nodie', '--say=argv'], '.', {});
     app.emit('second-instance', {}, ['nodie', '--say'], '.', {});
     assert.deepEqual(offered, ['doorbell', 'argv']); assert.equal(logs.length, 1);
+    // --presence goes to the page without showing or focusing the window; invalid values are dropped.
+    app.emit('second-instance', {}, ['nodie', '--presence=away'], '.', {});
+    app.emit('second-instance', {}, ['nodie'], '.', { presence: 'here' });
+    app.emit('second-instance', {}, ['nodie', '--presence=gone'], '.', {});
+    assert.deepEqual(sent, [['presence', 'away'], ['presence', 'here']]);
+    assert.deepEqual(logs.slice(1).map(l => l[1]), ['presence.away', 'presence.here', 'presence.dropped']);
 });
 
 

@@ -50,6 +50,7 @@ class AvatarControls {
         }
         this.camera?.addEventListener('click', () => {
             if (!this.cameraSource) return renderer.showNotification('Camera is off. Preview is unavailable.', 'info');
+            renderer.presence?.userChangedCamera();
             if (this.cameraSource.active || this.cameraSource.starting) this.cameraSource.stop();
             else void this.cameraSource.start();
         });

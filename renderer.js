@@ -424,6 +424,29 @@ Streaming voice trial: the speech transport is Unmute with Qwen. The current loc
         capture?.stop();
         this.controls?.update();
     },
+    // Off screen (the TV launcher's --presence=away): microphone and camera off; back on with 'here'.
+    setupPresence() {
+        if (!window.PresenceState || !window.nodie?.onPresence || this.presence) return;
+        const camera = () => this.controls?.cameraSource;
+        this.presence = new window.PresenceState({
+            micOn: () => this.localVoice ? this.localVoice.listeningEnabled || this.localVoice.state !== 'idle' : !this.state.isMuted,
+            micOff: () => {
+                if (this.localVoice) { this.localVoice.cancel(); this.localVoice.status(''); return; }
+                this.state.isMuted = true; this.setStatus('idle'); this.stopMicrophone();
+            },
+            micRestore: () => {
+                if (this.localVoice) { void this.localVoice.toggleListening(); return; }
+                this.state.isMuted = false; this.setStatus('idle'); void this.startMicrophone();
+            },
+            cameraOn: () => Boolean(camera()?.active || camera()?.starting),
+            cameraOff: () => camera()?.stop(),
+            cameraRestore: () => { void camera()?.start(); },
+        });
+        window.nodie.onPresence(value => {
+            const changed = value === 'away' ? this.presence.setAway() : value === 'here' ? this.presence.setHere() : false;
+            console.log(`👀 Presence ${value}${changed ? '' : ' (no change)'}`);
+        });
+    },
     stopPlayback() {
         const lipStop = this.streamingLips?.cancel();
         const playback = this.state.audioPlayback;
@@ -435,6 +458,7 @@ Streaming voice trial: the speech transport is Unmute with Qwen. The current loc
     },
     toggleMute() {
         if (this.announcements?.active && this.state.isMuted) return;
+        this.presence?.userChangedMic();
         if (this.localVoice) {
             if (this.announcements?.active) { this.localVoice.cancel(); this.localVoice.status(''); }
             else this.localVoice.toggle();
@@ -582,6 +606,7 @@ Streaming voice trial: the speech transport is Unmute with Qwen. The current loc
         } catch (error) { this.showNotification(error.message, 'error'); }
         if (window.nodie) {
             window.nodie.onToggleMute(() => this.toggleMute());
+            this.setupPresence();
             window.nodie.onQuit(() => this.cleanup());
             window.nodie.onConfigChanged(config => {
                 window.CONFIG = window.NodieConfig = config;
