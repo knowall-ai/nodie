@@ -64,3 +64,16 @@ test('the prepare scripts read the switch from config and pass it to the bridge'
     const { jellyfinMcpServers } = require('../../unmute-service/prepare-jellyfin.cjs');
     assert.equal(jellyfinMcpServers(config({ JELLYFIN_CONFIG_PATH: lan })).jellyfin.env.JELLYFIN_URL, 'http://jellyfin.home.arpa:8096');
 });
+
+test('Settings: a LAN name passes Test with no switch and is not flagged as remote', async () => {
+    const { checkAddress, isRemote } = require('../../lib/connection-kinds');
+    const kind = {}, config = { url: 'http://ha.home.arpa:8123' };
+    const lan = async () => [{ address: '192.168.1.5', family: 4 }];
+    const checked = await checkAddress(kind, config, { lookup: lan });
+    assert.equal(checked.refusal, null);
+    assert.equal(await isRemote(kind, config, { lookup: lan }), false);
+    const pub = async () => [{ address: '93.184.216.34', family: 4 }];
+    assert.equal((await checkAddress(kind, config, { lookup: pub })).refusal, 'remote-host');
+    assert.equal((await checkAddress(kind, config, { lookup: pub, allowRemote: true })).refusal, null);
+    assert.equal(await isRemote(kind, config, { lookup: pub }), true);
+});
