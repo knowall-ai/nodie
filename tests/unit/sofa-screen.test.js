@@ -933,3 +933,71 @@ test('"home" understands Sofa Launcher phrasings and common mishearings', () => 
     for (const said of ["Nodie, don't go home", 'Nodie, the sofa is comfy', 'Nodie, what is the home screen', 'Nodie, go back to the sofa', 'Sofa home'])
         assert.equal(parseCommand(said, { tiles }), null, said);
 });
+
+// ---- Name variants (modules/name-variants.js): how Kyutai/Whisper hear "Nod.ie" ---------------------
+test('name variants: Kyutai spellings address her; real-word soundalikes only at the start with a request word', async () => {
+    const names = require('../../modules/name-variants');
+    for (const [text, command] of [
+        ['Nodey, open YouTube', { action: 'open', target: 'youtube' }],
+        ['Notey put Netflix on', { action: 'open', target: 'netflix', weak: true }],
+        ['noty, open Netflix', { action: 'open', target: 'netflix' }],
+        ['Hey notie, go home', { action: 'home' }],
+        ['Nodia open YouTube', { action: 'open', target: 'youtube' }],
+        ['Knowdy open the garden camera', { action: 'open', target: 'garden camera' }],
+        ['Naughty, open YouTube', { action: 'open', target: 'youtube' }],
+        ['nerdy put netflix on', { action: 'open', target: 'netflix', weak: true }],
+        ['Node E, open YouTube', { action: 'open', target: 'youtube' }],
+        ['no d open youtube', { action: 'open', target: 'youtube' }]
+    ]) assert.deepEqual(parseCommand(text), command, text);
+    for (const text of ['Naughty dog', 'naughty dog open netflix', 'Nerdy stuff on Netflix', 'No doubt, open Netflix', 'I feel naughty open netflix', 'the notey one', 'open Netflix'])
+        assert.equal(parseCommand(text), null, text);
+    assert.equal(names.isAddressed('Naughty dog'), false);
+    assert.equal(names.isAddressed('Naughty, what is the weather'), true);
+    // The window's spoken controls and enrolment use the same list.
+    const { addressedIntent } = require('../../modules/spoken-controls');
+    assert.equal(addressedIntent('Notey, stop listening'), 'mic-off');
+    assert.equal(addressedIntent('Nodey, mute yourself'), 'speaker-off');
+    assert.equal(addressedIntent('naughty dog stop listening'), null);
+    const flow = require('../../modules/enrolment-flow');
+    assert.equal(flow.nameFromSpeech('Notey'), null, 'her name is never a person\'s name');
+    assert.equal(flow.nameFromSpeech('Nodey, call me Ben'), 'Ben');
+    // The renderer loads the shared list before every module that uses it.
+    const index = fs.readFileSync('index.html', 'utf8');
+    assert.ok(index.indexOf('modules/name-variants.js') < index.indexOf('modules/spoken-controls.js'));
+    assert.ok(index.indexOf('modules/name-variants.js') < index.indexOf('modules/enrolment-flow.js'));
+    // "Put the kettle on" parses only as a weak open, so with no such tile it falls through to the model.
+    assert.equal(parseCommand('Nodie put the kettle on').weak, true);
+});
+
+test('voiceCommand reports why a transcript was not handled, as codes only', async () => {
+    const sofa = await fakeSofa(sofaWith());
+    try {
+        const screen = new SofaScreen({ file: sofa.file });
+        const reports = [];
+        const report = (...args) => reports.push(args);
+        assert.deepEqual(await screen.voiceCommand('Naughty dog', { report }), { handled: false });
+        assert.deepEqual(await screen.voiceCommand('Nodie, how are you', { report }), { handled: false });
+        assert.deepEqual(await screen.voiceCommand('Nodie, open Prime Video', { report }), { handled: false });
+        assert.deepEqual(reports, [['not-addressed'], ['not-command'], ['fell-through', 'not-found']]);
+        assert.equal((await screen.voiceCommand('Notey, open Netflix', { report })).status, 'done');
+        assert.equal(reports.length, 3);
+    } finally { await sofa.close(); }
+    const missing = new SofaScreen({ file: path.join(os.tmpdir(), 'no-such-sofa', 'control.sock') });
+    const reports = [];
+    await missing.voiceCommand('Nodey, open Netflix', { report: (...args) => reports.push(args) });
+    assert.deepEqual(reports, [['fell-through', 'unavailable']]);
+    // main logs them as sofa.voice {status, code}; the logger's allowlist keeps the text out.
+    const main = fs.readFileSync('main.js', 'utf8');
+    assert.match(main, /sofaScreen\.voiceCommand\(text, \{ report: \(status, code\) => logger\.write\('info', 'sofa\.voice', \{ status, \.\.\.\(code \? \{ code: String\(code\) \} : \{\}\) \}\) \}\)/);
+});
+
+test('Unmute prompt: with Sofa available she is told screen changes are made for her, never that she cannot control the TV', () => {
+    const { SOFA_SCREEN_NOTE } = require('../../modules/spoken-controls');
+    assert.match(SOFA_SCREEN_NOTE, /Never say you can't control the TV screen/);
+    assert.match(SOFA_SCREEN_NOTE, /Say my name and ask, for example: Nodie, open YouTube\./);
+    assert.match(SOFA_SCREEN_NOTE, /Never claim the screen changed/);
+    const renderer = fs.readFileSync('renderer.js', 'utf8');
+    assert.match(renderer, /if \(window\.nodie\?\.sofaScreenAvailable && await window\.nodie\.sofaScreenAvailable\(\)\.catch\(\(\) => false\)\) config\.SYSTEM_PROMPT \+= `\n\$\{window\.SofaScreenNote\}`;/);
+    assert.match(fs.readFileSync('SYSTEM-PROMPT.md', 'utf8'), /no note below says screen changes are made for you/);
+    assert.match(fs.readFileSync('preload.js', 'utf8'), /sofaScreenAvailable: \(\) => ipcRenderer\.invoke\('sofa-screen-available'\)/);
+});

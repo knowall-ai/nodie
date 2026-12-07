@@ -1,7 +1,9 @@
+/** Her name and how speech-to-text hears it: shared with lib/sofa-screen.js (modules/name-variants.js). */
+const NodieNames = (typeof window !== 'undefined' && window.NodieName) || require('./name-variants');
 /** Reversible local controls require direct address in the microphone transcript. */
 function addressedIntent(text) {
     if(typeof text!=='string' || text.length>1000 || /["“”]/.test(text))return null;
-    const address=text.trim().match(/^(?:hey[ ,]+|hi[ ,]+|okay[ ,]+)?(?:nod\.?ie|nody|noddy|no dee)\b[ ,:!-]*(.+)$/i);
+    const address=text.trim().match(NodieNames.ADDRESS);
     if(!address)return null;
     let request=address[1].toLowerCase().replace(/[.!?,]+$/g,'').trim();
     if(/\b(if|when|unless|whether|said|says|say|means|meaning|phrase|command|explain|discuss|imagine)\b/.test(request))return null;
@@ -70,5 +72,7 @@ class SpokenControls {
         return Promise.resolve(player.play()).catch(error=>{release();throw error;});
     }
 }
-if(typeof window!=='undefined')window.SpokenControls=SpokenControls;
-if(typeof module!=='undefined')module.exports={addressedIntent,SpokenControls};
+/** Unmute-mode prompt note when Sofa's screen can be controlled: the app, not the model, makes screen changes. */
+const SOFA_SCREEN_NOTE="TV screen in this session: you have no sofa_screen tool, but screen control is available. When someone addresses you by name and asks to change what the TV shows (open an app or camera, search, picture-in-picture, home), the app makes the change for you from their words and speaks the result itself, so do not answer it yourself. Never say you can't control the TV screen. If such a request still reaches you, it was not caught (usually because your name was not heard): say briefly \"Say my name and ask, for example: Nodie, open YouTube.\" Never claim the screen changed.";
+if(typeof window!=='undefined'){window.SpokenControls=SpokenControls;window.SofaScreenNote=SOFA_SCREEN_NOTE;}
+if(typeof module!=='undefined')module.exports={addressedIntent,SpokenControls,SOFA_SCREEN_NOTE};
