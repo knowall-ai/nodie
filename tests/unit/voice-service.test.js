@@ -1929,15 +1929,23 @@ test('stripWoken: a misheard wake lead is removed on a woken turn; a real "no" a
     for (const [heard, command] of Object.entries(cases)) assert.equal(stripWoken(heard), command, heard);
     // Her real name stays for the address parsers.
     assert.equal(stripWoken('Hey Nodie, open YouTube'), 'Hey Nodie, open YouTube');
-    // Word timings: a lead inside the wake phrase (to 0.9 s) is removed even when it sounds further off ("no"), and a
+    // Word timings: a lead inside the wake phrase (to 0.9 s) is removed even when it sounds further off ("Nubs"), and a
     // lead the timings put after the wake phrase never is.
     const at = (...spans) => spans.map(([word, start, end]) => ({ word, start, end }));
-    assert.equal(stripWoken('No, go home.', { words: at(['No,', 0.4, 0.8], ['go', 1.1, 1.3], ['home.', 1.3, 1.6]), spanEnd: 0.9 }), 'go home.');
+    assert.equal(stripWoken('Nubs, go home.', { words: at(['Nubs,', 0.4, 0.8], ['go', 1.1, 1.3], ['home.', 1.3, 1.6]), spanEnd: 0.9 }), 'go home.');
+    assert.equal(stripWoken('Nubs, go home.'), 'Nubs, go home.', 'too far from her name without timings');
     assert.equal(stripWoken("no, don't go home", { words: at(['no,', 1.2, 1.4], ["don't", 1.5, 1.7], ['go', 1.7, 1.9], ['home', 1.9, 2.2]), spanEnd: 0.9 }), "no, don't go home");
     assert.equal(stripWoken('noted go home', { words: at(['noted', 1.5, 1.8], ['go', 1.9, 2.0], ['home', 2.0, 2.3]), spanEnd: 0.9 }), 'noted go home');
     // A lead that starts inside the wake phrase but runs past it is not the phrase; a negation never is.
     assert.equal(stripWoken('Hey noted go home', { words: at(['Hey', 0.3, 0.6], ['noted', 1.4, 1.7], ['go', 1.8, 1.9], ['home', 1.9, 2.2]), spanEnd: 0.9 }), 'noted go home');
     assert.equal(stripWoken('Hey never go home', { words: at(['Hey', 0.3, 0.6], ['never', 0.6, 0.85], ['go', 1.1, 1.3], ['home', 1.3, 1.6]), spanEnd: 0.9 }), 'never go home');
+    // The whole negative family stays even when timed inside the wake phrase ("Hey nobody go home" is not "go home").
+    for (const negative of ['nobody', 'no', 'not', 'nothing', 'none', 'never', 'neither', 'nowhere', 'nope', 'nah', "don't", "won't", "can't", 'dont', "didn't"]) {
+        assert.equal(stripWoken(`Hey ${negative} go home`, { words: at(['Hey', 0.3, 0.5], [negative, 0.5, 0.85], ['go', 1.1, 1.3], ['home', 1.3, 1.6]), spanEnd: 0.9 }), `${negative} go home`, negative);
+        assert.equal(stripWoken(`${negative}, go home`, { words: at([`${negative},`, 0.4, 0.85], ['go', 1.1, 1.3], ['home', 1.3, 1.6]), spanEnd: 0.9 }), `${negative}, go home`, negative);
+    }
+    // "no dear" (two name words split at the "d") is still her name, timed or not.
+    assert.equal(stripWoken('no dear, go home', { words: at(['no', 0.3, 0.5], ['dear,', 0.5, 0.85], ['go', 1.1, 1.3], ['home', 1.3, 1.6]), spanEnd: 0.9 }), 'go home');
 });
 
 test('wake: "no dear, go home" / "Hey noted, go home." / "nadia open YouTube" reach the fast Sofa path as the command; the model is never asked', async () => {
@@ -1961,8 +1969,8 @@ test('wake: the voice\'s word timings are used for the wake lead when it offers 
     const wake = fakeWake({ wakeAt: { start: 16000, end: 25600, after: 32000 } });
     const s = await service({ service: { wake }, fakes: { sofa: (text, options) => options.addressed && text === 'go home.' ? { handled: true, action: 'home', status: 'done', say: 'Home.' } : { handled: false } } });
     const asked = [];
-    // The phrase ends 0.9 s into the transcribed audio (0.3 s pre-roll + 0.6 s); "No," is inside it.
-    s.svc.voice.transcribeWords = async (wav, options) => { asked.push(options.filename); return { text: 'No, go home.', words: [{ word: 'No,', start: 0.4, end: 0.8 }, { word: 'go', start: 1.0, end: 1.2 }, { word: 'home.', start: 1.2, end: 1.5 }] }; };
+    // The phrase ends 0.9 s into the transcribed audio (0.3 s pre-roll + 0.6 s); "Nubs," is inside it.
+    s.svc.voice.transcribeWords = async (wav, options) => { asked.push(options.filename); return { text: 'Nubs, go home.', words: [{ word: 'Nubs,', start: 0.4, end: 0.8 }, { word: 'go', start: 1.0, end: 1.2 }, { word: 'home.', start: 1.2, end: 1.5 }] }; };
     try {
         const c = armedClient(s.file, audioFrames(Buffer.concat([tone(1, 0), tone(0.6), tone(1.0), tone(1.5, 0)])));
         await c.closed;
