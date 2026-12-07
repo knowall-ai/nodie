@@ -33,7 +33,9 @@
     "I've added it to your list.",
     "I'm starting the film now.",
     "I'll record the match for you.",
-    "Okay, so I've switched to Netflix."
+    "Okay, so I've switched to Netflix.",
+    "Noted, I'll head back now.",
+    "Heading back to the home screen now."
   ],
   "notClaims": [
     "Shall I open YouTube?",
@@ -95,7 +97,22 @@
     "I want to watch Bluey on Netflix",
     "Hey Nodie, set the volume to 20",
     "Nodie, mute yourself",
-    "Hey nerdy, YouTube please"
+    "Hey nerdy, YouTube please",
+    "I want YouTube",
+    "Nodie, Netflix please",
+    "Some music please",
+    "My playlist please",
+    "Nodie, some music please",
+    "More music please",
+    "Another song please",
+    "A different song please",
+    "Jazz music please",
+    "Nodie, home",
+    "Nodie, back",
+    "Nodie, back to the home screen",
+    "Hey Nodie, YouTube",
+    "Node E, home",
+    "Node E, YouTube"
   ],
   "notRequests": [
     "What's good for concentration?",
@@ -107,7 +124,11 @@
     "Can you tell me a short bedtime story?",
     "Give me an example of a simile",
     "Can you explain how rainbows form?",
-    "Can you tell me about the TV?"
+    "Can you tell me about the TV?",
+    "Describe your home please",
+    "Nodie, I love Netflix",
+    "back to the home screen",
+    "Nodie, I think the TV is too big"
   ],
   "pairs": [
     [
@@ -161,6 +182,42 @@
     [
       "Nody, send it to my phone",
       "I've sent it to your phone."
+    ],
+    [
+      "no dear, go home!",
+      "Noted, I'll head back now. Is there anything else you need help with while I'm here?"
+    ],
+    [
+      "Nodie, go home",
+      "Going home now."
+    ],
+    [
+      "Nodie, go back",
+      "Sure, going back."
+    ],
+    [
+      "Nodie, back to the home screen please",
+      "Sure, taking you back to the home screen."
+    ],
+    [
+      "Hey Nodie, take me back to the main menu",
+      "I've returned to the main menu."
+    ],
+    [
+      "Nodie, back please",
+      "Going back now."
+    ],
+    [
+      "Nodie, open Sofa",
+      "Opening Sofa now."
+    ],
+    [
+      "Nodie, return to Sofa",
+      "I'll return to Sofa now."
+    ],
+    [
+      "Nodie, go home",
+      "Sure, heading back to home now."
     ]
   ],
   "conversational": [
@@ -182,7 +239,11 @@
     "Okay, opening with a joke: a skeleton walked into a bar.",
     "I'll stop rambling and let you think.",
     "Let me open the floor to your ideas.",
-    "Sure, I'll show you a simple way to remember it."
+    "Sure, I'll show you a simple way to remember it.",
+    "I'll go back to your first point: sleep matters most.",
+    "Let me return to the story: the fox kept walking.",
+    "I'll send you home with a recipe: lemon pasta.",
+    "Let me take you back to the start of the story."
   ],
   "conversationalPairs": [
     [
@@ -232,6 +293,30 @@
     [
       "Can you set the mood with a short poem?",
       "Soft lights glow, the evening's slow. There you go."
+    ],
+    [
+      "Can you go back to your first point?",
+      "Of course, I'll go back to it: sleep matters most. There you go."
+    ],
+    [
+      "Tell me about your home town",
+      "I'll take you back to where it all began: a little server room."
+    ],
+    [
+      "Can you show me stretches for my back?",
+      "Sure, I'll show you a simple stretch for your back: lie down and hug your knees."
+    ],
+    [
+      "Can you show me how to bake bread at home?",
+      "Sure, let me show you the basics of baking bread at home. There you go."
+    ],
+    [
+      "Can you show me how to clean a sofa?",
+      "Sure, I'll show you: vacuum the sofa, then dab stains with soapy water."
+    ],
+    [
+      "Describe your home please",
+      "It's a cosy little server in the corner of the lounge. There you go."
     ]
   ]
 }

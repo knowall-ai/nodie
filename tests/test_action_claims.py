@@ -127,6 +127,14 @@ class CorpusTests(unittest.TestCase):
         self.assertEqual(said(['There you go.'], tools=TOOLS, requested=claims.looks_like_request('Nodie, open YouTube'),
                               request='Nodie, open YouTube'), claims.NOT_DONE)
 
+    def test_go_home_on_the_tv_is_caught_in_the_stream(self):
+        # The production miss: woken "no dear, go home!", a no-tool reply claiming it with a chatty follow-up.
+        request = 'no dear, go home!'
+        reply = "Noted, I'll head back now. Is there anything else you need help with while I'm here?"
+        self.assertTrue(claims.looks_like_request(request))
+        self.assertEqual(said(re.findall(r'\S+\s*', reply), tools=TOOLS, requested=True, request=request), claims.NOT_DONE)
+        self.assertEqual(said([reply], tools=None, requested=True, request=request), claims.CANT_YET)
+
     def test_a_claim_needs_an_actionable_target(self):
         for text in CORPUS['conversational']:
             for request in ('', 'Can you show me an example of a metaphor?', 'Nodie, open YouTube'):
@@ -140,7 +148,7 @@ class CorpusTests(unittest.TestCase):
         self.assertEqual(said(['Opening it', ' now.'], tools=TOOLS, request='Nodie, open YouTube'), claims.NOT_DONE)
 
     def test_every_claim_verb_is_a_request_verb_and_pairs_are_caught(self):
-        for verb in claims.VERBS + claims.PARTICLE_VERBS + claims.SETTING_VERBS:
+        for verb in claims.VERBS + claims.NAV_VERBS + claims.PARTICLE_VERBS + claims.SETTING_VERBS:
             self.assertTrue(claims.looks_like_request('Nodie, ' + verb[0] + ' the TV'), verb[0])
         for request, reply in CORPUS['pairs']:
             self.assertTrue(claims.looks_like_request(request), request)
@@ -154,12 +162,12 @@ class CorpusTests(unittest.TestCase):
         js = json.loads(subprocess.run(['node', '-e', "process.stdout.write(JSON.stringify(require('./lib/action-claims').PATTERNS))"],
                                        cwd=ROOT, check=True, capture_output=True, text=True).stdout)
         self.assertEqual(js, claims.PATTERNS)
-        tables = json.loads(subprocess.run(['node', '-e', "const a=require('./lib/action-claims');process.stdout.write(JSON.stringify([a.VERBS,a.PARTICLE_VERBS,a.SETTING_VERBS]))"],
+        tables = json.loads(subprocess.run(['node', '-e', "const a=require('./lib/action-claims');process.stdout.write(JSON.stringify([a.VERBS,a.NAV_VERBS,a.PARTICLE_VERBS,a.SETTING_VERBS]))"],
                                            cwd=ROOT, check=True, capture_output=True, text=True).stdout)
-        self.assertEqual(tables, [[list(v) for v in t] for t in (claims.VERBS, claims.PARTICLE_VERBS, claims.SETTING_VERBS)])
-        targets = json.loads(subprocess.run(['node', '-e', "const a=require('./lib/action-claims');process.stdout.write(JSON.stringify([a.TARGET_WORDS,a.INHERENT]))"],
+        self.assertEqual(tables, [[list(v) for v in t] for t in (claims.VERBS, claims.NAV_VERBS, claims.PARTICLE_VERBS, claims.SETTING_VERBS)])
+        targets = json.loads(subprocess.run(['node', '-e', "const a=require('./lib/action-claims');process.stdout.write(JSON.stringify([a.TARGET_WORDS,a.NAV_WORDS,a.INHERENT]))"],
                                             cwd=ROOT, check=True, capture_output=True, text=True).stdout)
-        self.assertEqual(targets, [claims.TARGET_WORDS, claims.INHERENT])
+        self.assertEqual(targets, [claims.TARGET_WORDS, claims.NAV_WORDS, claims.INHERENT])
 
 
 class StreamTests(unittest.TestCase):

@@ -23,12 +23,16 @@ import re
 from pathlib import Path
 
 try:  # In the Unmute container both files sit in the unmute package.
-    from unmute.audio_gate import NAME_LEAD
+    from unmute.audio_gate import NAME, NAME_LEAD, SOUNDALIKE, START_NAME
 except ImportError:  # Tests and tools load this file on its own: use the audio gate beside it.
     _spec = importlib.util.spec_from_file_location('nodie_audio_gate_names', Path(__file__).with_name('audio_gate.py'))
     _gate = importlib.util.module_from_spec(_spec)
     _spec.loader.exec_module(_gate)
-    NAME_LEAD = _gate.NAME_LEAD
+    NAME, NAME_LEAD, SOUNDALIKE, START_NAME = _gate.NAME, _gate.NAME_LEAD, _gate.SOUNDALIKE, _gate.START_NAME
+# A greeting and her name or a misheard one ("Hey nerdy, back please"): the only words allowed before a bare navigation word.
+# Then an opener it may follow: "please home", "back to home", "my home please".
+BARE_LEAD = r"(?:(?:i want|i'd like|i would like|can you|could you|please)\b\W*)?(?:(?:back\s+)?to\b\W*)?(?:(?:some|my|our|your|a|an|this|that)\b\W*)?"
+_ADDRESS_PREFIX = re.compile(r"^\W*(?:(?:hey|hi|okay|ok)\b\W*)?(?:(?:" + NAME.pattern + '|' + SOUNDALIKE + r")\b\W*)?" + BARE_LEAD, re.I)
 
 LEAD = r"^\W*(?:(?:sure thing|sure|okay|ok|alright|all right|right|yes|yeah|of course|certainly|no problem|got it|absolutely|will do|on it|great|perfect)\b\W*)*"
 SETTING = r"(?:the |your |my |a )?(?:[\w']+ )?(?:volume|background|theme|channel|settings?|brightness|timer|alarm|temperature|heating)"
@@ -47,12 +51,25 @@ VERBS = [
 ]
 PARTICLE_VERBS = [('turn', 'turning', 'turned'), ('switch', 'switching', 'switched'), ('put', 'putting', 'put')]
 SETTING_VERBS = [('set', 'setting', 'set'), ('change', 'changing', 'changed')]
+# Navigation on the TV: may be followed by "to"; the target check keeps "go back to your first point" out.
+NAV_VERBS = [
+    ('go back', 'going back', 'went back'),
+    ('go home', 'going home', 'went home'),
+    ('head back', 'heading back', 'headed back'),
+    ('head home', 'heading home', 'headed home'),
+    ('return', 'returning', 'returned'),
+    ('take you back', 'taking you back', 'took you back'),
+    ('take me back', 'taking me back', 'took me back'),
+    ('navigate', 'navigating', 'navigated'),
+]
 NOT_AFTER = r"(?!\s+(?:with|by|about|to|from|tomorrow|today|tonight|next|thinking|talking|explaining|over|you how|you what)\b)"
+NOT_AFTER_NAV = NOT_AFTER.replace('|to|', '|')
 
 
 def _verbs(form):
     """The action verbs in one form (0 base, 1 -ing, 2 past) as one alternation."""
-    return '(?:' + '|'.join([v[form] + NOT_AFTER for v in VERBS] + [v[form] + ' ' + PARTICLE for v in PARTICLE_VERBS]
+    return '(?:' + '|'.join([v[form] + NOT_AFTER for v in VERBS] + [v[form] + NOT_AFTER_NAV for v in NAV_VERBS]
+                            + [v[form] + ' ' + PARTICLE for v in PARTICLE_VERBS]
                             + [v[form] + ' ' + SETTING for v in SETTING_VERBS]) + r')\b'
 
 
@@ -66,7 +83,7 @@ HERE = r"\b(?:now|right away|for you|on (?:the |your )?(?:[\w']+ )?(?:tv|telly|s
 NEGATED = r"\b(?:can't|cannot|can not|couldn't|could not|unable|not able|didn't|did not|don't|do not|won't|wasn't|isn't|haven't|not)\b"
 # Request verbs beyond the action table; built from the same table as the claims (base forms), like the JS twin.
 REQUEST_EXTRA = ['go', 'watch', 'find', 'search']
-REQUEST_VERBS = '(?:' + '|'.join([v[0] for v in VERBS + PARTICLE_VERBS + SETTING_VERBS] + REQUEST_EXTRA) + ')'
+REQUEST_VERBS = '(?:' + '|'.join([v[0] for v in VERBS + NAV_VERBS + PARTICLE_VERBS + SETTING_VERBS] + REQUEST_EXTRA) + ')'
 REQUEST = r"^\W*(?:[\w']+\W+){0,2}?" + REQUEST_VERBS + r"\b|\b(?:can|could|would|will) you\b|\bplease\b|\b(?:i want|i'd like|i would like|let's)\b"
 # Where a clause can start inside a sentence: after a comma, semicolon or colon, or before but / and / so / then.
 CLAUSE = r"[,;:]\s*|\s(?=(?:but|and|so|then)\s)"
@@ -79,11 +96,17 @@ TARGET_WORDS = [
     'playlist', 'album', 'radio', 'podcast', 'channel', 'match', 'football',
     'light', 'lamp', 'heating', 'thermostat', 'temperature', 'volume', 'sound', 'speaker', 'subtitle', 'caption',
     'background', 'theme', 'setting', 'brightness', 'camera', 'timer', 'alarm', 'reminder', 'list',
+    'home screen', 'main menu',
     'message', 'email', 'text', 'phone', 'booking', 'table', 'recording',
 ]
 TARGET = r"\b(?:" + '|'.join(TARGET_WORDS) + r")s?\b"
-INHERENT = ['pause', 'resume', 'mute', 'unmute', 'skip', 'turn', 'switch', 'switch to']
-PRONOUN_ONLY = r"^(?:\W*(?:it|that|this|them|yourself|myself|the|now|just|right away|for you|again|back|please|then|up|down|on|off)\b)*\W*$"
+INHERENT = ['pause', 'resume', 'mute', 'unmute', 'skip', 'turn', 'switch', 'switch to', 'go back', 'go home', 'head back', 'head home', 'return', 'take you back', 'take me back', 'navigate']
+FILLER = "it|that|this|them|yourself|myself|the|now|just|right away|for you|again|back|please|then|up|down|on|off"
+PRONOUN_ONLY = r"^(?:\W*(?:" + FILLER + r")\b)*\W*$"
+# Navigation words that are ordinary words elsewhere ("stretches for your back"): a target only as the whole object
+# or request apart from filler and "to" ("go home", "return to Sofa", "open Sofa"), as in the JS twin.
+NAV_WORDS = ['home', 'back', 'sofa']
+NAV_ONLY = r"^(?=[\s\S]*\b(?:" + '|'.join(NAV_WORDS) + r")\b)(?:\W*(?:" + '|'.join(NAV_WORDS) + '|to|' + FILLER + r")\b)*\W*$"
 
 
 def _forms(table):
@@ -91,16 +114,16 @@ def _forms(table):
     return sorted((form for verb in table for form in verb), key=lambda form: -len(form))
 
 
-_ALL_VERBS = VERBS + PARTICLE_VERBS + SETTING_VERBS
+_ALL_VERBS = VERBS + NAV_VERBS + PARTICLE_VERBS + SETTING_VERBS
 VERB_WORD = r"\b(?:" + '|'.join(_forms(_ALL_VERBS)) + r")\b"
 INHERENT_WORD = r"^(?:" + '|'.join(_forms([v for v in _ALL_VERBS if v[0] in INHERENT])) + r")$"
 REQUEST_VERB_WORD = r"\b(?:" + '|'.join(_forms(_ALL_VERBS) + REQUEST_EXTRA) + r")\b"
-PATTERNS = {'REQUEST_VERB_WORD': REQUEST_VERB_WORD, 'LEAD': LEAD, 'DOING_I': DOING_I, 'DOING': DOING, 'DONE': DONE, 'WILL': WILL, 'FINISHED': FINISHED,
+PATTERNS = {'BARE_LEAD': BARE_LEAD, 'REQUEST_VERB_WORD': REQUEST_VERB_WORD, 'LEAD': LEAD, 'DOING_I': DOING_I, 'DOING': DOING, 'DONE': DONE, 'WILL': WILL, 'FINISHED': FINISHED,
             'FINITE': FINITE, 'HERE': HERE, 'NEGATED': NEGATED, 'REQUEST': REQUEST, 'CLAUSE': CLAUSE,
-            'TARGET': TARGET, 'PRONOUN_ONLY': PRONOUN_ONLY, 'VERB_WORD': VERB_WORD, 'INHERENT_WORD': INHERENT_WORD}
+            'TARGET': TARGET, 'PRONOUN_ONLY': PRONOUN_ONLY, 'NAV_ONLY': NAV_ONLY, 'VERB_WORD': VERB_WORD, 'INHERENT_WORD': INHERENT_WORD}
 _F = re.I | re.ASCII  # JavaScript's \w and \b without the u flag are ASCII
 _CLAIMS = [re.compile(p, _F) for p in (DOING_I, DONE, WILL)]
-_FINISHED, _TARGET, _PRONOUN_ONLY, _VERB_WORD, _INHERENT_WORD, _REQUEST_VERB_WORD = (re.compile(p, _F) for p in (FINISHED, TARGET, PRONOUN_ONLY, VERB_WORD, INHERENT_WORD, REQUEST_VERB_WORD))
+_FINISHED, _TARGET, _PRONOUN_ONLY, _NAV_ONLY, _VERB_WORD, _INHERENT_WORD, _REQUEST_VERB_WORD = (re.compile(p, _F) for p in (FINISHED, TARGET, PRONOUN_ONLY, NAV_ONLY, VERB_WORD, INHERENT_WORD, REQUEST_VERB_WORD))
 _DOING, _FINITE, _HERE, _LEAD, _NEGATED, _REQUEST, _CLAUSE = (re.compile(p, _F) for p in (DOING, FINITE, HERE, LEAD, NEGATED, REQUEST, CLAUSE))
 _SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
 
@@ -134,7 +157,7 @@ def _acts_on_target(clause, request='', names=()):
     if not verb:
         return False
     obj = clause[verb.end():]
-    if names_target(obj, names):
+    if names_target(obj, names) or _NAV_ONLY.search(obj):
         return True
     if not _PRONOUN_ONLY.search(obj):
         return False
@@ -177,22 +200,31 @@ def claims_action(text, request='', names=()):
     return any(sentence_claims(s, request, names) for s in _SENTENCE_END.split(straight(text)))
 
 
-def _actionable_request(said, names=()):
-    """An action verb in the request acts on a target: a target word or known name, or a pronoun (or nothing) after a
-    device-only verb ("pause it", "mute yourself"). "Tell me a story", "give me an example" never do."""
-    # A bare target is an elliptical command: "YouTube please", "The lights, please".
-    bare = _TARGET.sub(' ', said)
+def _bare_request(said, names=(), strict=False):
+    """A bare target or navigation word is an elliptical command: "YouTube please", "More music please", "Nodie, home".
+    Loose: up to two words may come before a target, as the request pattern allows ("Hey nerdy, YouTube please").
+    Strict (no verb or "please" said): only a greeting, her name and a request opener may ("Nodie, back to the home
+    screen"), so "Nodie, I love Netflix" is not one. A navigation word is always strict: never "Describe your home please"."""
+    target = _ADDRESS_PREFIX.sub('', said, count=1) if strict else said
+    bare = _TARGET.sub(' ', target)
     for name in names or ():
         if isinstance(name, str) and len(name.strip()) > 1:
             bare = re.sub(r"(?:^|\W)" + re.escape(name.strip()) + r"(?=\W|$)", ' ', bare, flags=re.I)
-    # Up to two words before it, as the request pattern allows (a misheard name: "Hey nerdy, YouTube please").
-    if bare != said and any(_PRONOUN_ONLY.search(re.sub(r"^\W*(?:[\w']+\W+){%d}" % n, '', bare)) for n in (0, 1, 2)):
+    if bare != target and any(_PRONOUN_ONLY.search(re.sub(r"^\W*(?:[\w']+\W+){%d}" % n, '', bare)) for n in ((0,) if strict else (0, 1, 2))):
+        return True
+    return bool(_NAV_ONLY.search(_ADDRESS_PREFIX.sub('', said, count=1)))
+
+
+def _actionable_request(said, names=()):
+    """An action verb in the request acts on a target: a target word or known name, or a pronoun (or nothing) after a
+    device-only verb ("pause it", "mute yourself"). "Tell me a story", "give me an example" never do."""
+    if _bare_request(said, names):
         return True
     for verb in _REQUEST_VERB_WORD.finditer(said):
         rest = said[verb.end():]
         boundary = next((m for m in _CLAUSE.finditer(rest) if m.start() > 0), None)
         obj = rest[:boundary.start()] if boundary else rest
-        if names_target(obj, names) or (_PRONOUN_ONLY.search(obj) and _INHERENT_WORD.search(verb.group(0))):
+        if names_target(obj, names) or _NAV_ONLY.search(obj) or (_PRONOUN_ONLY.search(obj) and _INHERENT_WORD.search(verb.group(0))):
             return True
     return False
 
@@ -200,9 +232,14 @@ def _actionable_request(said, names=()):
 def looks_like_request(text, names=()):
     """The user's words were an actionable request: only then is a claim in the reply checked, so no reply to a
     story, an example or an explanation is ever replaced. A leading greeting and her name ("Hey Nod.ie, ...") come
-    off first (audio_gate.NAME_LEAD, the copy of modules/name-variants.js)."""
-    rest = NAME_LEAD.sub('', straight(text), count=1)
-    return bool(_REQUEST.search(rest)) and _actionable_request(rest, names)
+    off first (audio_gate.NAME_LEAD, the copy of modules/name-variants.js). Addressed by name, a bare target or
+    navigation word needs no verb: "Nodie, home"."""
+    said = straight(text)
+    rest = NAME_LEAD.sub('', said, count=1)
+    start = START_NAME.match(said) if rest == said else None
+    if start:  # "Node E, home": a start-only spelling of her name, as modules/name-variants.js ADDRESS accepts.
+        rest = re.sub(r"^[\s,:;!.-]*", '', said[start.end():])
+    return (bool(_REQUEST.search(rest)) and _actionable_request(rest, names)) or (rest != said and _bare_request(rest, names, True))
 
 
 def request_of(messages):

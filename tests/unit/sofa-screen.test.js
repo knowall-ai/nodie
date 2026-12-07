@@ -1023,6 +1023,10 @@ test('Unmute prompt: with Sofa available she is told screen changes are made for
     assert.match(SOFA_SCREEN_NOTE, /it was not made: say briefly that you couldn't change the screen that time/);
     assert.match(SOFA_SCREEN_NOTE, /only if they did not use your name, suggest "Nodie, open YouTube"/);
     assert.match(SOFA_SCREEN_NOTE, /Never claim the screen changed/);
+    // Unmute has no sofa_screen tool: a TV command that reaches the model ("go home") was not done; no chatty follow-up.
+    assert.match(SOFA_SCREEN_NOTE, /going home or back and any other TV or app command with no matching tool: if one reaches you, it was not done/);
+    assert.match(SOFA_SCREEN_NOTE, /Commands that do have a tool \(such as home control\) use it as usual/);
+    assert.match(SOFA_SCREEN_NOTE, /never add a follow-up question/);
     assert.doesNotMatch(SOFA_SCREEN_NOTE, /usually because your name was not heard/, 'a named request can also fail (no tile, Sofa gone)');
     assert.match(fs.readFileSync('main.js', 'utf8'), /handle\('sofa-screen-available', \(\) => sofaScreen\.available\(\)\);/, 'same trust check as requests');
     const renderer = fs.readFileSync('renderer.js', 'utf8');
