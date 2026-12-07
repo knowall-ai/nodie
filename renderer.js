@@ -288,6 +288,14 @@ Streaming voice trial: the speech transport is Unmute with Qwen. The current loc
         } catch (error) { this.updateWSStatus('Failed'); this.showNotification(error.message, 'error'); }
     },
 
+    /** Push-to-talk (Unmute mode): the backend audio gate accepts the next utterance even while media plays. */
+    pushToTalk() {
+        if (this.localVoice || !this.state.isConnected || !this.state.wsHandler) return false;
+        this.state.wsHandler.send({ type: 'session.update', session: { allow_recording: false, nodie_push_to_talk: true } });
+        this.debugStream?.add?.('Microphone', 'Push to talk: listening for the next request');
+        return true;
+    },
+
     setAnnouncementUserSpeaking(speaking) {
         clearTimeout(this.announcementSpeechTimer);
         this.announcementUserSpeaking = speaking;
@@ -323,6 +331,8 @@ Streaming voice trial: the speech transport is Unmute with Qwen. The current loc
                 }
                 if(window.DebugStream)this.debugStream ||= new window.DebugStream();
                 this.debugStream?.event(data);
+                // Text-free per-turn metrics from the backend audio gate go to the local diagnostic log.
+                if(data.type==='nodie.turn'){window.nodie?.logTurn?.(data)?.catch?.(()=>{});if(data.outcome==='gated')this.debugStream?.add?.('Ignored',data.reason==='monologue'?'Long speech not addressed to Nodie':'Not addressed to Nodie while something is playing');}
                 this.curiosity?.event(data);
                 if(window.NowPlayingRelay)this.nowPlaying ||= new window.NowPlayingRelay(this);void this.nowPlaying?.event(data);
                 this.recognition?.event(data);

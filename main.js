@@ -166,6 +166,11 @@ function start() {
         catch { return result; }
     });
     handle('now-playing', () => require('./lib/now-playing').readNowPlaying());
+    // Unmute mode: text-free per-turn metrics from the backend audio gate (outcome, reason, flags, counts).
+    handle('turn-metrics', metrics => {
+        const fields = require('./lib/audio-gate').turnLogFields(metrics);
+        if (fields) logger.write('info', 'voice.turn', fields);
+    });
     handle('voice-turn', async audio => {
         try { return await voice.converse(audio); }
         catch (error) { return { failure: require('./lib/voice-error').publicError(error) }; }

@@ -1,0 +1,212 @@
+#!/usr/bin/env python3
+"""Wire the audio gate (audio_gate.py) into the generated Unmute handler using checked AST anchors.
+
+Where user speech becomes a language-model turn in Unmute:
+  _stt_loop   every STT word is appended to the open user message; upstream interrupts Nodie on
+              the first word heard while she speaks ("STT-based interruption").
+  receive     voice activity alone can interrupt her after 3 s; a detected pause flushes STT and
+              then calls _generate_response(), which sends the user message to the model.
+This adapter routes each word through _nodie_stt_word (hold, merge or interrupt while she speaks),
+replaces the post-flush _generate_response() with _nodie_end_turn (addressing gate), turns off
+voice-activity-only interruption, guards the reply stream against repeats and emits a per-turn
+nodie.turn metrics event (no text) that Nod.ie writes to its local diagnostic log.
+It also replaces the misleading "System prompt MISSING AVAILABLE TOOLS section" checks: Nod.ie's
+constant prompt has no upstream "# TRANSCRIPTION ERRORS" anchor for a tools section, and tool
+schemas are offered through the model API on every turn instead.
+"""
+import ast
+from pathlib import Path
+
+root = Path(__file__).resolve().parent / 'generated'
+tree = ast.parse((root / 'unmute_handler.py').read_text(encoding='utf-8'))
+if any(isinstance(n, ast.Attribute) and n.attr == '_nodie_gate' for n in ast.walk(tree)):
+    raise SystemExit('Audio gate already prepared; rerun prepare-backend.py instead')
+
+# --- Protocol: a text-free per-turn event and a push-to-talk session flag ----------------------
+events = (root / 'openai_realtime_api_events.py').read_text(encoding='utf-8')
+for anchor in ('class SessionConfig(BaseModel):', 'ServerEvent = Union['):
+    if events.count(anchor) != 1:
+        raise SystemExit('Unsupported Unmute session schema')
+events = events.replace('class SessionConfig(BaseModel):', '''class NodieTurn(BaseEvent[Literal["nodie.turn"]]):
+    outcome: Literal["replied", "gated", "merged"]
+    reason: Literal["addressed", "follow-up", "push-to-talk", "interruption", "merged", "open", "media-unaddressed", "monologue"]
+    interrupted: bool = False
+    tool: bool = False
+    latency_ms: int | None = None
+    words: int = 0
+    duration_ms: int = 0
+
+
+class SessionConfig(BaseModel):
+    nodie_push_to_talk: bool | None = None''')
+events = events.replace('ServerEvent = Union[', 'ServerEvent = Union[\n    NodieTurn,')
+ast.parse(events)
+
+classes = [c for c in tree.body if isinstance(c, ast.ClassDef) and c.name == 'UnmuteHandler']
+if len(classes) != 1:
+    raise SystemExit('Unsupported Unmute handler class')
+cls = classes[0]
+
+
+def method(name):
+    found = [n for n in cls.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name == name]
+    if len(found) != 1:
+        raise SystemExit('Unsupported Unmute method: ' + name)
+    return found[0]
+
+
+def one(nodes, what):
+    nodes = list(nodes)
+    if len(nodes) != 1:
+        raise SystemExit('Unsupported Unmute anchor: ' + what)
+    return nodes[0]
+
+
+def statements(source):
+    return ast.parse(source).body
+
+
+method('__init__').body[:0] = statements('''
+from unmute.audio_gate import AudioGate
+self._nodie_gate = AudioGate()
+''')
+
+# --- Words: hold, merge or interrupt while she speaks ------------------------------------------
+stt_loop = method('_stt_loop')
+loop = one((n for n in ast.walk(stt_loop) if isinstance(n, ast.AsyncFor) and ast.unparse(n.iter) == 'stt'), 'STT loop')
+body = [ast.unparse(n) for n in loop.body]
+start = one((i for i, s in enumerate(body) if s.startswith('await self.output_queue.put(ora.ConversationItemInputAudioTranscriptionDelta(')), 'transcription delta')
+end = one((i for i, s in enumerate(body) if s.startswith('if is_new_message:')), 'new user message')
+segment = '\n'.join(body[start:end + 1])
+for needle in ("if data.text == '':", 'await self.interrupt_bot()', "await self.add_chat_message_delta(data.text, 'user')",
+               'self.stt_last_message_time = data.start_time', 'ora.InputAudioBufferSpeechStarted()'):
+    if segment.count(needle) != 1 or end <= start:
+        raise SystemExit('Unsupported STT word handling; inspect upstream')
+loop.body[start:end + 1] = statements('await self._nodie_stt_word(stt, data)')
+
+# --- Voice activity alone no longer interrupts -------------------------------------------------
+receive = method('receive')
+vad = one((n for n in ast.walk(receive) if isinstance(n, ast.If) and ast.unparse(n.test) == 'pause_low and after_uninterruptible'), 'VAD interruption')
+vad.test = ast.parse('pause_low and after_uninterruptible and self._nodie_gate.allow_vad_interrupt()', mode='eval').body
+
+# --- End of the user's turn: the addressing gate -----------------------------------------------
+flush = one((n for n in ast.walk(receive) if isinstance(n, ast.If) and ast.unparse(n.test) == 'stt.current_time > self.stt_end_of_flush_time'), 'flush end')
+index = one((i for i, n in enumerate(flush.body) if ast.unparse(n) == 'await self._generate_response()'), 'turn response')
+flush.body[index:index + 1] = statements('await self._nodie_end_turn()')
+
+# --- Reply progress for the follow-up window and metrics ---------------------------------------
+tts_loop = method('_tts_loop')
+first_audio = one((n for n in ast.walk(tts_loop) if isinstance(n, ast.If) and ast.unparse(n.test) == 'audio_started is None'), 'first reply audio')
+first_audio.body += statements('self._nodie_gate.reply_audio_started()')
+index = one((i for i, n in enumerate(tts_loop.body) if ast.unparse(n) == 'await self.output_queue.put(ora.ResponseAudioDone())'), 'reply audio done')
+tts_loop.body[index + 1:index + 1] = statements('await self._nodie_reply_done()')
+
+interrupt = method('interrupt_bot')
+if not any(ast.unparse(n) == 'self.output_queue = asyncio.Queue()' for n in interrupt.body):
+    raise SystemExit('Unsupported interruption queue reset')
+interrupt.body += statements('await self._nodie_emit_turn(self._nodie_gate.interrupted())')
+
+response = method('_generate_response_task')
+tools = one((n for n in ast.walk(response) if isinstance(n, ast.If) and ast.unparse(n.test).startswith('tool_calls')), 'tool execution')
+tools.body[:0] = statements('self._nodie_gate.tool_called()')
+stream = one((n for n in ast.walk(response) if isinstance(n, ast.AsyncFor) and ast.unparse(n.iter) == 'rechunk_to_words(llm.chat_completion(messages))'), 'reply stream')
+stream.iter = ast.parse('self._nodie_reply_words(llm, messages)', mode='eval').body
+
+# --- Tools travel through the model API, not the prompt ----------------------------------------
+init_mcp = method('_initialize_mcp')
+check = one((n for n in ast.walk(init_mcp) if isinstance(n, ast.If) and ast.unparse(n.test) == 'tools_description'), 'MCP prompt section')
+check.body = statements("logger.info('MCP tools are offered to the model through the API tools schema on each turn')")
+for parent in [response] + [n for n in ast.walk(response) if hasattr(n, 'body') and isinstance(n.body, list)]:
+    parent.body = [n for n in parent.body if not (isinstance(n, ast.For) and "'AVAILABLE TOOLS' in content" in ast.unparse(n))]
+if "'AVAILABLE TOOLS'" in ast.unparse(response):
+    raise SystemExit('Unsupported per-turn tool prompt check')
+
+method('update_session').body += statements('if session.nodie_push_to_talk:\n    self._nodie_gate.push_to_talk()')
+
+cls.body += statements('''
+async def _nodie_emit_turn(self, metrics):
+    if metrics and self.output_queue.qsize() < 256:
+        await self.output_queue.put(ora.NodieTurn(**metrics))
+
+def _nodie_media_playing(self):
+    from unmute.audio_gate import media_playing
+    return media_playing(getattr(self, '_nodie_now_playing', None))
+
+async def _nodie_user_word(self, stt, text, start_time):
+    await self.output_queue.put(ora.ConversationItemInputAudioTranscriptionDelta(delta=text, start_time=start_time))
+    self.stt_last_message_time = start_time
+    is_new_message = await self.add_chat_message_delta(text, 'user')
+    self._nodie_gate.user_word(text, start_time)
+    if is_new_message:
+        stt.pause_prediction.value = 0.0
+        await self.output_queue.put(ora.InputAudioBufferSpeechStarted())
+
+async def _nodie_stt_word(self, stt, data):
+    if data.text == '':
+        await self.output_queue.put(ora.ConversationItemInputAudioTranscriptionDelta(delta=data.text, start_time=data.start_time))
+        return
+    gate = self._nodie_gate
+    if self.chatbot.conversation_state() == 'bot_speaking' and not self.tool_executing:
+        # Words over her reply stay out of the transcript and history until they qualify.
+        decision = gate.hold(data.text, data.start_time, self._nodie_media_playing())
+        if decision == 'hold':
+            return
+        if decision == 'merge':
+            await self._nodie_merge()
+        else:
+            logger.info('STT-based interruption')
+            await self.interrupt_bot()
+        for text, start_time in gate.release():
+            await self._nodie_user_word(stt, text, start_time)
+        return
+    if gate.held and self.chatbot.conversation_state() != 'bot_speaking':
+        for text, start_time in gate.recent_held(data.start_time, self._nodie_media_playing()):
+            await self._nodie_user_word(stt, text, start_time)
+    await self._nodie_user_word(stt, data.text, data.start_time)
+
+async def _nodie_end_turn(self):
+    message = self.chatbot.chat_history[-1] if self.chatbot.chat_history else None
+    if not message or message.get('role') != 'user' or not isinstance(message.get('content'), str):
+        await self._generate_response()
+        return
+    accept, metrics = self._nodie_gate.end_turn(message['content'], self._nodie_media_playing())
+    if accept:
+        await self._generate_response()
+        return
+    # Dropped silently: never sent to the model, and the open user message is emptied.
+    logger.info('Unaddressed speech dropped by the audio gate')
+    message['content'] = ''
+    await self._nodie_emit_turn(metrics)
+
+async def _nodie_merge(self):
+    """Abandon the reply that has only just started and continue the user's previous turn."""
+    logger.info('Merging follow-on speech into the previous turn')
+    if self._clear_queue is not None:
+        self._clear_queue()
+    self.output_queue = asyncio.Queue()
+    await self.output_queue.put((SAMPLE_RATE, np.zeros(SAMPLES_PER_FRAME, dtype=np.float32)))
+    await self.output_queue.put(ora.UnmuteInterruptedByVAD())
+    await self.quest_manager.remove('tts')
+    await self.quest_manager.remove('llm')
+    self.bot_started_speaking_time = None
+    history = self.chatbot.chat_history
+    if history and history[-1].get('role') == 'assistant':
+        history.pop()
+    await self._nodie_emit_turn(self._nodie_gate.merged())
+
+async def _nodie_reply_done(self):
+    text = self.chatbot.last_message('assistant') or ''
+    await self._nodie_emit_turn(self._nodie_gate.assistant_finished(text, more_coming=self.needs_response_after_tool))
+
+def _nodie_reply_words(self, llm, messages):
+    from unmute.audio_gate import guard_repeats, previous_reply
+    def repeated(attempt):
+        logger.info('Repeated reply suppressed before speech')
+    return guard_repeats(lambda m: rechunk_to_words(llm.chat_completion(m)), messages,
+                         previous_reply(self.chatbot.chat_history, INTERRUPTION_CHAR), repeated)
+''')
+
+ast.fix_missing_locations(tree)
+(root / 'openai_realtime_api_events.py').write_text(events, encoding='utf-8')
+(root / 'unmute_handler.py').write_text(ast.unparse(tree) + '\n', encoding='utf-8')
+print('Prepared the audio gate: addressed turns, hardened interruption, turn merging and repeat guard.')

@@ -14,9 +14,11 @@ class StreamingTranscript {
     }
     attribute(words){
         if(!Array.isArray(words))return;
-        for(const turn of this.recentTurns){let changed=false;for(const word of turn.words||[]){const match=words.find(w=>w.start===word.start&&w.text===word.text);if(!match||!Number.isFinite(match.end)||match.end<word.start||match.end-word.start>5)continue;word.end=match.end;word.speaker=match.name||null;word.attribution=match.attribution==='possible-match'?'possible-match':'unattributed';changed=true;}if(changed)this.save(turn);}
+        for(const turn of this.recentTurns){let changed=false;for(const word of turn.words||[]){const match=words.find(w=>w.start===word.start&&w.text===word.text);if(!match||!Number.isFinite(match.end)||match.end<word.start||match.end-word.start>5)continue;word.end=match.end;word.speaker=match.name||null;word.attribution=match.attribution==='possible-match'?'possible-match':'unattributed';changed=true;}if(changed&&!(turn===this.turn&&turn.role==='user'))this.save(turn);}
     }
     event(data) {
+        // The backend's audio gate dropped this speech (e.g. TV audio): it is never saved.
+        if (data.type === 'nodie.turn' && data.outcome === 'gated') { this.discard(); return; }
         if (['response.created', 'response.audio.done', 'response.done', 'unmute.interrupted_by_vad'].includes(data.type)) this.finish();
         const role = data.type === 'conversation.item.input_audio_transcription.delta' ? 'user'
             : data.type === 'response.text.delta' ? 'assistant' : null;
@@ -30,7 +32,9 @@ class StreamingTranscript {
         // Match upstream Chatbot.add_chat_message_delta only for word events.
         const separator = this.wordDeltas && /\S$/.test(this.turn.content) && /^\S/.test(data.delta) ? ' ' : '';
         this.turn.content = (this.turn.content + separator + data.delta).slice(0, 2000);
-        if (!this.timer) this.timer = setTimeout(() => { this.timer = null; this.save(); }, 500);
+        // Spoken replies are checkpointed as they stream; user speech is saved only once the
+        // backend accepts it as a turn (a response starts), so gated speech never reaches disk.
+        if (role === 'assistant' && !this.timer) this.timer = setTimeout(() => { this.timer = null; this.save(); }, 500);
     }
     save(target=this.turn) {
         if (!target || !this.epoch) return this.queue;
@@ -41,6 +45,11 @@ class StreamingTranscript {
             if (!result.saved && revision === this.revision) this.reset({ epoch: result.epoch });
         }).catch(() => { if (revision === this.revision) this.onError(); });
         return this.queue;
+    }
+    discard() {
+        if (this.turn?.role !== 'user') return;
+        clearTimeout(this.timer); this.timer = null;
+        const turn = this.turn; this.turn = null; this.recentTurns = this.recentTurns.filter(t => t !== turn);
     }
     finish() {
         clearTimeout(this.timer); this.timer = null;

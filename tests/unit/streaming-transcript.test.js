@@ -5,7 +5,7 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const Transcript = require('../../modules/streaming-transcript');
-const { ConversationHistory } = require('../../lib/conversation-history');
+const { ConversationHistory, MAX_TURNS, MAX_BYTES } = require('../../lib/conversation-history');
 async function fixture(t, options) {
  const dir = privateTempDir(path.join(os.tmpdir(), 'nodie-transcript-'));
  t.after(() => fs.rm(dir, {recursive:true,force:true}));
@@ -35,8 +35,8 @@ test('clear rejects checkpoints from old sessions and allows new conversation',a
 });
 test('bounded updates are idempotent, private, and reject invalid roles',async t=>{
  const {store}=await fixture(t);const {epoch}=await store.load();
- for(let i=0;i<20;i++)await store.upsert(epoch,{id:'turn-'+i,role:'user',content:'\u0001'.repeat(2000)});
- const data=await store.load();assert.ok(data.turns.length<=12);assert.ok((await fs.stat(store.file)).size<=60000);
+ for(let i=0;i<100;i++)await store.upsert(epoch,{id:'turn-'+i,role:'user',content:'\u0001'.repeat(2000)});
+ const data=await store.load();assert.ok(data.turns.length<=MAX_TURNS);assert.ok((await fs.stat(store.file)).size<=MAX_BYTES);
  assertPrivateFile(store.file);
  assert.throws(()=>store.upsert(epoch,{id:'bad',role:'system',content:'test'}));
 });

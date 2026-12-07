@@ -53,6 +53,7 @@ contextBridge.exposeInMainWorld('nodie', {
     voiceHealth: () => ipcRenderer.invoke('voice-health'),
     sofaVoiceCommand: text => ipcRenderer.invoke('sofa-voice-command', text),
     nowPlaying: () => ipcRenderer.invoke('now-playing'),
+    logTurn: metrics => ipcRenderer.invoke('turn-metrics', metrics),
     voiceTurn: async (audio) => {
         const result = await ipcRenderer.invoke('voice-turn', audio);
         if (result.failure) { const error = new Error(result.failure.error); error.code = result.failure.code; throw error; }

@@ -7,6 +7,7 @@ class RecognitionSession {
  clearPrompt(){clearTimeout(this.expiry);this.pending=null;if(this.prompt)this.prompt.hidden=true;}
  event(data){
   if(data.type==='nodie.speaker_audio'){void this.analyse(data);return;}
+  if(data.type==='nodie.turn'&&data.outcome==='gated'){this.words=[];this.previousAssistant='';return;}
   if(data.type==='nodie.word_end'){const word=this.words.at(-1)||this.turns.at(-1)?.words.at(-1);if(word&&Number.isFinite(data.end_time)&&data.end_time>word.start)word.end=data.end_time;this.schedule();return;}
   if(data.type==='nodie.attributed_words'){
    this.renderer.transcript?.attribute?.(data.words);
