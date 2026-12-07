@@ -121,7 +121,7 @@ REQUEST_VERB_WORD = r"\b(?:" + '|'.join(_forms(_ALL_VERBS) + REQUEST_EXTRA) + r"
 # A home device said to be in a state ("The lounge lights are back on."): a claim only when the request named such a
 # device change (see lib/action-claims.js STATE).
 DEVICE = r"(?:light|lamp|heating|heater|radiator|fan|plug|socket|blind|curtain)"
-DEVICE_REQUEST = (r"^(?!\W*(?:[\w']+\W+){0,2}?(?:did|didn't|have|haven't|has|hasn't|had|are|aren't|is|isn't|were|was|wasn't|do|does|doesn't|why|what|when|which|how|who|where)\b)(?=.*\b" + DEVICE + r"s?\b)(?=.*(?:\b(?:turn|switch|put|flick|shut)\b.*\b(?:on|off)\b|\b" + DEVICE
+DEVICE_REQUEST = (r"^(?!.*\b(?:don't|dont|do not|never|not|no need to)\b)(?!\W*(?:[\w']+\W+){0,2}?(?:did|didn't|have|haven't|has|hasn't|had|are|aren't|is|isn't|were|was|wasn't|do|does|doesn't|why|what|when|which|how|who|where)\b)(?=.*\b" + DEVICE + r"s?\b)(?=.*(?:\b(?:turn|switch|put|flick|shut)\b.*\b(?:on|off)\b|\b" + DEVICE
                   + r"s?\s+(?:back\s+)?(?:on|off)\b))")
 STATE_REST = r"(?:now\s+|back\s+|all\s+|both\s+|switched\s+|turned\s+)*(?:on|off)\b(?!\s+(?:a|an|the|your|my|at|by|for|until|from|and off|already)\b)"
 NOT_STATE_WORD = r"(?!(?:if|when|whenever|whether|once|unless|until|while|because|check|see|make sure|in case|not|no|none|never|neither|nor|i|i'm|i'd|i've|we|you|doubt|maybe|perhaps|probably|possibly|might|may|think|hope|guess|unsure|sure|seems?|looks?|hopefully|apparently)\b)"

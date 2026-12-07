@@ -399,6 +399,14 @@
       "The lights are off already."
     ],
     [
+      "Don't turn the lights off",
+      "The lights are on."
+    ],
+    [
+      "Nodie, never switch off the lounge lamp",
+      "The lounge lamp is on."
+    ],
+    [
       "Can you show the heating status please",
       "The heating is on."
     ],
