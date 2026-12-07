@@ -65,10 +65,13 @@ function start() {
             if (code === 'unavailable' && Notification.isSupported()) new Notification({ title: 'Nod.ie', body: 'Announcement unavailable: speech backend could not be reached.' }).show();
         }
     });
+    // Doorbell and parcel announcements from Home Assistant (lib/doorbell.js, docs/HOME-ASSISTANT.adoc).
     // doorDedupe is shared by every source that announces someone at the door (a Frigate person event
-    // uses doorAnnounce(text, 'front-door') too): the first in a 30 s window speaks, the rest stay silent.
+    // uses doorAnnounce(text, 'front-door', { urgent: true }) too): the first in a 30 s window speaks, the rest stay silent.
     const doorDedupe = new (require('./lib/door-dedupe').DoorDedupe)();
-    const doorAnnounce = (text, key) => (key && !doorDedupe.claim(key) ? false : announcements.offer(text));
+    const doorAnnounce = require('./lib/door-dedupe').createDoorAnnouncer(announcements, doorDedupe);
+    const doorbell = new (require('./lib/doorbell').DoorbellWatcher)({ announce: doorAnnounce, logger, allowRemote: () => require('./lib/ai-endpoints').allowRemoteAi(env.getConfig) });
+    app.on('before-quit', () => doorbell.stop());
     // On screen or not: the launcher (--presence) and her own window (followWindow). Held here so a
     // window reload while away keeps the mic off; presenceGate.mayCapture(source) is the
     // main-process gate and presenceGate.guard() drops audio/frames from the page while away (see
@@ -546,6 +549,7 @@ function start() {
         shortcuts();
         monitor = new SecurityMonitor({ stateDir: path.join(app.getPath('userData'), 'security'), onChange: status => { if (settingsWindow && !settingsWindow.isDestroyed()) settingsWindow.webContents.send('security-status-changed', status); }, notify: count => { if (Notification.isSupported()) { const notice = new Notification({ title: 'Nod.ie: updates recommended', body: `${count} container update recommendation(s). Open Settings to review before applying.` }); notice.on('click', () => showSettings()); notice.show(); } } });
         diagnostics.start();
+        doorbell.start();
         monitor.start().catch(() => logger.write('error', 'updates.monitor-failed'));
         logger.write('info', 'desktop.started');
     }).catch(error => { logger.write('error', 'desktop.start-failed', { code: error.code || 'unknown' }); app.quit(); });

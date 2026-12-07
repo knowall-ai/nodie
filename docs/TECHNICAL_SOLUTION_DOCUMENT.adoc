@@ -46,6 +46,8 @@ include::VISION.adoc[]
 
 include::TESTING.adoc[]
 
+include::TOOL-BENCHMARK.adoc[]
+
 include::DIAGNOSTICS.adoc[]
 
 include::CONFIDENTIALITY.adoc[]

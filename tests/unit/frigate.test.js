@@ -9,7 +9,7 @@ const { createFrigate, validConfig, loadConfig, configFromEnv, validArgs, litera
 const { createFrigateServer } = require('../../unmute-service/frigate-readonly.cjs');
 const { frigateMcpServer } = require('../../unmute-service/prepare-frigate.cjs');
 const { FrigateWatcher, createFrigateSkill, asksWhoIsIt, requiresDoor, WHO_WINDOW_MS } = require('../../lib/frigate');
-const { DoorDedupe } = require('../../lib/door-dedupe');
+const { DoorDedupe, createDoorAnnouncer } = require('../../lib/door-dedupe');
 const DoorSnapshot = require('../../modules/door-snapshot');
 const { LocalVoice } = require('../../lib/local-voice');
 
@@ -167,10 +167,13 @@ function watcherHarness({ events = [], config = RAW, here = true, vision } = {})
     let clock = NOW, list = events;
     const offered = [], shown = [], logs = [];
     const dedupe = new DoorDedupe({ now: () => clock });
-    const announce = (text, key) => { if (key && !dedupe.claim(key)) return false; offered.push(text); return true; };
+    const options = [];
+    // Master's announcer (lib/door-dedupe.js) over a fake queue that accepts everything unless told not to.
+    const queue = { accept: true, offer(text, opts) { options.push(opts); if (!this.accept) return false; offered.push(text); return true; } };
+    const announce = createDoorAnnouncer(queue, dedupe);
     const { impl, calls } = fakeFetch(u => u.pathname.endsWith('/snapshot.jpg') ? new Response(JPEG) : Response.json(list));
     const watcher = new FrigateWatcher({ load: () => validConfig(config), fetchImpl: impl, announce, here: () => here, show: s => shown.push(s), vision, logger: { write: (level, event, fields) => logs.push({ event, ...fields }) }, now: () => clock, timers: { setTimeout: () => 0, clearTimeout: () => {} } });
-    return { watcher, offered, shown, logs, calls, dedupe, set: e => { list = e; }, tick: ms => { clock += ms; }, get clock() { return clock; } };
+    return { watcher, offered, shown, logs, calls, dedupe, queue, options, set: e => { list = e; }, tick: ms => { clock += ms; }, get clock() { return clock; } };
 }
 
 test('watcher: announces a new person once, with the picture while on screen; cooldown per camera', async () => {
@@ -216,6 +219,12 @@ test('watcher: a doorbell press and a Frigate person within 30 s give one announ
     assert.equal(h.offered.length, 0);
     h.set([ev('d2', 'garden', NOW - 500)]); await h.watcher.check();
     assert.equal(h.offered.length, 1, 'a camera without a door key is not deduplicated');
+    assert.deepEqual(h.options.at(-1), { urgent: true }, 'a person is urgent like a doorbell press');
+    // A Frigate announcement the queue refuses does not claim the key, so the doorbell can still speak.
+    const r = watcherHarness();
+    await r.watcher.start(); r.queue.accept = false;
+    r.set([ev('r1', 'front_door', NOW - 1000)]); await r.watcher.check();
+    assert.equal(r.dedupe.free('front-door'), true);
 });
 
 test('watcher: failures back off and are logged once by code', async () => {
