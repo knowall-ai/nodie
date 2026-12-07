@@ -106,10 +106,11 @@ function privateFolder(dir) {
     if (!stat.isDirectory()) return false;
     if (process.platform === 'win32') return true;
     if (!((typeof process.getuid !== 'function' || stat.uid === process.getuid()) && (stat.mode & 0o022) === 0)) return false;
-    // A parent anyone can write to, without the sticky bit (as /tmp has), lets anyone swap the folder.
+    // A parent others can write to (group or anyone), without the sticky bit as /tmp has, lets them
+    // swap the folder.
     let parent;
     try { parent = fs.statSync(path.dirname(path.resolve(dir))); } catch { return false; }
-    return (parent.mode & 0o002) === 0 || (parent.mode & 0o1000) !== 0;
+    return (parent.mode & 0o022) === 0 || (parent.mode & 0o1000) !== 0;
 }
 function fileRateStore(file) {
     return { take(name, { max, perMs }, now = Date.now()) {

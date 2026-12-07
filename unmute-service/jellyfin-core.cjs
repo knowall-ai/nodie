@@ -137,7 +137,7 @@ function jellyfinCode(code) {
     if (code === 'http-401' || code === 'http-403') return 'auth';
     if (code === 'http-404') return 'not-found';
     if (code === 'too-large') return 'oversized';
-    if (code === 'remote-host' || code === 'invalid-response') return code;
+    if (code === 'remote-host' || code === 'insecure-remote' || code === 'invalid-response') return code;
     return /^http-/.test(code) ? 'http' : 'unreachable';
 }
 
@@ -234,7 +234,7 @@ function createJellyfin({ config, fetchImpl, lookup, timeoutMs = 4000, onHandoff
         }
     };
 
-    const REASONS = { 'not-configured': 'Jellyfin is not set up on this device.', 'not-private': 'Jellyfin credentials file must be private (chmod 600).', 'invalid-config': 'Jellyfin settings are invalid.', auth: 'Jellyfin rejected the API key.', 'not-found': 'Jellyfin does not support this request.', 'remote-host': 'Jellyfin is not on the local network, so it was not contacted.', oversized: 'Jellyfin sent a reply that was too large, so it was ignored.', 'invalid-response': 'Jellyfin sent a reply that could not be understood.' };
+    const REASONS = { 'not-configured': 'Jellyfin is not set up on this device.', 'not-private': 'Jellyfin credentials file must be private (chmod 600).', 'invalid-config': 'Jellyfin settings are invalid.', auth: 'Jellyfin rejected the API key.', 'not-found': 'Jellyfin does not support this request.', 'remote-host': 'Jellyfin is not on the local network, so it was not contacted.', 'insecure-remote': 'Jellyfin is outside the home network and its address is not https, so it was not contacted.', oversized: 'Jellyfin sent a reply that was too large, so it was ignored.', 'invalid-response': 'Jellyfin sent a reply that could not be understood.' };
     /** Run one tool. Always resolves to a bounded, untrusted-framed object; never throws or leaks the key. */
     async function call(name, args, { signal, deadline } = {}) {
         args = normaliseArgs(args);

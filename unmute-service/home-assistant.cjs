@@ -112,7 +112,7 @@ class HomeAssistant {
             if (code === 'http-401' || code === 'http-403') throw new HomeAssistantError('unauthorized');
             if (code === 'http-400') throw new HomeAssistantError('rejected');
             if (/^http-\d+$/.test(code || '')) throw new HomeAssistantError(code);
-            throw new HomeAssistantError(code === 'too-large' ? 'oversized' : code === 'remote-host' ? 'remote-host' : 'unreachable');
+            throw new HomeAssistantError(code === 'too-large' ? 'oversized' : ['remote-host', 'insecure-remote'].includes(code) ? code : 'unreachable');
         }
         if (text) return response.text();
         try { return JSON.parse(response.text()); } catch { throw new HomeAssistantError('invalid-response'); }
@@ -441,7 +441,7 @@ async function runTool(ha, name, rawArgs, { authorize, signal }) {
         return { status: 'invalid', reason: 'Unknown tool.' };
     } catch (error) {
         const code = error instanceof HomeAssistantError ? error.code : 'unavailable';
-        return { status: 'unavailable', reason: code === 'unauthorized' ? 'Home Assistant rejected the access token.' : code === 'remote-host' ? 'Home Assistant is not on the local network, so it was not contacted.' : 'Home Assistant could not be reached.', ...(name === 'control_home_device' || name === 'play_music' || name === 'control_music' ? { note: 'The change was not confirmed; do not say it happened.' } : {}) };
+        return { status: 'unavailable', reason: code === 'unauthorized' ? 'Home Assistant rejected the access token.' : code === 'remote-host' ? 'Home Assistant is not on the local network, so it was not contacted.' : code === 'insecure-remote' ? 'Home Assistant is outside the home network and its address is not https, so it was not contacted.' : 'Home Assistant could not be reached.', ...(name === 'control_home_device' || name === 'play_music' || name === 'control_music' ? { note: 'The change was not confirmed; do not say it happened.' } : {}) };
     }
 }
 

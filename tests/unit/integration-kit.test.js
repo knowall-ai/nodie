@@ -36,6 +36,16 @@ test('safeFetch returns JSON from a local service and refuses public hosts witho
         // The owner's switch, and "remote only over https".
         assert.equal(await code(kit.safeJson('http://203.0.113.9:9/x', { allowRemote: true, httpsForRemote: true })), 'insecure-remote');
         assert.equal(await code(kit.safeJson('http://pay.example.com/x', { allowRemote: true, httpsForRemote: true, ...seams({ lookup: PUBLIC }) })), 'insecure-remote');
+        // That is the default for every caller: the switch alone never sends plain http across the internet.
+        assert.equal(await code(kit.safeJson('http://203.0.113.9:9/x', { allowRemote: true })), 'insecure-remote');
+        assert.equal(await code(kit.safeJson('http://media.example.com/x', { allowRemote: true, ...seams({ lookup: PUBLIC }) })), 'insecure-remote');
+        assert.equal(await code(kit.fetchLike({ allowRemote: true })('http://203.0.113.9:9/x')), 'insecure-remote');
+        assert.equal((await kit.checkHost('http://media.example.com/', { allowRemote: true, lookup: PUBLIC })).refusal, 'insecure-remote');
+        assert.equal((await kit.checkedEndpoint('ws://bell.example.com/', { allowRemote: true, lookup: PUBLIC })).refusal, 'insecure-remote');
+        assert.equal((await kit.checkedEndpoint('wss://bell.example.com/', { allowRemote: true, lookup: PUBLIC })).refusal, null);
+        // Home-network names keep plain http under the switch; only an explicit false opts out.
+        assert.deepEqual(await kit.safeJson(`http://nas.lan:${s.port}/x`, { allowRemote: true, ...seams({ lookup: async () => [{ address: '127.0.0.1', family: 4 }] }) }), { hello: 'world' });
+        assert.equal((await kit.checkHost('http://media.example.com/', { allowRemote: true, httpsForRemote: false, lookup: PUBLIC })).refusal, null);
         // No option skips the check: a forged "checked" value, and an invalid header, are codes.
         assert.equal(await code(kit.safeJson(s.url + '/x', { checked: { refusal: null, lookup: null } })), 'bad-check');
         assert.equal(await code(kit.safeJson(s.url + '/x', { pinned: () => {}, fetchImpl: async () => { throw new Error('used'); } })), 'ok');
@@ -43,7 +53,7 @@ test('safeFetch returns JSON from a local service and refuses public hosts witho
         assert.equal(await code(kit.safeJson(s.url + '/x', { signal: AbortSignal.abort() })), 'aborted');
         assert.equal(await code(kit.safeJson('ftp://127.0.0.1/x')), 'bad-url');
         assert.equal(await code(kit.safeJson('http://user:pw@127.0.0.1/x')), 'bad-url');
-        assert.equal(s.requests.length, 3);
+        assert.equal(s.requests.length, 4);
     } finally { await s.close(); }
 });
 
@@ -295,13 +305,17 @@ test('fileRateStore refuses a folder that is not private to this user', { skip: 
         assert.ok(!fs.existsSync(path.join(open, 'rate.json')));
         fs.chmodSync(open, 0o770);
         assert.equal(kit.fileRateStore(path.join(open, 'rate.json')).take('t', rule), false, 'group-writable');
-        // A private folder inside a parent anyone can write to (and swap it in) is refused, unless
+        // A private folder inside a parent others can write to (and swap it in) is refused, unless
         // the parent has the sticky bit, as /tmp does.
         const shared = path.join(dir, 'shared'), inside = path.join(shared, 'nodie');
         fs.mkdirSync(inside, { recursive: true, mode: 0o700 }); fs.chmodSync(inside, 0o700); fs.chmodSync(shared, 0o777);
         assert.equal(kit.fileRateStore(path.join(inside, 'rate.json')).take('t', rule), false, 'world-writable parent');
         fs.chmodSync(shared, 0o1777);
         assert.equal(kit.fileRateStore(path.join(inside, 'rate.json')).take('t', rule), true, 'sticky parent');
+        fs.chmodSync(shared, 0o770);
+        assert.equal(kit.fileRateStore(path.join(inside, 'rate.json')).take('t', rule), false, 'group-writable parent');
+        fs.chmodSync(shared, 0o1770);
+        assert.equal(kit.fileRateStore(path.join(inside, 'rate.json')).take('t', rule), true, 'sticky group-writable parent');
         fs.chmodSync(shared, 0o755);
         // A link standing in for the folder is refused.
         fs.symlinkSync(fresh, path.join(dir, 'link'));
