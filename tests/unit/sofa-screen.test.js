@@ -72,7 +72,7 @@ test('requests outside the contract are refused before connecting', () => {
 test('timeouts, early close, junk and oversized replies are reported, never treated as success', async () => {
     for (const [handler, code] of [
         [() => null, 'timeout'],
-        [() => socket => socket.end('{"ok":true}'), 'bad-reply'],
+        [() => socket => socket.end('{"ok":tr'), 'bad-reply'],
         [() => socket => socket.end('not json\n'), 'bad-reply'],
         [() => socket => socket.write('x'.repeat(70 * 1024)), 'bad-reply']
     ]) {
@@ -80,6 +80,9 @@ test('timeouts, early close, junk and oversized replies are reported, never trea
         try { await assert.rejects(request({ v: 1, cmd: 'home' }, { file: sofa.file, timeoutMs: 150 }), { code }); }
         finally { await sofa.close(); }
     }
+    const unterminated = await fakeSofa(() => socket => socket.end('{"ok":true}'));
+    try { assert.deepEqual(await request({ v: 1, cmd: 'home' }, { file: unterminated.file }), { ok: true }, 'a complete reply without a newline is accepted at close'); }
+    finally { await unterminated.close(); }
     assert.throws(() => validateReply('home', { ok: false, error: 'exploded' }), { code: 'bad-reply' });
     assert.throws(() => validateReply('list', { ok: true, tiles: [{ appId: 'x', name: 'X', type: 'robot', running: true }], screen: 'home', pip: null }), { code: 'bad-reply' });
     assert.throws(() => validateReply('list', { ok: true, tiles: [], screen: 'sideways', pip: null }), { code: 'bad-reply' });
@@ -105,7 +108,8 @@ test('missing socket (older Sofa) or an unprotected one: say honestly that the T
     const missing = new SofaScreen({ file: path.join(os.tmpdir(), 'no-such-sofa', 'control.sock') });
     assert.equal(await missing.available(), false);
     assert.deepEqual(await missing.execute({ action: 'open', target: 'Netflix' }), { status: 'error', code: 'unavailable', say: "I can't control the TV screen yet." });
-    assert.deepEqual(await missing.voiceCommand('Nodie, open Netflix'), { handled: true, status: 'error', say: "I can't control the TV screen yet." });
+    // Unmute mode: with no socket the utterance reaches the model, whose prompt says she can't control the TV yet.
+    for (const text of ['Nodie, open Netflix', 'Nodie, start a timer', 'Nodie, turn off the camera']) assert.deepEqual(await missing.voiceCommand(text), { handled: false }, text);
     const open = await fakeSofa(sofaWith(), { dirMode: 0o755 });
     try {
         const screen = new SofaScreen({ file: open.file });
@@ -140,16 +144,16 @@ test('transcript parsing needs direct address and a clear screen request', () =>
     const cases = [
         ['Nodie, open Netflix', { action: 'open', target: 'netflix' }],
         ['Nodie open Netflix please', { action: 'open', target: 'netflix' }],
-        ['Hey Nody, could you put on YouTube?', { action: 'open', target: 'youtube' }],
+        ['Hey Nody, could you put on YouTube?', { action: 'open', target: 'youtube', weak: true }],
         ['Nodie, show the front door camera', { action: 'open', target: 'front door camera' }],
         ['Nodie, show me the cameras', { action: 'open', target: 'cameras' }],
         ['Nodie, put the garden camera in the corner', { action: 'pip', inset: 'garden camera' }],
         ['Nodie, put the garden camera in the top left corner', { action: 'pip', inset: 'garden camera', corner: 'top-left' }],
         ['Nodie, show the cot camera over Netflix', { action: 'pip', inset: 'cot camera', base: 'netflix' }],
         ['Nodie, show the cot camera in picture in picture', { action: 'pip', inset: 'cot camera' }],
-        ['Nodie, close the camera', { action: 'pip_close' }],
+        ['Nodie, close the camera', { action: 'pip_close', weak: true }],
         ['Nodie, close picture in picture', { action: 'pip_close' }],
-        ['Nodie, close the garden camera', { action: 'pip_close', target: 'garden camera' }],
+        ['Nodie, close the garden camera', { action: 'pip_close', target: 'garden camera', weak: true }],
         ['Nodie, go home', { action: 'home' }],
         ['Nodie, take me back to the home screen', { action: 'home' }],
         ['Nodie, watch YouTube', { action: 'open', target: 'youtube', weak: true }]
@@ -201,7 +205,7 @@ test('Unmute-mode transcripts drive Sofa end to end, ambiguity asks and a short 
         pip = { base: 'front-door', inset: 'youtube', focused: 'inset' };
         await screen.voiceCommand('Nodie, close the front door camera');
         assert.deepEqual(commands().at(-1), { v: 1, cmd: 'pip-close', keep: 'inset' });
-        assert.equal((await screen.voiceCommand('Nodie, open Prime Video')).say, "I can't find prime video on the TV.");
+        assert.deepEqual(await screen.voiceCommand('Nodie, open Prime Video'), { handled: false }, 'no matching tile: the model answers');
     } finally { await sofa.close(); }
 });
 
@@ -230,6 +234,35 @@ test('Sofa v0.9.11 refusals: pip offers full screen, "yes" accepts once, empty p
         // One action at a time; hidden or uninstalled tiles.
         assert.equal((await screen.voiceCommand('Nodie, go home')).say, LINES.busy);
         assert.equal((await screen.voiceCommand('Nodie, open YouTube')).say, LINES.unknown_app);
+    } finally { await sofa.close(); }
+});
+
+test('review: ordinary conversation with strong-sounding verbs reaches the model, with or without Sofa', async () => {
+    const tiles = [...TILES, { appId: 'steam', name: 'Steam', type: 'app', running: false }];
+    const sofa = await fakeSofa(sofaWith({ list: () => ({ ok: true, tiles, screen: 'app', pip: null }) }));
+    try {
+        const screen = new SofaScreen({ file: sofa.file });
+        for (const text of ['Nodie, start a timer', 'Nodie, start a quiz', 'Nodie, open the pod bay doors', 'Nodie, turn off the camera', 'Nodie, stop the garden camera', 'Nodie, switch to team', 'Nodie, put on a stream', 'Nodie, watch ste'])
+            assert.deepEqual(await screen.voiceCommand(text), { handled: false }, text);
+        assert.equal(sofa.requests.filter(r => r.cmd !== 'list').length, 0, 'nothing was sent to Sofa');
+        assert.equal(sofa.requests.length, 3, 'list stays cached when nothing changed (pip-close always refreshes: two of these)');
+        assert.equal((await screen.voiceCommand('Nodie, start Steam')).say, 'Opening Steam.');
+        assert.equal((await screen.voiceCommand('Nodie, watch you tube')).say, 'Opening YouTube.');
+        assert.equal((await screen.voiceCommand('Nodie, close picture in picture')).status, 'no-pip', 'explicit picture-in-picture wording is answered');
+    } finally { await sofa.close(); }
+});
+
+test('review: an echo of Nod.ie\'s own question keeps the answer window; the yes window is about 8 s', async () => {
+    let now = 0;
+    const sofa = await fakeSofa(sofaWith({ pip: () => ({ ok: false, error: 'invalid' }) }));
+    try {
+        const screen = new SofaScreen({ file: sofa.file, now: () => now });
+        assert.equal((await screen.voiceCommand('Nodie, show the camera')).say, 'Which one: Front door, Garden or Cot?');
+        assert.deepEqual(await screen.voiceCommand('Which one front door garden or cot'), { handled: false });
+        assert.equal((await screen.voiceCommand('front door')).say, 'Opening Front door.', 'a short answer that is part of the question still counts');
+        await screen.voiceCommand('Nodie, put Netflix in the corner');
+        now += 9000;
+        assert.deepEqual(await screen.voiceCommand('yes'), { handled: false }, 'too late for the full-screen offer');
     } finally { await sofa.close(); }
 });
 
