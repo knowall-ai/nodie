@@ -10,7 +10,7 @@ const core = require('../../unmute-service/frigate-core.cjs');
 const { createFrigate, createFrigateHost, validConfig, loadConfig, configFromEnv, serialise, periodWindow, inQuietHours, announcement, MAX_OUTPUT } = core;
 const { createFrigateServer } = require('../../unmute-service/frigate-readonly.cjs');
 const { frigateMcpServer } = require('../../unmute-service/prepare-frigate.cjs');
-const { FrigateWatcher, createFrigateSkill, asksWhoIsIt, requiresDoor, WHO_WINDOW_MS } = require('../../lib/frigate');
+const { FrigateWatcher, createFrigateSkill, voiceServiceApplied, asksWhoIsIt, requiresDoor, WHO_WINDOW_MS } = require('../../lib/frigate');
 const { DoorDedupe, createDoorAnnouncer } = require('../../lib/door-dedupe');
 const DoorSnapshot = require('../../modules/door-snapshot');
 const { LocalVoice } = require('../../lib/local-voice');
@@ -406,8 +406,8 @@ test('Settings row: the watcher\'s real state through the live probe, in Frigate
     }
     // main.js hands Settings the watcher's own status.
     const main = fs.readFileSync(path.join(__dirname, '../../main.js'), 'utf8');
-    assert.match(main, /frigate:signal=>frigate\.liveStatus\(signal,\{applied:/);
-    assert.match(main, /serverToolNames\(unmuteMcpFile\(\)\);return names\?names\.has\('frigate'\)/);
+    assert.match(main, /frigate:signal=>frigate\.liveStatus\(signal,\{applied:frigateApplied\}\)/);
+    assert.match(main, /frigateApplied=require\('\.\/lib\/frigate'\)\.voiceServiceApplied\(\{local:\(\)=>config\(\)\.VOICE_MODE==='local',mcpFile:unmuteMcpFile\}\)/);
 });
 
 test('Settings row: the test uses Settings\' own signal, so a closed Settings stops it', async () => {
@@ -440,4 +440,65 @@ test('Settings row in Unmute mode: a valid setup the voice service was not given
     // And through Settings the detail and place are kept.
     const { publicStatus } = require('../../lib/connections');
     assert.deepEqual(publicStatus('frigate', { state: 'needs-fixing', detail: 'not-applied', place: 'server' }), { id: 'frigate', state: 'needs-fixing', detail: 'not-applied', place: 'server' });
+});
+
+test('Settings row: applied() in main.js — local voice is never "not applied"; Unmute reads mcp.json names only', async t => {
+    let mode = 'local', read = 0;
+    const names = async file => { read++; assert.equal(file, '/x/generated/mcp.json'); return current; };
+    let current = new Set(['memory']);
+    const applied = voiceServiceApplied({ local: () => mode === 'local', mcpFile: () => '/x/generated/mcp.json', names });
+    assert.equal(await applied(), null, 'local voice: unchanged'); assert.equal(read, 0, 'local voice does not read mcp.json');
+    mode = 'unmute';
+    assert.equal(await applied(), false);
+    current = new Set(['memory', 'frigate']); assert.equal(await applied(), true);
+    current = null; assert.equal(await applied(), null, 'no mcp.json on this computer');
+    // With the real reader and a real file.
+    const dir = privateTempDir(path.join(os.tmpdir(), 'nodie-frigate-mcp-'));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const file = path.join(dir, 'mcp.json');
+    fs.writeFileSync(file, JSON.stringify({ mcpServers: { memory: { env: { SECRET: 'x' } } } }), { mode: 0o600 });
+    const real = voiceServiceApplied({ local: () => false, mcpFile: () => file });
+    assert.equal(await real(), false);
+    const h = watcherHarness(); await h.begin();
+    assert.deepEqual(await h.watcher.liveStatus(undefined, { applied: real }), { state: 'needs-fixing', detail: 'not-applied', place: 'server' });
+    assert.deepEqual(await h.watcher.liveStatus(undefined, { applied: voiceServiceApplied({ local: () => true, mcpFile: () => file }) }), { state: 'connected', place: 'here' });
+});
+
+test('Settings row nits: a cancelled or timed-out test is not kept; start() forgets old answers; plain applied() works', async () => {
+    // The first poll held open, so the row tests Frigate itself.
+    const harness = version => {
+        const h = watcherHarness(); let tests = 0;
+        h.watcher.fetchImpl = async (url, options) => { if (new URL(url).pathname === '/api/version') { tests++; return version(options); } return new Promise(() => {}); };
+        h.watcher.start();
+        return { h, tests: () => tests };
+    };
+    // Cancelled by Settings: asked again next time, not shown as "not answering" for 15 s.
+    let answer = 'hang';
+    const c = harness(({ signal }) => answer === 'hang' ? new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason))) : new Response('0.14'));
+    const controller = new AbortController();
+    const pending = c.h.watcher.liveStatus(controller.signal);
+    for (let i = 0; i < 20 && !c.tests(); i++) await new Promise(r => setImmediate(r));
+    controller.abort(); await pending;
+    answer = 'ok';
+    assert.deepEqual(await c.h.watcher.liveStatus(), { state: 'connected', detail: 'tested', place: 'here' }, 'asked again');
+    assert.equal(c.tests(), 2);
+    // Timed out: also not kept.
+    const slow = harness(async () => { throw Object.assign(new Error('timeout'), { name: 'TimeoutError' }); });
+    slow.h.watcher.client.probe = async () => ({ status: 'timeout' });
+    await slow.h.watcher.liveStatus(); await slow.h.watcher.liveStatus();
+    assert.equal(slow.h.watcher.tested ?? null, null, 'a timeout is never cached');
+    // stop() then start(): the previous run's "answered a test" is gone.
+    let up = true;
+    const r = harness(() => up ? new Response('0.14') : new Response('', { status: 503 }));
+    assert.equal((await r.h.watcher.liveStatus()).detail, 'tested');
+    r.h.watcher.stop(); up = false; r.h.watcher.start();
+    assert.deepEqual(await r.h.watcher.liveStatus(), { state: 'unreachable', detail: 'backing-off', place: 'here' });
+    // applied() may be plain: false, true, or throwing.
+    const p = watcherHarness(); await p.begin();
+    assert.equal((await p.watcher.liveStatus(undefined, { applied: () => false })).detail, 'not-applied');
+    assert.deepEqual(await p.watcher.liveStatus(undefined, { applied: () => true }), { state: 'connected', place: 'here' });
+    assert.deepEqual(await p.watcher.liveStatus(undefined, { applied: () => { throw new Error('x'); } }), { state: 'connected', place: 'here' });
+    // Not started and not applied: the line does not claim announcements work.
+    const line = registry.byId('frigate').copy.details['not-applied'];
+    assert.ok(!/announcements work/i.test(line), line);
 });
