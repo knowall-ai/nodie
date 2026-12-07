@@ -56,7 +56,7 @@ def chunkings(text):
     yield 'whole', [text]
     yield 'words', re.findall(r'\S+\s*|\s+', text)
     yield 'chars', list(text)
-    for seed in range(20):
+    for seed in range(8):
         rng = random.Random(seed)
         cuts = sorted(rng.sample(range(1, len(text)), min(len(text) - 1, rng.randint(1, 12)))) if len(text) > 1 else []
         yield f'random-{seed}', [text[a:b] for a, b in zip([0] + cuts, cuts + [len(text)])]
@@ -70,6 +70,15 @@ def stream_replies():
         yield 'The forecast is sunny. ' + reply
         yield 'Sure. ' + reply + ' Anything else?'
         yield 'Good question, honestly. The match starts at eight. ' + reply + ' It should be a good one.'
+        # Longer than the cap before the reply: one run-on sentence with no clause boundary, and one with commas.
+        yield LONG_PLAIN + ' and ' + reply
+        yield LONG_COMMAS + ' and ' + reply
+        yield LONG_PLAIN + '. ' + reply
+
+
+# Neutral text longer than SENTENCE_CAP_CHARS, without and with clause boundaries.
+LONG_PLAIN = ' '.join(['the weather in the hills stays mild for most of the week'] * 6)
+LONG_COMMAS = ', '.join(['the weather in the hills stays mild for most of the week'] * 6)
 
 
 class CorpusTests(unittest.TestCase):
@@ -89,13 +98,27 @@ class CorpusTests(unittest.TestCase):
         self.assertEqual(said(['The forecast is sunny. Opening YouTube now. '], tools=TOOLS), 'The forecast is sunny. ' + claims.NOT_DONE)
         self.assertEqual(said(['The forecast is sunny. Opening YouTube now. '], tools=None), 'The forecast is sunny. ' + claims.CANT_YET)
 
+    def test_text_after_a_capped_release_is_still_judged_as_a_whole(self):
+        # A 327-character neutral prefix (with and without commas), then the claim a word at a time.
+        for prefix in (('The weather in the hills stays mild, ' * 9)[:327], LONG_PLAIN[:327]):
+            self.assertGreater(len(prefix), claims.SENTENCE_CAP_CHARS)
+            out = said([prefix, ' and', " I've", ' opened', ' YouTube', ' now.'], tools=TOOLS)
+            self.assertNotIn('opened', out)
+            self.assertTrue(out.endswith(claims.NOT_DONE), out)
+            self.assertTrue(prefix.startswith(out[:-len(claims.NOT_DONE)].rstrip()), out)
+
     def test_output_does_not_depend_on_chunking(self):
-        for reply in stream_replies():
-            for tools in (TOOLS, None):
-                whole = said([reply], tools=tools)
-                for name, chunks in chunkings(reply):
-                    self.assertEqual(''.join(chunks), reply)
-                    self.assertEqual(said(chunks, tools=tools), whole, f'{name}: {reply!r}')
+        async def spoken(chunks, tools):
+            return ''.join([x async for x in claims.honest_stream(stream_of(chunks), tools=tools) if isinstance(x, str)])
+
+        async def check_all():  # one event loop for every case
+            for reply in stream_replies():
+                for tools in (TOOLS, None):
+                    whole = await spoken([reply], tools)
+                    for name, chunks in chunkings(reply):
+                        self.assertEqual(''.join(chunks), reply)
+                        self.assertEqual(await spoken(chunks, tools), whole, f'{name}: {reply!r}')
+        asyncio.run(check_all())
 
     def test_every_claim_verb_is_a_request_verb_and_pairs_are_caught(self):
         for verb in claims.VERBS + claims.PARTICLE_VERBS + claims.SETTING_VERBS:

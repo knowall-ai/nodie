@@ -79,8 +79,8 @@ _SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
 
 NOT_DONE = "Sorry, I didn't manage to do that, so nothing has changed."
 CANT_YET = "I can't do that from here yet."
-# An unfinished sentence is held until it ends; only one longer than this is judged as a whole before it ends
-# (a prefix is never judged: "Playing a friendly game of chess" is a claim until "... can help you relax").
+# An unfinished sentence is held until it ends; one longer than this is judged and released up to its last clause
+# boundary (never mid-clause: "Playing a friendly game of chess" is a claim until "... can help you relax").
 SENTENCE_CAP_CHARS = 300
 # Chunks to hold a claim for a tool call that may follow it.
 CLAIM_HOLD_CHUNKS = 400
@@ -152,61 +152,95 @@ async def _close(stream):
             pass
 
 
+class _Judge:
+    """The sentence-by-sentence check behind honest_stream(), fed one character at a time so its decisions depend
+    only on the text, never on how the model chunked it."""
+
+    def __init__(self):
+        self.pending, self.checked, self.claimed = '', 0, False
+
+    def feed(self, text):
+        """Add text; return what is now safe to say (possibly '')."""
+        out = ''
+        for i, char in enumerate(text):
+            self.pending += char
+            # A sentence end or clause boundary can only complete on whitespace.
+            safe = self._step() if char.isspace() else 0
+            if self.claimed:
+                self.pending += text[i + 1:]  # held for a tool call that may follow the claim
+                return out
+            if safe:
+                out += self.pending[:safe]
+                self.pending, self.checked = self.pending[safe:], self.checked - safe
+        return out
+
+    def _step(self):
+        pending, safe = self.pending, 0
+        # Each sentence that has ended: a claim stops everything; otherwise it is safe, unless it is only an
+        # acknowledgement, which waits for the sentence after it.
+        for end in _SENTENCE_END.finditer(pending, self.checked):
+            sentence = pending[self.checked:end.start()]
+            if sentence_claims(sentence):
+                self.claimed = True
+                return 0
+            self.checked = end.end()
+            if not _ack_only(sentence):
+                safe = self.checked
+        if len(pending) - self.checked >= SENTENCE_CAP_CHARS:
+            # A very long sentence still running: judge and release it up to its last clause boundary. Claims are
+            # judged clause by clause, so the cut never hides one. With no clause boundary it is held to its end.
+            cut = max((m.end() for m in _CLAUSE.finditer(pending, self.checked) if m.end() < len(pending)), default=0)
+            if cut > self.checked:
+                part = pending[self.checked:cut]
+                if sentence_claims(part):
+                    self.claimed = True
+                    return 0
+                self.checked = cut
+                if not _ack_only(part):
+                    safe = cut
+        return safe
+
+    def finish(self):
+        """The stream ended: judge an unfinished last sentence."""
+        rest = self.pending[self.checked:]
+        if not self.claimed and rest.strip() and sentence_claims(rest):
+            self.claimed = True
+
+
 async def honest_stream(stream, follow_up=False, tools=None, requested=True):
     """The reply stream with an action claim made without a tool replaced by an honest line (see module doc).
     requested: the user's turn looked like a request (looks_like_request); otherwise nothing is checked.
     Every sentence is checked: each one that ends without a claim is released at once (an acknowledgement waits
-    for the sentence after it), so "Great question. Opening YouTube now." is caught at its second sentence."""
+    for the sentence after it), so "Great question. Opening YouTube now." is caught at its second sentence.
+    What is said never depends on how the reply was chunked (_Judge reads it one character at a time)."""
     if follow_up or not requested:
         async for item in stream:
             yield item
         return
-    pending, checked, claimed, chunks, spoken = '', 0, False, 0, ''
+    judge, chunks, spoken = _Judge(), 0, ''
     async for item in stream:
         if not isinstance(item, str):
             # A tool call: whatever was held (a lead-in, even a claim) goes with it.
-            if pending:
-                yield pending
+            if judge.pending:
+                yield judge.pending
             yield item
             async for rest in stream:
                 yield rest
             return
-        pending, chunks = pending + item, chunks + 1
-        if claimed:
+        if judge.claimed:
+            judge.pending, chunks = judge.pending + item, chunks + 1
             if chunks >= CLAIM_HOLD_CHUNKS:
                 break
             continue
-        # Check each sentence that has ended since the last look; release up to the last one that is not
-        # only an acknowledgement.
-        safe = None
-        for end in _SENTENCE_END.finditer(pending, checked):
-            sentence = pending[checked:end.start()]
-            if sentence_claims(sentence):
-                claimed = True
-                break
-            checked = end.end()
-            if not _ack_only(sentence):
-                safe = checked
-        if not claimed and len(pending) - checked >= SENTENCE_CAP_CHARS:
-            # A very long sentence still running: judge all of it that has come, not a prefix.
-            if sentence_claims(pending[checked:]):
-                claimed = True
-            elif not _ack_only(pending[checked:]):
-                safe = len(pending)
-        # Release the safe sentences that came before, even when a claim follows in the same chunk
-        # ("The forecast is sunny. Opening YouTube now."): the output must not depend on how the text was chunked.
-        if safe:
-            spoken += pending[:safe]
-            yield pending[:safe]
-            pending, checked = pending[safe:], checked - safe
-            if not claimed:
-                chunks = 0
-    if not claimed and pending[checked:].strip() and sentence_claims(pending[checked:]):
-        claimed = True
-    if claimed:
+        out = judge.feed(item)
+        if out:
+            spoken += out
+            yield out
+    judge.finish()
+    if judge.claimed:
         await _close(stream)
         _log.info('nodie.action_claim code=replaced')
         yield (' ' if spoken and not spoken[-1].isspace() else '') + (NOT_DONE if tools else CANT_YET)
         return
-    if pending:
-        yield pending
+    if judge.pending:
+        yield judge.pending
