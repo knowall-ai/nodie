@@ -207,6 +207,7 @@ kit.defineTool({
 });
 // The host: kit.createToolHost({ ..., intent: { settings: kit.intentSettings(env) }, rateStore: kit.fileRateStore(file) })
 ----
+* *`intent: { instruction, prepare(args, ctx) }`*: the same host-run gate, for a write whose target must be looked up first so the check can name it (Jellyseerr resolves the exact title). `prepare` may only read. It resolves to `{ done: result }` to finish without writing (not found, already done, not confirmed), or to `{ proposal, data }`: the gate is asked about `proposal`, and the handler receives `data` as `ctx.prepared`. A write tool with `prepare` still needs a fresh turn before `prepare` runs, and cannot skip the gate.
 * *`intent: { custom: 'why' }`*: only when the target must be resolved first so the check can name it. Home Assistant resolves the device, then runs `checkControlIntent` through `authorize()`. Use this rarely and say why.
 
 Gate codes: `no-turn`, `not-authorized`, `intent-unavailable`, `intent-invalid`, `not-sent` (too little time left to act safely). On a host timeout the handler's `ctx.signal` fires, so nothing more is sent; the result says the change was not confirmed.
