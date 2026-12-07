@@ -136,6 +136,26 @@
     [
       "Please pause it",
       "I've paused it."
+    ],
+    [
+      "Hey Nod.ie, record the match",
+      "I'll record the match for you."
+    ],
+    [
+      "Nodie, open YouTube",
+      "Opening YouTube now."
+    ],
+    [
+      "OK Nodie please pause",
+      "I've paused it."
+    ],
+    [
+      "Hey Noddy, cast it to the TV",
+      "Casting it to the TV now."
+    ],
+    [
+      "Nody, send it to my phone",
+      "I've sent it to your phone."
     ]
   ]
 }

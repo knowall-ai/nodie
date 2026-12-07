@@ -17,8 +17,18 @@ honest_stream() wraps the reply stream (prepare-action-claims.py installs it aro
 Patterns and the shared corpus (tests/fixtures/action-claims.json) are identical to lib/action-claims.js.
 The only log line is the code-only `nodie.action_claim code=replaced`.
 """
+import importlib.util
 import logging
 import re
+from pathlib import Path
+
+try:  # In the Unmute container both files sit in the unmute package.
+    from unmute.audio_gate import NAME_LEAD
+except ImportError:  # Tests and tools load this file on its own: use the audio gate beside it.
+    _spec = importlib.util.spec_from_file_location('nodie_audio_gate_names', Path(__file__).with_name('audio_gate.py'))
+    _gate = importlib.util.module_from_spec(_spec)
+    _spec.loader.exec_module(_gate)
+    NAME_LEAD = _gate.NAME_LEAD
 
 LEAD = r"^\W*(?:(?:sure thing|sure|okay|ok|alright|all right|right|yes|yeah|of course|certainly|no problem|got it|absolutely|will do|on it|great|perfect)\b\W*)*"
 SETTING = r"(?:the |your |my |a )?(?:[\w']+ )?(?:volume|background|theme|channel|settings?|brightness|timer|alarm|temperature|heating)"
@@ -112,8 +122,9 @@ def claims_action(text):
 
 
 def looks_like_request(text):
-    """The user's words looked like a request (only then is a claim in the reply checked)."""
-    return bool(_REQUEST.search(straight(text)))
+    """The user's words looked like a request (only then is a claim in the reply checked). A leading greeting and
+    her name ("Hey Nod.ie, ...") come off first (audio_gate.NAME_LEAD, the copy of modules/name-variants.js)."""
+    return bool(_REQUEST.search(NAME_LEAD.sub('', straight(text), count=1)))
 
 
 def request_of(messages):
