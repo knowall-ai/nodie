@@ -263,8 +263,8 @@ test('no false success: she goes off screen while the panel loads, so it is canc
 
 test('main: a voice open is re-checked against presence when the panel is ready to show', () => {
     const main = fs.readFileSync(path.join(__dirname, '../../main.js'), 'utf8');
-    assert.match(main, /permitted: \(\) => onScreen\(\) && generation === voiceSettings\.generation/);
-    assert.match(main, /cancel: \(\) => \{\s*voiceSettings\.generation\+\+;/);
+    assert.match(main, /permitted: \(\) => onScreen\(\) && voiceSettings\.pending === win/);
+    assert.match(main, /cancel: \(\) => \{\s*const win = voiceSettings\.pending; voiceSettings\.pending = null;\s*if \(win && !win\.isDestroyed\(\) && !win\.isVisible\(\)\) win\.destroy\(\);/);
     assert.match(main, /if \(settingsWindow === pending\) settingsWindow = null;/);
     assert.match(main, /if \(permitted && !permitted\(\)\) \{.*pending\.destroy\(\); return; \}\n\s*pending\.show\(\);/);
 });
@@ -296,4 +296,43 @@ test('local voice mode: settings is a fast command in the voice turn (no model c
         assert.equal(await controls.accept('Nodie settings'), false);
         assert.deepEqual(calls, []);
     } finally { delete global.window; }
+});
+
+test('a close while an open is waiting on Sofa overtakes it: "OK, I won\'t open them." and Settings never shows', async () => {
+    const d = desktop({ front: false });
+    d.options.frontMs = 1000;
+    // A slow Sofa: she comes forward only after the close has arrived.
+    const sofa = await fakeSofa(message => { if (message.cmd === 'open') setTimeout(() => { d.state.front = true; }, 150); return message.cmd === 'list' ? listReply() : { ok: true }; });
+    try {
+        const settings = new OwnSettings({ ...d.options, sofa: new SofaScreen({ file: sofa.file }) });
+        const opening = settings.run({ action: 'open', owner: 'own' });
+        await new Promise(resolve => setTimeout(resolve, 50));
+        const closed = await settings.run({ action: 'close', owner: 'own' });
+        assert.deepEqual([closed.status, closed.say], ['ok', LINES['wont-open']]);
+        const opened = await opening;
+        assert.equal(opened.status, 'cancelled');
+        assert.equal(opened.say, LINES.superseded);
+        assert.doesNotMatch(opened.say, /settings/i, 'nothing that contradicts the close');
+        await new Promise(resolve => setTimeout(resolve, 200));
+        assert.ok(!d.events.some(e => e.startsWith('show')), 'Settings never shows after the close');
+        assert.ok(d.events.includes('cancel'));
+        // The next open works normally.
+        assert.equal((await settings.run({ action: 'open', owner: 'own' })).status, 'done');
+    } finally { await sofa.close(); }
+});
+
+test('a newer open overtakes one still waiting: only the newer one shows and speaks the outcome', async () => {
+    const d = desktop({ front: false });
+    d.options.frontMs = 1000;
+    const sofa = await fakeSofa(message => { if (message.cmd === 'open') setTimeout(() => { d.state.front = true; }, 150); return message.cmd === 'list' ? listReply() : { ok: true }; });
+    try {
+        const settings = new OwnSettings({ ...d.options, sofa: new SofaScreen({ file: sofa.file }) });
+        const first = settings.run({ action: 'open', owner: 'own' });
+        await new Promise(resolve => setTimeout(resolve, 50));
+        const second = await settings.run({ action: 'open', owner: 'own' });
+        assert.deepEqual([(await first).status, (await first).say], ['cancelled', LINES.superseded]);
+        assert.deepEqual([second.status, second.say], ['done', LINES.opened]);
+        assert.deepEqual(d.events.filter(e => e.startsWith('show')), ['show:front'], 'shown once, by the newer request');
+        assert.ok(!d.events.includes('cancel'), 'the overtaken open does not drop the newer request\'s panel');
+    } finally { await sofa.close(); }
 });

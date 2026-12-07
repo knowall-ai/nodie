@@ -628,22 +628,22 @@ function start() {
     });
     // Her own Settings panel by voice (lib/own-settings.js): the gear button's panel, opened only while she is
     // on screen. Asked from Sofa's mic while she is not in front, Sofa is asked to bring her forward first.
-    const voiceSettings = { generation: 0, pending: null };
+    const voiceSettings = { pending: null };
     const onScreen = () => !presenceGate.away && Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && !mainWindow.isMinimized());
     sofaScreen.settings = new (require('./lib/own-settings').OwnSettings)({
         sofa: sofaScreen,
         front: onScreen,
-        // A voice-opened panel carries a generation: when the request ends unsuccessfully (cancel), or a newer
-        // request starts, the panel that has not shown yet is destroyed unseen and its ready-to-show does nothing.
+        // A voice-opened panel belongs to the request that started (or adopted) it: it shows at ready-to-show only
+        // while still owned and she is on screen. cancel() (any unsuccessful end, or a close overtaking the open)
+        // drops ownership and destroys the panel unseen, so a failed request's panel can never appear later.
         show: () => {
             if (!onScreen()) throw new Error('Nodie is off screen');
-            const generation = ++voiceSettings.generation;
-            const win = showSettings(null, { permitted: () => onScreen() && generation === voiceSettings.generation });
-            // A panel not yet visible (new, or one the gear button started that is still loading) is this request's to drop.
+            let win = null;
+            win = showSettings(null, { permitted: () => onScreen() && voiceSettings.pending === win });
+            // A panel not yet visible (new, or one still loading) is this request's to show or drop.
             voiceSettings.pending = win && !win.isDestroyed() && !win.isVisible() ? win : null;
         },
         cancel: () => {
-            voiceSettings.generation++;
             const win = voiceSettings.pending; voiceSettings.pending = null;
             if (win && !win.isDestroyed() && !win.isVisible()) win.destroy();
         },
