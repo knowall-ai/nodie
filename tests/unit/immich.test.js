@@ -1,3 +1,5 @@
+// Test fakes reach the kit's transport only in a process that loaded kit/testing.cjs.
+require('../../unmute-service/kit/testing.cjs');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -5,8 +7,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { privateTempDir } = require('../helpers/private-file.cjs');
 const im = require('../../lib/immich');
-const { Immich, PhotoLibrary, ImmichError, validConfig, loadConfig, parsePhotoCommand, parseDates, showable, LINES, immichConnection } = im;
-const { endpointRefusal } = require('../../lib/ai-endpoints');
+const { Immich, PhotoLibrary, validConfig, loadConfig, parsePhotoCommand, parseDates, showable, LINES } = im;
 const { PhotoSlideshow } = require('../../modules/photo-slideshow');
 
 // Synthetic fixtures only: fake key, fake ids, invented names and places.
@@ -39,14 +40,18 @@ function fakeImmich({ assets = [asset(1), asset(2)], permissions = ['asset.read'
     };
     return { impl, calls };
 }
-function library({ config = validConfig(base), fake = fakeImmich(), endpointCheck = async () => null, away = () => false, timeoutMs } = {}) {
+// Fake DNS: the test hosts are on the home network; anything else answers with a public address.
+const LAN = new Set(['immich.test', 'immich.lan']);
+const lookup = async host => [{ address: LAN.has(host) ? '192.168.1.20' : '203.0.113.9', family: 4 }];
+function library({ config = validConfig(base), fake = fakeImmich(), allowRemote = false, away = () => false, timeoutMs } = {}) {
     const shown = [], stopped = [], logs = [];
-    const immich = new Immich({ config: () => config, fetchImpl: fake.impl, endpointCheck, ...(timeoutMs ? { timeoutMs, imageTimeoutMs: timeoutMs } : {}) });
-    const photos = new PhotoLibrary({ immich, config: () => config, now: () => NOW, away, logger: { write: (level, event, fields) => logs.push({ level, event, fields }) }, onShow: s => shown.push(s), onStop: () => stopped.push(true) });
+    const loaded = config === null ? { state: 'missing' } : config?.state ? config : { state: 'ok', config };
+    const immich = new Immich({ config: () => loaded, fetchImpl: fake.impl, lookup, allowRemote: () => allowRemote, ...(timeoutMs ? { timeoutMs, imageTimeoutMs: timeoutMs } : {}) });
+    const photos = new PhotoLibrary({ immich, now: () => NOW, away, logger: { write: (level, event, fields) => logs.push({ level, event, fields }) }, onShow: s => shown.push(s), onStop: () => stopped.push(true) });
     return { photos, immich, fake, shown, stopped, logs };
 }
 
-test('config: validated, private file only, errors never echo the key', t => {
+test('config: validated, private file only, errors never echo the key', async t => {
     assert.throws(() => validConfig({ ...base, apiKey: 'short' }), e => e.code === 'invalid-config' && !e.message.includes('short'));
     assert.throws(() => validConfig({ ...base, url: 'http://user:pw@immich.test' }), { code: 'invalid-config' });
     assert.throws(() => validConfig({ ...base, albums: 'Family' }), { code: 'invalid-config' });
@@ -57,10 +62,15 @@ test('config: validated, private file only, errors never echo the key', t => {
     const dir = privateTempDir(path.join(os.tmpdir(), 'nodie-immich-'));
     t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
     const file = path.join(dir, 'immich.json');
-    assert.equal(loadConfig(file), null);
+    assert.deepEqual(loadConfig(file), { state: 'missing' });
     fs.writeFileSync(file, JSON.stringify(base), { mode: 0o600 }); fs.chmodSync(file, 0o600);
-    assert.deepEqual(loadConfig(file).albums, ['Family']);
-    if (process.platform !== 'win32') { fs.chmodSync(file, 0o644); assert.throws(() => loadConfig(file), { code: 'not-private' }); }
+    assert.deepEqual(loadConfig(file).config.albums, ['Family']);
+    assert.equal(loadConfig(file).config.allowUnverifiedKey, false);
+    if (process.platform !== 'win32') { fs.chmodSync(file, 0o644); assert.equal(loadConfig(file).state, 'not-private'); }
+    fs.chmodSync(file, 0o600); fs.writeFileSync(file, JSON.stringify({ ...base, extra: 1 }));
+    assert.equal(loadConfig(file).state, 'invalid', 'unknown keys are refused');
+    // Not private or invalid setup: she says so rather than pretending photos are not set up.
+    assert.equal((await library({ config: { state: 'not-private' } }).photos.voiceCommand('Nodie, show photos')).say, LINES['not-private']);
 });
 
 test('happy path: "Nodie, show photos from last Christmas" searches only the family album by date and starts a slideshow', async () => {
@@ -117,7 +127,7 @@ test('archived, locked, hidden, trashed, offline, video and malformed assets are
     const lib2 = library({ fake: fake2 });
     await lib2.photos.voiceCommand('Nodie, show photos from 2025');
     const archived = fakeImmich({ assets: [asset(1, { visibility: 'archive' })] });
-    lib2.immich.fetch = async (url, options) => new URL(url).pathname.startsWith('/api/assets/') && !url.includes('thumbnail') ? archived.impl(url, options) : fake2.impl(url, options);
+    lib2.immich.transport = require('../../unmute-service/kit/index.cjs').transportFor({ fetchImpl: async (url, options) => new URL(url).pathname.startsWith('/api/assets/') && !url.includes('thumbnail') ? archived.impl(url, options) : fake2.impl(url, options), lookup });
     assert.deepEqual(await lib2.photos.slide(lib2.shown[0].session, 0), { skip: true });
 });
 
@@ -152,8 +162,16 @@ test('auth failure, broad keys and unreachable servers give a spoken reason; the
         assert.equal((await broad.photos.voiceCommand('Nodie, show photos')).say, LINES['key-too-broad']);
         assert.equal(broad.fake.calls.some(c => c.url.pathname.startsWith('/api/search')), false);
     }
-    // No introspection (older server): allowed.
-    assert.equal((await library({ fake: fakeImmich({ permissions: null }) }).photos.voiceCommand('Nodie, show photos')).status, 'done');
+    // Fail closed: a key whose permissions Immich cannot report is refused before any search...
+    for (const route of [() => new Response('', { status: 404 }), () => new Response('', { status: 403 }), () => Response.json({ id: 'k' }), () => Response.json({ permissions: [] })]) {
+        const unknown = library({ fake: fakeImmich({ routes: { 'GET /api/api-keys/me': route } }) });
+        const said = (await unknown.photos.voiceCommand('Nodie, show photos')).say;
+        assert.ok([LINES['key-unverified'], LINES['key-too-broad']].includes(said), said);
+        assert.equal(unknown.fake.calls.some(c => c.url.pathname.startsWith('/api/search')), false);
+    }
+    assert.equal((await library({ fake: fakeImmich({ permissions: null }) }).photos.voiceCommand('Nodie, show photos')).say, LINES['key-unverified']);
+    // ...unless the owner explicitly allows it for an old Immich.
+    assert.equal((await library({ fake: fakeImmich({ permissions: null }), config: validConfig({ ...base, allowUnverifiedKey: true }) }).photos.voiceCommand('Nodie, show photos')).status, 'done');
     const down = library({ fake: { impl: async () => { throw new TypeError('fetch failed'); }, calls: [] } });
     const r2 = await down.photos.voiceCommand('Nodie, show photos');
     assert.equal(r2.say, LINES.unreachable ?? LINES.failed);
@@ -181,7 +199,7 @@ test('oversized and hostile responses are refused', async () => {
         const fake = fakeImmich();
         const lib = library({ fake });
         await lib.photos.voiceCommand('Nodie, show photos');
-        lib.immich.fetch = async (url, options) => /thumbnail/.test(url) ? response() : fake.impl(url, options);
+        lib.immich.transport = require('../../unmute-service/kit/index.cjs').transportFor({ fetchImpl: async (url, options) => /thumbnail/.test(url) ? response() : fake.impl(url, options), lookup });
         assert.deepEqual(await lib.photos.slide(lib.shown[0].session, 0), { skip: true });
     }
 });
@@ -197,18 +215,16 @@ test('prompt-injection text in Immich fields stays display-only data', async () 
     assert.ok(slide.caption.length <= 120);
 });
 
-test('remote Immich is refused before any request unless NODIE_ALLOW_REMOTE_AI', async () => {
+test('remote Immich is refused before any request unless NODIE_ALLOW_REMOTE_CONNECTIONS', async () => {
     const fake = fakeImmich();
     const config = validConfig({ ...base, url: 'http://203.0.113.10:2283' });
-    const { photos } = library({ fake, config, endpointCheck: url => endpointRefusal(url) });
-    assert.equal((await photos.voiceCommand('Nodie, show photos')).say, LINES['remote-host']);
+    assert.equal((await library({ fake, config }).photos.voiceCommand('Nodie, show photos')).say, LINES['remote-host']);
     assert.equal(fake.calls.length, 0);
-    const named = library({ fake, config: validConfig({ ...base, url: 'https://photos.example.com' }), endpointCheck: url => endpointRefusal(url) });
-    assert.equal((await named.photos.voiceCommand('Nodie, show photos')).say, LINES['remote-host']);
-    const allowed = library({ fake: fakeImmich(), config, endpointCheck: url => endpointRefusal(url, { allowRemote: true }) });
-    assert.equal((await allowed.photos.voiceCommand('Nodie, show photos')).status, 'done');
-    const lan = library({ fake: fakeImmich(), config: validConfig({ ...base, url: 'http://192.168.1.20:2283' }), endpointCheck: url => endpointRefusal(url) });
-    assert.equal((await lan.photos.voiceCommand('Nodie, show photos')).status, 'done');
+    // A name that resolves to a public address is refused too (kit policy, pinned to the checked answer).
+    assert.equal((await library({ fake, config: validConfig({ ...base, url: 'https://photos.example.com' }) }).photos.voiceCommand('Nodie, show photos')).say, LINES['remote-host']);
+    assert.equal(fake.calls.length, 0);
+    assert.equal((await library({ fake: fakeImmich(), config, allowRemote: true }).photos.voiceCommand('Nodie, show photos')).status, 'done');
+    assert.equal((await library({ fake: fakeImmich(), config: validConfig({ ...base, url: 'http://192.168.1.20:2283' }) }).photos.voiceCommand('Nodie, show photos')).status, 'done');
 });
 
 test('only addressed, plain requests; everything else reaches the model', async () => {
@@ -256,18 +272,28 @@ test('presence away refuses, and stop forgets the slideshow', async () => {
     assert.equal((await lib.photos.voiceCommand('Nodie, stop the photos')).say, "There aren't any photos showing.");
 });
 
-test('connection descriptor for the Settings registry: fixed codes only', async () => {
-    assert.equal(immichConnection.id, 'immich');
-    assert.equal(immichConnection.doc, 'docs/IMMICH.adoc');
-    assert.ok(immichConnection.fields.some(f => f.key === 'apiKey' && f.kind === 'secret'));
-    assert.ok(require('../../lib/connections').CONNECTION_TYPES.includes(immichConnection));
-    assert.deepEqual(await immichConnection.probe({}), { state: 'not-set-up', place: 'here' });
-    assert.deepEqual(await immichConnection.probe({ immich: library().immich }), { state: 'connected', place: 'here' });
-    assert.deepEqual(await immichConnection.probe({ immich: library({ fake: fakeImmich({ permissions: ['all'] }) }).immich }), { state: 'needs-fixing', detail: 'not-read-only', place: 'here' });
-    const remote = library({ config: validConfig({ ...base, url: 'http://203.0.113.10:2283' }), endpointCheck: url => endpointRefusal(url) });
-    assert.deepEqual(await immichConnection.probe({ immich: remote.immich }), { state: 'needs-fixing', detail: 'bad-address', place: 'here' });
-    const down = library({ fake: { impl: async () => { throw new TypeError('fetch failed'); }, calls: [] } });
-    assert.deepEqual(await immichConnection.probe({ immich: down.immich }), { state: 'unreachable', place: 'here' });
+test('Settings → Connections: one manifest, list fields editable, a live probe with fixed codes', async () => {
+    const manifest = require('../../unmute-service/connections/index.cjs').byId('immich');
+    assert.equal(manifest.doc, 'docs/IMMICH.adoc');
+    assert.deepEqual(manifest.fields.map(f => [f.key, f.kind]), [['url', 'address'], ['apiKey', 'secret'], ['albums', 'list'], ['people', 'list']]);
+    assert.equal(manifest.bridge, undefined, 'no bridge: the key never enters the voice container');
+    const config = manifest.settings.normalise({ url: 'http://immich.lan:2283/', apiKey: KEY, albums: 'Family\nHolidays', people: 'Gran, Grandad' }, { slideSeconds: 10, ignored: true });
+    assert.deepEqual([config.url, config.albums, config.people, config.slideSeconds], ['http://immich.lan:2283', ['Family', 'Holidays'], ['Gran', 'Grandad'], 10]);
+    assert.throws(() => manifest.settings.normalise({ url: 'http://immich.lan', apiKey: KEY, albums: '' }), e => e.code === 'invalid', 'family albums are required');
+    const test = (permissions, status = 200) => manifest.settings.test(config, { fetchImpl: async () => status === 200 ? Response.json({ permissions }) : new Response('', { status }) });
+    await test(['asset.read', 'album.read']);
+    await assert.rejects(test(['all']), e => e.code === 'not-read-only');
+    await assert.rejects(test(null, 404), e => e.code === 'not-read-only');
+    await assert.rejects(test(null, 401), e => e.code === 'refused-credentials');
+    const { CONNECTION_TYPES, createConnections } = require('../../lib/connections');
+    const type = CONNECTION_TYPES.find(t => t.id === 'immich');
+    const row = async immich => (await createConnections({ types: [type], live: { immich: signal => immich.probe(signal) } }).status()).items[0];
+    assert.deepEqual(await row(library().immich), { id: 'immich', state: 'connected', place: 'here' });
+    assert.deepEqual(await row(library({ config: null }).immich), { id: 'immich', state: 'not-set-up', place: 'here' });
+    assert.deepEqual(await row(library({ fake: fakeImmich({ permissions: ['all'] }) }).immich), { id: 'immich', state: 'needs-fixing', detail: 'not-read-only', place: 'here' });
+    assert.deepEqual(await row(library({ fake: fakeImmich({ permissions: null }) }).immich), { id: 'immich', state: 'needs-fixing', detail: 'not-read-only', place: 'here' });
+    assert.deepEqual(await row(library({ config: validConfig({ ...base, url: 'http://203.0.113.10:2283' }) }).immich), { id: 'immich', state: 'needs-fixing', detail: 'bad-address', place: 'here' });
+    assert.deepEqual(await row(library({ fake: { impl: async () => { throw new TypeError('fetch failed'); }, calls: [] } }).immich), { id: 'immich', state: 'unreachable', place: 'here' });
 });
 
 // ---- Renderer slideshow (fake DOM) ----

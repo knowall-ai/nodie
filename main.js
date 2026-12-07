@@ -319,11 +319,17 @@ function start() {
     // Photos from Immich (read-only, docs/IMMICH.adoc). Main holds the key, the search and the slideshow's
     // asset ids (memory only); her page gets a session token and one slide's image bytes at a time.
     const immichLib = require('./lib/immich');
-    const immichConfig = () => immichLib.loadConfig(env.getConfig('IMMICH_CONFIG_PATH') || immichLib.DEFAULT_CONFIG_PATH);
+    // A connection saved in Settings is used before the private setup file (as for Jellyfin).
+    const immichConfig = () => {
+        const own = savedConfig('immich');
+        if (own) { try { return { state: 'ok', config: immichLib.validConfig(own) }; } catch { return { state: 'invalid' }; } }
+        return immichLib.loadConfig(env.getConfig('IMMICH_CONFIG_PATH') || immichLib.DEFAULT_CONFIG_PATH);
+    };
     const toWindow = (channel, value) => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(channel, value); };
     const photos = new immichLib.PhotoLibrary({
-        config: immichConfig, logger,
-        immich: new immichLib.Immich({ config: immichConfig, endpointCheck: url => { const { endpointRefusal, allowRemoteAi } = require('./lib/ai-endpoints'); return endpointRefusal(url, { allowRemote: allowRemoteAi(env.getConfig) }); } }),
+        logger,
+        // The kit's network policy: local network only unless NODIE_ALLOW_REMOTE_CONNECTIONS=1.
+        immich: new immichLib.Immich({ config: immichConfig, allowRemote: remoteConnections }),
         // Shown only in her own window while she is on screen and visible.
         away: () => presenceGate.away || !mainWindow || mainWindow.isDestroyed() || !mainWindow.isVisible(),
         onShow: show => toWindow('photos-show', show),
@@ -471,6 +477,8 @@ function start() {
         youtubeHealth:()=>youtube.health(),
         voiceServiceRunning:()=>Boolean(voiceService.server),
         getConfig:env.getConfig,
+        // 'live' status checks the app runs itself (unmute-service/connections/*.cjs status.probe 'live').
+        live:{immich:signal=>photos.immich.probe(signal)},
         // Written by unmute-service/prepare-*.cjs and by connectionStore.apply(); only its server names are read.
         mcpFile:unmuteMcpFile,
         saved:id=>connectionStore.saved(id),pendingApply:id=>connectionStore.pendingApply(id),check:id=>connectionStore.check(id)

@@ -18,6 +18,7 @@ const CONNECTIONS = Object.freeze([
     require('./downloads.cjs'),
     require('./home-assistant.cjs'),
     require('./weather.cjs'),
+    require('./immich.cjs'),
     require('./sofa.cjs'),
     require('./server-health.cjs'),
     require('./bitcoin.cjs'),
