@@ -210,7 +210,8 @@ function start() {
     }
     const voiceService = new (require('./lib/voice-service').VoiceService)({
         presence: { get: () => presenceGate.value, set: applyPresence },
-        // Audio and transcripts go only to services on this machine or the home network, unless NODIE_ALLOW_REMOTE_AI=1.
+        // Speech (STT), model (Ollama) and voice (TTS) services must be on this machine or the home network, unless
+        // NODIE_ALLOW_REMOTE_AI=1; otherwise the request is refused before any audio is sent.
         endpointCheck: async type => {
             const { endpointRefusal, allowRemoteAi } = require('./lib/ai-endpoints');
             const tts = config().VOICE_MODE === 'local' ? env.getConfig('LOCAL_TTS_URL') : env.getConfig('KYUTAI_TTS_URL', 'ws://127.0.0.1:8089');
@@ -220,7 +221,15 @@ function start() {
             }
             return null;
         },
-        // Partial captions while listening re-run transcription about every 1.2 s: off unless NODIE_VOICE_PARTIALS=1.
+        // Memory recall sends the transcript to Reverie's Neo4j database: when that is not local, answer without recall.
+        recallCheck: async () => {
+            const { endpointRefusal, allowRemoteAi } = require('./lib/ai-endpoints');
+            if (allowRemoteAi(env.getConfig)) return null;
+            let credentials;
+            try { credentials = await voice.memoryCredentials(); } catch { return 'not-configured'; }
+            return credentials ? endpointRefusal(credentials.NEO4J_URI) : null;
+        },
+        // Partial captions while listening (push and transcribe only) re-run transcription about every 1.2 s: off unless NODIE_VOICE_PARTIALS=1.
         partials: ['1', 'true', 'yes'].includes(String(env.getConfig('NODIE_VOICE_PARTIALS') || '').toLowerCase()),
         voice, sofaScreen, logger, debug,
         // Busy while a local voice turn runs, or while she is here with her window on screen and its mic live.
