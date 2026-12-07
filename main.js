@@ -65,6 +65,9 @@ function start() {
             if (code === 'unavailable' && Notification.isSupported()) new Notification({ title: 'Nod.ie', body: 'Announcement unavailable: speech backend could not be reached.' }).show();
         }
     });
+    // Optional calendar morning summary: off unless calendar.json sets morningSummary; spoken through
+    // the announcements queue (so it waits for her to be on screen). Codes only are logged.
+    new (require('./lib/calendar').MorningSummary)({ skill: voice.calendar, offer: text => announcements.offer(text), logger }).start();
     // On screen or not: the launcher (--presence) and her own window (followWindow). Held here so a
     // window reload while away keeps the mic off; presenceGate.mayCapture(source) is the
     // main-process gate and presenceGate.guard() drops audio/frames from the page while away (see
