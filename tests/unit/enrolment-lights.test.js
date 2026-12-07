@@ -252,7 +252,7 @@ test('the room is a setting: stored, validated, offered in Settings and wired to
     const html = fsSync.readFileSync('settings.html', 'utf8'), js = fsSync.readFileSync('settings.js', 'utf8'), tv = fsSync.readFileSync('modules/settings-tv.js', 'utf8'), main = fsSync.readFileSync('main.js', 'utf8'), preload = fsSync.readFileSync('preload.js', 'utf8');
     assert.match(html, /<h3><label for="room">Which room is Nodie in\?<\/label><\/h3>/);
     assert.match(html, /<select id="room" data-title="Which room is Nodie in\?">\s*<option value="">Not set/);
-    assert.ok(html.indexOf('id="room"') > html.indexOf('id="sec-faces"') && html.indexOf('id="room"') < html.indexOf('id="sec-questions"'), 'in the Faces section');
+    assert.ok(html.indexOf('id="room"') > html.indexOf('id="sec-people"') && html.indexOf('id="room"') < html.indexOf('id="sec-appearance"'), 'in the People section');
     assert.match(tv, /room: 'NODIE_ROOM'/, 'the TV layout saves it like every other choice');
     assert.match(js, /NODIE_ROOM: el\('room'\)\.value/);
     assert.match(js, /make\('option', \{ value: name, textContent: name \}\)/, 'room names are text, never markup');
