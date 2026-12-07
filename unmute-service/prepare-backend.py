@@ -89,6 +89,22 @@ for old, new in scene_patches:
         raise SystemExit('Unsupported Unmute scene integration: review upstream source.')
     handler = handler.replace(old, new)
 
+# Lightning figures from earlier turns are never re-sent to the model (lightning_context.py, docs/LIGHTNING.adoc).
+old = '        messages = await asyncio.to_thread(node_messages, messages, self.chatbot.chat_history)\n'
+if handler.count(old) != 1:
+    raise SystemExit('Unsupported Unmute context integration: review upstream source.')
+handler = handler.replace(old, old + '        from unmute.lightning_context import lightning_messages\n        messages = lightning_messages(messages)\n')
+
+# Each session's own turn goes only to its own tool calls, never through the process environment another
+# session could overwrite mid-call: lightning_summary decides who hears amounts from it (docs/LIGHTNING.adoc).
+# The turn carries this question's audio span and this connection's window token (home_assistant_context.py).
+old = '        messages = await asyncio.to_thread(home_assistant_messages, messages, self.chatbot.chat_history)\n'
+if handler.count(old) != 1:
+    raise SystemExit('Unsupported Unmute turn integration: review upstream source.')
+handler = handler.replace(old, '        _nodie_env = self.__dict__.setdefault("_nodie_turn_env", {})\n'
+    '        messages = await asyncio.to_thread(home_assistant_messages, messages, self.chatbot.chat_history, environ=_nodie_env, windows=getattr(self, "_nodie_windows", None), window=getattr(self, "_nodie_window", None))\n'
+    '        if self.mcp_manager is not None:\n            self.mcp_manager._nodie_turn = _nodie_env.get("NODIE_HA_TURN")\n')
+
 # Integration bridge results (Home Assistant, weather, Jellyfin, downloads...) are already bounded and framed as untrusted
 # data; keep them intact like Reverie results. Condensing cut them to 97 characters, which
 # dropped the forecast summary and every Jellyfin title after the first.
@@ -131,6 +147,11 @@ execute.name = '_nodie_execute_tool'
 timeouts = [n for n in ast.walk(execute) if isinstance(n, ast.Call) and ast.unparse(n.func) == 'asyncio.wait_for' and n.args and ast.unparse(n.args[0]) == 'process.stdout.readline()']
 if len(timeouts) != 1:
     raise SystemExit('Unsupported MCP tool deadline; inspect upstream')
+# Its own session's turn, not the shared process environment (home_assistant_context.child_env).
+envs = [n for n in ast.walk(execute) if isinstance(n, ast.Assign) and ast.unparse(n) == 'env = {**os.environ, **config.env}']
+if len(envs) != 1:
+    raise SystemExit('Unsupported MCP tool environment; inspect upstream')
+envs[0].value = ast.parse("__import__('unmute.home_assistant_context', fromlist=['child_env']).child_env(os.environ, config.env, getattr(self, '_nodie_turn', None))", mode='eval').body
 next(k for k in timeouts[0].keywords if k.arg == 'timeout').value = ast.parse("20.0 if tool_name == 'reverie.save_memory' else 10.0", mode='eval').body
 manager_tree.body.extend(ast.parse('_nodie_uncertain_save = False').body)
 wrapper = ast.parse('''

@@ -47,6 +47,8 @@ include::GOOGLE.adoc[]
 include::CALENDAR.adoc[]
 include::PAYMENTS.adoc[]
 
+include::LIGHTNING.adoc[]
+
 include::INTEGRATIONS.adoc[]
 
 include::SOFA-SCREEN.adoc[]

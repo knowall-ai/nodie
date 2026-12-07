@@ -27,6 +27,7 @@ The optional CPU voice uses Kokoro and two inference threads. Run `bash scripts/
 - **Camera and recognition**: the camera is on while she is on screen, like the mic, recognising faces only (Settings → Privacy turns that off); snapshot questions in Unmute mode when you turn the camera on yourself, local face and voice recognition, and a guided enrolment that learns a face and voice with the remote alone. See [camera and recognition](docs/VISION.adoc).
 - **Skills and integrations** (one line each, alphabetical; add yours on its own line):
   - Bitcoin Core and Lightning (LND) node status, read only ([connections](docs/CONNECTIONS.adoc))
+  - Lightning node payments, channels and balances, read only, amounts for the owner only ([lightning](docs/LIGHTNING.adoc))
   - BTCPay invoices and LNbits wallet balance, read only ([payments](docs/PAYMENTS.adoc))
   - Docker container status, read only
   - Doorbell and parcel announcements ([doorbell](docs/DOORBELL.adoc))

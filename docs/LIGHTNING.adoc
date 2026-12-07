@@ -1,0 +1,144 @@
+== Lightning node (LND, read-only)
+
+Nod.ie can answer questions about your own Lightning node:
+
+* "How much have I sent this week?", "How many payments did I make in March?", "How much came in on Lightning this month?"
+* "How many channels do I have?", "Are any channels inactive or pending?", "Is the node synced?"
+* "What's my on-chain balance?"
+
+The skill is *strictly read-only*. It only ever sends `GET` requests to a fixed list of LND REST paths. It cannot pay, create invoices, open or close channels, or change any setting, and it refuses a macaroon that could.
+
+=== The tool
+
+`lightning_summary { topic, period? }` is offered in both voice modes (`lib/lightning.js`, manifest `unmute-service/connections/lnd.cjs`; see <<lightning-voice-modes>>). It returns sums and counts only:
+
+`payments`:: Payments sent (succeeded only): count, sats sent and fees. Invoices received (settled): count and sats. `period` is `today`, `yesterday`, `this_week`, `last_week`, `last_7_days`, `this_month`, `last_month`, `last_30_days`, `this_year`, `last_year`, `all_time` (the default), a year (`2026`), a month (`2026-03`) or a month name (`march`, `march_2026`; without a year it is the most recent one). Periods use `NODIE_TIMEZONE`, or the computer's time zone.
+`channels`:: How many channels are active, inactive, pending open, pending close (cooperative or waiting) and force-closing. For each channel (largest first, up to 20, numbered, with no IDs): capacity, local and remote balance and state. Totals for open and for active channels, funds in limbo, the number of peers, and whether the node is synced to the chain and to the graph.
+`balance`:: The on-chain wallet (confirmed, unconfirmed, total and locked) and the channel balances (local, remote, pending open).
+
+Amounts are in sats. Nodie has no exchange-rate source for the node, so there is no pound or dollar figure.
+
+Payment hashes, preimages, destinations, invoices, memos, node aliases, public keys and channel points are never returned, logged or spoken.
+
+==== What Nodie reads
+
+Only these `GET` requests (`READ_PATHS` in `lib/node-connections.js`). Any other path, an unknown query parameter, or a value that is not a whole number or `true`/`false`, is refused before it reaches the node:
+
+[cols="1,3"]
+|===
+|Path |Used for
+
+|`/v1/getinfo` |Status check (Test, Save and the status line), peers, sync status
+|`/v1/channels` |Open channels (active or inactive), capacity and balances
+|`/v1/channels/pending` |Pending open, pending close and force-closing channels
+|`/v1/balance/channels` |Channel balances
+|`/v1/balance/blockchain` |On-chain wallet balance
+|`/v1/payments` |Payments sent: `include_incomplete=false`, paged with `index_offset` and `max_payments` (100 a page), narrowed with `creation_date_start`/`creation_date_end` where the node supports them. Only `SUCCEEDED` payments created in the period are counted.
+|`/v1/invoices` |Invoices received: the whole invoice history, newest first (`reversed=true`, paged with `index_offset` and `num_max_invoices`), because an invoice can be paid long after it was created. Only `creation_date_end` narrows it, for a period that has ended. Only `SETTLED` invoices whose settle date is in the period are counted.
+|===
+
+At most 100 pages each of payments and invoices are read per question (10,000 of each). Beyond that the answer is marked incomplete, and she says "at least" before the totals.
+
+=== Setup
+
+. *Bake a dedicated read-only macaroon* on the node. It can read channels, balances, payments and invoices, and nothing else:
++
+[source,bash]
+----
+lncli bakemacaroon --save_to=nodie-readonly.macaroon offchain:read onchain:read info:read invoices:read
+chmod 600 nodie-readonly.macaroon
+----
++
+LND's own `readonly.macaroon` also works, but it can read more than Nodie needs (peers, messages, signer and so on).
+. *Give Nodie the files.* Put the macaroon and a copy of the node's `tls.cert` somewhere the Nodie user can read, such as `~/.config/nodie/lnd/`. Keep the macaroon private to that user (`chmod 600`).
+. *Settings → Connections → Lightning node.* This row is in both the desktop and the TV layouts.
++
+* *REST address*: leave it blank for `https://127.0.0.1:8080`.
+* *Macaroon file*: the full path, for example `~/.config/nodie/lnd/nodie-readonly.macaroon`.
+* *TLS certificate file*: the full path, for example `~/.config/nodie/lnd/tls.cert`.
++
+_Test_ makes one `GET /v1/getinfo` with the files as they are now. Its reply is discarded: the node's alias and keys are not shown or logged. _Save_ runs the same test first and keeps nothing if it fails.
+. Restart Nodie the first time (local voice builds its tools at start-up). Later changes apply at once.
+
+The paths are the only thing Nodie keeps. The files are read each time she talks to the node, so a re-baked macaroon or a renewed certificate applies at the next question.
+
+To *revoke* Nodie's access, delete the macaroon's root key on the node. Every macaroon baked from that root key stops working at once:
+
+[source,bash]
+----
+lncli listmacaroonids
+lncli deletemacaroonid <root-key-id>
+----
+
+WARNING: Without `--root_key_id`, `bakemacaroon` uses root key `0`, the one `admin.macaroon` and LND's other default macaroons are made from. Deleting ID `0` revokes all of them. To be able to revoke Nodie alone, give its macaroon a root key of its own when baking it, for example `lncli bakemacaroon --root_key_id=4242 --save_to=nodie-readonly.macaroon offchain:read onchain:read info:read invoices:read`, then revoke it with `lncli deletemacaroonid 4242`.
+
+Older connections that had the macaroon pasted in as hex must be saved again with the file paths.
+
+[[lightning-who-hears]]
+==== Connections saved by an earlier version
+
+Earlier versions saved the macaroon (in the system keyring) and tls.cert in Settings instead of their paths. Such a connection keeps working after an upgrade: Nodie reads the stored macaroon and certificate when no file paths are set, and still refuses any macaroon that can do more than read. If the stored macaroon can do more, Nodie never uses it: *Settings → Connections* shows the Lightning row as needing fixing ("Save the path of a read-only macaroon"), and node status reports the node as unavailable instead of quietly asking the lnd container. Saving file paths replaces the stored macaroon and certificate, which are then deleted from Settings.
+
+=== Who hears it
+
+Nod.ie sits by the shared TV, so a guest, or speech from the TV, could ask "what's my balance?". `lightning_summary` answers only when one of these is true:
+
+* the question came from Nod.ie's own window on the *desktop* (the compact launch mode), or
+* *every voice in the recording* was confidently recognised as an enrolled person whose *Can hear money* option is on.
+
+Otherwise nothing is fetched from the node, and she says "I only share that with <name>." (the names of the people allowed, or "the owner" if nobody is). The refusal has no numbers in it: not amounts, counts or states.
+
+*Can hear money* is off for everyone by default. Turn it on for yourself in *Settings → People*: choose your row, then *Let them hear money*. It needs a voice, and it can be changed only in the desktop layout; the TV layout shows who has it but cannot change it, because anyone holding the remote could otherwise allow themselves. *Separate face and voice* or *Forget this person* removes it.
+
+If anyone changes the voice of a person who has *Can hear money* anywhere other than the desktop layout (*Redo voice*, *Set up face and voice* under the same name whether it merges or replaces, merging another voice into theirs, linking another voice to them, separating or renaming their voice), *Can hear money* is turned off. Their entry in *Settings → People* then says "Can hear money was turned off because the voice changed; turn it back on from the PC", and the log records the code `money-revoked` with no name. This stops a guest from putting their own voice on someone who can hear money. Changes made in the desktop layout keep it (`lib/money-guard.js`).
+
+Voice recognition is a match, not proof of identity: a good recording of your voice could pass. Face recognition is not used for this, because face matches are always reported as uncertain. Push-to-talk on Sofa's remote and the web page never count as the desktop.
+
+==== Earlier answers are not repeated
+
+Figures are for the person who asked, at the time they asked. A later "repeat that" goes through the check again:
+
+* *Local voice:* "repeat that", "say that again" or "what was that?" within two minutes of a Lightning question offers `lightning_summary` again instead of the node status, so the owner hears the figures again and anyone else gets the refusal.
+* *Local voice:* the saved conversation keeps a placeholder instead of an answer with figures, both in Nodie's history and in the memory of Sofa's voice service. The model is told to call `lightning_summary` again for any amount.
+* *Unmute mode:* the voice service keeps the tool result and the spoken reply in its own chat history, but `lightning_context.py` replaces both with placeholders in every later turn before the history is sent to the model. It also adds a rule that amounts from earlier turns must never be repeated without a fresh `lightning_summary` call. Only the current turn sees its own result.
+* *Unmute's saved transcript:* Unmute mode saves its on-screen transcript to `conversations/local.json`, which local voice later reads as history. Nodie served the answer through her own socket, so she knows when the figures were given. The reply that follows is saved as the same placeholder: every save of it while it streams, and any later re-save (`lib/lightning-transcript.js`). The question itself is kept.
+* Unmute mode never sends saved history back to the voice service, on reconnect or after a restart: each session starts empty, so `local.json` cannot carry figures into it.
+
+[[lightning-voice-modes]]
+=== Voice modes
+
+* *Local voice:* the tool is offered on Lightning turns. On those turns the node status (`get_node_status`) is neither fetched nor offered.
+* *Unmute mode:* the voice service's `lightning` bridge (`unmute-service/lightning-readonly.cjs`) holds no credentials and never contacts the node. It sends the question and the backend's own genuine turn (`NODIE_HA_TURN`, never anything the model wrote) to Nodie's main process over a Unix socket (`lib/lightning-endpoint.js`). Nodie reads the node and applies the check above:
+** *Only her own window's turns.* Each time Nodie's window (desktop or TV layout) connects to the voice service it gets a fresh random token from Nodie and sends it in its session settings (`nodie_window`). The voice service keeps it for that connection only and sends it with that connection's questions, in each tool call's own environment rather than the shared process environment, so a question from another connection can never pick it up; Nodie compares it with the current token (`lib/lightning-window.js`). A question without it, such as one from the web page or another client on the same voice service, is always refused: Nodie's speaker recognition runs on her own window's audio, so it says nothing about anyone else's connection. A reconnect issues a new token, so an older one stops working. The token is never logged.
+** *Desktop* means Nodie is running in the desktop (compact) launch mode, her own window is in a voice conversation, and the question came from that window's connection.
+** *Voice* uses Nodie's own live speaker recognition of the question's own audio. With the turn, the voice service sends where the question's words sit on its audio clock (`home_assistant_context.py`); the recordings Nodie analysed carry the same clock. They must cover at least 70% of the question, every voice in them must be a confident, named match to someone with *Can hear money*, and no recording inside the question may have been skipped or failed (those are recorded as gaps). If the last recording is still being analysed, Nodie waits up to 1.5 seconds for it, then refuses. So a guest asking straight after the owner is never judged on the owner's voice. A voice service prepared before this change sends no span, and then nobody is recognised: run `prepare-backend.py` again. This is a match, not proof.
+** The turn must be under 30 seconds old.
+
+==== The Unmute socket
+
+* The socket and a token are in `NODIE_LIGHTNING_DIR` (default `~/.config/nodie/lightning`). Nodie creates the folder `0700` and serves them only while the Lightning node is saved and `VOICE_MODE` is not `local`.
+* The socket (`lightning.sock`, `0600`) is never a network port.
+* The token is 32 random bytes made at each Nodie start and written to `token` (`0600`). The bridge reads it for every call and sends it as a bearer token, and Nodie compares it in constant time. It is never logged, and restarting Nodie needs no change to the voice service.
+* `compose.lightning.yml` mounts the folder read-only into `unmute-backend` at `/app/nodie-lightning`, with the two bridge files. The container user must be able to open the socket: root, as in the stock image. A container running as another user, or with user namespaces, fails closed (the tool answers "not answering Lightning questions right now").
+
+==== Unmute setup
+
+. Save the Lightning node in Settings (see Setup above) and restart Nodie.
+. Set `NODIE_LIGHTNING_DIR` (for example `/home/<user>/.config/nodie/lightning`) in the environment for the setup scripts and Compose.
+. Re-run `python3 unmute-service/prepare-backend.py ...` (it adds `lightning.` to the tools whose results are kept whole, and the earlier-answers filter from `lightning_context.py`, which `compose.override.yml` mounts) and `node unmute-service/prepare-memory.cjs ...` (it adds the `lightning` entry to `generated/mcp.json`; Settings → Connections → *Send to voice service* does the same).
+. Recreate the backend with the overlay:
++
+----
+docker compose -f <ai-stack compose> -f compose.override.yml -f compose.lightning.yml up -d --force-recreate unmute-backend
+----
+
+==== Node status has no amounts
+
+The node status that the voice service reads (`node-status.json`, `node_context.py`) and local voice's `get_node_status` keep only versions, channel counts (open, active, inactive, pending) and sync status. Balances, capacity and channel details are removed when the status is made, and again when it is read, so a status file written by another host service cannot add them back. Amounts reach the model only through `lightning_summary`.
+
+=== Privacy and limits
+
+* *Home network only.* The REST address must be on this computer or the home network (the integration kit's policy), unless remote connections were explicitly allowed with `NODIE_ALLOW_REMOTE_CONNECTIONS`. Every request connects only to the addresses that passed the check.
+* *Pinned certificate.* TLS is trusted only through the `tls.cert` file. A different certificate fails with "The node's certificate doesn't match".
+* *Request limits.* Redirects are refused, each request times out after 5 seconds, replies over 2 MB are dropped and a question has 15 seconds in all.
+* *Logs.* One line per question with fixed codes only: the topic, the outcome (`ok`, `withheld`, `unavailable`) and how it was allowed (`desktop`, `voice`). Never amounts, counts, names, paths, the macaroon or the alias.

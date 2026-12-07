@@ -210,7 +210,7 @@ test('the guide is hard to trip over: focus, timers, microphone, playback and co
     assert.doesNotMatch(overlay, /Sit where you normally would/);
     // Main: reload or crash of the avatar window drops the session; local speech is only transcribed.
     assert.match(main, /for \(const gone of \['did-navigate', 'render-process-gone', 'destroyed'\]\) win\.webContents\.on\(gone, \(\) => enrolment\.cancel\(\)\);/);
-    assert.match(main, /voice\.converse\(audio, \{ transcribeOnly: Boolean\(enrolment\.session\) \}\)/);
+    assert.match(main, /voice\.converse\(audio, \{ transcribeOnly: Boolean\(enrolment\.session\), desktop: launchMode === 'compact' \}\)/);
     const localVoiceSource = fs.readFileSync('lib/local-voice.js', 'utf8'), transcribeOnlyAt = localVoiceSource.indexOf('if (transcribeOnly) return { transcript: text, silent: true };');
     assert.ok(transcribeOnlyAt > 0 && ['this.speakerRecognition?.analyse(', 'this.recall(text)', 'localTurnGate('].every(step => localVoiceSource.indexOf(step) > transcribeOnlyAt), 'no speaker analysis, memory, audio gate, model turn, reply or history');
 });

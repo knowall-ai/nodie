@@ -104,11 +104,24 @@ def with_markers(history, interruption_char='—'):
     return result
 
 
+_LIGHTNING = {}
+def _lightning():
+    """lightning_context.lightning_messages, from the sibling module (both are mounted side by side)."""
+    if 'filter' not in _LIGHTNING:
+        import importlib.util, os
+        spec = importlib.util.spec_from_file_location('nodie_lightning_for_opener', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'lightning_context.py'))
+        module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
+        _LIGHTNING['filter'] = module.lightning_messages
+    return _LIGHTNING['filter']
+
+
 def preprocessed(chatbot, interruption_char='—'):
     """chatbot.preprocessed_messages() over the marked history. The swap is synchronous (no await), so no
     other coroutine sees it; the chatbot's own history is never changed."""
     history = chatbot.chat_history
-    chatbot.chat_history = with_markers(history, interruption_char)
+    # Lightning figures from earlier turns go before preprocessing merges a tool result into the question
+    # next to it (lightning_context.py); a missing filter fails the turn rather than leak them.
+    chatbot.chat_history = _lightning()(with_markers(history, interruption_char))
     try:
         return chatbot.preprocessed_messages()
     finally:

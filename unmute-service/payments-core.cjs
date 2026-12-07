@@ -529,4 +529,4 @@ function createPaymentsHost(client) {
         timeoutResult: () => ({ status: 'unavailable', reason: 'The payment servers took too long to answer.', note: NO_GUESS }) });
 }
 
-module.exports = { DEFAULT_CONFIG_PATH, FIELDS, TOOLS, DEFINITIONS, TRUST, MAX_OUTPUT, MAX_BODY, ALLOWED_BTCPAY, PaymentsError, createPayments, createPaymentsHost, loadConfig, configFromEnv, validConfig, validArgs, normaliseArgs, btcToSats, periodRange };
+module.exports = { DEFAULT_CONFIG_PATH, FIELDS, TOOLS, DEFINITIONS, TRUST, MAX_OUTPUT, MAX_BODY, ALLOWED_BTCPAY, PaymentsError, createPayments, createPaymentsHost, loadConfig, configFromEnv, validConfig, validArgs, normaliseArgs, btcToSats, periodRange, zoneParts, localMidnight };

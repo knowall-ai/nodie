@@ -68,4 +68,49 @@ class HomeAssistantContextTests(unittest.TestCase):
   for reply in ("No, it wasn't for you",'What time is it'):
    history=chat(('user','turn the lights on in the lounge'),('user',reply),('assistant',''))
    self.assertIs(m.home_assistant_messages(history,history,{},now=6.0,config_path=self.cfg),history,reply)
+ def test_turn_carries_its_own_audio_span_only_when_the_words_spell_it(self):
+  class Windows:pass
+  w=Windows();w.words=[{'text':'Hi','start':1.0,'end':1.3},{'text':'What','start':10.0,'end':10.3},{'text':"is",'start':10.4,'end':10.5},{'text':'my','start':10.6,'end':10.7},{'text':'balance?','start':10.8,'end':11.4}]
+  env={};history=chat(('user','Hi'),('assistant','Hello'),('user','What is my balance?'))
+  m.home_assistant_messages(history,history,env,now=100.0,config_path=self.cfg,windows=w)
+  self.assertEqual(json.loads(env['NODIE_HA_TURN'])['audio'],{'start':10.0,'end':11.4})
+  # A word not yet ended uses its start; a mismatch or no windows claims nothing.
+  del w.words[-1]['end']
+  self.assertEqual(m.audio_span(w,'What is my balance?'),{'start':10.0,'end':10.8})
+  self.assertIsNone(m.audio_span(w,'What is your balance?'))
+  self.assertIsNone(m.audio_span(None,'What is my balance?'))
+  env={};m._published.update(key=None,text=None,at=None,previous_text=None,previous_at=None)
+  m.home_assistant_messages(history,history,env,now=101.0,config_path=self.cfg)
+  self.assertNotIn('audio',json.loads(env['NODIE_HA_TURN']))
+ def test_window_token_travels_with_its_own_session_turn_only_when_well_formed(self):
+  history=chat(('user','What is my balance?'))
+  for window,expected in (('cd'*32,'cd'*32),('nope',None),(None,None)):
+   env={};m._published.update(key=None,text=None,at=None,previous_text=None,previous_at=None)
+   m.home_assistant_messages(history,history,env,now=100.0,config_path=self.cfg,window=window)
+   self.assertEqual(json.loads(env['NODIE_HA_TURN']).get('window'),expected)
+ def test_each_session_turn_reaches_only_its_own_tool_calls(self):
+  # Two sessions publish into their own dicts; neither touches the process environment.
+  import os
+  before=os.environ.get('NODIE_HA_TURN')
+  mine,theirs={},{}
+  m.home_assistant_messages(chat(('user','What is my balance?')),chat(('user','What is my balance?')),mine,now=1.0,config_path=self.cfg,window='ab'*32)
+  m._published.update(key=None,text=None,at=None,previous_text=None,previous_at=None)
+  m.home_assistant_messages(chat(('user','And the channels?')),chat(('user','And the channels?')),theirs,now=2.0,config_path=self.cfg)
+  self.assertEqual(os.environ.get('NODIE_HA_TURN'),before)
+  base={'PATH':'/bin','NODIE_HA_TURN':'{"utterance":"another session"}'}
+  env=m.child_env(base,{'X':'1'},theirs['NODIE_HA_TURN'])
+  self.assertNotIn('window',json.loads(env['NODIE_HA_TURN']))
+  self.assertEqual(json.loads(env['NODIE_HA_TURN'])['utterance'],'And the channels?')
+  self.assertEqual(json.loads(m.child_env(base,{},mine['NODIE_HA_TURN'])['NODIE_HA_TURN'])['window'],'ab'*32)
+  self.assertNotIn('NODIE_HA_TURN',m.child_env(base,{},None),'no turn of its own: none at all, never another session\'s')
+ def test_backend_patches_give_tool_calls_their_session_turn(self):
+  import ast
+  source=(Path(__file__).resolve().parents[1]/'unmute-service/prepare-backend.py').read_text()
+  self.assertIn('environ=_nodie_env',source)
+  self.assertIn('self.mcp_manager._nodie_turn = _nodie_env.get("NODIE_HA_TURN")',source)
+  # Run prepare-backend's own manager transform on an upstream-shaped execute_tool.
+  start=source.index("# Its own session's turn, not the shared process environment");end=source.index("next(k for k in timeouts[0].keywords",start)
+  execute=ast.parse("async def _nodie_execute_tool(self, tool_name, arguments):\n    env = {**os.environ, **config.env}\n    process = await spawn(env=env)\n").body[0]
+  exec(source[start:end],{'ast':ast,'execute':execute})
+  self.assertIn("child_env(os.environ, config.env, getattr(self, '_nodie_turn', None))",ast.unparse(execute))
 if __name__=='__main__':unittest.main()
