@@ -6,6 +6,7 @@
     <title>Nodie</title>
     <link rel="stylesheet" href="renderer.css">
     <link rel="stylesheet" href="sofa-backdrops.css">
+    <link rel="stylesheet" href="christmas.css">
     <link rel="stylesheet" href="enrolment.css">
 </head>
 <body>
@@ -35,9 +36,11 @@
                     Your browser does not support the video tag.
                 </video>
                 <img id="avatar-shirt-brand" src="assets/avatars/nodie-getnodie-shirt.png" alt="" aria-hidden="true" draggable="false">
+                <div id="christmas-hat-shadow" class="christmas-hat-motion" aria-hidden="true" hidden><img src="assets/christmas/hat-shadow.webp" alt="" draggable="false"></div>
             </div>
             <div id="status-text" class="loading-text" style="display: none;"></div>
         </div>
+        <div id="christmas-hat" aria-hidden="true" hidden><div class="christmas-hat-motion"><img src="assets/christmas/hat.webp" alt="" draggable="false"></div></div>
     </div>
     
     <button id="web-clear-history" hidden>Clear saved conversation history</button>
@@ -60,6 +63,7 @@
     <script src="modules/audio-playback-web.js"></script>
     <script src="modules/musetalk-websocket-client.js"></script>
     <script src="modules/idle-avatar.js"></script>
+    <script src="modules/christmas-mode.js"></script>
     <script src="modules/avatar-manager.js"></script>
     <script src="modules/websocket-handler.js"></script>
     <script src="modules/end-of-speech.js"></script>
