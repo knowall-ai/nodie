@@ -41,9 +41,9 @@ function fakeHome({ alias = true, process: override } = {}) {
     return { fetchImpl, FakeSocket, sent };
 }
 const TOKEN = 'synthetic-token-abcdefghijklmnopqrstuvwxyz';
-function assistant({ alias, locks = false, allowed = true, process } = {}) {
+function assistant({ alias, allowed = true, process } = {}) {
     const home = fakeHome({ alias, process }), intents = [], logs = [];
-    const skill = new HomeAssistantSkill({ load: () => ({ url: 'http://127.0.0.1:8123', token: TOKEN, exclude: [] }), fetchImpl: home.fetchImpl, WebSocketImpl: home.FakeSocket, sleep: async () => {}, assistLocks: () => locks,
+    const skill = new HomeAssistantSkill({ load: () => ({ url: 'http://127.0.0.1:8123', token: TOKEN, exclude: [] }), fetchImpl: home.fetchImpl, WebSocketImpl: home.FakeSocket, sleep: async () => {},
         intent: async options => { intents.push(options); return typeof allowed === 'function' ? allowed(options) : allowed; }, logger: { write: (level, event, fields = {}) => logs.push({ event, ...fields }) } });
     const ask = (text, extra = {}) => skill.assist(text, { how: 'push-to-talk', turn: { utterance: text, how: extra.how || 'push-to-talk' }, ollamaUrl: 'http://127.0.0.1:11434', model: 'test-model', ...extra });
     return { skill, ask, intents, logs, sent: home.sent };
@@ -93,50 +93,53 @@ test('media players: Assist never acts on them, even listed but not matched; the
     }
 });
 
-test('locks: off unless the owner turned them on; never from an unsure wake; lock and unlock need push-to-talk or a yes', async () => {
-    const off = assistant();
-    assert.match((await off.ask('lock the front door')).say, /not changed by voice/); assert.equal(off.sent.processed.length, 0);
-    // On a wake with no score (the detector does not report one yet) or a low one: refused, nothing sent.
-    for (const wakeScore of [null, 0.5]) {
-        const a = assistant({ locks: true });
-        assert.match((await a.ask('lock the front door', { how: 'wake', wakeScore })).say, /press the button/);
-        assert.equal(a.sent.processed.length, 0); assert.equal(a.intents.length, 0);
+test('locks: no lock control by voice; refused aloud (lock-disabled) on push-to-talk, wake and named turns', async () => {
+    for (const text of ['lock the front door', 'unlock the front door']) {
+        for (const how of ['push-to-talk', 'wake', 'named']) {
+            const a = assistant();
+            const out = await a.ask(text, { how, wakeScore: 0.99 });
+            assert.match(out.say, /don't control locks/, `${text} (${how})`);
+            assert.equal(a.sent.processed.length, 0); assert.equal(a.intents.length, 0, 'never even checked');
+            assert.ok(a.logs.some(l => l.code === 'refused' && l.outcome === 'lock-disabled'));
+        }
     }
-    // Push-to-talk: done straight away (after the intent check).
-    const push = assistant({ locks: true });
-    assert.deepEqual(await push.ask('unlock the front door'), { say: 'Unlocked' });
-    assert.equal(push.intents[0].proposal.action, 'unlock');
+    // Nor as a "yes" to anything: there is never a lock confirmation.
+    const a = assistant();
+    await a.ask('unlock the front door', { how: 'named' });
+    assert.equal(await a.ask('yes', { how: 'named' }), null);
+    assert.equal(a.sent.processed.length, 0);
+});
+
+test('covers: opening needs push-to-talk or a yes, and never an unsure wake', async () => {
+    for (const wakeScore of [null, 0.3]) {
+        const wake = assistant();
+        assert.match((await wake.ask('open the blind', { how: 'wake', wakeScore })).say, /press the button/);
+        assert.equal(wake.sent.processed.length, 0);
+    }
+    const push = assistant();
+    assert.deepEqual(await push.ask('open the blind'), { say: 'Opened' });
     // A confident wake or her name: asked first; a yes does it; anything else drops it.
-    const asked = assistant({ locks: true });
-    assert.equal((await asked.ask('unlock the front door', { how: 'named' })).say, 'Unlock the Front door, are you sure?');
-    assert.equal(asked.sent.processed.length, 0);
-    assert.deepEqual(await asked.ask('yes', { how: 'named' }), { say: 'Unlocked' });
-    assert.equal(asked.sent.processed.length, 1); assert.equal(asked.sent.processed[0].text, 'unlock the front door');
-    const dropped = assistant({ locks: true });
-    await dropped.ask('unlock the front door', { how: 'wake', wakeScore: 0.95 });
+    const named = assistant();
+    assert.equal((await named.ask('open the blind', { how: 'named' })).say, 'Open the Blind, are you sure?');
+    assert.equal(named.sent.processed.length, 0);
+    assert.deepEqual(await named.ask('yes', { how: 'named' }), { say: 'Opened' });
+    assert.equal(named.sent.processed[0].text, 'open the blind');
+    const dropped = assistant();
+    await dropped.ask('open the blind', { how: 'wake', wakeScore: 0.95 });
     assert.equal(await dropped.ask('tell me a joke', { how: 'named' }), null);
     assert.equal(await dropped.ask('yes', { how: 'named' }), null, 'the pending change was dropped');
     assert.equal(dropped.sent.processed.length, 0);
     // Local voice takes it at the start of every turn: a turn that does not reach Assist drops it.
-    const elsewhere = assistant({ locks: true });
-    await elsewhere.ask('unlock the front door', { how: 'named' });
+    const elsewhere = assistant();
+    await elsewhere.ask('open the blind', { how: 'named' });
     assert.ok(elsewhere.skill.takePending());
     assert.equal(await elsewhere.ask('yes', { how: 'named', pending: null }), null);
     assert.equal(elsewhere.sent.processed.length, 0);
     // The yes itself on an unsure wake is not enough.
-    const unsureYes = assistant({ locks: true });
-    await unsureYes.ask('unlock the front door', { how: 'named' });
+    const unsureYes = assistant();
+    await unsureYes.ask('open the blind', { how: 'named' });
     assert.match((await unsureYes.ask('yes', { how: 'wake', wakeScore: null })).say, /press the button/);
     assert.equal(unsureYes.sent.processed.length, 0);
-});
-
-test('covers: opening needs push-to-talk or a yes, and never an unsure wake', async () => {
-    const wake = assistant();
-    assert.match((await wake.ask('open the blind', { how: 'wake', wakeScore: 0.3 })).say, /press the button/);
-    const named = assistant();
-    assert.equal((await named.ask('open the blind', { how: 'named' })).say, 'Open the Blind, are you sure?');
-    const push = assistant();
-    assert.deepEqual(await push.ask('open the blind'), { say: 'Opened' });
 });
 
 test('the intent check refusing, or Home Assistant acting on something not checked, is never spoken as done', async () => {
@@ -189,15 +192,15 @@ test('decide: the rule table', () => {
     assert.equal(d([e('media_player')], 'HassTurnOff').code, 'media');
     assert.equal(d([e('fan')], 'HassTurnOff').code, 'domain');
     assert.equal(d([e('light'), e('switch')], 'HassTurnOff').code, 'mixed');
-    assert.equal(d([e('lock')], 'HassTurnOn').code, 'locks-off');
-    assert.equal(d([e('lock')], 'HassTurnOn', { locksEnabled: true, risk: () => 'security' }).kind, 'act', 'a lock is only "security" for being a lock');
-    assert.equal(d([e('lock', { name: 'Garage' })], 'HassTurnOn', { locksEnabled: true, risk: () => 'security' }).code, 'security');
-    assert.equal(d([e('lock')], 'HassTurnOn', { locksEnabled: true, how: 'wake', wakeScore: 0.79 }).code, 'unsure-wake');
-    for (const sneaky of [{ id: 'lock.garage_lock', name: 'Side lock' }, { id: 'lock.side', name: 'GarageLock' }, { id: 'lock.side', name: 'G@r@ge' }, { id: 'lock.x', name: 'Gun cabinet' }]) {
-        assert.equal(d([e('lock', sneaky)], 'HassTurnOn', { locksEnabled: true, risk: () => 'security' }).code, 'security', JSON.stringify(sneaky));
+    for (const how of ['push-to-talk', 'wake', 'named']) for (const intent of ['HassTurnOn', 'HassTurnOff']) {
+        assert.equal(d([e('lock')], intent, { how, wakeScore: 1, confirmed: true }).code, 'lock-disabled', `${intent} ${how}`);
     }
-    assert.equal(d([e('lock')], 'HassTurnOn', { locksEnabled: true, how: 'wake', wakeScore: 0.8 }).kind, 'confirm');
-    assert.equal(d([e('lock')], 'HassTurnOn', { locksEnabled: true, how: 'named', confirmed: true }).kind, 'act');
+    assert.equal(d([e('light'), e('lock')], 'HassTurnOff').code, 'lock-disabled', 'a lock among other devices');
+    assert.equal(d([e('cover')], 'HassTurnOn', { how: 'wake', wakeScore: 0.79 }).code, 'unsure-wake');
+    assert.equal(d([e('cover')], 'HassTurnOn', { how: 'wake', wakeScore: 0.8 }).kind, 'confirm');
+    assert.equal(d([e('cover')], 'HassTurnOn', { how: 'named', confirmed: true }).kind, 'act');
+    assert.equal(d([e('switch')], 'HassTurnOn', { how: 'wake', wakeScore: null }).kind, 'act', 'switches from any wake');
+    assert.equal(d([e('climate')], 'HassTurnOff', { how: 'named' }).kind, 'act');
     assert.equal(d([e('cover')], 'HassTurnOff', { how: 'named' }).kind, 'act', 'closing a blind needs no yes');
     assert.equal(d([e('cover')], 'HassTurnOff', { how: 'wake', wakeScore: null }).code, 'unsure-wake');
     assert.equal(d([e('light')], 'HassTurnOff', { risk: () => 'essential' }).code, 'essential');
