@@ -91,6 +91,8 @@ contextBridge.exposeInMainWorld('nodie', {
     youtubeEnable: (id, enabled) => ipcRenderer.invoke('youtube-enable', id, enabled),
     voiceHealth: () => ipcRenderer.invoke('voice-health'),
     sofaVoiceCommand: text => ipcRenderer.invoke('sofa-voice-command', text),
+    // "Nodie, open/close your settings" from her window: main opens the panel and returns the real outcome.
+    settingsVoiceCommand: text => ipcRenderer.invoke('settings-voice-command', text),
     sofaScreenAvailable: () => ipcRenderer.invoke('sofa-screen-available'),
     // Photos (Immich): main finds them and keeps the ids and key; the page gets a session token and image bytes only.
     photoVoiceCommand: text => ipcRenderer.invoke('photo-voice-command', text),
