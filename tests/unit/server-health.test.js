@@ -137,3 +137,9 @@ test('the Unmute injector uses exactly the same topic patterns', async () => {
     assert.equal(js.match(/^const DEVICE = \/(.*)\/i;$/m)[1], py.match(/^DEVICE=r"(.*)"$/m)[1]);
     assert.equal(js.match(/^const COMPONENT = \/(.*)\/i;$/m)[1], py.match(/^COMPONENT=r"(.*)"$/m)[1]);
 });
+test('"system health" phrasings are server questions; someone\'s own system is not (shared with the Python injector)', async () => {
+    const cases = await fixture('topic-cases.json');
+    for (const text of cases.ask) assert.equal(requiresServerHealth(text), true, text);
+    for (const text of cases.ignore) assert.equal(requiresServerHealth(text), false, text);
+    assert.deepEqual(serverRequest("What's the system health?"), { detail: 'summary' });
+});

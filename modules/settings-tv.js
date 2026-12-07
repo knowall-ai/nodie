@@ -2,7 +2,8 @@
  * TV layout for settings.html (full-screen modes only), shown in a narrow side panel on the right
  * of the TV (main.js), like Sofa Launcher's container detail panel. Drill-down: the panel lists
  * the sections, each with its current state; OK opens one to fill the panel; "Advanced" opens a
- * second list; Back goes up one level; Back at the first list closes settings. Remote-only
+ * second list; Back goes up one level; Back at the first list closes settings. Left does what Back
+ * does wherever it has nothing else to do (no control to its left, not a switch or a caret). Remote-only
  * operation (arrows, OK, Back). It reorganises the existing form, so every id and handler in
  * settings.js keeps working; the desktop window is untouched.
  * Key routing and the list's shape are in modules/tv-settings-nav.js; side-by-side geometry in
@@ -113,12 +114,13 @@
         backLabel = make('span', { textContent: HINTS.list });
         // Out of the remote's focus order: on the remote, Back is the key itself.
         const back = make('button', { type: 'button', className: 'tv-back', tabIndex: -1 }, make('span', { className: 'tv-key' }, backIcon()), backLabel);
-        back.addEventListener('click', () => (overlay ? overlay.cancel() : level === 'pane' ? toList() : list !== 'root' ? listBack() : window.close()));
+        back.addEventListener('click', () => (overlay ? overlay.cancel() : level === 'pane' ? (closeConnection() || toList()) : list !== 'root' ? listBack() : window.close()));
         okLabel = make('span', { textContent: 'Open' });
         okHint = make('span', { className: 'tv-ok-hint' }, make('span', { className: 'tv-key', textContent: 'OK' }), okLabel);
         const shell = make('div', { id: 'tv-shell' }, header, crumb, menu, pane, make('p', { id: 'tv-hint' }, back, okHint));
         document.body.prepend(shell);
         decorate(presentation);
+        compactConnections();
         ui.choose = choose;
         showList('root');
         show(lists.root.find(entry => entry.type === 'section')?.index ?? 0);
@@ -152,21 +154,68 @@
             if (!input) continue;
             // Text is saved with OK only (the browser's change event also fires when focus leaves).
             if (isText(input)) input.closest('.setting-row')?.querySelector('.setting-label')?.append(make('p', { className: 'tv-note', textContent: typing }));
-            else input.addEventListener('change', () => save(input, key));
+            else {
+                // A chooser gives focus back to its select before the chosen value is set.
+                if (input.matches('select')) input.addEventListener('focus', () => applied.set(input, input.value));
+                input.addEventListener('change', () => save(input, key));
+            }
         }
+    }
+
+    // Each choice list's value in force, recorded as the remote enters it.
+    const applied = new WeakMap();
+    /**
+     * Connections on the TV: one line per connection (its name, status chip and a chevron), so the
+     * whole list fits on screen. OK opens one: only it shows, with its description, status line,
+     * set-up note and controls; Back (or Left with nothing to its left) closes it again. Rows that
+     * settings.js adds later (one per connection manifest) are made compact as they arrive.
+     */
+    function compactConnections() {
+        const list = document.getElementById('connections-list');
+        if (!list) return;
+        const compact = row => {
+            const head = row.querySelector(':scope > .connection-head');
+            if (!head || row.querySelector(':scope > .tv-connection-open')) return;
+            const opener = make('button', { type: 'button', className: 'tv-connection-open' });
+            head.replaceWith(opener); opener.append(head);
+            opener.addEventListener('click', () => (row.classList.contains('tv-open') ? closeConnection() : openConnection(row)));
+        };
+        for (const row of list.children) compact(row);
+        new MutationObserver(() => { for (const row of list.children) compact(row); }).observe(list, { childList: true });
+    }
+    function openConnection(row) {
+        closeConnection(false);
+        row.classList.add('tv-open'); row.parentElement.classList.add('tv-has-open');
+        row.closest('.section')?.classList.add('tv-connection-opened');
+        pane.scrollTop = 0;
+        const all = controls(), opener = row.querySelector('.tv-connection-open');
+        focusInPane(all.find(node => node !== opener && row.contains(node)) || opener);
+    }
+    /** Close the open connection, if any, back to the list on its row. False when none was open. */
+    function closeConnection(refocus = true) {
+        const row = document.querySelector('#connections-list > .tv-open');
+        if (!row) return false;
+        row.classList.remove('tv-open'); row.parentElement.classList.remove('tv-has-open');
+        row.closest('.section')?.classList.remove('tv-connection-opened');
+        if (refocus) focusInPane(row.querySelector('.tv-connection-open'));
+        return true;
     }
 
     async function save(input, key) {
         const value = input.type === 'checkbox' ? input.checked : input.value;
         const before = input.dataset.tvSaved;
+        // A choice puts back the value in force when it is not saved, rather than show one that is not.
+        const previous = input.matches('select') ? applied.get(input) : undefined;
         if (isText(input) && before === value) return;
         // Recorded at once, so moving on while it is being saved does not discard it.
         if (isText(input)) input.dataset.tvSaved = value;
         try {
             await api.saveSettings({ [key]: value });
+            if (input.matches('select')) applied.set(input, value);
             ui.toast('Saved');
         } catch (error) {
             if (input.type === 'checkbox') input.checked = !value;
+            else if (previous !== undefined && input.value === value) { input.value = previous; input.dispatchEvent(new Event('nodie-reverted', { bubbles: true })); }
             else if (isText(input)) { input.dataset.tvSaved = before; input.value = before ?? input.value; }
             ui.toast(`Not saved: ${String(error.message || error).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')}`, 'error');
         }
@@ -183,7 +232,7 @@
             curiosity: data.config ? value('curiosityLevel').value : undefined,
             thinking: data.config ? value('thinkMode').value : undefined,
             journal: data.journal && { enabled: Boolean(data.journal.enabled), retentionDays: data.journal.retentionDays },
-            updates: copy.updatesWaiting(data.security), alerts: (data.diagnostics?.alerts || []).length,
+            updates: copy.updatesWaiting(data.security), alerts: data.diagnostics ? copy.health(data.diagnostics).items.length : 0,
             memory: data.memory === undefined ? undefined : data.memory?.status === 'connected' ? data.memory.total : null,
             connections: data.connections || undefined,
             google: data.google?.state
@@ -273,6 +322,7 @@
     }
     // The section must be on screen before its controls can be found (they must be visible).
     function enterSection() {
+        closeConnection(false);
         view('pane'); pane.scrollTop = 0;
         crumb.textContent = `Settings · ${meta[active]?.name || ''}`;
         // settings.js reloads what the section shows (there are no Refresh buttons).
@@ -335,13 +385,16 @@
         const action = route(event.key, s);
         if (action.type === 'native') return;
         event.preventDefault(); event.stopPropagation();
+        // Holding Left moves along a row; it must not then fall through the levels to closing settings.
+        if (event.repeat && event.key === 'ArrowLeft' && ['to-list', 'list-back', 'close'].includes(action.type)) return;
         if (event.repeat && ['choose', 'activate', 'close', 'open-chooser', 'save-text', 'enter-section', 'list-back', 'set-switch'].includes(action.type)) return;
         switch (action.type) {
         case 'list-move': cursor = Math.max(0, Math.min(items.length - 1, cursor + action.delta)); mark(); items[cursor]?.focus(); break;
         case 'enter-section': openEntry(); break;
         case 'list-back': listBack(); break;
         case 'close': window.close(); break;
-        case 'to-list': toList(); break;
+        // An opened connection closes back to the Connections list before the section is left.
+        case 'to-list': if (!closeConnection()) toList(); break;
         case 'move':
             if (action.discard) { current.value = current.dataset.tvSaved; ui.toast('Change discarded'); }
             focusInPane(s.next(action.key));
