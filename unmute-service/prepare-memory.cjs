@@ -32,6 +32,8 @@ else if (weather.state !== 'missing') console.log(`Weather skill skipped: ~/.con
 // Home Assistant skill: optional; omitted (with its token) whenever the private config is absent.
 const homeAssistant = require('./prepare-home-assistant.cjs').homeAssistantMcpServer();
 if (homeAssistant) mcpServers.homeassistant = homeAssistant;
+// Jellyseerr request skill: optional; omitted (with its key) whenever ~/.config/nodie/jellyseerr.json is absent.
+Object.assign(mcpServers, require('./prepare-jellyseerr.cjs').jellyseerrMcpServers(getConfig));
 fs.writeFileSync(output, JSON.stringify({ mcpServers }), { mode: 0o600 });
 fs.chmodSync(output, 0o600);
 console.log('Private Reverie configuration prepared.');

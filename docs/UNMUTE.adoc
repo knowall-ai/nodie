@@ -86,7 +86,7 @@ The generated MCP file is private, ignored by Git and mode 0600. Never print or 
 Set `NODIE_NODE_MODULES` to the absolute path of the installed Nod.ie `node_modules` directory before applying the Compose override.
 The dependency directory and memory bridge are mounted read-only; no additional credentials are embedded in committed Compose files.
 
-Tool results are supplied as untrusted reference data instead of system instructions. The legacy handler condenses a tool result to about 100 characters; Reverie (`reverie.*`), Home Assistant (`homeassistant.*`), weather (`weather.*`) and Jellyfin (`jellyfin.*`) results are passed in full, since each tool bounds its own output. Other tool results are still condensed.
+Tool results are supplied as untrusted reference data instead of system instructions. The legacy handler condenses a tool result to about 100 characters; Reverie (`reverie.*`), Home Assistant (`homeassistant.*`), weather (`weather.*`), Jellyfin (`jellyfin.*`) and Jellyseerr (`jellyseerr.*`) results are passed in full, since each tool bounds its own output. Other tool results are still condensed.
 The generated handler and MCP-manager overrides omit variable data from diagnostic log messages, including transcripts, tool arguments, memory contents and subprocess environments.
 A memory outage must be reported as unavailable, not as proof that no memories exist.
 Speaker observations and local transcripts are described below; saved transcripts are not automatically replayed into model context.
