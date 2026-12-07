@@ -27,6 +27,8 @@
     }
 
     const CURIOSITY = { off: 'Never', observe: 'Test mode', low: 'Rarely', normal: 'Sometimes', high: 'Often' };
+    // The Christmas look beside Appearance; nothing when it is off.
+    const CHRISTMAS = { on: 'Christmas', auto: 'Christmas (auto)' };
     const RETENTION = { 7: 'a week', 30: 'a month', 0: 'until cleared' };
     const NEEDS_ATTENTION = ['update-recommended', 'security-review'];
     const ONLY = { faces: 'Faces only', voices: 'Voices only' };
@@ -42,7 +44,7 @@
         const updates = data.updates ? `${plural(data.updates, 'update')}` : '';
         const health = data.alerts ? `${plural(data.alerts, 'thing')} to look at` : '';
         return {
-            appearance: data.faceOn === undefined ? '' : data.faceOn ? 'Face on' : 'Hidden',
+            appearance: data.faceOn === undefined ? '' : !data.faceOn ? 'Hidden' : CHRISTMAS[data.christmas] ? `Face on · ${CHRISTMAS[data.christmas]}` : 'Face on',
             people: recognition(data.people),
             questions: CURIOSITY[data.curiosity] || '',
             privacy: !data.journal ? '' : data.journal.enabled ? `Log on · ${RETENTION[data.journal.retentionDays] || plural(data.journal.retentionDays, 'day')}` : 'Log off',
