@@ -72,3 +72,15 @@ test('only the project .env is optional and its creation invalidates a plan', as
     const missingCompose = await f.monitor.prepare(f.item.id);
     assert.equal(missingCompose.executable, false);
 });
+
+test('a reviewed plan gives Settings plain facts, and says why one must be done by hand without its error text', async t => {
+    const f = await fixture(t); await f.monitor.scan();
+    const plan = await f.monitor.prepare(f.item.id);
+    assert.deepEqual({ title: plan.title, current: plan.current, latest: plan.latest, manual: plan.manual }, { title: 'Ollama', current: 'latest', latest: 'v0.34.1', manual: null });
+    await fs.rm(f.file);
+    const manual = await f.monitor.prepare(f.item.id);
+    assert.equal(manual.executable, false);
+    assert.equal(manual.manual, 'other');
+    const { summary, guide, ...facts } = manual;
+    assert.doesNotMatch(JSON.stringify(facts), /\/|sha256|default|unix:/, 'no paths, digests or contexts outside the approval summary');
+});

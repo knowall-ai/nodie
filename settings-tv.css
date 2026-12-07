@@ -115,7 +115,31 @@ html.tv .people > p { margin: 0; }
 html.tv .person-row { display: flex; justify-content: space-between; align-items: center; gap: 1rem; width: 100%; margin: 0 0 .5rem; text-align: left; }
 html.tv .rename { gap: .6rem; margin: 0 0 1rem; }
 html.tv .rename button { margin: 0; }
-html.tv #updates > div { border-top: .1rem solid var(--tv-line); margin-top: 1rem; padding-top: 1rem; }
+/* Updates: big status line, one card per update, the plan inside its card. */
+html.tv .update-status { gap: .8rem; margin: 0 0 .3rem; font-size: 1.8rem; color: #fff; }
+html.tv .update-status::before { width: 1rem; height: 1rem; background: var(--tv-muted); }
+html.tv .update-status[data-tone='ok']::before { background: #5fbf4a; }
+html.tv .update-status[data-tone='warn']::before, html.tv .update-status[data-tone='busy']::before { background: var(--tv-accent); }
+html.tv .update-status[data-tone='off']::before { background: #e0533d; }
+html.tv .update-result { margin: 0 0 1.2rem; padding: 1rem 1.3rem; border-radius: .9rem; font-size: 1.35rem; background: rgba(255, 255, 255, 0.08); color: var(--tv-ink); }
+html.tv .update-result[data-tone='ok'] { background: rgba(95, 191, 74, 0.18); }
+html.tv .update-result[data-tone='off'] { background: rgba(224, 83, 61, 0.22); color: #fff; }
+html.tv #updates { gap: 1rem; }
+html.tv .update-card { padding: 1.3rem 1.4rem; border: 0; border-radius: 1rem; background: rgba(255, 255, 255, 0.06); }
+html.tv .update-card[data-kind='security'] { box-shadow: inset .35rem 0 0 #e0533d; }
+html.tv .update-card h3 { margin: 0; font-size: 1.7rem; }
+html.tv .update-badge { padding: .3rem .8rem; font-size: 1rem; background: rgba(255, 255, 255, 0.1); color: var(--tv-ink); }
+html.tv .update-card[data-kind='security'] .update-badge { background: #e0533d; color: #fff; }
+html.tv .update-card p { margin: .3rem 0 0; }
+html.tv .update-card .update-change { margin: .5rem 0 .1rem; font-size: 2rem; color: #fff; }
+html.tv .update-actions { gap: .2rem; margin-top: 1rem; }
+html.tv .update-plan { margin-top: 1.2rem; padding-top: 1.2rem; border-top: .1rem solid var(--tv-line); }
+html.tv .update-plan h4 { margin: 0 0 .5rem; font-size: 1.45rem; color: #fff; }
+html.tv .update-plan ol { margin: .4rem 0 .8rem; padding-left: 2rem; font-size: 1.35rem; line-height: 1.45; color: var(--tv-ink); }
+html.tv .update-plan li { margin: .3rem 0; }
+html.tv .update-card .update-progress { font-weight: 600; color: var(--tv-ink); }
+html.tv #update-others { margin-top: 1.4rem; }
+html.tv #update-others p { margin: .6rem 0 0; font-size: 1.2rem; }
 
 /* Status text: readable blocks that scroll with Up/Down when focused. */
 html.tv pre {
