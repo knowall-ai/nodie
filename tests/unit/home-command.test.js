@@ -223,6 +223,12 @@ test('a woken turn: a misheard wake phrase in front of a whole command is droppe
         assert.deepEqual(parseHomeCommand(text, { woken: true })?.args, off, text);
     }
     assert.equal(parseHomeCommand('Hey, no dear, turn off the lights in the lounge.'), null, 'not woken: the lead is not dropped');
+    // A misheard multi-word lead before a bare command: none of it becomes part of the device's name.
+    assert.deepEqual(parseHomeCommand('Hey no dear lights off', { woken: true, defaultArea: 'Lounge' })?.args, { action: 'turn_off', target: 'lights', area: 'Lounge', all: true });
+    assert.deepEqual(parseHomeCommand('Hey naughty lights on', { woken: true, defaultArea: 'Lounge' })?.args, { action: 'turn_on', target: 'lights', area: 'Lounge', all: true });
+    assert.deepEqual(parseHomeCommand('Hey no dear lounge lights off', { woken: true })?.args, { action: 'turn_off', target: 'lounge lights', all: true });
+    assert.deepEqual(parseHomeCommand('Hey naughty lounge lights on', { woken: true })?.args, { action: 'turn_on', target: 'lounge lights', all: true });
+    assert.deepEqual(parseHomeCommand('Hey Nodie lights off in the lounge', { woken: true })?.args, { action: 'turn_off', target: 'lights', area: 'lounge', all: true });
     for (const text of ["Hey, no dear, don't turn off the lights", 'Hey, no dear, do not turn off the lights', 'Hey nobody, never switch off the lamp', 'Hey why are the lights off', 'Hey Nadia what time is it', 'Hey, no dear, the lights were off in the lounge', 'Hey Nodie, who switched the lights off', 'Hey Nodie who turned the lights on in the lounge', 'Hey, I left the lights on', 'Hey Nadia, why are the lights off in the lounge', 'Hey, can you tell me if the lights are on']) {
         assert.equal(parseHomeCommand(text, { woken: true }), null, text);
     }
