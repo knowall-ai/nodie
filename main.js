@@ -249,7 +249,8 @@ function start() {
     const vision = new (require('./lib/vision-analysis').VisionAnalysis)({ url: env.getConfig('OLLAMA_URL', 'http://127.0.0.1:11434'), model: env.getConfig('LOCAL_VISION_MODEL', env.LLM_MODEL || 'nodie-qwen3.5:9b') });
     const faces = new (require('./lib/face-recognition').FaceRecognition)();
     const recorder=new(require('./lib/journal-recorder').JournalRecorder)(journal,debug);
-    handle('face-analyse',presenceGate.guard('face-analyse',OFF_SCREEN.faces,image=>recorder.capture(()=>faces.analyse(image),result=>{debug('Face',result.state==='ready'?result.faces.map(f=>f.name?`Possible match: ${f.name}`:'Unknown person').join('; ')||'No usable face':result.state);return result.state==='ready'?result.faces.map(f=>({source:'face',kind:f.name?'recognised':'observed',subject:f.name||'Unknown person',uncertain:true})):[];})));
+    const faceDebug=require('./lib/repeat-limiter').repeatLimiter(text=>debug('Face',text));
+    handle('face-analyse',presenceGate.guard('face-analyse',OFF_SCREEN.faces,image=>recorder.capture(()=>faces.analyse(image),result=>{faceDebug(result.state==='ready'?result.faces.map(f=>f.name?`Possible match: ${f.name}`:'Unknown person').join('; ')||'No usable face':result.state);return result.state==='ready'?result.faces.map(f=>({source:'face',kind:f.name?'recognised':'observed',subject:f.name||'Unknown person',uncertain:true})):[];})));
     handle('face-cancel', () => faces.cancel());
     handle('face-status', () => faces.store.status(), true);
     handle('face-enabled', enabled => { faces.cancel(); return faces.store.configure(enabled); }, true);
