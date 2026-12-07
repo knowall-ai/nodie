@@ -83,6 +83,16 @@ test('local voice: her name is not sent to Assist; a wake turn carries its readi
     assert.equal(skill.calls.length, calls, 'not addressed: Assist is never asked');
 });
 
+test('local voice: any turn that does not reach Assist drops a change waiting for "yes"', async () => {
+    let dropped = 0;
+    const skill = { ...fakeSkill(null), dropPending: () => { dropped++; } };
+    const v = localVoice({ homeAssistant: skill });
+    await v.voice.converse(null, { text: 'no', speak: false, persist: false }).catch(() => {});
+    assert.equal(dropped, 1, 'unaddressed "no"');
+    await v.push('turn off the lights');
+    assert.equal(dropped, 1, 'a turn that reaches Assist is handled there');
+});
+
 test('local voice: a skipped Assist says why, codes only', async () => {
     const none = localVoice({ homeAssistant: { tools: () => [], handles: () => false, call: async () => assert.fail('not called') } });
     await none.push('Hey Nodie, turn off the lights in the lounge.', { woken: true });

@@ -117,6 +117,12 @@ test('locks: off unless the owner turned them on; never from an unsure wake; loc
     assert.equal(await dropped.ask('tell me a joke', { how: 'named' }), null);
     assert.equal(await dropped.ask('yes', { how: 'named' }), null, 'the pending change was dropped');
     assert.equal(dropped.sent.processed.length, 0);
+    // Dropped by any turn that does not reach Assist (local voice calls dropPending()).
+    const elsewhere = assistant({ locks: true });
+    await elsewhere.ask('unlock the front door', { how: 'named' });
+    elsewhere.skill.dropPending();
+    assert.equal(await elsewhere.ask('yes', { how: 'named' }), null);
+    assert.equal(elsewhere.sent.processed.length, 0);
     // The yes itself on an unsure wake is not enough.
     const unsureYes = assistant({ locks: true });
     await unsureYes.ask('unlock the front door', { how: 'named' });
