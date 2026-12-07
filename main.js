@@ -53,6 +53,10 @@ function start() {
     // Sofa Launcher's control socket is in this user's runtime dir; only this process opens it.
     // SOFA_SEARCH_ENABLED=false/0/no/off turns off app search on the TV (both voice modes).
     const sofaScreen = new (require('./lib/sofa-screen').SofaScreen)({ logger, searchEnabled: () => require('./lib/sofa-screen').searchSettingEnabled(env.getConfig('SOFA_SEARCH_ENABLED')) });
+    // Lip sync loaded on demand (lib/lip-sync-residency.js), created below once presence exists; null when not configured.
+    let lipResidency = null;
+    // Model calls Nod.ie makes to Ollama herself (vision, recognition intent), for its in-flight guard.
+    const llmCalls = require('./lib/lip-sync-residency').trackedFetch();
     // In Unmute mode LOCAL_LLM_MODEL may be unset; the voice service then answers with LLM_MODEL from Ollama.
     // THINK_MODE is a stored setting (Settings → Advanced → Thinking); config() is read when a turn runs.
     const voiceConfig = (key, fallback = null) => key === 'THINK_MODE' ? config().THINK_MODE : key === 'LOCAL_LLM_MODEL' ? env.getConfig(key) || env.LLM_MODEL || fallback : env.getConfig(key, fallback);
@@ -62,7 +66,7 @@ function start() {
     // System volume by voice (lib/volume.js, docs/VOLUME.adoc): wpctl, else pactl, on the default sink.
     // VOLUME_MAX caps what she sets (default 100); VOLUME_STEP is the default up/down step (default 5).
     const volume = new (require('./lib/volume').Volume)({ logger, max: () => env.getConfig('VOLUME_MAX'), step: () => env.getConfig('VOLUME_STEP') });
-    voice = new LocalVoice({ config: voiceConfig, logger, historyStore, journal, speakerRecognition, sofaScreen, volume, connections: connectionContext, avatarEnabled: () => config().AVATAR_ENABLED, diagnostics: () => diagnostics.status() });
+    voice = new LocalVoice({ config: voiceConfig, logger, historyStore, journal, speakerRecognition, sofaScreen, volume, connections: connectionContext, avatarEnabled: () => config().AVATAR_ENABLED, lipSyncReady: () => !lipResidency || lipResidency.available, diagnostics: () => diagnostics.status() });
     onConnectionChange = id => {
         const entry = voice.skills.find(skill => skill.id === id);
         if (entry?.skill && entry.refresh) entry.refresh(entry.skill);
@@ -77,6 +81,8 @@ function start() {
     const startInBackground = launchFlags.background(process.argv);
     // Whether Nod.ie's own window is in a voice conversation (reported by her renderer).
     let conversationActive = false;
+    // Whether her page has a voice turn in flight (speech heard recently, or a reply being made or spoken).
+    let rendererTurnActive = false;
     const keepAwake = launchFlags.displayKeepAwake(powerSaveBlocker, app);
     let mainWindow, pointerTracker, settingsWindow, tray, monitor, dragTimer, dragDeadline, dragMoved = false, updateDrag;
     const stopDrag = () => { updateDrag?.(); clearInterval(dragTimer); clearTimeout(dragDeadline); dragTimer = null; updateDrag = null; return dragMoved; };
@@ -280,15 +286,16 @@ function start() {
     // The section a spoken command asked for, handed over once to the TV layout.
     handle('take-settings-section', () => { const section = pendingSettingsSection; pendingSettingsSection = null; return section; }, true);
     handle('diagnostics-status', () => diagnostics.status());
-    const streamLips = new (require('./lib/streaming-lip-sync').StreamingLipSync)({ url: env.getConfig('LOCAL_LIP_SYNC_URL'), enabled: () => config().AVATAR_ENABLED });
+    const streamLips = new (require('./lib/streaming-lip-sync').StreamingLipSync)({ url: env.getConfig('LOCAL_LIP_SYNC_URL'), enabled: () => config().AVATAR_ENABLED && Boolean(lipResidency?.available) });
     handle('lip-segment', (audio, trim) => streamLips.render(audio, undefined, trim));
     handle('lip-cancel', () => streamLips.cancel());
+    handle('lip-sync-state', () => ({ available: Boolean(lipResidency?.available) }), 'avatar');
     app.on('before-quit', () => streamLips.cancel());
 
     // Audio and frames from the page while she is away are dropped (presenceGate.guard): the page's
     // own gate should never send them, so this is the backstop for a renderer lifecycle bug.
     const OFF_SCREEN = Object.freeze({ faces: { state: 'off-screen', faces: [] }, vision: { state: 'off-screen' }, enrolment: { state: 'off-screen' }, voiceTurn: { failure: { error: 'Nod.ie is off screen.', code: 'off-screen', status: 409 } } });
-    const vision = new (require('./lib/vision-analysis').VisionAnalysis)({ url: env.getConfig('OLLAMA_URL', 'http://127.0.0.1:11434'), model: env.getConfig('LOCAL_VISION_MODEL', env.LLM_MODEL || 'nodie-qwen3.5:9b') });
+    const vision = new (require('./lib/vision-analysis').VisionAnalysis)({ url: env.getConfig('OLLAMA_URL', 'http://127.0.0.1:11434'), model: env.getConfig('LOCAL_VISION_MODEL', env.LLM_MODEL || 'nodie-qwen3.5:9b'), fetchImpl: llmCalls });
     const faces = new (require('./lib/face-recognition').FaceRecognition)();
     const recorder=new(require('./lib/journal-recorder').JournalRecorder)(journal,debug);
     const faceDebug=require('./lib/repeat-limiter').repeatLimiter(text=>debug('Face',text),{key:require('./lib/face-recognition').faceLineKind});
@@ -322,7 +329,7 @@ function start() {
         return result.token?{event:{...c,token:result.token,recentlyRaised:result.recentlyRaised}}:result;
     });
     handle('curiosity-outcome',(token,outcome)=>curiosityLedger.outcome(token,outcome));
-    const journalVision=new(require('./lib/journal-vision').JournalVision)({journal,publish:debug,onScene:observeCuriosity,vision:new(require('./lib/vision-analysis').VisionAnalysis)({url:env.getConfig('OLLAMA_URL','http://127.0.0.1:11434'),model:env.getConfig('LOCAL_VISION_MODEL',env.LLM_MODEL||'nodie-qwen3.5:9b'),timeoutMs:3000})});
+    const journalVision=new(require('./lib/journal-vision').JournalVision)({journal,publish:debug,onScene:observeCuriosity,vision:new(require('./lib/vision-analysis').VisionAnalysis)({url:env.getConfig('OLLAMA_URL','http://127.0.0.1:11434'),model:env.getConfig('LOCAL_VISION_MODEL',env.LLM_MODEL||'nodie-qwen3.5:9b'),timeoutMs:3000,fetchImpl:llmCalls})});
     handle('journal-frame',presenceGate.guard('journal-frame',null,(image,capturedAt)=>journalVision.analyse(image,capturedAt)));
     handle('journal-cancel',reset=>{journalVision.cancel(reset===true);if(reset===true){sceneDelta.reset();curiosityCandidate=null;}});
     handle('journal-list',()=>journal.load(),true);
@@ -502,7 +509,41 @@ function start() {
     voiceService.start().then(file => console.info(`Nod.ie voice service: ${file}`)).catch(() => logger.write('error', 'voice-service.failed', { code: 'start-failed' }));
     // The photo slideshow ends when she goes off screen; its ids are forgotten (lib/immich.js).
     const presenceChanged = presenceGate.onChange;
-    presenceGate.onChange = (value, reason) => { presenceChanged(value, reason); if (value === 'away') forgetHeld(); if (value === 'away') photos.stop(); voiceService.checkArmed(); sendAttention(); };
+    presenceGate.onChange = (value, reason) => { presenceChanged(value, reason); if (value === 'away') forgetHeld(); if (value === 'away') photos.stop(); voiceService.checkArmed(); sendAttention(); lipResidency?.evaluate(); };
+    // Lip sync on demand (lib/lip-sync-residency.js, docs/LIP_SYNC.adoc): MuseTalk is loaded while her
+    // full-size face is on screen (or always / never, Settings → Appearance → Lip sync), and the chat
+    // model is reloaded around each change so it can use the GPU memory MuseTalk frees.
+    if (env.getConfig('LOCAL_LIP_SYNC_URL')) {
+        const residency = require('./lib/lip-sync-residency');
+        const ollamaUrl = env.getConfig('OLLAMA_URL', 'http://127.0.0.1:11434');
+        lipResidency = new residency.LipSyncResidency({
+            want: () => residency.lipSyncWanted({
+                mode: config().LIP_SYNC_MODE, configured: true, avatarEnabled: config().AVATAR_ENABLED,
+                here: presenceGate.value === 'here',
+                // Sofa's screen-in-screen corner: a TV window that is not full screen.
+                corner: launchMode === 'tv' && Boolean(windowMode) && !windowMode.isFullscreen()
+            }),
+            service: residency.museTalkService({ url: env.getConfig('LOCAL_LIP_SYNC_URL') }),
+            busy: () => voice.busy || rendererTurnActive || llmCalls.active() > 0,
+            log: (level, event, fields) => logger.write(level, event, fields),
+            onAvailable: available => {
+                logger.write('info', 'lipsync.available', { status: available ? 'on' : 'off' });
+                if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('lip-sync-state', { available });
+            }
+        });
+        // Ollama is driven only when it is on this machine or the home network (as for voice turns, unless
+        // NODIE_ALLOW_REMOTE_AI=1). Started after the check, so the first load already frees the GPU.
+        const { endpointRefusal, allowRemoteAi } = require('./lib/ai-endpoints');
+        endpointRefusal(ollamaUrl, { allowRemote: allowRemoteAi(env.getConfig) }).catch(() => 'bad-url').then(code => {
+            if (code) logger.write('info', 'lipsync.ollama-skipped', { code });
+            else {
+                const models = () => residency.chatModels({ getConfig: env.getConfig, llmModel: env.LLM_MODEL, voiceMode: config().VOICE_MODE });
+                lipResidency.llm = residency.ollamaResidency({ url: ollamaUrl, models: () => models().all, warmModel: () => models().warm });
+            }
+            lipResidency.start();
+        });
+        app.on('before-quit', () => lipResidency.stop());
+    }
     handle('attention-get', () => attention.state());
     // Unmute mode: her page says when she finished speaking a reply, for the follow-up window.
     ipcMain.on('attention-replied', event => {
@@ -641,7 +682,7 @@ function start() {
         return { status: 'opened' };
     }, true);
     const liveSpeakers = new (require('./lib/live-speakers').LiveSpeakers)(speakerRecognition);
-    const recognitionNames=new(require('./lib/recognition-names').RecognitionNames)({faces,voices:{store:speakerRecognition.store,forInterval:(start,end)=>liveSpeakers.forInterval(start,end)},classify:require('./lib/recognition-intent').recognitionIntent({url:env.getConfig('OLLAMA_URL'),model:env.LLM_MODEL||env.getConfig('LOCAL_LLM_MODEL')}),record:event=>recorder.record(event)});
+    const recognitionNames=new(require('./lib/recognition-names').RecognitionNames)({faces,voices:{store:speakerRecognition.store,forInterval:(start,end)=>liveSpeakers.forInterval(start,end)},classify:require('./lib/recognition-intent').recognitionIntent({url:env.getConfig('OLLAMA_URL'),model:env.LLM_MODEL||env.getConfig('LOCAL_LLM_MODEL'),fetchImpl:llmCalls}),record:event=>recorder.record(event)});
     voice.proposeSpeakerName=async(observation,text,previousAssistant)=>{const proposal=await recognitionNames.proposeLocal(observation,text,previousAssistant);if(proposal.status==='pending')mainWindow?.webContents.send('recognition-proposal',proposal);return proposal;};
     handle('recognition-propose',turn=>recognitionNames.propose(turn));
     handle('recognition-confirm',(token,accepted,name)=>recognitionNames.confirm(token,accepted,name));
@@ -670,6 +711,7 @@ function start() {
             if ('MEDIA_ANNOUNCEMENTS_ENABLED' in settings) void mediaHook.reconcile().catch(() => {});
             if ('YOUTUBE_ANNOUNCEMENTS_ENABLED' in settings) youtube.reconcile();
             if ('WAKE_WORD' in settings) voiceService.checkArmed();
+            if ('LIP_SYNC_MODE' in settings || 'AVATAR_ENABLED' in settings) lipResidency?.evaluate();
             if ('LISTEN_ON_SCREEN' in settings) { if (!next.LISTEN_ON_SCREEN) forgetHeld(); sendAttention(); }
             mainWindow?.webContents.send('config-changed', next);
             logger.write('info', 'settings.saved', { count: Object.keys(settings).length });
@@ -750,6 +792,10 @@ function start() {
         if (!trusted(event) || event.sender !== mainWindow?.webContents) return;
         conversationActive = active === true;
     });
+    ipcMain.on('voice-activity', (event, active) => {
+        if (!trusted(event) || event.sender !== mainWindow?.webContents) return;
+        rendererTurnActive = active === true;
+    });
     ipcMain.on('speaker-muted', (event, muted) => {
         if (!trusted(event) || event.sender !== mainWindow?.webContents || typeof muted !== 'boolean') return;
         if (store.get('speakerMuted') !== muted) store.set('speakerMuted', muted);
@@ -801,7 +847,7 @@ function start() {
         syncWindowPresence = followWindow(presenceGate, win);
         // A reload or crash of the avatar window ends any guided enrolment: its samples are dropped.
         for (const gone of ['did-navigate', 'render-process-gone', 'destroyed']) win.webContents.on(gone, () => enrolment.cancel());
-        windowMode=require('./lib/window-controls').windowControls(win,pointerTracker,globalShortcut,{mode:launchMode,screen:require('electron').screen});
+        windowMode=require('./lib/window-controls').windowControls(win,pointerTracker,globalShortcut,{mode:launchMode,screen:require('electron').screen,onChange:()=>lipResidency?.evaluate()});
         for (const event of ['show', 'hide', 'minimize', 'restore', 'resize', 'enter-full-screen', 'leave-full-screen']) win.on(event, attentionSoon);
         win.webContents.on('did-finish-load', () => sendAttention(true));
         const position = store.get('position');
@@ -816,7 +862,7 @@ function start() {
         const menu = appMenu();
         win.webContents.on('context-menu', () => menu.popup());
         // A reload or crash ends any conversation until the renderer reports again.
-        win.webContents.on('did-start-loading', () => { conversationActive = false; });
+        win.webContents.on('did-start-loading', () => { conversationActive = false; rendererTurnActive = false; });
         if (launchMode === 'tv') win.webContents.on('did-finish-load', sendSofaAppearance);
         return menu;
     }

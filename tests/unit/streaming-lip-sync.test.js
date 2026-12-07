@@ -185,3 +185,21 @@ test('deadline estimate decays during a reply so one slow render cannot starve i
  for(let i=0;i<6;i++){h.queue.push(new Float32Array(30720),48000);await tick();h.queue.context.currentTime+=.64;}
  assert.ok(h.urls.length>0);
 });
+
+test('lip sync not loaded yet: speech starts at once, no video is requested and the idle animation keeps going', async () => {
+    const rendered = []; const h = harness(async audio => { rendered.push(audio); return new Uint8Array(16); });
+    let prepared = 0; h.queue.renderer.state.avatarManager.idle = { prepareSpeech() { prepared++; }, holdSpeech() {} };
+    h.queue.setAvailable(false);
+    h.queue.push(new Float32Array(30720), 48000); await tick();
+    assert.equal(h.sources.length, 1, 'speech is scheduled');
+    assert.equal(h.sources[0].at, .25, 'short audio-only buffer instead of the 750 ms video buffer');
+    assert.equal(rendered.length, 0, 'no render while MuseTalk is not loaded');
+    assert.equal(prepared, 0, 'the idle animation is not paused for speech video');
+    assert.equal(h.errors.length, 0, 'no "lip sync is catching up" notice');
+    // Loaded mid-reply: the next segment of the same reply gets video.
+    h.queue.setAvailable(true);
+    h.queue.push(new Float32Array(30720), 48000); await tick();
+    assert.equal(rendered.length, 1);
+    assert.equal(h.sources[1].at, h.sources[0].at + .64, 'audio stays continuous across the switch');
+    h.queue.cancel();
+});
