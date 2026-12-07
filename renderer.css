@@ -297,8 +297,7 @@ body[data-platform="electron"] #circle { touch-action: none; user-select: none; 
     background: #ff8c00; transform: scale(1.15); z-index: 2;
     box-shadow: 0 0 0 11px var(--focus-halo), 0 0 32px 12px var(--focus-glow);
 }
-.orbit-control:focus .camera-preview { display: none; }
-.orbit-control:focus img { display: block !important; }
+/* The live camera preview stays visible while the remote's focus is on its button. */
 /* Compact windows cannot paint an outer focus halo beyond their X11 bounds. */
 body:not(.fullscreen) .orbit-control:focus {
     transform: none; outline: 3px solid #fff; outline-offset: -4px;
