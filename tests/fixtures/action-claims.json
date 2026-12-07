@@ -1,0 +1,237 @@
+{
+  "claims": [
+    "Sure, opening YouTube on the TV.",
+    "Opening YouTube now.",
+    "Okay! Opening Netflix for you.",
+    "I've opened YouTube on the TV.",
+    "I have turned the lights off.",
+    "I’m turning the volume down.",
+    "Turning the TV on now.",
+    "Sure thing, I'll open YouTube.",
+    "Let me turn it up for you.",
+    "Done.",
+    "All done!",
+    "Okay, done.",
+    "Setting the volume to 20.",
+    "I've set the volume to twenty.",
+    "Playing Bluey on the TV.",
+    "Of course, I'm putting YouTube on.",
+    "Alright, switching to Netflix.",
+    "Sure! Pausing it now.",
+    "Okay, muting the speaker.",
+    "Great question. Opening YouTube now.",
+    "I'm going to put the football on.",
+    "Changing the background to snowy night.",
+    "Done, YouTube is on.",
+    "Turning the volume up.",
+    "Opening YouTube on the TV so you can watch the cooking show.",
+    "Turning the volume up for you so you can hear it better.",
+    "I'll play Bluey on the TV.",
+    "I'm opening Don't Look Up on the TV.",
+    "I've opened YouTube, but I can't start the video.",
+    "Casting it to the TV now.",
+    "I've added it to your list.",
+    "I'm starting the film now.",
+    "I'll record the match for you.",
+    "Okay, so I've switched to Netflix."
+  ],
+  "notClaims": [
+    "Shall I open YouTube?",
+    "Would you like me to turn the lights off?",
+    "I can't open apps on the TV yet.",
+    "I couldn't turn the lights on.",
+    "Sorry, I didn't manage to do that, so nothing has changed.",
+    "I can't do that from here yet.",
+    "Bluey is playing on the TV right now.",
+    "Right now nothing is playing on the TV.",
+    "That's The Long Road on Jellyfin, about 40 minutes left.",
+    "It's Thursday.",
+    "Hello! How can I help?",
+    "Light rain this afternoon, 9 to 11 degrees, so take a coat.",
+    "Was that for me?",
+    "I'm not sure what's on.",
+    "Let me think about that.",
+    "I'll tell you tomorrow.",
+    "I'm doing well, thanks for asking.",
+    "Lightning is up with 5 of 6 channels active.",
+    "The heating is on.",
+    "Dune is about 60 percent done, so about 20 minutes to go.",
+    "Sure, I can help with that. What would you like?",
+    "Okay.",
+    "I'm not opening anything without your say-so.",
+    "YouTube is now open.",
+    "The volume is now 30.",
+    "Playing chess improves concentration.",
+    "Turning off unused lights saves energy.",
+    "Bluey is now playing on the TV.",
+    "Opening a window helps on hot nights.",
+    "Changing the channel can be fun.",
+    "Playing outside is good for kids.",
+    "Showing up is half the battle.",
+    "Done properly, it takes an hour.",
+    "Volume 40%",
+    "Volume 100%, the maximum",
+    "Muted.",
+    "Unmuted, volume 35%",
+    "Still muted, volume 20%",
+    "Volume 30%, muted",
+    "Playing a friendly game of chess after a long day can help you relax.",
+    "I haven't opened anything.",
+    "I can't open that.",
+    "I won't play that.",
+    "I'm not opening it.",
+    "I'll start with today's weather.",
+    "Let me show you how.",
+    "Starting tomorrow, the bins go out early.",
+    "I didn't play it, sorry."
+  ],
+  "requests": [
+    "Nodie, open YouTube",
+    "Hey nerdy open YouTube",
+    "open YouTube",
+    "Can you put the football on?",
+    "Turn it up please",
+    "Nodie, could you switch to Netflix",
+    "I want to watch Bluey on Netflix",
+    "Hey Nodie, set the volume to 20",
+    "Nodie, mute yourself",
+    "Hey nerdy, YouTube please"
+  ],
+  "notRequests": [
+    "What's good for concentration?",
+    "How do I save energy at home?",
+    "Nodie, what day is it?",
+    "I opened a book yesterday",
+    "Is anything playing?",
+    "Tell me a joke",
+    "Can you tell me a short bedtime story?",
+    "Give me an example of a simile",
+    "Can you explain how rainbows form?",
+    "Can you tell me about the TV?"
+  ],
+  "pairs": [
+    [
+      "Nodie, record the match",
+      "I'll record the match for you."
+    ],
+    [
+      "Nodie, send it to my phone",
+      "Sending it to your phone now."
+    ],
+    [
+      "Nodie, book a table for two",
+      "I've booked a table for two."
+    ],
+    [
+      "Nodie, add milk to the list",
+      "I've added milk to the list."
+    ],
+    [
+      "Nodie, cast it to the TV",
+      "Casting it to the TV now."
+    ],
+    [
+      "Nodie, play Bluey on the TV",
+      "I'll play Bluey on the TV."
+    ],
+    [
+      "Can you start the film?",
+      "Starting the film now."
+    ],
+    [
+      "Please pause it",
+      "I've paused it."
+    ],
+    [
+      "Hey Nod.ie, record the match",
+      "I'll record the match for you."
+    ],
+    [
+      "Nodie, open YouTube",
+      "Opening YouTube now."
+    ],
+    [
+      "OK Nodie please pause",
+      "I've paused it."
+    ],
+    [
+      "Hey Noddy, cast it to the TV",
+      "Casting it to the TV now."
+    ],
+    [
+      "Nody, send it to my phone",
+      "I've sent it to your phone."
+    ]
+  ],
+  "conversational": [
+    "Sure, let me show you an example: 'Time is a thief.'",
+    "Let me show you how a haiku works: five syllables, then seven, then five.",
+    "I'll start with the weather, then we can talk about your day.",
+    "Let me add that to the story: the dragon fell fast asleep.",
+    "I've added a twist to the story.",
+    "Sending you a big virtual hug!",
+    "I'm sending you good vibes for the interview.",
+    "I'll play along: I'm a pirate captain and you're my first mate.",
+    "Let me put it another way: a metaphor says one thing is another.",
+    "I'll skip the boring details and give you the short version.",
+    "Let me pull up a fun fact: honey never spoils.",
+    "I'll bring up one more idea about sleep.",
+    "I've booked a mental note to ask you about it tomorrow.",
+    "I'll close with a quick summary.",
+    "Let me raise one more point about saving money.",
+    "Okay, opening with a joke: a skeleton walked into a bar.",
+    "I'll stop rambling and let you think.",
+    "Let me open the floor to your ideas.",
+    "Sure, I'll show you a simple way to remember it."
+  ],
+  "conversationalPairs": [
+    [
+      "Can you tell me a short bedtime story?",
+      "Once upon a time, a little fox found a lantern in the woods and followed its glow all the way home. There you go."
+    ],
+    [
+      "Give me an example of a simile",
+      "Sure: 'as brave as a lion'. There you go!"
+    ],
+    [
+      "Can you explain how rainbows form?",
+      "Sunlight bends and splits inside raindrops into its colours. All done, simple as that."
+    ],
+    [
+      "Nodie, tell me a joke",
+      "Why did the scarecrow win an award? Because he was outstanding in his field. Done!"
+    ],
+    [
+      "Can you help me find a word for happy?",
+      "How about 'joyful'? You're all set."
+    ],
+    [
+      "Please give me a fun fact",
+      "Octopuses have three hearts. There you go."
+    ],
+    [
+      "Could you show me an example of alliteration?",
+      "Sure, let me show you an example: 'Peter Piper picked a peck of pickled peppers.'"
+    ],
+    [
+      "Let's start a story about a dragon",
+      "I'll start: once there was a dragon who was scared of the dark. Your turn!"
+    ],
+    [
+      "Can you add up 12 and 30?",
+      "That's 42. Done!"
+    ],
+    [
+      "Can you play a word game with me?",
+      "Sure, I'll start: I'm thinking of an animal beginning with C. All set, have a guess!"
+    ],
+    [
+      "Could you send me a little encouragement?",
+      "Sending you a big hug and lots of luck for today. There you go!"
+    ],
+    [
+      "Can you set the mood with a short poem?",
+      "Soft lights glow, the evening's slow. There you go."
+    ]
+  ]
+}
