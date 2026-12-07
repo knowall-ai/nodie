@@ -95,6 +95,15 @@ docker compose -f <ai-stack compose> -f unmute-service/compose.override.yml <oth
 
 *Measuring it.* The tool benchmark (`tools/toolbench/toolbench.py`) can run `--think none` and `--think low` today. To measure Automatic, give it a `--think auto` mode that sends each case through `unmute-service/thinking.py` `think_stream()` around its own request (with `address='name'` and the case's tools). Then compare all three on the same cases, seed and repetitions: right tool, false calls, fabricated replies, p50 and p95 time to first word and total time, and the share of turns with each `thought` and `thinkCode`. On a live backend, the `thought`, `think_code` and latency bucket in `nodie.turn` give the same shares from real use.
 
+== Honest actions
+
+A reply must not say something is happening or done ("Sure, opening YouTube on the TV.", "I've turned the lights off.", "Done.") unless something actually did it in the same turn. The prompt says so, and code enforces it because the small model does not always listen.
+
+* *Unmute.* The model has no screen tool. The app runs addressed screen commands from the transcript (`modules/spoken-controls.js`) and speaks the real result in place of the backend's reply. `prepare-action-claims.py` (run by `prepare-backend.py` after `prepare-thinking.py`) wraps the reply stream in `unmute-service/action_claims.py` `honest_stream()`. If the reply claims an action and the model called no tool, the claim is replaced before it is spoken. The replacement is "Sorry, I didn't manage to do that, so nothing has changed." when tools were offered, or "I can't do that from here yet." when none were. A reply to a tool result, and a claim followed by a tool call, pass through. Ordinary text is held only until its first real sentence. `compose.override.yml` mounts `action_claims.py`. The only log line is the code-only `nodie.action_claim code=replaced`.
+* *Local mode, and Sofa's mic button or wake word* (`lib/local-voice.js`). After a `sofa_screen` list, the model gets one more round with only `sofa_screen` offered, so a list can be followed by open. A turn where nothing acted counts as no action. Read-only lookups, such as a launcher list, do not count as acting. If such a turn claims an action, the user's own words get one try on the fast Sofa runner (`SofaScreen.voiceCommand`), and its real result is spoken. The voice service has already tried that runner, so it skips this step (`commandTried`). Otherwise the claim is replaced with the same honest line. Each case is logged as `voice.action-claim`, with `code` set to `rerouted` or `replaced`.
+
+`lib/action-claims.js` and `unmute-service/action_claims.py` share their patterns. One corpus (`tests/fixtures/action-claims.json`) keeps them in step. Questions ("Shall I open it?"), refusals, reports of what is playing, and ordinary chat are not claims.
+
 == Testing and rollback
 
 First test with synthetic audio and `allow_recording: false`, leaving the physical microphone untouched.

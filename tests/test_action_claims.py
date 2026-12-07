@@ -1,0 +1,178 @@
+"""Honest actions in the Unmute backend (unmute-service/action_claims.py, prepare-action-claims.py): the shared
+corpus with lib/action-claims.js, the reply-stream filter (a claim with no tool is replaced, a claim with a tool
+call or after a tool result is kept, ordinary chat streams untouched) and the generated-adapter wiring."""
+import asyncio
+import importlib.util
+import json
+import shutil
+import subprocess
+import sys
+import tempfile
+import types
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+CORPUS = json.loads((ROOT / 'tests/fixtures/action-claims.json').read_text())
+
+
+def load(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+claims = load('nodie_action_claims', ROOT / 'unmute-service/action_claims.py')
+prepare = load('nodie_prepare_action_claims', ROOT / 'unmute-service/prepare-action-claims.py')
+TOOLS = [{'type': 'function', 'function': {'name': 'reverie.search_memories'}}]
+
+
+class Chunk:
+    """An OpenAI stream chunk carrying a tool call."""
+
+
+async def stream_of(items):
+    for item in items:
+        yield item
+
+
+def filtered(items, **options):
+    async def go():
+        return [x async for x in claims.honest_stream(stream_of(items), **options)]
+    return asyncio.run(go())
+
+
+class CorpusTests(unittest.TestCase):
+    def test_shared_corpus(self):
+        for text in CORPUS['claims']:
+            self.assertTrue(claims.claims_action(text), text)
+        for text in CORPUS['notClaims']:
+            self.assertFalse(claims.claims_action(text), text)
+        self.assertFalse(claims.claims_action(claims.NOT_DONE))
+        self.assertFalse(claims.claims_action(claims.CANT_YET))
+
+    def test_patterns_match_the_javascript_twin(self):
+        source = (ROOT / 'lib/action-claims.js').read_text()
+        for name in ('NOT_DONE', 'CANT_YET'):
+            self.assertIn(json.dumps(getattr(claims, name)), source, name)
+        js = json.loads(subprocess.run(['node', '-e', "process.stdout.write(JSON.stringify(require('./lib/action-claims').PATTERNS))"],
+                                       cwd=ROOT, check=True, capture_output=True, text=True).stdout)
+        self.assertEqual(js, claims.PATTERNS)
+
+
+class StreamTests(unittest.TestCase):
+    def test_claim_without_a_tool_is_replaced(self):
+        self.assertEqual(filtered(['Sure, opening', ' YouTube on', ' the TV.'], tools=TOOLS), [claims.NOT_DONE])
+        # No tools offered at all (a camera-snapshot or server-log turn): it can't be done from here.
+        self.assertEqual(filtered(['Sure, opening YouTube on the TV.'], tools=None), [claims.CANT_YET])
+        # An acknowledgement first, then the claim; and a claim with no closing full stop.
+        self.assertEqual(filtered(['Okay! ', 'Opening Netflix', ' for you.'], tools=TOOLS), [claims.NOT_DONE])
+        self.assertEqual(filtered(['Opening YouTube'], tools=TOOLS), [claims.NOT_DONE])
+        self.assertEqual(filtered(['Done.'], tools=TOOLS), [claims.NOT_DONE])
+
+    def test_claim_with_a_tool_call_or_after_a_tool_result_is_kept(self):
+        call = Chunk()
+        self.assertEqual(filtered(['Sure, opening YouTube.', call], tools=TOOLS), ['Sure, opening YouTube.', call])
+        self.assertEqual(filtered([call, 'Opening it.'], tools=TOOLS), [call, 'Opening it.'])
+        self.assertEqual(filtered(['The lights', ' are now off.'], tools=TOOLS, follow_up=True), ['The lights', ' are now off.'])
+
+    def test_normal_chat_streams_untouched(self):
+        for items in (['It is', ' Thursday.', ' Anything else?'], ['Bluey is playing', ' on the TV.'], ['Shall I open YouTube?'],
+                      ["I can't open apps", ' on the TV yet.'], ['<silent>'], ['Sure!', ' What would you like?']):
+            self.assertEqual(filtered(items, tools=TOOLS), items, items)
+
+    def test_text_is_released_after_the_first_sentence(self):
+        pulled = []
+
+        async def stream():
+            for item in ['It is Thursday.', ' And sunny', ' later.']:
+                pulled.append(item)
+                yield item
+
+        async def go():
+            out = claims.honest_stream(stream(), tools=TOOLS)
+            first = await out.__anext__()
+            seen = list(pulled)
+            await out.aclose()
+            return first, seen
+        first, seen = asyncio.run(go())
+        self.assertEqual(first, 'It is Thursday.')
+        self.assertEqual(seen, ['It is Thursday.', ' And sunny'], 'held only until the first sentence ended')
+
+
+STAND_IN = '''class VLLMStream:
+    def __init__(self, script, tools=None):
+        self.script = script
+        self.tools = tools
+
+    async def chat_completion(self, messages):
+        for item in self.script:
+            yield item
+'''
+
+
+class AdapterTests(unittest.TestCase):
+    def generated(self, source):
+        package = types.ModuleType('unmute')
+        package.__path__ = []
+        thinking = load('nodie_action_thinking', ROOT / 'unmute-service/thinking.py')
+        sys.modules.update({'unmute': package, 'unmute.action_claims': claims, 'unmute.thinking': thinking})
+        self.addCleanup(lambda: [sys.modules.pop(n, None) for n in ('unmute', 'unmute.action_claims', 'unmute.thinking')])
+        namespace = {}
+        exec(compile(prepare.install(source), 'generated-llm-utils', 'exec'), namespace)
+        return namespace['VLLMStream']
+
+    def reply(self, llm, messages):
+        async def go():
+            return [x async for x in llm.chat_completion(messages)]
+        return asyncio.run(go())
+
+    def test_installed_wrapper_replaces_a_claim_and_keeps_tool_replies(self):
+        Stream = self.generated(STAND_IN)
+        ask = [{'role': 'system', 'content': 'P'}, {'role': 'user', 'content': 'Nodie, open YouTube'}]
+        self.assertEqual(self.reply(Stream(['Sure, opening YouTube on the TV.'], tools=TOOLS), ask), [claims.NOT_DONE])
+        self.assertEqual(self.reply(Stream(['It is Thursday.']), ask), ['It is Thursday.'])
+        answered = Stream(['The lights are now off.'], tools=TOOLS)
+        answered.nodie_after_tool = True
+        self.assertEqual(self.reply(answered, ask), ['The lights are now off.'])
+        # Without the handler's flag, a tool result since her last reply still counts.
+        merged = ask + [{'role': 'tool', 'content': '{"status": "ok"}'}]
+        self.assertEqual(self.reply(Stream(['Done.'], tools=TOOLS), merged), ['Done.'])
+
+    def test_install_refuses_twice_and_unknown_layouts(self):
+        with self.assertRaises(SystemExit):
+            prepare.install(prepare.install(STAND_IN))
+        with self.assertRaises(SystemExit):
+            prepare.install('class Other:\n    pass\n')
+        with self.assertRaises(SystemExit):
+            prepare.install('class VLLMStream:\n    async def chat_completion(self):\n        yield 1\n')
+
+    def test_composes_with_prepare_thinking(self):
+        thinking_tests = load('nodie_action_thinking_tests', ROOT / 'tests/test_thinking.py')
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            (d / 'generated').mkdir()
+            for script in ('prepare-thinking.py', 'prepare-action-claims.py'):
+                shutil.copy(ROOT / 'unmute-service' / script, d)
+            (d / 'generated/llm_utils.py').write_text(thinking_tests.LLM_UTILS)
+            (d / 'generated/unmute_handler.py').write_text(thinking_tests.HANDLER)
+            (d / 'generated/openai_realtime_api_events.py').write_text(thinking_tests.EVENTS)
+            subprocess.run([sys.executable, str(d / 'prepare-thinking.py')], check=True, capture_output=True)
+            subprocess.run([sys.executable, str(d / 'prepare-action-claims.py')], check=True, capture_output=True)
+            llm = (d / 'generated/llm_utils.py').read_text()
+            again = subprocess.run([sys.executable, str(d / 'prepare-action-claims.py')], capture_output=True, text=True)
+        self.assertIn('def _nodie_action_inner(self, messages):', llm)
+        self.assertIn('return think_stream(', llm)
+        self.assertIn('return honest_stream(inner,', llm)
+        self.assertNotEqual(again.returncode, 0)
+        self.assertIn('already prepared', again.stderr)
+
+    def test_prepare_backend_runs_it_after_thinking_and_compose_mounts_it(self):
+        backend = (ROOT / 'unmute-service/prepare-backend.py').read_text()
+        self.assertLess(backend.index('prepare-thinking.py'), backend.index('prepare-action-claims.py'))
+        self.assertIn('action_claims.py:/app/unmute/action_claims.py:ro', (ROOT / 'unmute-service/compose.override.yml').read_text())
+
+
+if __name__ == '__main__':
+    unittest.main()

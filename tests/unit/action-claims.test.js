@@ -1,0 +1,117 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { claimsAction, NOT_DONE, CANT_YET } = require('../../lib/action-claims');
+const { LocalVoice } = require('../../lib/local-voice');
+const corpus = require('../fixtures/action-claims.json');
+
+const values = { LOCAL_STT_URL: 'http://stt', LOCAL_TTS_URL: 'http://tts', OLLAMA_URL: 'http://llm', LOCAL_LLM_MODEL: 'test-model' };
+const config = (key, fallback) => values[key] || fallback;
+const said = reply => ({ message: { content: '', tool_calls: [{ function: { name: 'respond_to_user', arguments: { reply } } }] } });
+
+/** A local voice whose model answers with `replies` in turn; sofaScreen is a fake with a counted fast runner. */
+function voiceWith(replies, { sofa = { handled: false }, screen = true, ...options } = {}) {
+    const runs = [], chats = [];
+    const sofaScreen = screen ? {
+        available: async () => true,
+        execute: async () => { throw new Error('Unexpected screen change'); },
+        backgroundCommand: async () => null,
+        voiceCommand: async (text, opts) => { runs.push({ text, opts }); return sofa; }
+    } : undefined;
+    const voice = new LocalVoice({ config, sofaScreen, nowPlaying: async () => null, ...options, fetchImpl: async (url, request) => {
+        if (url.includes('/api/chat')) { chats.push(JSON.parse(request.body)); return Response.json(replies.shift()); }
+        throw new Error('Unexpected request ' + url);
+    } });
+    return { voice, runs, chats };
+}
+const turn = (voice, text, options = {}) => voice.converse(null, { text, persist: false, speak: false, recall: false, ...options });
+
+test('the corpus: action claims are found, questions, refusals, reports and chat are not (shared with action_claims.py)', () => {
+    for (const text of corpus.claims) assert.equal(claimsAction(text), true, text);
+    for (const text of corpus.notClaims) assert.equal(claimsAction(text), false, text);
+    // The honest lines are never claims themselves.
+    assert.equal(claimsAction(NOT_DONE), false);
+    assert.equal(claimsAction(CANT_YET), false);
+});
+
+test('a claim with no tool is re-routed: the user\'s words run on the fast Sofa runner and its real result is spoken', async () => {
+    const logs = [];
+    const { voice, runs } = voiceWith([said('Sure, opening YouTube on the TV.')], { sofa: { handled: true, action: 'open', status: 'done', say: 'YouTube is on.' }, logger: { write: (...entry) => logs.push(entry) } });
+    const result = await turn(voice, 'Nodie, open YouTube');
+    assert.equal(result.reply, 'YouTube is on.');
+    assert.deepEqual(result.action, { kind: 'sofa', action: 'open', status: 'done' });
+    assert.deepEqual(runs, [{ text: 'Nodie, open YouTube', opts: { addressed: false } }]);
+    assert.deepEqual(logs.find(([, event]) => event === 'voice.action-claim'), ['info', 'voice.action-claim', { code: 'rerouted' }]);
+});
+
+test('a claim with no tool that the fast runner cannot handle is replaced with an honest line', async () => {
+    const { voice, runs } = voiceWith([said('Sure, opening YouTube on the TV.')]);
+    const result = await turn(voice, 'Hey nerdy, YouTube please', { pushToTalk: true });
+    assert.equal(result.reply, NOT_DONE);
+    assert.equal(result.action, undefined);
+    assert.deepEqual(runs[0].opts, { addressed: true }, 'push-to-talk is addressed');
+    // Nothing on the TV to control: the honest line says it can't be done from here.
+    const none = voiceWith([said("I've turned the lights off.")], { screen: false });
+    assert.equal((await turn(none.voice, 'Nodie, lights off')).reply, CANT_YET);
+});
+
+test('the voice service already ran the fast runner (commandTried): no second run, just the honest line', async () => {
+    const { voice, runs } = voiceWith([said('Opening YouTube now.')], { sofa: { handled: true, action: 'open', status: 'done', say: 'YouTube is on.' } });
+    const result = await turn(voice, 'open YouTube', { pushToTalk: true, commandTried: true });
+    assert.equal(result.reply, NOT_DONE);
+    assert.deepEqual(runs, []);
+});
+
+test('a claim made after a tool acted is left alone', async () => {
+    const { voice, runs } = voiceWith([{ message: { content: '', tool_calls: [{ function: { name: 'set_voice_controls', arguments: { reply: 'Done, muting the speaker.', speakerEnabled: false } } }] } }], { controlIntent: async () => true });
+    const result = await turn(voice, 'Nodie, mute yourself');
+    assert.equal(result.reply, 'Done, muting the speaker.');
+    assert.deepEqual(result.controls, { speakerEnabled: false });
+    assert.deepEqual(runs, []);
+});
+
+const screenCall = args => ({ message: { content: '', tool_calls: [{ function: { name: 'sofa_screen', arguments: args } }] } });
+/** A Sofa fake that lists one tile and records every command it executes. */
+function listingSofa() {
+    const executed = [], runs = [];
+    return { executed, runs, sofaScreen: {
+        available: async () => true,
+        backgroundCommand: async () => null,
+        voiceCommand: async text => { runs.push(text); return { handled: false }; },
+        execute: async args => { executed.push(args.action); return args.action === 'list' ? { status: 'ok', screen: 'home', tiles: [{ name: 'YouTube', type: 'app' }] } : { status: 'done', say: 'YouTube is on.' }; }
+    } };
+}
+
+test('a launcher list can be followed by a screen change: list → open completes with the verified result', async () => {
+    const sofa = listingSofa(), chats = [];
+    const replies = [screenCall({ action: 'list' }), screenCall({ action: 'open', target: 'YouTube' })];
+    const voice = new LocalVoice({ config, sofaScreen: sofa.sofaScreen, sofaIntent: async () => true, nowPlaying: async () => null, fetchImpl: async (url, request) => { chats.push(JSON.parse(request.body)); return Response.json(replies.shift()); } });
+    const result = await turn(voice, 'Nodie, open YouTube');
+    assert.deepEqual(sofa.executed, ['list', 'open']);
+    assert.equal(result.reply, 'YouTube is on.');
+    assert.deepEqual(result.action, { kind: 'sofa', action: 'open', status: 'done' });
+    // The round after the list result is offered sofa_screen only.
+    assert.deepEqual(chats[1].tools.map(t => t.function.name), ['sofa_screen']);
+});
+
+test('a list alone does not count as acting: a claim after it is re-routed or replaced', async () => {
+    const sofa = listingSofa();
+    const replies = [screenCall({ action: 'list' }), { message: { content: 'Sure, opening YouTube on the TV.' } }];
+    const voice = new LocalVoice({ config, sofaScreen: sofa.sofaScreen, sofaIntent: async () => true, nowPlaying: async () => null, fetchImpl: async () => Response.json(replies.shift()) });
+    const result = await turn(voice, 'Nodie, open YouTube');
+    assert.deepEqual(sofa.executed, ['list'], 'nothing opened');
+    assert.deepEqual(sofa.runs, ['Nodie, open YouTube'], 'the fast runner was tried');
+    assert.equal(result.reply, NOT_DONE);
+});
+
+test('normal chat is untouched and never runs a screen command', async () => {
+    for (const reply of ['It is Thursday.', 'Bluey is playing on the TV right now.', 'Shall I open YouTube?', "I can't open apps on the TV yet."]) {
+        const { voice, runs } = voiceWith([said(reply)]);
+        assert.equal((await turn(voice, 'Nodie, what day is it?')).reply, reply);
+        assert.deepEqual(runs, [], reply);
+    }
+});
+
+test('the system prompt forbids saying an action is happening unless a tool did it', () => {
+    const prompt = require('node:fs').readFileSync(require('node:path').join(__dirname, '../../SYSTEM-PROMPT.md'), 'utf8');
+    assert.match(prompt, /Never say you are doing something, or have done it, unless a tool did it in this turn and confirmed it\./);
+});

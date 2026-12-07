@@ -1,0 +1,121 @@
+"""Honest actions for the Unmute backend (the Python twin of lib/action-claims.js).
+
+A reply must not say an action is happening or done ("Sure, opening YouTube on the TV.", "I've turned the
+lights off.", "Done.") unless a tool in the same turn did it. The Unmute model has no screen tool: the app
+runs addressed screen commands from the transcript itself (modules/spoken-controls.js) and, when it handles
+one, speaks the real result in place of this reply. So when this reply claims an action and the model called
+no tool, the claim was not true: it is replaced with an honest line before anything is spoken.
+
+honest_stream() wraps the reply stream (prepare-action-claims.py installs it around VLLMStream.chat_completion):
+  - a reply to a tool result passes through untouched (the tool's result is what it reports);
+  - a tool call passes through with anything held before it;
+  - text is held only until its first sentence that is more than an acknowledgement: no claim releases it
+    and the rest streams as it comes; a claim holds the reply to its end, and if no tool call follows, the
+    whole reply is replaced with NOT_DONE (tools were offered) or CANT_YET (none were).
+Patterns and the shared corpus (tests/fixtures/action-claims.json) are identical to lib/action-claims.js.
+The only log line is the code-only `nodie.action_claim code=replaced`.
+"""
+import logging
+import re
+
+LEAD = r"^\W*(?:(?:sure thing|sure|okay|ok|alright|all right|right|yes|yeah|of course|certainly|no problem|got it|absolutely|will do|on it|great|perfect)\b\W*)*"
+SETTING = r"(?:the |your |my |a )?(?:[\w']+ )?(?:volume|background|theme|channel|settings?|brightness|timer|alarm|temperature|heating)"
+PARTICLE = r"(?:[\w']+ ){0,3}?(?:on|off|up|down)"
+DOING = (r"^(?:(?:i'm|i am)\s+(?:now\s+|just\s+)?|now\s+)?(?:opening|launching|playing|muting|unmuting|pausing|resuming|showing|bringing up|pulling up|closing|skipping|lowering|raising|(?:turning|switching|putting) "
+         + PARTICLE + r"|switching to|(?:changing|setting) " + SETTING + r")\b")
+DONE = (r"^(?:i've|i have|i just|i)\s+(?:now\s+|just\s+|already\s+)?(?:opened|launched|muted|unmuted|paused|resumed|closed|skipped|lowered|raised|pulled up|brought up|(?:turned|switched|put) "
+        + PARTICLE + r"|switched to|(?:changed|set) " + SETTING + r")\b")
+WILL = (r"^(?:i'll|i will|let me|i'm going to|i am going to)\s+(?:now\s+|just\s+|go ahead and\s+)?(?:open|launch|mute|unmute|pause|resume|close|skip|pull up|bring up|(?:turn|switch|put) "
+        + PARTICLE + r"|switch to|(?:change|set) " + SETTING + r")\b")
+FINISHED = r"^(?:(?:all\s+)?done|(?:it's|that's|it is|that is)\s+(?:all\s+)?done|(?:you're\s+|you are\s+)?all set|there you go)\W*$"
+STATE = r"\b(?:is|are)\s+now\s+(?:open|on|off|playing|paused|muted|unmuted|showing|up|on screen)\b|\bnow\s+(?:playing|showing|open)\s+on\s+(?:the\s+)?(?:tv|telly|screen)\b|\bvolume\s+(?:is\s+)?now\b"
+NEGATED = r"\b(?:can't|cannot|can not|couldn't|could not|unable|not able|didn't|did not|don't|do not|won't|wasn't|isn't|haven't|not)\b"
+PATTERNS = {'LEAD': LEAD, 'DOING': DOING, 'DONE': DONE, 'WILL': WILL, 'FINISHED': FINISHED, 'STATE': STATE, 'NEGATED': NEGATED}
+_F = re.I | re.ASCII  # JavaScript's \w and \b without the u flag are ASCII
+_CLAIMS = [re.compile(p, _F) for p in (DOING, DONE, WILL, FINISHED)]
+_STATE, _LEAD, _NEGATED = re.compile(STATE, _F), re.compile(LEAD, _F), re.compile(NEGATED, _F)
+_SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
+
+NOT_DONE = "Sorry, I didn't manage to do that, so nothing has changed."
+CANT_YET = "I can't do that from here yet."
+# Chunks to read for a first sentence before judging what has come so far, and to hold a claim for a tool call.
+FIRST_SENTENCE_CHUNKS = 25
+CLAIM_HOLD_CHUNKS = 400
+
+_log = logging.getLogger(__name__)
+
+
+def straight(text):
+    return re.sub(r"\s+", ' ', re.sub(r"[‘’ʼ]", "'", str(text or ''))).strip()
+
+
+def sentence_claims(sentence):
+    """One sentence claims an action (questions and negated sentences never do)."""
+    s = straight(sentence)
+    if not s or re.search(r"\?\s*[\"')]*$", s) or _NEGATED.search(s):
+        return False
+    if _STATE.search(s):
+        return True
+    rest = _LEAD.sub('', s, count=1)
+    return any(p.search(rest) for p in _CLAIMS)
+
+
+def claims_action(text):
+    """A reply that says an action is happening or done (any sentence)."""
+    return any(sentence_claims(s) for s in _SENTENCE_END.split(straight(text)))
+
+
+def _verdict(text, final):
+    """'claim' or 'clear' from the first sentence that is more than an acknowledgement, or None while undecided."""
+    parts = _SENTENCE_END.split(straight(text))
+    for sentence in parts if final else parts[:-1]:
+        if not _LEAD.sub('', sentence, count=1).strip(' .!,'):
+            continue  # only "Sure!" / "Okay." so far
+        return 'claim' if sentence_claims(sentence) else 'clear'
+    return None
+
+
+async def _close(stream):
+    close = getattr(stream, 'aclose', None)
+    if close is not None:
+        try:
+            await close()
+        except BaseException:
+            pass
+
+
+async def honest_stream(stream, follow_up=False, tools=None):
+    """The reply stream with an action claim made without a tool replaced by an honest line (see module doc)."""
+    if follow_up:
+        async for item in stream:
+            yield item
+        return
+    held, text, verdict, chunks = [], '', None, 0
+    async for item in stream:
+        if not isinstance(item, str):
+            for h in held:
+                yield h
+            yield item
+            async for rest in stream:
+                yield rest
+            return
+        held.append(item)
+        text, chunks = text + item, chunks + 1
+        if verdict == 'claim':
+            if chunks >= CLAIM_HOLD_CHUNKS:
+                break
+            continue
+        verdict = _verdict(text, chunks >= FIRST_SENTENCE_CHUNKS)
+        if verdict == 'clear':
+            for h in held:
+                yield h
+            async for rest in stream:
+                yield rest
+            return
+    if verdict == 'claim' or claims_action(text):
+        await _close(stream)
+        _log.info('nodie.action_claim code=replaced')
+        yield NOT_DONE if tools else CANT_YET
+        return
+    for h in held:
+        yield h
