@@ -318,7 +318,7 @@ ${window.PhotosNote}`;
             this.unmuteBasePrompt = config.SYSTEM_PROMPT;
             this.messageQueue = Promise.resolve();
             const handler = new window.WebSocketHandler(config, {
-                onConnect: () => { this.curiosity?.reset();this.state.isConnected = true; if(window.RecognitionSession&&window.nodie?.analyseSpeakers){this.recognition ||= new window.RecognitionSession(this);this.recognition.start();} this.updateWSStatus('Connected'); this.checkIfFullyLoaded(); if(this.visionContext)this.visionContext.memoryBlocked=false; this.visionContext?.update(); this.refreshNowPlaying(); },
+                onConnect: () => { this.curiosity?.reset();this.state.isConnected = true; this.watchAttention(); if(window.RecognitionSession&&window.nodie?.analyseSpeakers){this.recognition ||= new window.RecognitionSession(this);this.recognition.start();} this.updateWSStatus('Connected'); this.checkIfFullyLoaded(); if(this.visionContext)this.visionContext.memoryBlocked=false; this.visionContext?.update(); this.refreshNowPlaying(); },
                 onClose: () => { this.setAnnouncementUserSpeaking(false); this.transcript?.finish(); this.state.isConnected = false; this.stopMicrophone(); this.stopPlayback(); this.updateWSStatus('Reconnecting...'); },
                 onError: error => this.showNotification(error.message, 'error'),
                 onMessage: data => {
@@ -333,6 +333,49 @@ ${window.PhotosNote}`;
         } catch (error) { this.updateWSStatus('Failed'); this.showNotification(error.message, 'error'); }
     },
 
+    /**
+     * Unmute mode: tell the backend audio gate whether she is on screen in a conversation (lib/attention.js:
+     * 'on-screen', 'window' or 'off'), so speech then needs no name. Sent on every connect and change.
+     */
+    watchAttention() {
+        if (!window.nodie?.attention) return;
+        if (!this.attentionWatched && window.nodie.onAttention) {
+            this.attentionWatched = true;
+            window.nodie.onAttention(value => { this.attentionState = value; this.sendAttention(); });
+            // History cleared, presence away or the setting off: the audio gate forgets silenced words and windows.
+            window.nodie.onVoiceForget?.(() => { this.drainToken = (this.drainToken || 0) + 1; this.sendSession({ nodie_forget: true }); });
+        }
+        window.nodie.attention().then(value => { this.attentionState = value; this.sendAttention(); }).catch(() => {});
+    },
+    /**
+     * The one place that says "she finished speaking at T": called only when her speech has actually finished
+     * playing (a streamed Unmute reply once playback drains, a spoken-control acknowledgement, a local-voice reply).
+     * Main's follow-up window (lib/attention.js) and the Unmute audio gate (audio_gate.py reply_played) both start now.
+     */
+    herSpeechEnded() {
+        window.nodie?.attentionReplied?.();
+        this.sendSession({ nodie_replied: true });
+    },
+    /** Her streamed reply was cut off or superseded: it opens no follow-up window. */
+    cancelDrain() { this.replyAudible = false; this.drainToken = (this.drainToken || 0) + 1; },
+    /** A streamed Unmute reply: wait until its decoded audio has played (at most 60 s), then herSpeechEnded(). */
+    repliedWhenDrained({ poll = 200, limit = 60000 } = {}) {
+        const token = this.drainToken = (this.drainToken || 0) + 1, started = Date.now();
+        const check = () => {
+            if (token !== this.drainToken) return;
+            if (this.state.audioPlayback?.announcementBusy?.() === true && Date.now() - started < limit) { setTimeout(check, poll); return; }
+            this.herSpeechEnded();
+        };
+        check();
+    },
+    sendSession(fields) {
+        if (this.localVoice || !this.state.isConnected || !this.state.wsHandler) return;
+        this.state.wsHandler.send({ type: 'session.update', session: { allow_recording: false, ...fields } });
+    },
+    sendAttention() {
+        if (this.localVoice || !this.state.isConnected || !this.state.wsHandler) return;
+        this.state.wsHandler.send({ type: 'session.update', session: { allow_recording: false, nodie_attention: ['on-screen', 'window'].includes(this.attentionState) ? this.attentionState : 'off' } });
+    },
     /** Unmute mode: send Sofa's now-playing report and the local clock now (her unprompted lines use them). */
     refreshNowPlaying() {
         if (this.localVoice || !window.NowPlayingRelay) return;
@@ -361,6 +404,13 @@ ${window.PhotosNote}`;
                 await this.playbackStopping;
                 if (data.type === 'input_audio_buffer.speech_started') this.setAnnouncementUserSpeaking(true);
                 if (['input_audio_buffer.speech_stopped', 'response.done', 'error'].includes(data.type)) this.setAnnouncementUserSpeaking(false);
+                // She finished speaking a reply: herSpeechEnded() once playback drains. Only a reply whose audio was
+                // actually handed to playback counts (replyAudible is set there, after the enrolment and
+                // control-only guards); a suppressed (<silent>) reply also ends with audio.done.
+                // Someone spoke over her (speech_started, a VAD interruption): playback is cut off, so the reply was not
+                // heard out; any drain already polling is cancelled too.
+                if (['response.created', 'input_audio_buffer.speech_started', 'unmute.interrupted_by_vad'].includes(data.type) || (data.type === 'nodie.turn' && ['gated', 'silent'].includes(data.outcome))) this.cancelDrain();
+                if (data.type === 'response.audio.done') { if (this.replyAudible) this.repliedWhenDrained(); this.replyAudible = false; }
                 if(['input_audio_buffer.speech_started','conversation.item.input_audio_transcription.delta','response.created','response.audio.delta'].includes(data.type)){this.lastUserSpeech=Date.now();if(!this.lastJournalCancel||Date.now()-this.lastJournalCancel>=1000){this.lastJournalCancel=Date.now();window.nodie?.cancelJournal?.().catch(()=>{});}}
                 // Guided enrolment pauses the conversation: read-aloud phrases and the spoken name are
                 // not requests, so replies are dropped and only the guide sees the transcript.
@@ -463,6 +513,7 @@ ${window.PhotosNote}`;
                     }
 
                     if (this.state.audioPlayback) {
+                        this.replyAudible = true;
                         await this.state.audioPlayback.processAudioDelta(bytes);
                     }
 
@@ -635,6 +686,7 @@ ${window.PhotosNote}`;
         window.nodie.onWindowMode?.(() => this.cameraDefault.evaluate());
     },
     stopPlayback() {
+        this.cancelDrain();
         const lipStop = this.streamingLips?.cancel();
         const playback = this.state.audioPlayback;
         this.state.audioPlayback = null;

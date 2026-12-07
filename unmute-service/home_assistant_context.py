@@ -31,6 +31,18 @@ def current_turn(history):
     assistant=next((m['content'] for m in reversed(history[previous+1:last]) if m.get('role')=='assistant' and isinstance(m.get('content'),str) and m['content'].strip()),'')
     return {'utterance':history[last]['content'][:600],'previousUser':history[previous]['content'][:600] if previous>=0 else '','previousAssistant':assistant[:600]}
 
+_gate={}
+def _confirms(text):
+    """audio_gate.confirms_for_you, from the sibling module (both are mounted side by side); False if missing."""
+    try:
+        if 'module' not in _gate:
+            import importlib.util
+            spec=importlib.util.spec_from_file_location('nodie_audio_gate_for_ha',os.path.join(os.path.dirname(os.path.abspath(__file__)),'audio_gate.py'))
+            module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module);_gate['module']=module
+        return _gate['module'].confirms_for_you(text)
+    except Exception:
+        return False
+
 def home_assistant_messages(messages,history,environ=None,now=None,config_path=MCP_CONFIG):
     environ=os.environ if environ is None else environ
     turn=current_turn(history)
@@ -44,7 +56,9 @@ def home_assistant_messages(messages,history,environ=None,now=None,config_path=M
     # previousAt is the stamp of the previous genuine utterance, known only if it was published here.
     previous_at=_published.get('previous_at') if turn['previousUser'] and _published.get('previous_text')==turn['previousUser'] else None
     environ['NODIE_HA_TURN']=json.dumps({**turn,'at':_published['at'],**({'previousAt':previous_at} if previous_at is not None else {})})
-    if not re.search(TOPIC,turn['utterance'],re.I) or not configured(config_path):return messages
+    # A confirmation ("It is for you") after a request she kept silent on (audio_gate.py confirmed): that request's topic counts.
+    topic=turn['utterance']+(' '+turn['previousUser'] if _confirms(turn['utterance']) else '')
+    if not re.search(TOPIC,topic,re.I) or not configured(config_path):return messages
     result=[dict(m) for m in messages]
     if result and result[0].get('role')=='system' and isinstance(result[0].get('content'),str):result[0]['content']+=POLICY
     return result
