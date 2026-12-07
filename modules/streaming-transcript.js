@@ -17,8 +17,12 @@ class StreamingTranscript {
         for(const turn of this.recentTurns){let changed=false;for(const word of turn.words||[]){const match=words.find(w=>w.start===word.start&&w.text===word.text);if(!match||!Number.isFinite(match.end)||match.end<word.start||match.end-word.start>5)continue;word.end=match.end;word.speaker=match.name||null;word.attribution=match.attribution==='possible-match'?'possible-match':'unattributed';changed=true;}if(changed&&!(turn===this.turn&&turn.role==='user'))this.save(turn);}
     }
     event(data) {
-        // The backend's audio gate dropped this speech (e.g. TV audio): it is never saved.
-        if (data.type === 'nodie.turn' && data.outcome === 'gated') { this.discard(); return; }
+        // The backend dropped this speech (gate: e.g. TV audio; silent: the model judged it not for
+        // her): it is never saved.
+        if (data.type === 'nodie.turn' && ['gated', 'silent'].includes(data.outcome)) { this.discard(); return; }
+        // A started response may still turn out silent, so the user's words wait for the first
+        // spoken word (role change below) or for the response to end.
+        if (data.type === 'response.created' && this.turn?.role === 'user') return;
         if (['response.created', 'response.audio.done', 'response.done', 'unmute.interrupted_by_vad'].includes(data.type)) this.finish();
         const role = data.type === 'conversation.item.input_audio_transcription.delta' ? 'user'
             : data.type === 'response.text.delta' ? 'assistant' : null;
@@ -32,8 +36,8 @@ class StreamingTranscript {
         // Match upstream Chatbot.add_chat_message_delta only for word events.
         const separator = this.wordDeltas && /\S$/.test(this.turn.content) && /^\S/.test(data.delta) ? ' ' : '';
         this.turn.content = (this.turn.content + separator + data.delta).slice(0, 2000);
-        // Spoken replies are checkpointed as they stream; user speech is saved only once the
-        // backend accepts it as a turn (a response starts), so gated speech never reaches disk.
+        // Spoken replies are checkpointed as they stream; user speech is saved only once she starts
+        // answering it (or the response ends), so gated or silenced speech never reaches disk.
         if (role === 'assistant' && !this.timer) this.timer = setTimeout(() => { this.timer = null; this.save(); }, 500);
     }
     save(target=this.turn) {

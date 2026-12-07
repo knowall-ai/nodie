@@ -270,7 +270,7 @@ class RepeatGuardTests(unittest.TestCase):
 
     def test_identical_reply_is_regenerated_once_with_a_nudge(self):
         make, calls = stream_of(self.PREVIOUS, 'The film is a comedy.')
-        out = collect(gate_module.guard_repeats(make, [{'role': 'system', 'content': 'P'}], self.PREVIOUS))
+        out = collect(gate_module.guard_reply(make, [{'role': 'system', 'content': 'P'}], self.PREVIOUS))
         self.assertEqual(''.join(out), 'The film is a comedy.')
         self.assertEqual(len(calls), 2)
         self.assertIn('do not repeat it', calls[1][0]['content'])
@@ -279,27 +279,27 @@ class RepeatGuardTests(unittest.TestCase):
     def test_near_identical_repeat_twice_falls_back(self):
         repeated = "i DON'T have access to private conversations sorry, about that!"
         make, calls = stream_of(repeated, repeated)
-        out = collect(gate_module.guard_repeats(make, [{'role': 'system', 'content': 'P'}], self.PREVIOUS))
+        out = collect(gate_module.guard_reply(make, [{'role': 'system', 'content': 'P'}], self.PREVIOUS))
         self.assertEqual(''.join(out), gate_module.REPEAT_FALLBACK)
         self.assertEqual(len(calls), 2)
 
     def test_different_reply_streams_through_unchanged(self):
         make, calls = stream_of("I don't know that one, but here's a guess.")
-        out = collect(gate_module.guard_repeats(make, [], self.PREVIOUS))
+        out = collect(gate_module.guard_reply(make, [], self.PREVIOUS))
         self.assertEqual(''.join(out), "I don't know that one, but here's a guess.")
         self.assertEqual(len(calls), 1)
 
     def test_short_previous_reply_is_not_guarded(self):
         make, calls = stream_of('Okay, done.')
-        self.assertEqual(''.join(collect(gate_module.guard_repeats(make, [], 'Okay, done.'))), 'Okay, done.')
+        self.assertEqual(''.join(collect(gate_module.guard_reply(make, [], 'Okay, done.'))), 'Okay, done.')
         self.assertEqual(len(calls), 1)
 
     def test_short_previous_reply_repeated_exactly_is_caught_but_an_extension_is_not(self):
         previous = 'The heating is now on.'
         make, calls = stream_of(previous + ' It will take ten minutes.')
-        self.assertEqual(''.join(collect(gate_module.guard_repeats(make, [], previous))), previous + ' It will take ten minutes.')
+        self.assertEqual(''.join(collect(gate_module.guard_reply(make, [], previous))), previous + ' It will take ten minutes.')
         make, calls = stream_of(previous, previous)
-        self.assertEqual(''.join(collect(gate_module.guard_repeats(make, [], previous))), gate_module.REPEAT_FALLBACK)
+        self.assertEqual(''.join(collect(gate_module.guard_reply(make, [], previous))), gate_module.REPEAT_FALLBACK)
 
     def test_tool_call_chunks_pass_through(self):
         chunk = object()
@@ -310,7 +310,57 @@ class RepeatGuardTests(unittest.TestCase):
                 yield chunk
                 yield ' checked.'
             return gen()
-        self.assertEqual(collect(gate_module.guard_repeats(make, [], 'I checked the weather already.')), ['I', chunk, ' checked.'])
+        self.assertEqual(collect(gate_module.guard_reply(make, [], 'I checked the weather already.')), ['I', chunk, ' checked.'])
+
+    def test_silent_sentinel_is_never_streamed_and_reports_silence(self):
+        for reply in ('<silent>', ' [Silent]. ', '*silent*', 'Silent.', '<silence>', '<silent> Sorry, carry on.'):
+            silenced = []
+            make, calls = stream_of(reply)
+            out = collect(gate_module.guard_reply(make, [], 'Some earlier reply with words.', on_silent=lambda: silenced.append(1)))
+            self.assertEqual(out, [], reply)
+            self.assertEqual(silenced, [1], reply)
+            self.assertEqual(len(calls), 1, 'a silent reply is not regenerated')
+
+    def test_sentinel_split_across_deltas_is_held_until_clear(self):
+        seen = []
+
+        def make(messages):
+            async def gen():
+                for part in ('<', 'sil', 'ent>'):
+                    seen.append(part)
+                    yield part
+            return gen()
+
+        async def run():
+            out = []
+            async for delta in gate_module.guard_reply(make, [], ''):
+                out.append((delta, len(seen)))
+            return out
+        self.assertEqual(asyncio.run(run()), [])
+
+    def test_words_that_merely_start_like_the_sentinel_are_spoken(self):
+        for reply in ('Silent Night is a carol.', 'Sil is short for Silvia.', '<b>Hello</b> there'):
+            make, _ = stream_of(reply)
+            silenced = []
+            self.assertEqual(''.join(collect(gate_module.guard_reply(make, [], '', on_silent=lambda: silenced.append(1)))), reply)
+            self.assertEqual(silenced, [])
+
+    def test_normal_reply_is_released_after_its_first_word(self):
+        seen = []
+
+        def make(messages):
+            async def gen():
+                for word in ('Sunny', ' all', ' day.'):
+                    seen.append(word)
+                    yield word
+            return gen()
+
+        async def run():
+            out = []
+            async for delta in gate_module.guard_reply(make, [], 'It will rain all day today.'):
+                out.append((delta, len(seen)))
+            return out
+        self.assertEqual(asyncio.run(run()), [('Sunny', 1), (' all', 2), (' day.', 3)])
 
     def test_previous_reply_skips_placeholder_and_interruption_mark(self):
         history = [{'role': 'system', 'content': 'P'}, {'role': 'assistant', 'content': 'Hello there —'},
@@ -537,6 +587,7 @@ class GeneratedHandlerTests(unittest.TestCase):
         self.assertNotEqual(self.again.returncode, 0)
         self.assertIn('already prepared', self.again.stderr)
         self.assertIn('class NodieTurn(BaseEvent[Literal["nodie.turn"]])', self.events)
+        self.assertIn('"silent"]', self.events)
         self.assertIn('nodie_push_to_talk: bool | None = None', self.events)
         self.assertIn('    NodieTurn,', self.events)
 
@@ -637,6 +688,42 @@ class GeneratedHandlerTests(unittest.TestCase):
                 return gen()
         words = self.run_async(self.handler._generate_response_task(LLM(), [{'role': 'system', 'content': 'P'}], []))
         self.assertEqual(''.join(words), gate_module.REPEAT_FALLBACK)
+
+    def test_silent_reply_speaks_nothing_and_drops_the_user_turn(self):
+        self.words('so then he told her everything')
+        self.end_turn()
+        self.drain()
+        self.handler.chatbot.chat_history.append({'role': 'assistant', 'content': ''})
+
+        class LLM:
+            def chat_completion(self, messages):
+                async def gen():
+                    yield '<silent>'
+                return gen()
+        self.assertIsNone(self.run_async(self.handler._generate_response_task(LLM(), [{'role': 'system', 'content': 'P'}], [])),
+                          'the task returns before any word or tool handling')
+        self.assertEqual(self.handler.chatbot.chat_history[-1], {'role': 'user', 'content': ''})
+        self.assertEqual(self.handler.chatbot.conversation_state(), 'waiting_for_user')
+        self.assertIn('tts', self.handler.quest_manager.removed)
+        events = self.drain()
+        turn = [e for e in events if e['type'] == 'nodie.turn']
+        self.assertEqual((turn[0]['outcome'], turn[0]['reason']), ('silent', 'open'))
+        self.assertNotIn('told', json.dumps(turn))
+        self.assertEqual(events[-1]['type'], 'response.audio.done')
+        self.assertFalse(self.handler._nodie_silent)
+
+    def test_silent_proactive_reply_leaves_no_trace(self):
+        self.handler.chatbot.chat_history += [{'role': 'user', 'content': 'hi'}, {'role': 'assistant', 'content': 'Hello.'},
+                                              {'role': 'user', 'content': ''}, {'role': 'assistant', 'content': ''}]
+
+        class LLM:
+            def chat_completion(self, messages):
+                async def gen():
+                    yield '[silent]'
+                return gen()
+        self.run_async(self.handler._generate_response_task(LLM(), [{'role': 'system', 'content': 'P'}], []))
+        self.assertEqual(self.handler.chatbot.chat_history[-2:], [{'role': 'assistant', 'content': 'Hello.'}, {'role': 'user', 'content': ''}])
+        self.assertEqual([e for e in self.drain() if e['type'] == 'nodie.turn'], [])
 
     def test_push_to_talk_session_flag(self):
         self.run_async(self.handler.update_session(types.SimpleNamespace(voice=None, nodie_push_to_talk=True)))

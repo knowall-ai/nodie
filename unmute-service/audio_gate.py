@@ -36,6 +36,12 @@ MERGE_WINDOW_SEC = 2.0
 REPEAT_MIN_WORDS = 4
 REPEAT_PREFIX_WORDS = 8
 REPEAT_FALLBACK = 'Sorry, was that for me?'
+# The model replies with this sentinel when speech was clearly not meant for her (SYSTEM-PROMPT.md).
+# Variants it might emit are accepted; a bare word counts only as the whole reply.
+SILENT_TOKEN = '<silent>'
+SILENT = re.compile(r"\W*silen(?:t|ce)\W*", re.I)
+SILENT_MARKER = re.compile(r"\s*[<\[(*{]+\s*silen(?:t|ce)\s*[>\])*}]", re.I)
+SILENT_PREFIX = re.compile(r"\W*(?:s(?:i(?:l(?:e(?:n(?:t|c|ce)?)?)?)?)?)?\W*")
 REPEAT_NUDGE = ('\nYour previous reply is already in this conversation; do not repeat it. If the latest '
                 'speech may be TV or background talk rather than someone speaking to you, say only: '
                 + REPEAT_FALLBACK)
@@ -47,6 +53,7 @@ STOP = re.compile(r"\b(?:stop|wait|hang on|hold on|shh+|be quiet)\b", re.I)
 # Hesitations and back-channel acknowledgements never interrupt on their own.
 FILLERS = frozenset('''a an and the so um umm uh uhh er erm hmm hm mm mmm mhm ah oh ooh huh yeah yes yep yup
 no nope ok okay right sure cool nice wow like well'''.split())
+OUTCOMES = ('replied', 'gated', 'merged', 'silent')
 REASONS = ('addressed', 'follow-up', 'push-to-talk', 'interruption', 'merged', 'open',
            'media-unaddressed', 'monologue')
 
@@ -198,6 +205,12 @@ class AudioGate:
         self.held = []
         return None if more_coming else self._finish()
 
+    def silenced(self):
+        """The model judged the turn not meant for her: nothing was spoken, the turn is dropped.
+        Returns the turn's metrics (outcome 'silent'), or None if no user turn was pending."""
+        metrics = self._finish()
+        return None if metrics is None else dict(metrics, outcome='silent')
+
     def _finish(self, interrupted=False):
         pending, self.pending = self.pending, None
         self.accepted_at = None
@@ -224,51 +237,81 @@ def nudged(messages):
     return result
 
 
-async def guard_repeats(make_stream, messages, previous, on_repeat=None):
-    """Stream reply words, holding back only those that match the start of the previous reply.
-    A reply that would repeat it is cut before it is spoken, regenerated once with a nudge, and
-    replaced by REPEAT_FALLBACK if it repeats again. Non-text chunks (tool calls) pass through."""
+def is_silent(text):
+    """The whole reply is the "not for me" sentinel, e.g. <silent>, [silent], silent."""
+    return bool(SILENT.fullmatch(text or ''))
+
+
+def starts_silent(text):
+    """The reply opens with a bracketed sentinel: suppress it whatever follows."""
+    return bool(SILENT_MARKER.match(text or ''))
+
+
+def could_be_silent(text):
+    """Text so far could still grow into the sentinel, so it must not reach speech yet."""
+    return bool(SILENT_PREFIX.fullmatch((text or '').lower()))
+
+
+async def guard_reply(make_stream, messages, previous, on_repeat=None, on_silent=None):
+    """Stream reply words to speech, holding back only words that could still be the <silent>
+    sentinel or the start of a repeat of the previous reply.
+    - A sentinel reply is never spoken: the stream stops and on_silent() is called.
+    - A reply repeating the previous one is cut before it is spoken, regenerated once with a
+      nudge, and replaced by REPEAT_FALLBACK if it repeats again.
+    Non-text chunks (tool calls) release anything held and pass through."""
     prev = words_of(previous)
-    if len(prev) < REPEAT_MIN_WORDS:
-        async for delta in make_stream(messages):
-            yield delta
-        return
+    guard_repeat = len(prev) >= REPEAT_MIN_WORDS
     for attempt in range(2):
         stream = make_stream(messages if attempt == 0 else nudged(messages))
-        held, matched, diverged, repeated = [], 0, False, False
+        held, released, outcome = [], False, None
+        maybe_silent, maybe_repeat = True, guard_repeat
         try:
             async for delta in stream:
-                if diverged:
+                if released:
                     yield delta
                     continue
                 if not isinstance(delta, str):
-                    diverged = True
+                    released = True
                     for h in held:
                         yield h
                     held = []
                     yield delta
                     continue
                 held.append(delta)
-                for word in words_of(delta):
-                    if matched < len(prev) and word == prev[matched]:
-                        matched += 1
-                    else:
-                        diverged = True
+                text = ''.join(held)
+                if maybe_silent:
+                    if starts_silent(text):
+                        outcome = 'silent'
                         break
-                if diverged:
+                    maybe_silent = could_be_silent(text)
+                if maybe_repeat:
+                    words = words_of(text)
+                    if len(words) > len(prev) or words != prev[:len(words)]:
+                        maybe_repeat = False
+                    elif len(words) >= REPEAT_PREFIX_WORDS:
+                        outcome = 'repeat'
+                        break
+                if not maybe_silent and not maybe_repeat:
+                    released = True
                     for h in held:
                         yield h
                     held = []
-                elif matched >= REPEAT_PREFIX_WORDS:
-                    repeated = True
-                    break
-            # A short previous reply counts as repeated only if this reply ends where it ended.
-            repeated = repeated or (not diverged and matched == len(prev))
+            if outcome is None and not released:
+                text = ''.join(held)
+                if is_silent(text):
+                    outcome = 'silent'
+                elif maybe_repeat and words_of(text) == prev:
+                    # A short previous reply counts as repeated only if this reply ends where it ended.
+                    outcome = 'repeat'
         finally:
             close = getattr(stream, 'aclose', None)
-            if repeated and close is not None:
+            if outcome is not None and close is not None:
                 await close()
-        if not repeated:
+        if outcome == 'silent':
+            if on_silent is not None:
+                on_silent()
+            return
+        if outcome is None:
             for h in held:
                 yield h
             return

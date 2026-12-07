@@ -332,7 +332,7 @@ Streaming voice trial: the speech transport is Unmute with Qwen. The current loc
                 if(window.DebugStream)this.debugStream ||= new window.DebugStream();
                 this.debugStream?.event(data);
                 // Text-free per-turn metrics from the backend audio gate go to the local diagnostic log.
-                if(data.type==='nodie.turn'){window.nodie?.logTurn?.(data)?.catch?.(()=>{});if(data.outcome==='gated')this.debugStream?.add?.('Ignored',data.reason==='monologue'?'Long speech not addressed to Nodie':'Not addressed to Nodie while something is playing');}
+                if(data.type==='nodie.turn'){window.nodie?.logTurn?.(data)?.catch?.(()=>{});if(data.outcome==='gated')this.debugStream?.add?.('Ignored',data.reason==='monologue'?'Long speech not addressed to Nodie':'Not addressed to Nodie while something is playing');if(data.outcome==='silent')this.debugStream?.add?.('Ignored','Nodie judged that speech was not for her');}
                 this.curiosity?.event(data);
                 if(window.NowPlayingRelay)this.nowPlaying ||= new window.NowPlayingRelay(this);void this.nowPlaying?.event(data);
                 this.recognition?.event(data);

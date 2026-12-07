@@ -8,7 +8,7 @@ Where user speech becomes a language-model turn in Unmute:
               then calls _generate_response(), which sends the user message to the model.
 This adapter routes each word through _nodie_stt_word (hold, merge or interrupt while she speaks),
 replaces the post-flush _generate_response() with _nodie_end_turn (addressing gate), turns off
-voice-activity-only interruption, guards the reply stream against repeats and emits a per-turn
+voice-activity-only interruption, suppresses <silent> replies, guards the reply stream against repeats and emits a per-turn
 nodie.turn metrics event (no text) that Nod.ie writes to its local diagnostic log.
 It also replaces the misleading "System prompt MISSING AVAILABLE TOOLS section" checks: Nod.ie's
 constant prompt has no upstream "# TRANSCRIPTION ERRORS" anchor for a tools section, and tool
@@ -28,7 +28,7 @@ for anchor in ('class SessionConfig(BaseModel):', 'ServerEvent = Union['):
     if events.count(anchor) != 1:
         raise SystemExit('Unsupported Unmute session schema')
 events = events.replace('class SessionConfig(BaseModel):', '''class NodieTurn(BaseEvent[Literal["nodie.turn"]]):
-    outcome: Literal["replied", "gated", "merged"]
+    outcome: Literal["replied", "gated", "merged", "silent"]
     reason: Literal["addressed", "follow-up", "push-to-talk", "interruption", "merged", "open", "media-unaddressed", "monologue"]
     interrupted: bool = False
     tool: bool = False
@@ -69,6 +69,7 @@ def statements(source):
 method('__init__').body[:0] = statements('''
 from unmute.audio_gate import AudioGate
 self._nodie_gate = AudioGate()
+self._nodie_silent = False
 ''')
 
 # --- Words: hold, merge or interrupt while she speaks ------------------------------------------
@@ -111,6 +112,10 @@ tools = one((n for n in ast.walk(response) if isinstance(n, ast.If) and ast.unpa
 tools.body[:0] = statements('self._nodie_gate.tool_called()')
 stream = one((n for n in ast.walk(response) if isinstance(n, ast.AsyncFor) and ast.unparse(n.iter) == 'rechunk_to_words(llm.chat_completion(messages))'), 'reply stream')
 stream.iter = ast.parse('self._nodie_reply_words(llm, messages)', mode='eval').body
+# A <silent> reply (speech clearly not for her) stops here: nothing spoken, the user turn dropped.
+parent = one((n for n in ast.walk(response) if isinstance(getattr(n, 'body', None), list) and any(m is stream for m in n.body)), 'reply stream block')
+index = next(i for i, m in enumerate(parent.body) if m is stream)
+parent.body[index + 1:index + 1] = statements("if self._nodie_silent:\n    await self._nodie_silence()\n    return")
 
 # --- Tools travel through the model API, not the prompt ----------------------------------------
 init_mcp = method('_initialize_mcp')
@@ -199,11 +204,30 @@ async def _nodie_reply_done(self):
     await self._nodie_emit_turn(self._nodie_gate.assistant_finished(text, more_coming=self.needs_response_after_tool))
 
 def _nodie_reply_words(self, llm, messages):
-    from unmute.audio_gate import guard_repeats, previous_reply
+    from unmute.audio_gate import guard_reply, previous_reply
+    self._nodie_silent = False
     def repeated(attempt):
         logger.info('Repeated reply suppressed before speech')
-    return guard_repeats(lambda m: rechunk_to_words(llm.chat_completion(m)), messages,
-                         previous_reply(self.chatbot.chat_history, INTERRUPTION_CHAR), repeated)
+    def silent():
+        self._nodie_silent = True
+    return guard_reply(lambda m: rechunk_to_words(llm.chat_completion(m)), messages,
+                       previous_reply(self.chatbot.chat_history, INTERRUPTION_CHAR), repeated, silent)
+
+async def _nodie_silence(self):
+    """The model replied <silent>: speak nothing, keep no reply, and drop the user turn."""
+    self._nodie_silent = False
+    logger.info('Reply suppressed: speech was not for Nodie')
+    await self.quest_manager.remove('tts')
+    history = self.chatbot.chat_history
+    if history and history[-1].get('role') == 'assistant':
+        history.pop()
+    metrics = self._nodie_gate.silenced()
+    if metrics is not None and history and history[-1].get('role') == 'user':
+        history[-1]['content'] = ''
+    elif not history or history[-1].get('role') != 'user':
+        await self.add_chat_message_delta('', 'user')
+    await self._nodie_emit_turn(metrics)
+    await self.output_queue.put(ora.ResponseAudioDone())
 ''')
 
 ast.fix_missing_locations(tree)

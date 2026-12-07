@@ -209,15 +209,15 @@ generated `unmute_handler.py` (run by `prepare-backend.py`, mounted by `compose.
 | `_stt_loop` (each STT word) | first word over her reply interrupts her | held out of history and transcript; interrupts only on her name, or (nothing playing) a stop word or 2+ meaningful words within 3 s; within 2 s of an accepted turn it merges into that turn instead |
 | `receive` (voice activity) | any speech after 3 s interrupts her | off; the word rule decides |
 | `receive` (after the pause flush) | every utterance goes to the model | `_nodie_end_turn`: while Sofa reports media playing, only addressed speech, a reply within 5 s (10 s after her question) of her speaking, or push-to-talk; with nothing playing, an unbroken un-named monologue (25 s+, 50+ words) is dropped |
-| reply stream | — | a reply repeating the previous one is cut before speech, regenerated once, then "Sorry, was that for me?" |
+| reply stream | — | a `<silent>` reply (the prompt's sentinel for speech clearly not meant for her) is never spoken: its first tokens are held until they cannot be the sentinel, then the reply and the user turn are dropped (`nodie.turn` outcome `silent`); a reply repeating the previous one is cut before speech, regenerated once, then "Sorry, was that for me?" |
 
 Media state comes from Sofa's now-playing report, relayed by `modules/now-playing-relay.js` on
 speech start and on any session event once 20 s old; a missing or stale (90 s+) report counts as nothing playing. Dropped speech is
 never sent to the model and never saved (`modules/streaming-transcript.js` saves user speech only
-once a reply starts and discards it on a `nodie.turn` gated event). Each turn emits a text-free
+once she starts answering, and discards it on a gated or silent `nodie.turn` event). Each turn emits a text-free
 `nodie.turn` event (outcome, reason, interrupted, tool, latency, words, duration) that Nod.ie writes
 to its local `nodie.jsonl` log as `voice.turn`. Push-to-talk is `Ctrl+Shift+T` in the avatar window.
-Local mode applies the media addressing rule and the repeat fallback in `lib/audio-gate.js`.
+Local mode applies the media addressing rule, the `<silent>` sentinel and the repeat fallback via `lib/audio-gate.js`.
 Thresholds are constants at the top of `audio_gate.py` (and `lib/audio-gate.js`).
 
 ### External Services

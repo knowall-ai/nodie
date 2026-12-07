@@ -143,3 +143,37 @@ test('renderer forwards text-free turn metrics and sends push-to-talk to the bac
     assert.equal(renderer.pushToTalk(), true);
     assert.equal(sent[0].type, 'session.update'); assert.equal(sent[0].session.nodie_push_to_talk, true);
 });
+
+test('silent sentinel variants are recognised; ordinary words are not', () => {
+    const { isSilentReply } = require('../../lib/audio-gate');
+    for (const reply of ['<silent>', ' [Silent]. ', '*silent*', 'Silent.', '<silence>', '<silent> sorry']) assert.ok(isSilentReply(reply), reply);
+    for (const reply of ['Silent Night is a carol.', 'It was a silent film.', 'Was that for me?', '']) assert.equal(isSilentReply(reply), false, reply);
+});
+
+test('local mode: a <silent> reply speaks nothing and saves no history', async () => {
+    const appended = [], logs = []; let ttsCalls = 0;
+    const historyStore = { load: async () => ({ epoch: 'e', turns: [] }), append: async (...args) => { appended.push(args); return { epoch: 'e', turns: [] }; } };
+    const voice = new LocalVoice({ config, historyStore, logger: { write: (level, event, fields) => logs.push([event, fields]) }, nowPlaying: async () => ({ state: 'unavailable' }), fetchImpl: async url => {
+        if (url.includes('transcriptions')) return Response.json({ text: 'and then the detective opened the door' });
+        if (url.includes('/api/chat')) return Response.json({ message: { tool_calls: [{ function: { name: 'respond_to_user', arguments: { reply: '<silent>' } } }] } });
+        if (url.includes('/api/tts')) ttsCalls++;
+        return new Response(wav());
+    } });
+    const result = await voice.converse(new Uint8Array(200));
+    assert.equal(result.silent, true); assert.equal(result.reply, ''); assert.equal(result.transcript, '');
+    assert.equal(ttsCalls, 0); assert.equal(appended.length, 0);
+    assert.equal(logs.find(([event]) => event === 'voice.turn')[1].status, 'silent');
+});
+
+test('transcript keeps the user turn pending through response start and drops it if the reply is silent', async () => {
+    const saved = [];
+    const transcript = new Transcript({ transcriptSession: async () => ({ epoch: 'e' }), saveTranscript: async (epoch, turn) => { saved.push({ ...turn }); return { saved: true, epoch }; } }, () => assert.fail('save failed'), { wordDeltas: true });
+    await transcript.start();
+    transcript.event({ type: 'conversation.item.input_audio_transcription.delta', delta: 'narration', start_time: 1 });
+    transcript.event({ type: 'response.created' });
+    transcript.event({ type: 'nodie.turn', outcome: 'silent', reason: 'open' });
+    transcript.event({ type: 'response.audio.done' });
+    await transcript.queue;
+    assert.equal(saved.length, 0);
+    assert.equal(turnLogFields({ outcome: 'silent', reason: 'open', words: 1 }).status, 'silent');
+});
