@@ -516,3 +516,46 @@ test('lib/ai-endpoints.js is the kit host check', async () => {
     assert.equal((await kit.checkHost('http://host.docker.internal:8096', { lookup: async () => [{ address: '8.8.8.8' }] })).refusal, 'remote-host');
     assert.equal((await kit.checkHost('https://api.example.org/x', { allowHosts: ['api.example.org'], lookup: async () => [{ address: '93.184.216.34' }] })).refusal, null);
 });
+
+test('an encrypted overlay address (Tailscale) may use plain http under the switch, decided by the resolved address only', async () => {
+    const at = address => async () => [{ address, family: address.includes(':') ? 6 : 4 }];
+    // Still needs the owner's switch.
+    assert.equal((await kit.checkHost('http://100.100.1.2:8096/')).refusal, 'remote-host');
+    assert.equal((await kit.checkHost('http://media.tail1234.ts.net:8096/', { lookup: at('100.100.1.2') })).refusal, 'remote-host');
+    // With it, http to 100.64.0.0/10 is allowed, and pinned to the checked address.
+    for (const ip of ['100.64.0.1', '100.100.1.2', '100.127.255.254']) assert.equal((await kit.checkHost(`http://${ip}:8096/`, { allowRemote: true })).refusal, null, ip);
+    const named = await kit.checkHost('http://media.tail1234.ts.net:8096/', { allowRemote: true, lookup: at('100.100.1.2') });
+    assert.equal(named.refusal, null);
+    assert.ok(named.lookup, 'pinned');
+    // Just outside the range, a .ts.net name answering publicly, or a mixed answer: https only.
+    for (const ip of ['100.63.255.255', '100.128.0.1']) assert.equal((await kit.checkHost(`http://${ip}:8096/`, { allowRemote: true })).refusal, 'insecure-remote', ip);
+    assert.equal((await kit.checkHost('http://media.tail1234.ts.net:8096/', { allowRemote: true, lookup: at('203.0.113.9') })).refusal, 'insecure-remote');
+    assert.equal((await kit.checkHost('http://media.tail1234.ts.net:8096/', { allowRemote: true, lookup: async () => [{ address: '100.100.1.2', family: 4 }, { address: '203.0.113.9', family: 4 }] })).refusal, 'insecure-remote');
+    // Settings' check agrees, and does not mark the overlay approval https-only.
+    const checked = await kit.checkedEndpoint('http://media.tail1234.ts.net:8096/', { allowRemote: true, lookup: at('100.100.1.2') });
+    assert.equal(checked.refusal, null);
+    assert.equal(kit.approvalOf(checked).httpsOnly, false);
+    assert.equal((await kit.checkedEndpoint('http://203.0.113.9:8096/', { allowRemote: true })).refusal, 'insecure-remote');
+    // Tailscale's IPv6 range is inside fd00::/8, which already counts as the home network.
+    assert.equal(kit.overlayIp('fd7a:115c:a1e0::1'), true);
+    assert.equal((await kit.checkHost('http://[fd7a:115c:a1e0::1]:8096/')).refusal, null);
+    // An internet service named in allowHosts is still https only.
+    assert.equal((await kit.checkHost('http://api.example.com/', { allowHosts: ['api.example.com'], lookup: at('203.0.113.9') })).refusal, 'insecure-remote');
+});
+
+test('a write whose intent check cannot run says so: not-checked with its code, never a silent failure', async () => {
+    // The real check: a model server outside the home network on plain http is refused before the turn is sent.
+    await assert.rejects(kit.checkTurnIntent({ url: 'http://203.0.113.9:11434', model: 'm', instruction: 'i', turn: { utterance: 'Nodie, do it' }, proposal: {}, allowRemote: true }), error => error.code === 'intent-insecure-remote');
+    const gate = await kit.intentGatedWrite({ turn: { utterance: 'Nodie, do it' }, instruction: 'i', proposal: {}, settings: { url: 'http://203.0.113.9:11434', model: 'm', allowRemote: true }, write: () => { throw new Error('must not write'); } });
+    assert.deepEqual(gate, { allowed: false, code: 'intent-insecure-remote' });
+    let wrote = false;
+    const host = kit.createToolHost({ id: 'demo', tools: [{ name: 'set_x', description: 'd', inputSchema: { type: 'object', properties: {}, additionalProperties: false }, effect: 'write', sensitivity: 'household', intent: { instruction: 'i', proposal: () => ({}) }, handler: async () => { wrote = true; return { status: 'ok' }; } }], intent: { settings: { url: 'http://203.0.113.9:11434', model: 'm', allowRemote: true } } });
+    const result = await host.call('set_x', {}, { turn: { utterance: 'Nodie, set x' } });
+    assert.equal(result.status, 'not-checked');
+    assert.equal(result.code, 'intent-insecure-remote');
+    assert.match(result.reason, /couldn't be checked/);
+    assert.equal(wrote, false);
+    // Checked and refused keeps its own wording.
+    const refused = kit.createToolHost({ id: 'demo', tools: [{ name: 'set_x', description: 'd', inputSchema: { type: 'object', properties: {}, additionalProperties: false }, effect: 'write', sensitivity: 'household', intent: { instruction: 'i', proposal: () => ({}) }, handler: async () => ({ status: 'ok' }) }], intent: { check: async () => false } });
+    assert.equal((await refused.call('set_x', {}, { turn: { utterance: 'Nodie, set x' } })).status, 'not-authorized');
+});

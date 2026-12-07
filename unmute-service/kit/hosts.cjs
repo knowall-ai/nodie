@@ -36,6 +36,19 @@ function privateIp(ip) {
     if (hex) { const hi = parseInt(hex[1], 16), lo = parseInt(hex[2], 16); return privateV4(`${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`); }
     return /^fd[0-9a-f]{2}:/.test(address);
 }
+/**
+ * A WireGuard-encrypted overlay address (Tailscale's ranges: 100.64.0.0/10, and fd7a:115c:a1e0::/48,
+ * which fd00::/8 already counts as private). The traffic is encrypted on the wire, so under the
+ * owner's remote switch plain http to it is allowed. Decided by the resolved address only, never by a
+ * name such as *.ts.net, and the connection is pinned to that address.
+ */
+function overlayIp(ip) {
+    const address = ip.replace(/^\[|\]$/g, '').split('%')[0].toLowerCase();
+    if (net.isIPv4(address)) { const [a, b] = address.split('.').map(Number); return a === 100 && b >= 64 && b <= 127; }
+    return net.isIPv6(address) && /^fd7a:115c:a1e0:/.test(address);
+}
+/** Outside the home network and not on an encrypted overlay: the only addresses that need https. */
+const needsHttps = ip => !privateIp(ip) && !overlayIp(ip);
 
 /**
  * The original endpoint guard for speech, model and memory services (http/ws/neo4j/bolt URLs).
@@ -119,7 +132,8 @@ async function checkHost(value, { allowRemote = false, allowHosts = [], lookup =
     if (!['http:', 'https:', 'ws:', 'wss:'].includes(url.protocol) || url.username || url.password) return { refusal: 'bad-url' };
     const host = url.hostname.replace(/^\[|\]$/g, '').toLowerCase();
     const secure = ['https:', 'wss:'].includes(url.protocol);
-    const remote = () => (httpsForRemote !== false && !secure ? { refusal: 'insecure-remote' } : null);
+    // https outside the home network, except to an encrypted overlay address (decided per resolved address).
+    const remote = (addresses = null) => (httpsForRemote !== false && !secure && (addresses ? addresses.some(a => needsHttps(a.address)) : needsHttps(host)) ? { refusal: 'insecure-remote' } : null);
     const resolve = async () => {
         let addresses;
         try { addresses = await lookup(host); } catch { return null; }
@@ -134,14 +148,14 @@ async function checkHost(value, { allowRemote = false, allowHosts = [], lookup =
         const addresses = await resolve();
         if (!addresses) return { refusal: 'dns-failed' };
         if (addresses.some(a => privateIp(a.address))) return { refusal: 'private-host' };
-        return remote() || approve(host, addresses);
+        return (httpsForRemote !== false && !secure ? { refusal: 'insecure-remote' } : null) || approve(host, addresses);
     }
     // The owner allowed any host and the caller opted out of https: no answer is refused, so nothing to pin.
     if (allowRemote && httpsForRemote === false) return approve(host, null);
     const addresses = await resolve();
     if (!addresses) return { refusal: 'dns-failed' };
     if (addresses.every(a => privateIp(a.address))) return approve(host, addresses);
-    return allowRemote ? remote() || approve(host, addresses) : { refusal: 'remote-host' };
+    return allowRemote ? remote(addresses) || approve(host, addresses) : { refusal: 'remote-host' };
 }
 
 /**
@@ -181,11 +195,11 @@ async function checkedEndpoint(value, { allowRemote = false, lookup, httpsForRem
             try { addresses = await resolve(host); } catch { return { refusal: 'dns-failed' }; }
             if (!Array.isArray(addresses) || !addresses.length || !addresses.every(a => a && typeof a.address === 'string' && net.isIP(a.address))) return { refusal: 'dns-failed' };
         }
-        const outside = net.isIP(host) ? !privateIp(host) : addresses.some(a => !privateIp(a.address));
+        const outside = net.isIP(host) ? needsHttps(host) : addresses.some(a => needsHttps(a.address));
         if (outside && !['https:', 'wss:'].includes(url.protocol)) return { refusal: 'insecure-remote' };
         return approve(host, addresses, { httpsOnly: outside });
     }
     return approve(host, addresses);
 }
 
-module.exports = { checkedEndpoint, DOCKER_HOST, privateIp, endpointRefusal, allowRemoteAi, allowRemoteConnections, allowRemoteFromEnv, staticRefusal, checkHost, approvalOf, pinnedLookup };
+module.exports = { checkedEndpoint, DOCKER_HOST, privateIp, overlayIp, endpointRefusal, allowRemoteAi, allowRemoteConnections, allowRemoteFromEnv, staticRefusal, checkHost, approvalOf, pinnedLookup };

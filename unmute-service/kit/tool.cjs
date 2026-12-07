@@ -24,7 +24,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { deadline: makeDeadline, KitError } = require('./safe-fetch.cjs');
 const { envelope } = require('./untrusted.cjs');
-const { intentGatedWrite } = require('./intent.cjs');
+const { intentGatedWrite, INTENT_FAILURES, NOT_CHECKED } = require('./intent.cjs');
 
 const EFFECTS = new Set(['read', 'write']);
 const SENSITIVITY = ['public', 'household', 'private'];
@@ -222,7 +222,7 @@ function createToolHost({ id, tools, source, context, call, trust, maxChars = 24
                 if (tool.effect === 'write' && !tool.intent.custom) {
                     // The host runs the gate, so a write handler cannot leave it out.
                     const gate = await intentGatedWrite({ turn: ctx.turn, instruction: tool.intent.instruction, proposal: tool.intent.proposal(args, ctx), settings: intent.settings || {}, deadline: dl, ...(intent.check ? { check: intent.check } : {}), ...(intent.fetchImpl ? { fetchImpl: intent.fetchImpl } : {}), write: () => allowance() ? tool.handler(args, ctx) : limited });
-                    if (!gate.allowed) return wrap({ status: 'not-authorized', code: gate.code, reason: 'The request could not be confirmed as yours, so nothing was changed.' }, tool);
+                    if (!gate.allowed) return wrap(INTENT_FAILURES.has(gate.code) ? { status: 'not-checked', code: gate.code, reason: NOT_CHECKED } : { status: 'not-authorized', code: gate.code, reason: 'The request could not be confirmed as yours, so nothing was changed.' }, tool);
                     return wrap(gate.result, tool);
                 }
                 return wrap(allowance() ? await tool.handler(args, ctx) : limited, tool);

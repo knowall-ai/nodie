@@ -43,7 +43,9 @@ async function checkTurnIntent({ fetchImpl, url, model, instruction, turn, propo
         const { safeFetch } = require('./safe-fetch.cjs');
         let response;
         try { response = await safeFetch(target, { method: 'POST', headers, body, timeoutMs, signal, maxBytes: 64 * 1024, allowRemote, acceptStatus: 'any' }); }
-        catch { throw fail('intent-unavailable'); }
+        // A model server outside the home network on plain http is never sent the turn (https default):
+        // its own code, so the refusal is clear in logs rather than looking like an outage.
+        catch (error) { throw fail(error?.code === 'insecure-remote' ? 'intent-insecure-remote' : 'intent-unavailable'); }
         if (!response.ok) throw fail('intent-unavailable');
         try { reply = response.json(); } catch { throw fail('intent-invalid'); }
     }
@@ -65,7 +67,8 @@ function intentSettings(env = process.env, prefixes = ['NODIE_INTENT', 'HA_INTEN
 /**
  * Run `write()` only after a fresh, genuine turn passes the intent check, inside the call's deadline.
  * Resolves { allowed: true, result } or { allowed: false, code } with code one of:
- * no-turn, not-authorized, intent-unavailable, intent-invalid, not-sent (too little time left to act).
+ * no-turn, not-authorized, intent-unavailable, intent-insecure-remote (the model server is outside the
+ * home network on plain http), intent-invalid, not-sent (too little time left to act).
  *   turn: the real turn (currentTurn() in a bridge) — never anything from tool arguments
  *   instruction, proposal: what the checker is asked; proposal strings must already be cleaned
  *   settings: { url, model, numCtx } (intentSettings()); deadline: a kit deadline
@@ -77,10 +80,18 @@ async function intentGatedWrite({ turn, instruction, proposal, settings = {}, de
     if (budget <= 0) return { allowed: false, code: 'not-sent' };
     let allowed;
     try { allowed = await check({ ...(fetchImpl ? { fetchImpl } : {}), url: settings.url, model: settings.model, numCtx: settings.numCtx, allowRemote: Boolean(settings.allowRemote), instruction, turn, proposal, timeoutMs: budget, signal: deadline?.signal }); }
-    catch (error) { return { allowed: false, code: error?.code === 'intent-invalid' ? 'intent-invalid' : 'intent-unavailable' }; }
+    catch (error) { return { allowed: false, code: INTENT_FAILURES.has(error?.code) ? error.code : 'intent-unavailable' }; }
     if (allowed !== true) return { allowed: false, code: 'not-authorized' };
     if (deadline && deadline.left() < reserveMs) return { allowed: false, code: 'not-sent' };
     return { allowed: true, result: await write() };
 }
 
-module.exports = { currentTurn, checkTurnIntent, intentGatedWrite, intentSettings, clean, MAX_TURN_AGE_MS };
+/** Codes for "the change could not be checked" (as opposed to "checked and not allowed"). */
+const INTENT_FAILURES = new Set(['intent-unavailable', 'intent-invalid', 'intent-insecure-remote']);
+/** The sentence for a write the intent check could not run on: nothing changed, and she says so. */
+const NOT_CHECKED = "The change couldn't be checked, so nothing was changed. Tell the person the change couldn't be checked; do not say it happened.";
+
+/** For an integration running its own check: the result when it failed to run, otherwise null. */
+const notChecked = error => (INTENT_FAILURES.has(error?.code) ? { status: 'not-checked', code: error.code, reason: NOT_CHECKED } : null);
+
+module.exports = { INTENT_FAILURES, NOT_CHECKED, notChecked, currentTurn, checkTurnIntent, intentGatedWrite, intentSettings, clean, MAX_TURN_AGE_MS };
