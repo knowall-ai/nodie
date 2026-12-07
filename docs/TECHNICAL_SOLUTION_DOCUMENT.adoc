@@ -53,6 +53,8 @@ include::SOFA-SCREEN.adoc[]
 
 include::SOFA-VOICE.adoc[]
 
+include::VOLUME.adoc[]
+
 include::WAKE-WORD.adoc[]
 
 include::VISION.adoc[]
