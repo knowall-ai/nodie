@@ -611,7 +611,7 @@ test('watch history: questions read Sofa\'s list and speak at most three short t
     const sofa = await historySofa();
     try {
         const screen = new SofaScreen({ file: sofa.file, now: () => NOW });
-        assert.deepEqual(await screen.voiceCommand('Nodie, what was I watching on YouTube?'), { handled: true, action: 'recent', status: 'ok', say: 'Earlier today on YouTube: Volcanoes of Iceland explained, Bluey Sleepytime full episode and Minecraft volcano build.' });
+        assert.deepEqual(await screen.voiceCommand('Nodie, what was I watching on YouTube?'), { handled: true, action: 'recent', status: 'ok', say: 'Earlier today on YouTube: Volcanoes of Iceland explained, Bluey Sleepytime full episode and Minecraft volcano build.', note: history.NOTES.recent(3) });
         assert.deepEqual(sentOf(sofa, 'recent')[0], { v: 1, cmd: 'recent', appId: 'youtube', limit: 20 });
         assert.equal((await screen.voiceCommand('Nodie, what did we watch on Netflix last night?')).say, 'Last night on Netflix: The Crown.');
         assert.equal((await screen.voiceCommand('Nodie, what was the last thing we watched?')).say, 'Recently: Volcanoes of Iceland explained on YouTube earlier today, Bluey Sleepytime full episode on YouTube earlier today and The Crown on Netflix last night.');
@@ -648,7 +648,7 @@ test('watch history: resume the last, the second one, that, or the one about X',
     const sofa = await historySofa();
     try {
         const screen = new SofaScreen({ file: sofa.file, now: () => NOW });
-        assert.deepEqual(await screen.voiceCommand('Nodie, open the last video I was watching'), { handled: true, action: 'resume', status: 'done', say: 'Putting Volcanoes of Iceland explained back on.' });
+        assert.deepEqual(await screen.voiceCommand('Nodie, open the last video I was watching'), { handled: true, action: 'resume', status: 'done', say: 'Putting Volcanoes of Iceland explained back on.', note: history.NOTES.resumed });
         assert.deepEqual(sentOf(sofa, 'resume').at(-1), { v: 1, cmd: 'resume', id: 'yt-1' });
         assert.equal((await screen.voiceCommand('Nodie, play the last thing we watched on Netflix')).say, 'Finding The Crown on Netflix.', 'search-kind items are found, not "put back on"');
         assert.deepEqual(sentOf(sofa, 'resume').at(-1), { v: 1, cmd: 'resume', id: 'nf-1' });
@@ -718,7 +718,7 @@ test('watch history: while something is playing, ask "Put X back on?"; only a ye
     const sofa = await historySofa();
     try {
         const screen = new SofaScreen({ file: sofa.file, now: () => now, nowPlaying: async () => playing });
-        assert.deepEqual(await screen.voiceCommand('Nodie, put the last one back on'), { handled: true, action: 'resume', status: 'confirm', say: 'Put Volcanoes of Iceland explained back on?' });
+        assert.deepEqual(await screen.voiceCommand('Nodie, put the last one back on'), { handled: true, action: 'resume', status: 'confirm', say: 'Put Volcanoes of Iceland explained back on?', note: history.NOTES.confirm });
         assert.equal(sentOf(sofa, 'resume').length, 0);
         assert.equal((await screen.voiceCommand('yes please')).say, 'Putting Volcanoes of Iceland explained back on.');
         assert.deepEqual(sentOf(sofa, 'resume'), [{ v: 1, cmd: 'resume', id: 'yt-1' }]);
