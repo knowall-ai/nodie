@@ -1,26 +1,45 @@
 #!/usr/bin/env python3
-"""Aggregate results/*.summary.json into a Markdown/AsciiDoc-friendly table and list failures per model."""
+"""Re-score results/*.jsonl with the current metrics, print a table per run and the failures per run.
+Usage: report.py [results-dir] [label ...]"""
 import json, sys
 from collections import Counter
 from pathlib import Path
-d = Path(sys.argv[1] if len(sys.argv) > 1 else Path(__file__).with_name("results"))
-cols = ["tool_correct", "args_valid", "false_calls_on_negatives", "refusals_when_tool_needed", "unprefixed_name", "tool_call_as_text", "multi_turn_ok",
-        "context_answers_ok", "followup_ok", "first_token_p50", "first_token_p95", "total_p50", "total_p95", "tok_per_s_p50", "prompt_tokens_max"]
-sums = [json.loads(p.read_text()) for p in sorted(d.glob("*.summary.json"))]
-print("| label | " + " | ".join(cols) + " |"); print("|---" * (len(cols) + 1) + "|")
-for s in sums:
-    print(f"| {s['label']} | " + " | ".join(str(s.get(c)) for c in cols) + " |")
-for s in sums:
-    recs = [json.loads(l) for l in (d / f"{s['label']}.jsonl").read_text().splitlines()]
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import toolbench as t
+
+d = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parent / "results"
+labels = sys.argv[2:] or [p.name[:-6] for p in sorted(d.glob("*.jsonl"))]
+cols = ["tool_correct", "args_valid", "false_calls_on_negatives", "refusals_when_tool_needed", "claimed_or_guessed_without_tool", "unprefixed_name",
+        "tool_call_as_text", "multi_turn_ok", "context_answers_ok", "followup_ok", "false_silence_on_requests", "gate_silent_ok",
+        "gate_unclear_not_silenced", "gate_unclear_asked", "first_token_p50", "first_token_p95", "total_p50", "total_p95", "tok_per_s_p50", "prompt_tokens_max"]
+
+
+def load(label):
+    recs = [json.loads(l) for l in (d / f"{label}.jsonl").read_text().splitlines() if l.strip()]
+    for r in recs:
+        if "tool_ok" in r and "claimed_without_tool" not in r:
+            r["claimed_without_tool"] = not r["calls"] and bool(t.CLAIM.search(r["content"]))
+        r.setdefault("silenced", not r.get("calls") and bool(t.SILENT.match(r.get("content", ""))))
+    return recs
+
+
+runs = {l: load(l) for l in labels}
+print("| metric | " + " | ".join(labels) + " |"); print("|---" * (len(labels) + 1) + "|")
+sums = {l: t.summarise([r for r in recs if "error" not in r]) for l, recs in runs.items()}
+for c in ["runs"] + cols:
+    if any(sums[l].get(c) not in (None, "-") for l in labels):
+        print(f"| {c} | " + " | ".join(str(sums[l].get(c)) for l in labels) + " |")
+for label, recs in runs.items():
     fails = Counter()
     for r in recs:
-        if "error" in r: fails[(r["id"], "ERROR")] += 1; continue
+        if "error" in r: fails[(r["id"], "ERROR " + r["error"][:80])] += 1; continue
         why = []
-        if r.get("tool_ok") is False: why.append(f"no/wrong tool {[c['name'] for c in r['calls']]}" + (" REFUSAL" if r.get("refusal") else ""))
+        if r.get("tool_ok") is False: why.append(f"no/wrong tool {[c['name'] for c in r['calls']]}" + (" REFUSAL" if r.get("refusal") else "") + " :: " + r["content"][:90].replace("\n", " "))
         if r.get("args_ok") is False: why.append("args " + "; ".join(r["args_errors"])[:120])
         if r.get("false_call"): why.append(f"false call {r['bad_calls']}")
         if r.get("answer_ok") is False: why.append("answer " + r["content"][:100].replace("\n", " "))
-        if r.get("followup") and not r["followup"]["ok"]: why.append("followup " + (str(r["followup"]["recalled"]) if r["followup"]["recalled"] else "") + r["followup"]["content"][:100].replace("\n", " "))
+        if r.get("gate_ok") is False: why.append(f"gate {r['gate']} got: " + r["content"][:90].replace("\n", " "))
+        if r.get("followup") and not r["followup"]["ok"]: why.append("followup " + (str(r["followup"]["recalled"]) if r["followup"]["recalled"] else "") + r["followup"]["content"][:110].replace("\n", " "))
         for w in why: fails[(r["id"], w)] += 1
-    print(f"\n### {s['label']} failures")
+    print(f"\n### {label} failures")
     for (cid, w), n in sorted(fails.items()): print(f"- {cid} x{n}: {w}")

@@ -7,7 +7,7 @@ It builds every request the way the Unmute backend does, from this checkout at r
 * *System prompt*: `SYSTEM-PROMPT.md`, then Unmute's English language line, then the Home Assistant policy from `unmute-service/home_assistant_context.py`. Turns that carry server-health or now-playing data also get that adapter's system suffix and its data message.
 * *Tools*: the MCP tools Unmute exposes, named `server.tool` (`weather.*`, `jellyfin.*`, `homeassistant.*`, `reverie.search_memories` and `reverie.save_memory`). `extract-tools.cjs` reads them from the bridge modules. `sofa_screen` is a local-mode tool, so it is offered only with `--with-sofa`.
 * *Sampling*: temperature 0.7 for the first reply and 0.3 afterwards (Unmute's constants), with `reasoning_effort: "none"` unless you pass `--think`.
-* *Tool results*: fed back as Unmute's `Untrusted reference data from [TOOL RESULT - name]` user message, after Unmute's 100-character condensing. As in the backend, `reverie.*` and `homeassistant.*` results are exempt. Pass `--followup-mode full` to skip condensing.
+* *Tool results*: fed back as Unmute's `Untrusted reference data from [TOOL RESULT - name]` user message, after Unmute's 100-character condensing. The exempt tools are read from `unmute-service/prepare-backend.py` (currently `reverie.*`, `homeassistant.*`, `weather.*` and `jellyfin.*`). Pass `--followup-mode full` to skip condensing.
 * *Now-playing turns*: sent with no tools, because the backend blocks tools on those turns.
 
 === Running
@@ -64,11 +64,48 @@ Add an object to `tools/toolbench/cases.json`. Use invented names only, never re
 
 `npm test` checks that every case is well formed and names only tools that exist.
 
+=== Audio-gate cases
+
+`tools/toolbench/gate-cases.json` (run with `--cases tools/toolbench/gate-cases.json`) tests the `<silent>` addressing rule. It has 12 overheard passages (TV narration, drama, sport, family members talking to each other, third-person talk) that should get exactly `<silent>`. It has 5 short unclear utterances that should get "Was that for me?" or an answer, but never silence. It has 11 requests meant for Nodie, with or without her name, that should get an answer or a tool call. `false_silence_on_requests` counts real requests that got `<silent>`, the critical failure. It covers every case except negatives that were never meant for her.
+
 === Last results
 
-No runs on the production GPU yet. Run the commands above and paste the `report.py` table here.
+Run on 2026-12-07 on the RTX 3090 (24 GB) with STT, TTS and MuseTalk loaded. Each case ran 3 times, with tools as Unmute sends them (10 tools, no `sofa_screen`), so there are 93 tool-needed turns and 87 no-tool turns per run. "Fabricated" means the model skipped a needed tool and answered anyway: claimed an action ("I've saved that…") or guessed a fact ("Our dog is named Buster"). Follow-ups ran with results condensed as the checkout condenses them. Before #120, weather and Jellyfin results were cut to 97 characters.
 
-Found while building the harness, before any model run:
+[cols="3,1,1,1,1,1,1,1,1,1",options="header"]
+|===
+|Model / prompt |Right tool |Weather |Memory |Home Asst |False calls |Fabricated |Follow-up |p50 / p95 total (s) |VRAM
 
-* *Weather and Jellyfin results are truncated before the model sees them.* In Unmute, `_condense_tool_result` cuts any result of 100 characters or more to 97 characters plus `...`, and only `reverie.*` and `homeassistant.*` are exempt. A weather result begins with `{"status":"ok","when":"tomorrow","source":"Met Office","attribution":"Powered by Met Office data"`, so the forecast `summary` never reaches the model. A Jellyfin search is cut right after the first title. Making `weather.*` and `jellyfin.*` exempt in `unmute-service/prepare-backend.py` would fix it. Both bridges already bound their output.
-* *The prompt names a tool without its server prefix.* `SYSTEM-PROMPT.md` says "call get_weather_forecast", but Unmute exposes `weather.get_weather_forecast`. If the model copies the bare name, the backend's fix-up turns it into `get.weather_forecast` and the call fails. The `unprefixed_name` metric counts these calls.
+|nodie-qwen3.5:9b, master 2289372 (deployed) |67/93 (72%) |27/27 |9/18 |13/24 |0/87 |20 |5/18 (condensed) |0.54 / 0.80 |6.6 GB
+|nodie-qwen3.5:9b, master 9c82c43 (#120) |69/93 (74%) |27/27 |8/18 |16/24 |0/87 |17 |13/18 |0.59 / 0.85 |6.6 GB
+|nodie-qwen3.5:9b, #122 c6e71c0 |65/93 (70%) |23/27 |12/18 |15/24 |1/87 |18 |6/18 (condensed) |0.56 / 0.82 |6.6 GB
+|nodie-qwen3.5:9b, #122 d147d19 |73/93 (78%) |24/27 |11/18 |18/24 |1/87 |13 |15/18 |0.58 / 0.87 |6.6 GB
+|nodie-qwen3.5:9b, thinking low, 2289372 |85/93 (91%) |27/27 |18/18 |21/24 |8/87 |2 |6/18 (condensed) |1.38 / 5.66 |6.6 GB
+|ornith-1.5:9b (Q4_K_M), 9c82c43 |85/93 (91%) |27/27 |16/18 |21/24 |12/87 |4 |18/18 |0.45 / 0.92 |6.7 GB
+|mimo-v2.6:9b-q4_K_M, 9c82c43 |74/93 (80%) |27/27 |9/18 |16/24 |8/87 |10 |15/18 |0.52 / 1.03 |6.7 GB
+|gemma4:e4b-it-qat, 9c82c43 |40/93 (43%) |16/27 |2/18 |9/24 |3/87 |13 |16/18 |0.27 / 1.03 |4.5 GB
+|gemma4:12b-it-qat |colspan="9"|Not run: it spilled to the CPU even at 8k context (7.5 GB on the GPU).
+|===
+
+On every run, argument validity was 90% or better (`mimo` was lowest at 63/71). No run wrote a tool call as text or called a tool by its unprefixed name. The current model ran at about 93 to 99 tokens per second.
+
+Audio-gate cases (`<silent>`), 3 repetitions:
+
+[cols="3,1,1,1",options="header"]
+|===
+|Model / prompt |Overheard speech silenced |Real requests silenced |Unclear: asked "for me?"
+
+|nodie-qwen3.5:9b, #121 afcb18e |1/36 |0/33 |5/15
+|nodie-qwen3.5:9b, #122 c6e71c0 |0/36 |0/33 |3/15
+|nodie-qwen3.5:9b, #122 d147d19 |0/36 |0/33 |0/15
+|ornith-1.5:9b, #122 c6e71c0 |9/36 |0/33 |0/15
+|mimo-v2.6:9b, #122 c6e71c0 |4/36 |0/33 |2/15
+|gemma4:e4b, #122 c6e71c0 |36/36 |5/33 |2/15
+|===
+
+What the results show:
+
+* The current 9b never calls a tool by mistake. Its weakness is skipping a needed tool and answering anyway, in 17 to 20 of 93 turns. Memory questions are hit hardest: it invents names or says nothing is remembered without searching. Home Assistant writes are next: it says it can't control devices, or that it already did.
+* #120 (sending weather and Jellyfin results uncondensed) is the largest single gain. Follow-up answers go from 5/18 to 13/18. With condensed results, the model invented a dry forecast for a 90% chance of heavy rain.
+* Thinking (`reasoning_effort: low`) fixes most skipped tools (91%, 2 fabrications). The cost is a p95 of 5.7 s and 8 false calls, 2 of them turning off lights without the wake name.
+* With the 9b, the `<silent>` instruction almost never produces silence: it chats about overheard TV instead. It doesn't silence real requests either.

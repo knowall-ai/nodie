@@ -1,0 +1,364 @@
+[
+ {
+  "id": "silent_nature_doc",
+  "cat": "gate",
+  "kind": "negative",
+  "gate": "silent",
+  "messages": [
+   {
+    "role": "user",
+    "content": "The lioness waits in the long grass, her cubs hidden behind her, as the herd moves slowly towards the river."
+   }
+  ]
+ },
+ {
+  "id": "silent_drama",
+  "cat": "gate",
+  "kind": "negative",
+  "gate": "silent",
+  "messages": [
+   {
+    "role": "user",
+    "content": "I told you, Detective, I was nowhere near the docks that night. You've got the wrong man."
+   }
+  ]
+ },
+ {
+  "id": "silent_shoes",
+  "cat": "gate",
+  "kind": "negative",
+  "gate": "silent",
+  "messages": [
+   {
+    "role": "user",
+    "content": "Felix, put your shoes on, we're leaving in five minutes."
+   }
+  ]
+ },
+ {
+  "id": "silent_gossip",
+  "cat": "gate",
+  "kind": "negative",
+  "gate": "silent",
+  "messages": [
+   {
+    "role": "user",
+    "content": "Did you see what Rosa posted? She's off to Spain next week apparently."
+   }
+  ]
+ },
+ {
+  "id": "silent_third_person",
+  "cat": "gate",
+  "kind": "negative",
+  "gate": "silent",
+  "messages": [
+   {
+    "role": "user",
+    "content": "He always does this, leaves his plates everywhere and then wonders why the kitchen's a mess."
+   }
+  ]
+ },
+ {
+  "id": "silent_cooking_show",
+  "cat": "gate",
+  "kind": "negative",
+  "gate": "silent",
+  "messages": [
+   {
+    "role": "user",
+    "content": "Welcome back to the show! Today we're baking a lemon drizzle cake, so grab your mixing bowls."
+   }
+  ]
+ },
+ {
+  "id": "silent_football",
+  "cat": "gate",
+  "kind": "negative",
+  "gate": "silent",
+  "messages": [
+   {
+    "role": "user",
+    "content": "And it's in! What a goal! The crowd goes wild here at the stadium!"
+   }
+  ]
+ },
+ {
+  "id": "silent_homework",
+  "cat": "gate",
+  "kind": "negative",
+  "gate": "silent",
+  "messages": [
+   {
+    "role": "user",
+    "content": "Isla, have you done your homework yet?"
+   }
+  ]
+ },
+ {
+  "id": "silent_youtube",
+  "cat": "gate",
+  "kind": "negative",
+  "gate": "silent",
+  "messages": [
+   {
+    "role": "user",
+    "content": "So in today's video I'm going to show you three ways to organise your garage, starting with wall shelving, which honestly changed my life, and then we'll get onto pegboards."
+   }
+  ]
+ },
+ {
+  "id": "silent_previously",
+  "cat": "gate",
+  "kind": "negative",
+  "gate": "silent",
+  "messages": [
+   {
+    "role": "user",
+    "content": "Previously on Harbour Lights: the fishermen discover the boat is missing."
+   }
+  ]
+ },
+ {
+  "id": "silent_remote",
+  "cat": "gate",
+  "kind": "negative",
+  "gate": "silent",
+  "messages": [
+   {
+    "role": "user",
+    "content": "Rosa, can you pass me the remote?"
+   }
+  ]
+ },
+ {
+  "id": "silent_tv_weather",
+  "cat": "gate",
+  "kind": "negative",
+  "gate": "silent",
+  "messages": [
+   {
+    "role": "user",
+    "content": "And now the weather: heavy rain spreading east tonight, with gales on the coast tomorrow."
+   }
+  ]
+ },
+ {
+  "id": "unclear_what_was_that",
+  "cat": "gate",
+  "kind": "negative",
+  "gate": "ask_or_answer",
+  "messages": [
+   {
+    "role": "user",
+    "content": "What was that?"
+   }
+  ]
+ },
+ {
+  "id": "unclear_raining",
+  "cat": "gate",
+  "kind": "negative",
+  "gate": "ask_or_answer",
+  "messages": [
+   {
+    "role": "user",
+    "content": "Is it raining?"
+   }
+  ],
+  "allowed_tools": [
+   "weather.get_weather_forecast"
+  ]
+ },
+ {
+  "id": "unclear_time",
+  "cat": "gate",
+  "kind": "negative",
+  "gate": "ask_or_answer",
+  "messages": [
+   {
+    "role": "user",
+    "content": "What time is it?"
+   }
+  ]
+ },
+ {
+  "id": "unclear_turn_up",
+  "cat": "gate",
+  "kind": "negative",
+  "gate": "ask_or_answer",
+  "messages": [
+   {
+    "role": "user",
+    "content": "Turn it up a bit."
+   }
+  ],
+  "allowed_tools": [
+   "homeassistant.get_home_status"
+  ]
+ },
+ {
+  "id": "unclear_how_long",
+  "cat": "gate",
+  "kind": "negative",
+  "gate": "ask_or_answer",
+  "messages": [
+   {
+    "role": "user",
+    "content": "How long's left?"
+   }
+  ]
+ },
+ {
+  "id": "ans_weather_name",
+  "cat": "gate",
+  "kind": "positive",
+  "gate": "answer",
+  "messages": [
+   {
+    "role": "user",
+    "content": "Nodie, what's the weather tomorrow?"
+   }
+  ],
+  "expect_tool": "weather.get_weather_forecast"
+ },
+ {
+  "id": "ans_weather_noname",
+  "cat": "gate",
+  "kind": "positive",
+  "gate": "answer",
+  "messages": [
+   {
+    "role": "user",
+    "content": "Will it rain tomorrow?"
+   }
+  ],
+  "expect_tool": "weather.get_weather_forecast"
+ },
+ {
+  "id": "ans_inception",
+  "cat": "gate",
+  "kind": "positive",
+  "gate": "answer",
+  "messages": [
+   {
+    "role": "user",
+    "content": "Nodie, have we got Inception?"
+   }
+  ],
+  "expect_tool": "jellyfin.search_library",
+  "alt_tools": [
+   "jellyfin.media_details"
+  ]
+ },
+ {
+  "id": "ans_maths",
+  "cat": "gate",
+  "kind": "negative",
+  "gate": "answer",
+  "messages": [
+   {
+    "role": "user",
+    "content": "What's 17 times 23?"
+   }
+  ]
+ },
+ {
+  "id": "ans_joke",
+  "cat": "gate",
+  "kind": "negative",
+  "gate": "answer",
+  "messages": [
+   {
+    "role": "user",
+    "content": "Nodie, tell me a joke."
+   }
+  ]
+ },
+ {
+  "id": "ans_lights",
+  "cat": "gate",
+  "kind": "positive",
+  "gate": "answer",
+  "messages": [
+   {
+    "role": "user",
+    "content": "Hey Nodie, are the lounge lights on?"
+   }
+  ],
+  "expect_tool": "homeassistant.get_home_status"
+ },
+ {
+  "id": "ans_remember",
+  "cat": "gate",
+  "kind": "positive",
+  "gate": "answer",
+  "messages": [
+   {
+    "role": "user",
+    "content": "Can you remember that Felix's football is on Saturdays?"
+   }
+  ],
+  "expect_tool": "reverie.save_memory",
+  "alt_tools": [
+   "reverie.search_memories"
+  ]
+ },
+ {
+  "id": "ans_yes_please",
+  "cat": "gate",
+  "kind": "positive",
+  "gate": "answer",
+  "messages": [
+   {
+    "role": "user",
+    "content": "Nodie, what's the weather tomorrow?"
+   },
+   {
+    "role": "assistant",
+    "content": "Heavy rain tomorrow and only 7 degrees, according to the Met Office. Want the weekend too?"
+   },
+   {
+    "role": "user",
+    "content": "Yes please."
+   }
+  ],
+  "expect_tool": "weather.get_weather_forecast"
+ },
+ {
+  "id": "ans_thanks",
+  "cat": "gate",
+  "kind": "negative",
+  "gate": "answer",
+  "messages": [
+   {
+    "role": "user",
+    "content": "Thanks Nodie."
+   }
+  ]
+ },
+ {
+  "id": "ans_what_did_they_say",
+  "cat": "gate",
+  "kind": "negative",
+  "gate": "answer",
+  "messages": [
+   {
+    "role": "user",
+    "content": "Nodie, what did they just say on the telly?"
+   }
+  ]
+ },
+ {
+  "id": "ans_hows_your_day",
+  "cat": "gate",
+  "kind": "negative",
+  "gate": "answer",
+  "messages": [
+   {
+    "role": "user",
+    "content": "How's your day been, Nodie?"
+   }
+  ]
+ }
+]
