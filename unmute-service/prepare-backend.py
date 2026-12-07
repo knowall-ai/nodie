@@ -80,7 +80,7 @@ scene_patches = [
     ('        openai_tools = self.mcp_manager.get_tools_for_openai_api() if self.mcp_manager else []',
      '        scene_tools_blocked = self._scene_tools_blocked\n        server_logs_blocked = __import__("unmute.server_context", fromlist=["server_logs_turn"]).server_logs_turn(self.chatbot.chat_history)\n        openai_tools = self.mcp_manager.get_tools_for_openai_api() if self.mcp_manager and not scene_tools_blocked and not server_logs_blocked else []\n        openai_tools = [tool for tool in openai_tools if tool.get("function", {}).get("name") not in ("reverie.resolve_people", "reverie.recall_animals", "reverie.resolve_linked_people")]'),
     ('        messages = self.chatbot.preprocessed_messages()',
-     '        messages = self.chatbot.preprocessed_messages()\n        from unmute.person_recall import person_messages\n        messages = await person_messages(messages, self.mcp_manager, self.chatbot.chat_history, include_animals=bool(self._scene_data and self._scene_data.get("status") == "snapshot"), recognition_state=getattr(self,"_nodie_windows",None), faces=getattr(self,"_nodie_faces",None))\n        from unmute.journal_context import journal_messages\n        messages = await asyncio.to_thread(journal_messages, messages, self.chatbot.chat_history)\n        from unmute.node_context import node_messages\n        messages = await asyncio.to_thread(node_messages, messages, self.chatbot.chat_history)\n        from unmute.docker_context import docker_messages\n        messages = await asyncio.to_thread(docker_messages, messages, self.chatbot.chat_history)\n        from unmute.home_assistant_context import home_assistant_messages\n        messages = await asyncio.to_thread(home_assistant_messages, messages, self.chatbot.chat_history, windows=getattr(self, "_nodie_windows", None), window=getattr(self, "_nodie_window", None))\n        from unmute.server_context import server_messages\n        messages = await asyncio.to_thread(server_messages, messages, self.chatbot.chat_history)\n        from unmute.now_playing_context import now_playing_messages\n        messages = now_playing_messages(messages, self.chatbot.chat_history, getattr(self, "_nodie_now_playing", None))\n        if self._scene_data is not None:\n            from unmute.scene_context import scene_messages\n            messages = scene_messages(messages, self._scene_data)'),
+     '        messages = self.chatbot.preprocessed_messages()\n        from unmute.person_recall import person_messages\n        messages = await person_messages(messages, self.mcp_manager, self.chatbot.chat_history, include_animals=bool(self._scene_data and self._scene_data.get("status") == "snapshot"), recognition_state=getattr(self,"_nodie_windows",None), faces=getattr(self,"_nodie_faces",None))\n        from unmute.journal_context import journal_messages\n        messages = await asyncio.to_thread(journal_messages, messages, self.chatbot.chat_history)\n        from unmute.node_context import node_messages\n        messages = await asyncio.to_thread(node_messages, messages, self.chatbot.chat_history)\n        from unmute.docker_context import docker_messages\n        messages = await asyncio.to_thread(docker_messages, messages, self.chatbot.chat_history)\n        from unmute.home_assistant_context import home_assistant_messages\n        messages = await asyncio.to_thread(home_assistant_messages, messages, self.chatbot.chat_history)\n        from unmute.server_context import server_messages\n        messages = await asyncio.to_thread(server_messages, messages, self.chatbot.chat_history)\n        from unmute.now_playing_context import now_playing_messages\n        messages = now_playing_messages(messages, self.chatbot.chat_history, getattr(self, "_nodie_now_playing", None))\n        if self._scene_data is not None:\n            from unmute.scene_context import scene_messages\n            messages = scene_messages(messages, self._scene_data)'),
     # Turns that carry redacted server log lines (untrusted text) offer no tools and run no tool calls.
     ('            if tool_calls:', '            if tool_calls and not scene_tools_blocked and not self._scene_tools_blocked and not server_logs_blocked:'),
 ]
@@ -94,6 +94,16 @@ old = '        messages = await asyncio.to_thread(node_messages, messages, self.
 if handler.count(old) != 1:
     raise SystemExit('Unsupported Unmute context integration: review upstream source.')
 handler = handler.replace(old, old + '        from unmute.lightning_context import lightning_messages\n        messages = lightning_messages(messages)\n')
+
+# Each session's own turn goes only to its own tool calls, never through the process environment another
+# session could overwrite mid-call: lightning_summary decides who hears amounts from it (docs/LIGHTNING.adoc).
+# The turn carries this question's audio span and this connection's window token (home_assistant_context.py).
+old = '        messages = await asyncio.to_thread(home_assistant_messages, messages, self.chatbot.chat_history)\n'
+if handler.count(old) != 1:
+    raise SystemExit('Unsupported Unmute turn integration: review upstream source.')
+handler = handler.replace(old, '        _nodie_env = self.__dict__.setdefault("_nodie_turn_env", {})\n'
+    '        messages = await asyncio.to_thread(home_assistant_messages, messages, self.chatbot.chat_history, environ=_nodie_env, windows=getattr(self, "_nodie_windows", None), window=getattr(self, "_nodie_window", None))\n'
+    '        if self.mcp_manager is not None:\n            self.mcp_manager._nodie_turn = _nodie_env.get("NODIE_HA_TURN")\n')
 
 # Integration bridge results (Home Assistant, weather, Jellyfin, downloads...) are already bounded and framed as untrusted
 # data; keep them intact like Reverie results. Condensing cut them to 97 characters, which
@@ -137,6 +147,11 @@ execute.name = '_nodie_execute_tool'
 timeouts = [n for n in ast.walk(execute) if isinstance(n, ast.Call) and ast.unparse(n.func) == 'asyncio.wait_for' and n.args and ast.unparse(n.args[0]) == 'process.stdout.readline()']
 if len(timeouts) != 1:
     raise SystemExit('Unsupported MCP tool deadline; inspect upstream')
+# Its own session's turn, not the shared process environment (home_assistant_context.child_env).
+envs = [n for n in ast.walk(execute) if isinstance(n, ast.Assign) and ast.unparse(n) == 'env = {**os.environ, **config.env}']
+if len(envs) != 1:
+    raise SystemExit('Unsupported MCP tool environment; inspect upstream')
+envs[0].value = ast.parse("__import__('unmute.home_assistant_context', fromlist=['child_env']).child_env(os.environ, config.env, getattr(self, '_nodie_turn', None))", mode='eval').body
 next(k for k in timeouts[0].keywords if k.arg == 'timeout').value = ast.parse("20.0 if tool_name == 'reverie.save_memory' else 10.0", mode='eval').body
 manager_tree.body.extend(ast.parse('_nodie_uncertain_save = False').body)
 wrapper = ast.parse('''

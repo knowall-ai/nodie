@@ -1,12 +1,12 @@
 """Home Assistant turn context for the Unmute backend.
 
-Publishes the real transcribed turn (from chat history, never model output) to the environment
-inherited by the per-call MCP bridges. The Home Assistant bridge (device control) and the Reverie
-bridge (save_memory) both use it for their fail-closed intent checks (turn-intent.cjs), so it is
-published whether or not Home Assistant is configured. Adds a short device-control policy when Home Assistant is configured and the turn is
-about the home. Single-household
-backend: concurrent sessions would share the latest turn, which only makes the check stricter
-for the other session's request.
+Publishes the real transcribed turn (from chat history, never model output) for the session's own
+per-call MCP bridges: the handler passes its own dict as `environ`, and prepare-backend.py puts that
+turn into each of its tool calls' environment (child_env), so one session's turn never reaches another
+session's tools. The Home Assistant bridge (device control), the Reverie bridge (save_memory) and the
+Lightning bridge (who hears amounts) use it, so it is published whether or not Home Assistant is
+configured. Adds a short device-control policy when Home Assistant is configured and the turn is
+about the home.
 """
 import json,os,re,time
 
@@ -64,6 +64,12 @@ def audio_span(windows,utterance):
         return None
     except Exception:
         return None
+
+def child_env(base,extra,turn):
+    """A tool call's environment: its own session's turn only (or none), never one another session published."""
+    env={**base,**extra};env.pop('NODIE_HA_TURN',None)
+    if isinstance(turn,str) and turn:env['NODIE_HA_TURN']=turn
+    return env
 
 def home_assistant_messages(messages,history,environ=None,now=None,config_path=MCP_CONFIG,windows=None,window=None):
     environ=os.environ if environ is None else environ
