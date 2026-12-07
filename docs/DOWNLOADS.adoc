@@ -11,7 +11,7 @@ Example answers: "Dune is about 60 percent done, so about 20 minutes to go." "Tw
 === Sources
 
 . *Sonarr and Radarr (preferred).* The queue API (`/api/v3/queue`) already knows the friendly series, episode and film names and the download client's progress, so answers say "Dune", not a release name. Configure either or both.
-. *Transmission (fallback).* Used only when neither Sonarr nor Radarr is configured. It uses the RPC read methods `torrent-get` and `session-stats` only (with the usual session-id handshake). Torrent names are the raw release names, so answers are less tidy. Seeding torrents are ignored.
+. *Transmission (fallback).* Used only when neither Sonarr nor Radarr is configured. It uses the RPC read methods `torrent-get` and `session-stats` only (with the usual session-id handshake). Torrent names are the raw release names, so answers are less tidy. Finished (seeding or stopped at 100%) torrents are listed after the active ones so "is it ready yet?" can say yes.
 
 Nothing here can add, remove, pause, resume or change a download, or change any setting in these apps.
 
@@ -32,7 +32,7 @@ install -m 600 /dev/null ~/.config/nodie/downloads.json
 # }
 ----
 +
-The `username` and `password` are optional but must be given together. The file is ignored unless only its owner can read it.
+The `username` and `password` are optional but must be given together; HTTP Basic cannot carry a colon in a username, so such a username is rejected (a password may contain one). The file is ignored unless only its owner can read it.
 . Local voice: set `DOWNLOADS_CONFIG_PATH` to the file's absolute path (in the Nod.ie `.env` or settings) and restart Nod.ie.
 . Unmute: set `DOWNLOADS_CONFIG_PATH`, run `node unmute-service/prepare-memory.cjs /abs/path/config.js <neo4j-host>`, then recreate the backend with the downloads overlay:
 +
