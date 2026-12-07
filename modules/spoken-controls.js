@@ -35,7 +35,7 @@ class SpokenControls {
         if(data.type==='response.created'){const text=this.text;this.text='';const handled=this.pendingControl;this.pendingControl=false;return handled || this.accept(text);}
     }
     async accept(text){
-        const intent=addressedIntent(text);if(!intent)return await this.photos(text)||this.sofa(text);
+        const intent=addressedIntent(text);if(!intent)return await this.settings(text)||await this.photos(text)||this.sofa(text);
         const r=this.renderer;
         if(intent==='speaker-off'||intent==='speaker-on')r.controls.setSpeakerMuted(intent==='speaker-off');
         else if(intent.startsWith('enrol-')){
@@ -43,6 +43,10 @@ class SpokenControls {
             if(!r.enrolment?.available)return false;
             void r.enrolment.open(intent.slice('enrol-'.length));
         }
+        // Her whole Settings panel goes through main's runner (presence, bring-to-front, the real outcome spoken).
+        // Local voice mode: main already ran it in the voice turn (lib/local-voice.js) and the reply is its outcome.
+        else if(intent==='settings'&&r.localVoice)return false;
+        else if(intent==='settings'&&window.nodie?.settingsVoiceCommand)return this.settings(text);
         else if(intent.startsWith('settings')){
             if(!window.nodie?.openSettings)return false;
             await window.nodie.openSettings(intent==='settings'?null:intent.slice('settings-'.length));
@@ -54,6 +58,15 @@ class SpokenControls {
         }else if(window.nodie?.windowAction)await window.nodie.windowAction(intent);
         else return false;
         return true;
+    }
+    /** Both voice modes: "Nodie settings", "close your settings", "open Sofa's settings": main opens or closes the panel and returns the real outcome. */
+    async settings(text){
+        const parse=(typeof window!=='undefined'&&window.SettingsRequest?.parse)||require('./settings-request').parse;
+        // Local voice mode: main's voice turn already ran it (lib/local-voice.js); never twice.
+        if(this.renderer.localVoice||typeof window==='undefined'||!window.nodie?.settingsVoiceCommand||!parse(text))return false;
+        let result;
+        try{result=await window.nodie.settingsVoiceCommand(text);}catch{return false;}
+        return this.speak(result);
     }
     /** Unmute mode: an addressed photo request ("Nodie, show photos from last Christmas") is found and shown by main (lib/immich.js). */
     async photos(text){
