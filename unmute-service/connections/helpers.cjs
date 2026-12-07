@@ -38,7 +38,7 @@ const isFn = value => typeof value === 'function';
 
 // Every key a manifest may use, per section. Anything else is a mistake, refused when the file loads.
 const KEYS = {
-    top: ['id', 'name', 'description', 'doc', 'docSection', 'fields', 'editor', 'status', 'copy', 'bridge', 'local', 'settings'],
+    top: ['id', 'order', 'name', 'description', 'doc', 'docSection', 'fields', 'editor', 'status', 'copy', 'bridge', 'local', 'settings'],
     field: ['key', 'kind', 'label', 'placeholder', 'help', 'required', 'default', 'pattern', 'min', 'max', 'maxLength', 'values', 'protocols', 'query', 'fields'],
     status: {
         tool: ['probe', 'timeoutState', 'localFile', 'validate'],
@@ -46,7 +46,7 @@ const KEYS = {
         node: ['probe', 'timeoutState', 'file', 'freshMs', 'checked'],
         other: ['probe', 'timeoutState']
     },
-    copy: ['feed', 'connected', 'notSetUp', 'unreachable', 'details', 'labels'],
+    copy: ['feed', 'connected', 'notSetUp', 'unreachable', 'details', 'labels', 'results'],
     bridge: ['server', 'entry', 'compose', 'tools', 'prepare', 'serverEntry'],
     local: ['option', 'create', 'topic', 'deep', 'refresh'],
     settings: ['normalise', 'test', 'setupFile', 'extras', 'remote', 'allowHosts', 'testBeforeSave']
@@ -78,13 +78,17 @@ const onlyKeys = (value, allowed, where, problem) => {
  * optional, so a connection can start as a status row only and gain a bridge, a local skill or a
  * Settings form later:
  *   id, name, description, doc, docSection   what it is (Settings → Connections shows these)
+ *   order                              where Settings shows it: lower first; none = after, by id
  *   fields [{key, kind, label...}]     the setup it needs, in the kit's field vocabulary
  *                                      (kit/config.cjs); kind 'secret' is kept in the keyring
  *   editor                             a form of its own (memory) instead of the shared editor
  *   status { probe, timeoutState, ... } how lib/connections.js checks it (PROBES; keys per probe).
  *                                      A 'tool' probe needs a bridge, validate(data) and localFile(ctx).
- *   copy { feed, connected, notSetUp, unreachable, details, labels }
- *                                      this row's own words in Settings (modules/settings-copy.js)
+ *   copy { feed, connected, notSetUp, unreachable, details, labels, results }
+ *                                      this row's own words in Settings (modules/settings-copy.js).
+ *                                      results: { code: sentence } for Test, Save and its status line;
+ *                                      a code listed here is also one its settings.test may throw
+ *                                      (the store keeps it instead of reporting `failed`)
  *   bridge { server, entry, compose, tools(), prepare(getConfig), serverEntry(config, host, options) }
  *                                      the MCP server inside the voice service. prepare returns its
  *                                      one entry or null; the registry files it under `server`.
@@ -100,6 +104,7 @@ function defineConnection(manifest) {
     const problem = message => { throw new Error(`Connection manifest ${manifest?.id || '?'}: ${message}`); };
     onlyKeys(manifest, KEYS.top, 'manifest', problem);
     if (!/^[a-z][a-z0-9-]{1,40}$/.test(manifest.id || '')) problem('id must be kebab-case');
+    if (manifest.order !== undefined && !(Number.isInteger(manifest.order) && manifest.order >= 0 && manifest.order <= 100000)) problem('order must be a whole number (Settings shows lower first)');
     for (const key of ['name', 'description', 'doc', 'docSection', 'editor']) if (manifest[key] !== undefined && typeof manifest[key] !== 'string') problem(`${key} must be text`);
     const fields = manifest.fields || [];
     checkFields(fields, problem);
@@ -114,9 +119,10 @@ function defineConnection(manifest) {
     if (copy !== undefined) {
         if (!status) problem('copy needs a status row');
         onlyKeys(copy, KEYS.copy, 'copy', problem);
-        for (const key of ['details', 'labels']) if (copy[key] !== undefined) {
+        for (const key of ['details', 'labels', 'results']) if (copy[key] !== undefined) {
             onlyKeys(copy[key], Object.keys(copy[key]), key, problem);
             if (Object.values(copy[key]).some(text => typeof text !== 'string')) problem(`copy.${key} must map codes to text`);
+            if (Object.keys(copy[key]).some(code => !/^[a-z][a-z0-9-]{1,39}$/.test(code))) problem(`copy.${key} codes are short lower-case words`);
         }
     }
     if (bridge) {

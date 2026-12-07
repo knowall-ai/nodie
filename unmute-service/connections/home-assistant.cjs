@@ -3,7 +3,7 @@ const path = require('node:path');
 const { defineConnection, httpAddress, probe, defaultFetch, fail, pick, passes, statusCode, CONFIG_DIR } = require('./helpers.cjs');
 
 module.exports = defineConnection({
-    id: 'home-assistant', name: 'Home Assistant', description: 'Lets Nodie check and switch your lights and devices.', doc: 'docs/HOME-ASSISTANT.adoc',
+    id: 'home-assistant', order: 50, name: 'Home Assistant', description: 'Lets Nodie check and switch your lights and devices.', doc: 'docs/HOME-ASSISTANT.adoc',
     fields: [
         { key: 'url', kind: 'address', label: 'Address', placeholder: 'http://homeassistant.local:8123', required: true },
         { key: 'token', kind: 'secret', label: 'Long-lived access token', help: 'In Home Assistant: your profile → Security → Long-lived access tokens.', required: true }

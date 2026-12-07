@@ -1,5 +1,5 @@
 /**
- * The connection registry: one line per connection. Everything else that used to list
+ * The connection registry: every manifest file in this folder (<id>.cjs). Everything else that used to list
  * integrations by hand is a view of these manifests:
  *   lib/connections.js CONNECTION_TYPES   rows with `status`
  *   lib/connection-kinds.js KINDS         connections with `settings`
@@ -9,22 +9,23 @@
  *   build.cjs                             a data-only list printed when needed, for prepare-backend.py
  *                                         (tool results kept whole) and tools/toolbench
  *   settings.html / settings-copy.js      rows and their own words (name, description, doc, copy)
- * Order is the order Settings shows them in.
+ * Order (each manifest's `order`, then id) is the order Settings shows them in.
  */
-const CONNECTIONS = Object.freeze([
-    require('./voice.cjs'),
-    require('./memory.cjs'),
-    require('./jellyfin.cjs'),
-    require('./downloads.cjs'),
-    require('./home-assistant.cjs'),
-    require('./weather.cjs'),
-    require('./sofa.cjs'),
-    require('./server-health.cjs'),
-    require('./bitcoin.cjs'),
-    require('./lnd.cjs'),
-    require('./media-announcements.cjs'),
-    require('./youtube.cjs')
-]);
+const fs = require('node:fs');
+const path = require('node:path');
+
+// Every manifest in this folder: no hand-kept list, so integrations added in parallel never edit
+// the same line. Settings order comes from each manifest's `order` (lower first), then its id.
+const NOT_MANIFESTS = new Set(['index.cjs', 'helpers.cjs', 'build.cjs']);
+const CONNECTIONS = Object.freeze(fs.readdirSync(__dirname)
+    .filter(file => file.endsWith('.cjs') && !NOT_MANIFESTS.has(file))
+    .sort()
+    .map(file => {
+        const manifest = require(path.join(__dirname, file));
+        if (manifest?.id !== file.slice(0, -'.cjs'.length)) throw new Error(`Connection manifest ${file} must define id '${file.slice(0, -4)}'`);
+        return manifest;
+    })
+    .sort((a, b) => (a.order ?? Infinity) - (b.order ?? Infinity) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)));
 
 const { checkEntry } = require('./helpers.cjs');
 
