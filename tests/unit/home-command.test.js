@@ -83,14 +83,20 @@ test('local voice: her name is not sent to Assist; a wake turn carries its readi
     assert.equal(skill.calls.length, calls, 'not addressed: Assist is never asked');
 });
 
-test('local voice: any turn that does not reach Assist drops a change waiting for "yes"', async () => {
-    let dropped = 0;
-    const skill = { ...fakeSkill(null), dropPending: () => { dropped++; } };
+test('local voice: a change waiting for "yes" belongs to the next turn only, gated or not', async () => {
+    const waiting = { text: 'unlock the front door', ids: ['lock.front_door'], at: Date.now() };
+    let pending = waiting;
+    const skill = { ...fakeSkill(null), takePending: () => { const p = pending; pending = null; return p; } };
     const v = localVoice({ homeAssistant: skill });
+    // Unaddressed speech while something plays is gated (returns early); it still takes the waiting change.
     await v.voice.converse(null, { text: 'no', speak: false, persist: false }).catch(() => {});
-    assert.equal(dropped, 1, 'unaddressed "no"');
-    await v.push('turn off the lights');
-    assert.equal(dropped, 1, 'a turn that reaches Assist is handled there');
+    assert.equal(pending, null, 'taken by the gated turn');
+    await v.push('yes');
+    assert.equal(skill.calls.at(-1).ctx.pending, null, 'nothing left for a later yes');
+    pending = waiting;
+    await v.push('yes');
+    assert.deepEqual(skill.calls.at(-1).ctx.pending, waiting, 'the very next addressed turn gets it');
+    await v.voice.converse(null, { text: 'what was that', transcribeOnly: true, speak: false, persist: false }).catch(() => {});
 });
 
 test('local voice: a skipped Assist says why, codes only', async () => {
