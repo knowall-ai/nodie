@@ -89,12 +89,21 @@ for old, new in scene_patches:
         raise SystemExit('Unsupported Unmute scene integration: review upstream source.')
     handler = handler.replace(old, new)
 
-# Home Assistant, weather, Jellyfin, download-progress and payments results are already bounded and framed as untrusted
+# Integration bridge results (Home Assistant, weather, Jellyfin, downloads...) are already bounded and framed as untrusted
 # data; keep them intact like Reverie results. Condensing cut them to 97 characters, which
 # dropped the forecast summary and every Jellyfin title after the first.
+# The bridges come from the connection manifests (unmute-service/connections), listed by build.cjs.
+import json, re
+try:
+    listing = json.loads(subprocess.run(['node', str(Path(__file__).with_name('connections') / 'build.cjs')], check=True, capture_output=True, text=True).stdout)
+except (OSError, subprocess.CalledProcessError, ValueError):
+    raise SystemExit('Could not list the connections: run this with Node.js installed (node unmute-service/connections/build.cjs must work).')
+exempt = [c['bridge']['prefix'] for c in listing['connections'] if c.get('bridge')]
+if not exempt or not all(re.fullmatch(r'[a-z][a-z0-9]*\.', prefix) for prefix in exempt):
+    raise SystemExit('The connection manifests list no valid bridge prefixes.')
 old = 'condensed_result = tool_result if tool_name in {"reverie.search_memories", "reverie.save_memory"} else'
 assert handler.count(old) == 1
-handler = handler.replace(old, 'condensed_result = tool_result if tool_name in {"reverie.search_memories", "reverie.save_memory"} or tool_name.startswith(("homeassistant.", "weather.", "jellyfin.", "downloads.", "payments.")) else')
+handler = handler.replace(old, 'condensed_result = tool_result if tool_name in {"reverie.search_memories", "reverie.save_memory"} or tool_name.startswith((' + ', '.join(json.dumps(prefix) for prefix in exempt) + ',)) else')
 
 # This old fork logs transcripts, tool arguments, results and process environments.
 # Retain event locations without logging variable data from those modules.
@@ -171,3 +180,4 @@ subprocess.run([sys.executable,str(Path(__file__).with_name("prepare-curiosity.p
 subprocess.run([sys.executable,str(Path(__file__).with_name("prepare-interruption.py"))],check=True)
 subprocess.run([sys.executable,str(Path(__file__).with_name("prepare-now-playing.py"))],check=True)
 subprocess.run([sys.executable,str(Path(__file__).with_name("prepare-audio-gate.py"))],check=True)
+subprocess.run([sys.executable,str(Path(__file__).with_name("prepare-thinking.py"))],check=True)

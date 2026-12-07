@@ -65,15 +65,23 @@ def load_repo(repo, sofa=False):
 
 
 def condense_rules(repo):
-    """Tool results Unmute passes through uncondensed, read from the last exemption patch in prepare-backend.py."""
+    """Tool results Unmute passes through uncondensed: Reverie names from prepare-backend.py, bridge prefixes from the connection manifests."""
     src = (Path(repo) / "unmute-service" / "prepare-backend.py").read_text()
     lines = [l for l in src.splitlines() if "condensed_result = tool_result if" in l]
     if not lines:
         raise SystemExit("Could not find the tool-result condensing patch in prepare-backend.py")
     line = lines[-1]
     names = set(re.findall(r'"([\w.]+)"', line.split("{", 1)[1].split("}", 1)[0])) if "{" in line else set()
-    m = re.search(r"startswith\((.*?)\)\s*else", line)
-    prefixes = tuple(re.findall(r'"([\w.]+)"', m.group(1))) if m else ()
+    # The bridge prefixes come from the connection manifests, listed by build.cjs.
+    build = Path(repo) / "unmute-service" / "connections" / "build.cjs"
+    # The patch must still exempt the bridges by prefix: if its wording changed, stop rather than
+    # silently benchmark with every bridge result condensed.
+    if "tool_name.startswith((" not in line:
+        raise SystemExit("prepare-backend.py's condensing patch no longer exempts bridge prefixes (tool_name.startswith): update toolbench.condense_rules")
+    listing = json.loads(subprocess.run(["node", str(build)], check=True, capture_output=True, text=True).stdout)
+    prefixes = tuple(c["bridge"]["prefix"] for c in listing["connections"] if c.get("bridge"))
+    if not prefixes:
+        raise SystemExit("The connection manifests list no bridge prefixes")
     return names, prefixes
 
 

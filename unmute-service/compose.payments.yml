@@ -1,5 +1,5 @@
-# Optional read-only BTCPay/LNbits skill. Apply after compose.override.yml, and set
-# PAYMENTS_CONFIG_PATH before running prepare-memory.cjs so generated/mcp.json includes it.
+# Optional read-only BTCPay/LNbits skill. Apply after compose.override.yml (which mounts the kit and
+# turn-intent), and set PAYMENTS_CONFIG_PATH before running prepare-memory.cjs.
 services:
   unmute-backend:
     extra_hosts:
@@ -7,9 +7,6 @@ services:
     volumes:
       - ${NODIE_UNMUTE_DIR:?}/payments-core.cjs:/app/nodie/payments-core.cjs:ro
       - ${NODIE_UNMUTE_DIR:?}/payments-readonly.cjs:/app/nodie/payments-readonly.cjs:ro
-      # The home-network host check shared with the voice service (required as ../lib/ai-endpoints.js).
-      - ${NODIE_UNMUTE_DIR:?}/../lib/ai-endpoints.js:/app/lib/ai-endpoints.js:ro
       # Her-name check for the optional speakAmounts "named" setting (lib/audio-gate.js and its name list).
       - ${NODIE_UNMUTE_DIR:?}/../lib/audio-gate.js:/app/lib/audio-gate.js:ro
       - ${NODIE_UNMUTE_DIR:?}/../modules/name-variants.js:/app/modules/name-variants.js:ro
-      # turn-intent.cjs (the fresh-turn check) is already mounted by compose.override.yml.

@@ -53,6 +53,14 @@ async function loadAnnouncementsWaiting() {
     note.textContent = count > 0 ? `${count} waiting for you.` : '';
 }
 
+/** "Listening on 127.0.0.1:8798. Last heard from Sonarr 5 minutes ago." Never titles. */
+async function loadMediaStatus() {
+    const note = el('media-announcements-status');
+    if (!note || !api.mediaAnnouncementsStatus) return;
+    note.textContent = window.NodieSettingsCopy?.mediaStatus?.(await api.mediaAnnouncementsStatus(), Date.now()) || '';
+}
+setInterval(() => { if (!document.hidden) loadMediaStatus().catch(() => {}); }, 10000);
+el('mediaAnnouncementsEnabled').addEventListener('change', () => setTimeout(() => loadMediaStatus().catch(() => {}), 800));
 /* Theme: the choices and each theme's own options come from lib/themes.js. */
 const themes = window.NodieThemes;
 el('theme').append(...themes.CHOICES.map(id => make('option', { value: id, textContent: id === themes.AUTOMATIC ? 'Automatic (seasonal)' : themes.byId(id).name })));
@@ -70,12 +78,47 @@ function themeOptionRows() {
 }
 el('theme').addEventListener('change', themeOptionRows);
 
+/* YouTube channels: one row each, with its own on/off switch and Remove. Adding needs typing (desktop or Sofa's keyboard). */
+function renderYouTube(info) {
+    const list = el('youtube-channels');
+    if (!list || !info) return;
+    list.replaceChildren(...info.channels.map(channel => {
+        const box = make('input', { type: 'checkbox', checked: channel.enabled, id: `youtube-${channel.id}` });
+        box.setAttribute('aria-label', `Announce new videos from ${channel.name}`);
+        box.onchange = () => api.youtubeEnable(channel.id, box.checked).then(renderYouTube).then(() => ui.toast('Saved')).catch(err => { box.checked = !box.checked; error(err); });
+        const remove = make('button', { type: 'button', textContent: 'Remove' });
+        remove.onclick = async () => {
+            if (!await ui.confirm(`Stop following ${channel.name}?`, 'Remove', 'Keep')) return;
+            api.youtubeRemove(channel.id).then(renderYouTube).then(() => ui.toast('Removed')).catch(error);
+        };
+        return make('li', { className: 'setting-row youtube-channel' }, make('div', { className: 'setting-label' }, make('h3', {}, make('label', { htmlFor: box.id, textContent: channel.name }))), box, make('span', { className: 'tv-state' }), remove);
+    }));
+    el('youtube-status').textContent = info.channels.length ? '' : 'No channels yet.';
+}
+async function loadYouTube() { if (api.youtubeChannels) renderYouTube(await api.youtubeChannels()); }
+async function addYouTube() {
+    const input = el('youtube-add-input'), button = el('youtube-add'), value = input.value.trim();
+    if (!value) return;
+    button.disabled = true; el('youtube-status').textContent = 'Looking it up…';
+    try { renderYouTube(await api.youtubeAdd(value)); input.value = ''; ui.toast('Added'); }
+    catch (err) { el('youtube-status').textContent = String(err?.message || err).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''); }
+    finally { button.disabled = false; }
+}
+el('youtube-add').onclick = () => addYouTube();
+el('youtube-add-input').addEventListener('keydown', event => { if (event.key === 'Enter') { event.preventDefault(); addYouTube(); } });
+
 async function load() {
     const config = await api.getConfig();
     el('announcementsEnabled').checked = config.ANNOUNCEMENTS_ENABLED;
+    el('mediaAnnouncementsEnabled').checked = config.MEDIA_ANNOUNCEMENTS_ENABLED;
     el('announcementsAway').value = config.ANNOUNCEMENTS_AWAY;
     loadAnnouncementsWaiting().catch(() => {});
+    loadMediaStatus().catch(() => {});
+    el('youtubeAnnouncementsEnabled').checked = config.YOUTUBE_ANNOUNCEMENTS_ENABLED;
+    el('youtubeSkipShorts').checked = config.YOUTUBE_SKIP_SHORTS;
+    loadYouTube().catch(() => {});
     el('curiosityLevel').value = config.CURIOSITY_LEVEL;
+    el('thinkMode').value = config.THINK_MODE;
     el('avatarEnabled').checked = config.AVATAR_ENABLED;
     el('avatarIdleEnabled').checked = config.AVATAR_IDLE_ENABLED;
     el('theme').value = config.THEME;
@@ -211,6 +254,151 @@ async function loadDiagnostics() {
 }
 el('diagnostics-refresh').onclick = () => loadDiagnostics().then(() => ui.toast('Checked')).catch(error);
 
+/* Connections: one row per connection manifest (unmute-service/connections), data-connection = its id.
+   Rows with a form of their own (voice, memory) are in settings.html; every other row is built here
+   from its manifest. The main process sends fixed codes only; the words come from settings-copy.js
+   and the row's own `copy`. */
+const connectionTypes = new Map();
+function connectionRow(type) {
+    const how = make('p', { className: 'connection-how' });
+    how.append(type.docSection ? `How to set up: see “${type.docSection}” in ` : 'How to set up: see ', make('code', { textContent: type.doc || 'README.md' }), " in Nodie's folder.");
+    const line = make('p', { className: 'connection-line' }); line.setAttribute('role', 'status');
+    const row = make('li', { className: 'connection' },
+        make('div', { className: 'connection-head' }, make('h3', { textContent: type.name }), make('span', { className: 'connection-pill', textContent: 'Checking…' })),
+        make('p', { className: 'connection-desc', textContent: type.description }), line, how);
+    row.dataset.connection = type.id;
+    row.querySelector('.connection-pill').dataset.tone = 'unknown';
+    return row;
+}
+let typesLoaded = null;
+function loadTypes() {
+    typesLoaded ||= (async () => {
+        if (!api.connectionTypes) return;
+        const list = el('connections-list');
+        for (const type of await api.connectionTypes()) {
+            connectionTypes.set(type.id, type);
+            if (!list.querySelector(`[data-connection="${type.id}"]`)) list.append(connectionRow(type));
+        }
+    })().catch(() => { typesLoaded = null; });
+    return typesLoaded;
+}
+function showConnection(row, item) {
+    const status = copy.connectionStatus(item, connectionTypes.get(row.dataset.connection)?.copy);
+    const pill = row.querySelector('.connection-pill');
+    pill.textContent = status.label; pill.dataset.tone = status.tone;
+    row.querySelector('.connection-line').textContent = status.line;
+}
+/* Connection editors (lib/connection-store.js): Test, Set up / Change, Save, Remove. Keys and
+   passwords go to the main process and never come back: a saved one only shows as "Saved". */
+const editors = {};
+function showConnectionResult(node, result) {
+    const words = copy.connectionResult(result);
+    node.textContent = words.text; node.dataset.tone = words.tone; node.hidden = false;
+}
+// Form controls for the manifest field kinds the shared form shows (helpers.cjs FORM_KINDS). Values go to the main process as text.
+const INPUT_TYPES = { secret: 'password', address: 'url', url: 'url', number: 'number', integer: 'number', boolean: 'checkbox', time: 'time' };
+function editorInput(id) {
+    const input = {};
+    for (const field of editors[id].type.fields) { const node = el(`conn-${id}-${field.key}`); input[field.key] = field.kind === 'boolean' ? String(node.checked) : node.value; }
+    return input;
+}
+async function fillEditor(id) {
+    const editor = editors[id], settings = await api.connectionSettings(id);
+    editor.saved = settings.saved;
+    for (const field of editor.type.fields) {
+        const input = el(`conn-${id}-${field.key}`);
+        if (field.kind === 'secret' || field.kind === 'certificate') {
+            input.value = '';
+            input.placeholder = settings.secrets[field.key] ? 'Saved. Leave blank to keep it' : (field.placeholder || '');
+        } else if (field.kind === 'boolean') input.checked = settings.values[field.key] === 'true';
+        else input.value = settings.values[field.key] ?? '';
+    }
+    editor.edit.textContent = settings.saved ? 'Change' : 'Set up';
+    editor.edit.hidden = !editor.form.hidden;
+    editor.test.hidden = !settings.saved && editor.form.hidden;
+    editor.remove.hidden = !settings.saved;
+    editor.save.disabled = !settings.secureStorage;
+    editor.keyring.hidden = settings.secureStorage;
+}
+async function connectionAction(id, action) {
+    const editor = editors[id];
+    if (editor.busy) return;
+    if (action === 'remove' && !await ui.confirm(copy.connectionRemoveQuestion(!el('connections-apply-box').hidden), 'Remove', 'Keep')) return;
+    editor.busy = true;
+    const buttons = [editor.test, editor.save, editor.remove, editor.edit];
+    buttons.forEach(button => { button.disabled = true; });
+    editor.result.hidden = false; editor.result.dataset.tone = 'unknown';
+    editor.result.textContent = action === 'test' ? 'Testing…' : action === 'save' ? 'Saving…' : 'Removing…';
+    let result;
+    try {
+        result = action === 'test' ? await api.testConnection(id, editorInput(id)) : action === 'save' ? await api.saveConnection(id, editorInput(id)) : await api.removeConnection(id);
+    } catch { result = { code: 'failed' }; }
+    editor.busy = false;
+    buttons.forEach(button => { button.disabled = false; });
+    showConnectionResult(editor.result, result);
+    if (['saved', 'removed'].includes(result.code)) { editor.form.hidden = true; await fillEditor(id).catch(() => {}); loadConnections().catch(() => {}); }
+}
+function buildEditor(type) {
+    const row = document.querySelector(`#connections-list [data-connection="${type.id}"]`);
+    if (!row || editors[type.id]) return;
+    const button = (text, className) => make('button', { type: 'button', textContent: text, className });
+    const editor = editors[type.id] = { type, test: button('Test', 'connection-test'), edit: button('Set up', 'connection-edit'), save: button('Save', 'btn-primary'), remove: button('Remove', 'connection-remove'), cancel: button('Cancel', 'connection-cancel') };
+    editor.save.id = `conn-${type.id}-save`;
+    editor.result = make('p', { className: 'connection-result', hidden: true }); editor.result.setAttribute('role', 'status');
+    editor.keyring = make('p', { className: 'note', hidden: true, textContent: "This computer has no keyring Nodie can use, so keys and passwords can't be saved here." });
+    const fields = type.fields.map(field => {
+        const id = `conn-${type.id}-${field.key}`;
+        const input = field.kind === 'certificate' ? make('textarea', { id, rows: 4, spellcheck: false })
+            : field.kind === 'enum' ? make('select', { id }, ...(field.required ? [] : [make('option', { value: '', textContent: '' })]), ...field.values.map(value => make('option', { value, textContent: value })))
+            : make('input', { id, type: INPUT_TYPES[field.kind] || 'text', spellcheck: false, autocomplete: field.kind === 'secret' ? 'new-password' : 'off' });
+        if (field.min !== undefined) input.min = field.min;
+        if (field.max !== undefined) input.max = field.max;
+        if (field.placeholder) input.placeholder = field.placeholder;
+        input.dataset.tvSubmit = editor.save.id;
+        const label = make('div', { className: 'setting-label' }, make('h3', {}, make('label', { htmlFor: id, textContent: field.label })));
+        if (field.help) label.append(make('p', { textContent: field.help }));
+        return make('div', { className: 'setting-row' }, label, input);
+    });
+    editor.form = make('div', { className: 'connection-form', hidden: true }, ...fields, editor.keyring, make('div', { className: 'connection-form-actions' }, editor.save, editor.cancel));
+    row.append(make('div', { className: 'connection-actions' }, editor.test, editor.edit, editor.remove), editor.form, editor.result);
+    editor.test.onclick = () => connectionAction(type.id, 'test');
+    editor.save.onclick = () => connectionAction(type.id, 'save');
+    editor.remove.onclick = () => connectionAction(type.id, 'remove');
+    editor.edit.onclick = () => { editor.form.hidden = false; editor.test.hidden = false; editor.edit.hidden = true; el(`conn-${type.id}-${type.fields[0].key}`).focus(); };
+    editor.cancel.onclick = () => { editor.form.hidden = true; editor.edit.hidden = false; editor.result.hidden = true; fillEditor(type.id).catch(() => {}); editor.edit.focus(); };
+    fillEditor(type.id).catch(() => {});
+}
+async function loadEditors() {
+    await loadTypes();
+    for (const type of connectionTypes.values()) if (type.editable) buildEditor(type);
+}
+el('connections-apply').onclick = async () => {
+    const button = el('connections-apply'), note = el('connections-apply-result');
+    button.disabled = true;
+    let result;
+    try { result = await api.applyConnections(); } catch { result = { code: 'failed' }; }
+    button.disabled = false;
+    showConnectionResult(note, result);
+    loadConnections().catch(() => {});
+};
+
+async function loadConnections() {
+    if (!api.connectionsStatus) return;
+    await loadTypes();
+    const rows = [...document.querySelectorAll('#connections-list [data-connection]')];
+    try {
+        const status = await api.connectionsStatus();
+        publish('connections', status.items);
+        for (const row of rows) showConnection(row, status.items.find(item => item.id === row.dataset.connection) || { id: row.dataset.connection, state: 'unknown' });
+        el('connections-checked').textContent = `Checked ${copy.when(status.checkedAt)}.`;
+        el('connections-apply-box').hidden = status.mode !== 'unmute' || !api.applyConnections;
+    } catch {
+        publish('connections', null);
+        for (const row of rows) showConnection(row, { id: row.dataset.connection, state: 'unknown' });
+        el('connections-checked').textContent = "Nodie couldn't check her connections just now.";
+    }
+}
+
 /* Recent conversation */
 el('clear-history').onclick = async () => {
     if (!await ui.confirm("Clear the recent conversation? Nodie's long-term memories are kept.", 'Clear', 'Keep')) return;
@@ -222,7 +410,7 @@ el('cancel').onclick = () => window.close();
 el('save').onclick = async () => {
     el('settings-error').textContent = '';
     el('save').disabled = true;
-    try { await api.saveSettings({ ANNOUNCEMENTS_ENABLED: el('announcementsEnabled').checked, ANNOUNCEMENTS_AWAY: el('announcementsAway').value, CURIOSITY_LEVEL: el('curiosityLevel').value, AVATAR_ENABLED: el('avatarEnabled').checked, AVATAR_IDLE_ENABLED: el('avatarIdleEnabled').checked, THEME: el('theme').value, ...Object.fromEntries(themes.options().map(option => [option.key, el(option.alias).value])), NODIE_ROOM: el('room').value, ASSISTANT_NAME: el('assistantName').value, UNMUTE_BACKEND_URL: el('unmuteBackendUrl').value, VOICE_MODEL: el('voiceModel').value, GLOBAL_HOTKEY: el('globalHotkey').value }); window.close(); }
+    try { await api.saveSettings({ ANNOUNCEMENTS_ENABLED: el('announcementsEnabled').checked, ANNOUNCEMENTS_AWAY: el('announcementsAway').value, MEDIA_ANNOUNCEMENTS_ENABLED: el('mediaAnnouncementsEnabled').checked, YOUTUBE_ANNOUNCEMENTS_ENABLED: el('youtubeAnnouncementsEnabled').checked, YOUTUBE_SKIP_SHORTS: el('youtubeSkipShorts').checked, CURIOSITY_LEVEL: el('curiosityLevel').value, THINK_MODE: el('thinkMode').value, AVATAR_ENABLED: el('avatarEnabled').checked, AVATAR_IDLE_ENABLED: el('avatarIdleEnabled').checked, THEME: el('theme').value, ...Object.fromEntries(themes.options().map(option => [option.key, el(option.alias).value])), NODIE_ROOM: el('room').value, ASSISTANT_NAME: el('assistantName').value, UNMUTE_BACKEND_URL: el('unmuteBackendUrl').value, VOICE_MODEL: el('voiceModel').value, GLOBAL_HOTKEY: el('globalHotkey').value }); window.close(); }
     catch (err) { error(err); }
     finally { el('save').disabled = false; }
 };
@@ -462,16 +650,18 @@ function curiosityNote() {
 el('curiosityLevel').addEventListener('change', curiosityNote);
 
 /* There are no Refresh buttons: a section reloads when it is opened (TV) or the window regains focus (desktop). */
-const RELOAD = { 'sec-people': [loadPeople], 'sec-privacy': [loadJournal], 'sec-log': [loadJournal], 'sec-questions': [loadJournal], 'sec-health': [loadDiagnostics], 'sec-memory': [() => loadMemory(true)] };
+const RELOAD = { 'sec-people': [loadPeople], 'sec-privacy': [loadJournal], 'sec-log': [loadJournal], 'sec-questions': [loadJournal], 'sec-health': [loadDiagnostics], 'sec-connections': [loadConnections], 'sec-memory': [() => loadMemory(true)] };
 document.addEventListener('nodie-section-open', event => { for (const reload of RELOAD[event.detail] || []) reload().catch(error); });
 window.addEventListener('focus', () => {
     if (document.documentElement.classList.contains('tv')) return;
-    for (const reload of [loadPeople, loadJournal, loadDiagnostics, loadMemory]) reload().catch(() => {});
+    for (const reload of [loadPeople, loadJournal, loadDiagnostics, loadMemory, loadConnections]) reload().catch(() => {});
 });
 
 load().catch(error);
 loadPeople().catch(error);
 loadJournal().catch(error);
+loadConnections().catch(() => {});
+loadEditors().catch(() => {});
 
 // Memory connection (desktop only). Credentials use dedicated Settings-only IPC, never public configuration.
 async function loadMemoryConnection() {

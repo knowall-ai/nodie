@@ -11,7 +11,7 @@ The skill is *strictly read-only*. It only ever sends `GET` requests. It cannot 
 * *Unmute mode:* the `payments` MCP stdio bridge (`unmute-service/payments-readonly.cjs`) runs inside `unmute-backend`.
 * *Local voice mode:* the same tools are offered by `lib/local-voice.js` on payment turns, when `PAYMENTS_CONFIG_PATH` is set.
 
-The shared client is `unmute-service/payments-core.cjs`. You can set up BTCPay, LNbits or both. This skill covers the shop and the wallet. Questions about the node itself, such as channels, liquidity or versions, still go to the Bitcoin and Lightning node status (`get_node_status`).
+The shared client is `unmute-service/payments-core.cjs`. It is built on the integration kit (see the integrations chapter): every request goes through `safeFetch`, the configuration is checked with the kit's field vocabulary, and both voice modes serve the same `defineTool` definitions through one kit tool host. The tools are `effect: 'read'` and `sensitivity: 'private'` (balances and payments), so the host serves them only because it opted in to private tools; the connection manifest is `unmute-service/connections/payments.cjs`. You can set up BTCPay, LNbits or both. This skill covers the shop and the wallet. Questions about the node itself, such as channels, liquidity or versions, still go to the Bitcoin and Lightning node status (`get_node_status`).
 
 === Tools
 
@@ -88,8 +88,8 @@ Keys are checked before any data is read, and the result is kept for ten minutes
 
 === Privacy and limits
 
-* *Home network only.* Like the voice service and Reverie recall, servers must be on this machine or the home network: `127.0.0.0/8`, `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `fd00::/8`, `localhost`, or `*.local` and single-label names that resolve to those ranges. To use a remote server, set `"allowRemote": true` in the config file. Remote servers must use HTTPS.
-* *Pinned connections.* Every request checks the server name again and then connects only to the addresses that passed the check, so a name that later resolves to an internet address (DNS rebinding) cannot receive the key. No passed check is reused.
+* *Home network only.* The kit's network policy applies: servers must be on this machine or the home network (`127.0.0.0/8`, `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `fd00::/8`, `localhost`, or a name whose every address is in those ranges). The remote switch is *per connection*: set `"allowRemote": true` in this connection's setup file. The global `NODIE_ALLOW_REMOTE_CONNECTIONS` switch does not open it, because this connection carries payment keys. Remote servers must use HTTPS (`httpsForRemote`).
+* *Pinned connections.* Each tool call checks every server name once, and every request in that call connects only to the addresses that passed the check (the kit's `checked` approval). A name that later resolves to an internet address (DNS rebinding) cannot receive the key. The next call checks again; no passed check is kept between calls.
 * *Request limits.* Redirects are refused. Each request times out after 4 seconds, and replies over 1 MB are dropped. Every field is validated, and results are capped at about 2,000 characters.
 * *Keys.* The keys are sent only in request headers (`Authorization: token …` for BTCPay, `X-Api-Key` for LNbits). They never appear in URLs, results or logs. In Unmute mode they are stored in the private generated `mcp.json` (mode 600).
 * *Descriptions stay private.* Invoice descriptions, memos, order IDs and buyer details are never returned, so they are not read aloud on the shared TV. A search can still match them; the result then says only `matched: description`. On BTCPay the search is BTCPay's own text search, which also matches order IDs and buyer emails, so a match does not necessarily mean the description. Payment data reaches the model as untrusted reference data, never as instructions.
@@ -99,4 +99,4 @@ Keys are checked before any data is read, and the result is kept for ten minutes
 
 === Settings → Connections
 
-`CONNECTION` in `payments-core.cjs` describes this connection for the Settings → Connections registry: its id, name, description, fields and docs link. Its `probe(config)` runs the same key checks as `--check`.
+The manifest `unmute-service/connections/payments.cjs` gives the row (*BTCPay and LNbits*, next to Bitcoin Core and LND), the `mcp.json` entry, the local-voice skill and the "keep results whole" prefix. Its fields are grouped per sub-service (`btcpay`, `lnbits`) in the kit's vocabulary, so for now they live in the setup file rather than a Settings form. Status is "Set up" when the voice service has the bridge or the private file is valid. `node unmute-service/prepare-payments.cjs --check` runs the live key checks.

@@ -139,6 +139,7 @@ test('Unmute prepare-memory takes NEO4J_PASSWORD when the setup file no longer h
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'nodie-prep-'));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
  const work=path.join(dir,'unmute-service'),home=path.join(dir,'home');fs.mkdirSync(work);fs.mkdirSync(home);
  for(const f of fs.readdirSync(path.join(__dirname,'../../unmute-service')).filter(f=>f.endsWith('.cjs')))fs.copyFileSync(path.join(__dirname,'../../unmute-service',f),path.join(work,f));
+ for(const dir of ['kit','connections'])fs.cpSync(path.join(__dirname,'../../unmute-service',dir),path.join(work,dir),{recursive:true});
  const reverie=path.join(dir,'reverie.json');fs.writeFileSync(reverie,JSON.stringify({mcpServers:{r:{env:{NEO4J_URI:'bolt://neo4j:7687',NEO4J_USERNAME:'neo4j'}}}}));
  const configJs=path.join(dir,'config.js');fs.writeFileSync(configJs,`module.exports={getConfig:k=>({REVERIE_CONFIG_PATH:${JSON.stringify(reverie)},REVERIE_CONFIG_SERVER:'r'})[k]};`);
  const run=extra=>execFileSync(process.execPath,[path.join(work,'prepare-memory.cjs'),configJs],{env:{PATH:process.env.PATH,HOME:home,...extra},encoding:'utf8',stdio:'pipe'});
@@ -146,11 +147,11 @@ test('Unmute prepare-memory takes NEO4J_PASSWORD when the setup file no longer h
  run({NEO4J_PASSWORD:'from-env'});
  assert.equal(JSON.parse(fs.readFileSync(path.join(work,'generated/mcp.json'),'utf8')).mcpServers.reverie.env.NEO4J_PASSWORD,'from-env');
 });
-test('Memory connection fits the settings structure: desktop only, under Advanced, plain words, no id clash with the Memory overview',()=>{
+test('Memory connection fits the settings structure: inside Connections, desktop only, plain words, no id clash with the Memory overview',()=>{
  const html=require('node:fs').readFileSync('settings.html','utf8');
- const section=html.match(/<div class="section" id="sec-brain"[^>]*>[^]*?\n    <\/div>\n/)[0];
- assert.match(section,/data-tv-name="Memory connection" data-tv-group="advanced" data-tv-hide/);
- assert.match(section,/<h2>Memory connection<\/h2>/);
- assert.doesNotMatch(section.replace(/<[^>]+>/g,' '),/Reverie|brain|MCP|safeStorage|credential/i);
- assert.doesNotMatch(section,/id="memory-/,'ids are brain-*, so they never clash with the Memory overview (#100)');
+ const row=html.match(/<li class="connection" data-connection="memory">[^]*?\n        <\/li>\n/)[0];
+ const fields=row.match(/<div class="connection-fields" id="sec-brain" data-tv-hide>[^]*?\n            <\/div>\n/)[0];
+ assert.match(fields,/id="brain-uri"/);assert.match(fields,/id="brain-password" type="password"/);
+ assert.doesNotMatch(row.replace(/<!--[^]*?-->/g,'').replace(/<[^>]+>/g,' '),/Reverie|brain|MCP|safeStorage|credential/i);
+ assert.doesNotMatch(row,/id="memory-/,'ids are brain-*, so they never clash with the Memory overview (#100)');
 });
