@@ -206,10 +206,15 @@ points. One command is admitted per five seconds; up to five wait, oldest first,
 text identical to one already waiting is dropped. Playback waits for recording/response
 generation/current audio to finish and, while she is on screen, must start within ten
 seconds of receipt, including synthesis; otherwise it is dropped. While she is off screen
-(presence `away`) announcements are held, not spoken, for up to 15 minutes
+(presence `away`) announcements are not spoken. By default they are shown as a silent pop-up
+through Sofa (_When I'm off screen_: *Show a pop-up*, see the Sofa screen chapter). When that
+is not possible, or the setting is *Wait until I'm back*, they are held for up to 15 minutes
 (`ANNOUNCEMENTS_HOLD_MINUTES`, 0–1440), then dropped (`expired-away`). When she is back
-they play in order, the first prefixed "While you were away:" if more than one was held.
-One already playing stops when she goes off screen. Settings → Advanced → Announcements
+they play in order, the first prefixed "While you were away:" if more than one was held
+and she was away for three seconds or more (a brief flicker of presence is not an absence).
+One already playing stops when she goes off screen and is said again when she is back
+(once, logged `interrupted`; a second cut drops it, `interrupted-again`). One handed to the
+page but not yet played is held again too. Put-back announcements count towards the five. Settings → Advanced → Announcements
 shows how many are waiting. Backend failure
 shows an in-app notice and, where supported, a desktop notification. Speaker mute is
 respected. The command never calls STT, an LLM, memory or conversation history and never
