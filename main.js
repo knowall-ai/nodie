@@ -284,6 +284,18 @@ function start() {
     handle('journal-retention',days=>journal.configure(days),true);
     handle('journal-clear',async()=>{journalVision.cancel(true);sceneDelta.reset();curiosityCandidate=null;await curiosityLedger.clear();return journal.clear();},true);
     app.on('before-quit',()=>journalVision.cancel());
+    // Frigate door announcements (docs/FRIGATE.adoc): opt-in via ~/.config/nodie/frigate.json. The
+    // snapshot is shown in her window only while she is on screen and kept in memory for "who is it?".
+    const frigate = new (require('./lib/frigate').FrigateWatcher)({
+        announce: doorAnnounce, logger, vision,
+        load: () => require('./unmute-service/frigate-core.cjs').loadConfig(env.getConfig('FRIGATE_CONFIG_PATH') || undefined),
+        here: () => !presenceGate.away && Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible()),
+        show: ({ image, place, ms }) => mainWindow?.webContents.send('door-snapshot', { image, place, ms }),
+        allowRemote: remoteConnections
+    });
+    try { frigate.start(); } catch { logger.write('warn', 'frigate.config', { code: 'start-failed' }); }
+    app.on('before-quit', () => frigate.stop());
+    voice.door = frigate;
     handle('vision-analyse', presenceGate.guard('vision-analyse', OFF_SCREEN.vision, image => vision.analyse(image)));
     handle('vision-cancel', () => vision.cancel());
     app.on('before-quit', () => vision.cancel());
@@ -307,6 +319,12 @@ function start() {
     // address and executes it here. The backend container never sees the Sofa socket.
     handle('sofa-voice-command', async text => {
         if (typeof text !== 'string' || text.length > 1000) return { handled: false };
+        // "Who is it?" just after a Frigate announcement: the held snapshot goes to the local vision model only.
+        const door = await frigate.describeVisitor(text);
+        if (door) {
+            try { return { handled: true, status: door.status, say: door.say, audio: new Uint8Array(await require('./lib/announcement-tts').synthesize(door.say, 6000, { config: (key, fallback) => config()[key] ?? env.getConfig(key, fallback) })) }; }
+            catch { return { handled: true, status: door.status, say: door.say }; }
+        }
         // Why a window transcript did not change the screen, as codes only (no text): not-addressed, not-command, echo, fell-through.
         const result = await sofaScreen.voiceCommand(text, { report: (status, code) => logger.write('info', 'sofa.voice', { status, ...(code ? { code: String(code) } : {}) }) });
         if (!result.handled || !result.say) return result;
@@ -338,6 +356,8 @@ function start() {
         logger.write('info', `presence.${value}`, { code: reason });
         // Times the absence exactly, so a flap is not "While you were away:" (lib/announcements.js).
         announcements.presenceChanged(value);
+        // Away or hidden drops a held door snapshot at once (lib/frigate.js), not at the next poll.
+        frigate.presenceChanged();
         if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('presence', value);
     };
     const voiceService = new (require('./lib/voice-service').VoiceService)({
