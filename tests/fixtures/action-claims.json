@@ -395,6 +395,10 @@
       "Maybe the lounge lights are on already."
     ],
     [
+      "Turn the lights off",
+      "The lights are off already."
+    ],
+    [
       "Can you show the heating status please",
       "The heating is on."
     ],

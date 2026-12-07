@@ -438,14 +438,14 @@ function requestOf(requested) {
 }
 /**
  * The turn the intent check judges. Earlier turns can only matter for clause (b), an answer to her own clarifying
- * question, so they are sent only when the previous assistant message asked one (a question anywhere in it); otherwise the 9B compared the new
+ * question, so they are sent only when the previous assistant message asked one (a question anywhere in it, or "Please tell me which lamp you mean."); otherwise the 9B compared the new
  * request with the old one (production: "lounge lights off" allowed with no earlier turns, then "back on" refused
  * with "off" / "The lounge lights are off." before it). Judging only the current utterance is what the
  * instruction already says.
  */
 function intentTurn(turn) {
     if (!turn || typeof turn !== 'object') return turn;
-    const asked = typeof turn.previousAssistant === 'string' && turn.previousAssistant.includes('?');
+    const asked = typeof turn.previousAssistant === 'string' && /\?|\b(?:which|did you mean|do you mean|do you want|tell me|let me know)\b/i.test(turn.previousAssistant);
     return asked ? turn : { ...turn, previousUser: '', previousAssistant: '' };
 }
 /** Fail-closed LLM check (same policy as set_voice_controls) over the real transcribed turn. */
