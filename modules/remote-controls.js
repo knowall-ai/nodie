@@ -58,12 +58,6 @@
         // Sofa's app controls are local to this focused window, never global.
         const action = event.ctrlKey && event.shiftKey && !event.altKey && !event.metaKey &&
             ({ c: 'control-camera', m: 'control-mic', s: 'control-speaker' })[event.key.toLowerCase()];
-        // Ctrl+Shift+T: push to talk, so a request is heard even while something is playing.
-        if (event.ctrlKey && event.shiftKey && !event.altKey && !event.metaKey && event.key.toLowerCase() === 't' && !event.defaultPrevented && !editing(event.target)) {
-            event.preventDefault();
-            if (!event.repeat) window.NodieRenderer?.pushToTalk?.();
-            return;
-        }
         if (action && !event.defaultPrevented && !editing(event.target)) {
             const button = document.getElementById(action);
             if (button && !button.hidden && !button.disabled && button.getClientRects().length) {

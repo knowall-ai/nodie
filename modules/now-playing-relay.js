@@ -5,7 +5,7 @@
  * reports older than 90 s). The container cannot see the user's runtime dir; this uses the
  * existing WebSocket session channel and keeps viewing data off disk.
  */
-const SPEECH_THROTTLE_MS = 2000, REFRESH_MS = 20000;
+const SPEECH_THROTTLE_MS = 2000, REFRESH_MS = 5000;
 class NowPlayingRelay {
     constructor(renderer, { now = () => Date.now() } = {}) { this.renderer = renderer; this.now = now; this.last = -Infinity; }
     event(data) {

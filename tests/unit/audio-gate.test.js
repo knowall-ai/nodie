@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const vm = require('node:vm');
-const { addressed, localTurnGate, replyEnd, repeatsPrevious, turnLogFields, REPEAT_FALLBACK } = require('../../lib/audio-gate');
+const { addressed, localTurnGate, replyEnd, repeatsPrevious, stripSentinel, turnLogFields, ADDRESSED_FALLBACK, REPEAT_FALLBACK } = require('../../lib/audio-gate');
 const { Logger } = require('../../lib/logger');
 const { LocalVoice } = require('../../lib/local-voice');
 const Transcript = require('../../modules/streaming-transcript');
@@ -20,16 +20,29 @@ test('her name and common mis-transcriptions count as addressing her', () => {
     for (const text of ['nobody knows', 'the node is down', 'I nodded off', 'no deal']) assert.equal(addressed(text), false, text);
 });
 
+test('extra name variants: non-words anywhere; ordinary words only at the start or as a vocative', () => {
+    for (const text of ['Notey, what time is it', 'hey noty', 'Naughty?', 'what is the time, nerdy?', 'Node E, lights off', 'No D, help', 'Knowdy what is that', 'nodia', 'okay notie, stop']) assert.ok(addressed(text), text);
+    for (const text of ['you are so naughty', 'naughty dog', 'that is a nerdy joke', "no, don't", 'the node exporter', 'no doubt about it', 'he is not even here']) assert.equal(addressed(text), false, text);
+});
+
 test('local gate: unaddressed speech is dropped only while media plays, with a follow-up window', () => {
     const now = 100000;
     assert.deepEqual(localTurnGate({ text: 'he never came back', mediaPlaying: true, now }), { accept: false, reason: 'media-unaddressed' });
     assert.deepEqual(localTurnGate({ text: 'Nodie, is it raining?', mediaPlaying: true, now }), { accept: true, reason: 'addressed' });
     assert.deepEqual(localTurnGate({ text: 'is it raining?', mediaPlaying: false, now }), { accept: true, reason: 'open' });
-    const lastReply = { at: now - 9000, asked: false };
+    const lastReply = { at: now - 9000, asked: false, opens: true };
     assert.equal(localTurnGate({ text: 'and tomorrow', mediaPlaying: true, lastReply, now }).reason, 'follow-up');
-    assert.equal(localTurnGate({ text: 'and tomorrow', mediaPlaying: true, lastReply: { at: now - 14000, asked: false }, now }).accept, false);
-    assert.equal(localTurnGate({ text: 'yes please', mediaPlaying: true, lastReply: { at: now - 14000, asked: true }, now }).accept, true);
-    assert.deepEqual(replyEnd('Shall I? Yes?', 0), { at: 1200, asked: true });
+    assert.equal(localTurnGate({ text: 'and tomorrow', mediaPlaying: true, lastReply: { at: now - 14000, asked: false, opens: true }, now }).accept, false);
+    assert.equal(localTurnGate({ text: 'yes please', mediaPlaying: true, lastReply: { at: now - 14000, asked: true, opens: true }, now }).accept, true);
+    assert.equal(localTurnGate({ text: 'word '.repeat(40), mediaPlaying: true, lastReply, now }).accept, false, 'a long follow-up is TV');
+    assert.deepEqual(replyEnd('Shall I? Yes?', 0), { at: 1200, asked: true, opens: true });
+    // Only a reply to someone who addressed her (or push-to-talk, or an interruption) opens the window.
+    assert.equal(replyEnd('Rain tomorrow.', 0, 'follow-up').opens, false);
+    assert.equal(replyEnd('Paris.', 0, 'open').opens, false);
+    assert.equal(localTurnGate({ text: 'and tomorrow', mediaPlaying: true, lastReply: { ...lastReply, opens: false }, now }).accept, false);
+    // "Was that for me?" never opens a window and is not a question that lengthens it.
+    assert.deepEqual(replyEnd('Was that for me?', 0, 'addressed'), { at: 1600, asked: false, opens: false });
+    assert.deepEqual(localTurnGate({ text: 'what is this', mediaPlaying: true, now, pushToTalk: true }), { accept: true, reason: 'push-to-talk' });
 });
 
 test('repeat check ignores case and punctuation and needs a substantial previous reply', () => {
@@ -114,19 +127,19 @@ test('spoken controls forget gated speech so it cannot prefix the next request',
     } finally { delete global.window; }
 });
 
-test('now-playing relay refreshes on any event once its report is 20 s old', async () => {
+test('now-playing relay refreshes on any event once its report is 5 s old', async () => {
     const sent = []; let t = 0;
     global.window = { nodie: { nowPlaying: async () => ({ checkedAt: 'x', media: [] }) } };
     try {
         const relay = new NowPlayingRelay({ state: { wsHandler: { send: m => sent.push(m) } } }, { now: () => t });
         await relay.event({ type: 'response.audio.delta' });
-        t = 10000; await relay.event({ type: 'response.audio.delta' });
+        t = 4000; await relay.event({ type: 'response.audio.delta' });
         assert.equal(sent.length, 1);
-        t = 21000; await relay.event({ type: 'response.audio.delta' });
+        t = 5500; await relay.event({ type: 'response.audio.delta' });
         assert.equal(sent.length, 2);
-        t = 22000; await relay.event({ type: 'input_audio_buffer.speech_started' });
+        t = 6500; await relay.event({ type: 'input_audio_buffer.speech_started' });
         assert.equal(sent.length, 2, 'speech start is still throttled to 2 s');
-        t = 23500; await relay.event({ type: 'input_audio_buffer.speech_started' });
+        t = 8000; await relay.event({ type: 'input_audio_buffer.speech_started' });
         assert.equal(sent.length, 3);
     } finally { delete global.window; }
 });
@@ -176,4 +189,70 @@ test('transcript keeps the user turn pending through response start and drops it
     await transcript.queue;
     assert.equal(saved.length, 0);
     assert.equal(turnLogFields({ outcome: 'silent', reason: 'open', words: 1 }).status, 'silent');
+});
+
+function localVoice({ transcripts, replies, nowPlaying = async () => PLAYING, turns = [] }) {
+    const chats = [], spoken = [], logs = [];
+    let heard = 0;
+    const historyStore = { load: async () => ({ epoch: 'e', turns }), append: async (epoch, user, reply) => ({ epoch: 'e', turns: [...turns, { role: 'user', content: user }, { role: 'assistant', content: reply }] }) };
+    const voice = new LocalVoice({ config, historyStore, nowPlaying, logger: { write: (level, event, fields) => logs.push([event, fields]) }, fetchImpl: async (url, options) => {
+        if (url.includes('transcriptions')) return Response.json({ text: transcripts[Math.min(heard++, transcripts.length - 1)] });
+        if (url.includes('/api/chat')) { const body = JSON.parse(options.body); chats.push(body); return Response.json({ message: { content: typeof replies === 'function' ? replies(transcripts[heard - 1], body) : replies[Math.min(chats.length - 1, replies.length - 1)] } }); }
+        if (url.includes('/api/tts')) spoken.push(JSON.parse(options.body).text);
+        return new Response(wav());
+    } });
+    return { voice, chats, spoken, logs };
+}
+
+test('local mode: a turn that used her name is never silenced; it is regenerated with a nudge', async () => {
+    const t = localVoice({ transcripts: ['Nodie, what is this programme?'], replies: (said, body) => /Do not reply <silent>/.test(body.messages[0].content) ? 'It is a nature documentary.' : '<silent>' });
+    const result = await t.voice.converse(new Uint8Array(200));
+    assert.equal(result.reply, 'It is a nature documentary.');
+    assert.match(t.chats[0].messages[0].content, /something is playing on the TV/);
+    assert.match(t.chats[0].messages[0].content, /said to you by name/);
+    assert.match(t.chats.at(-1).messages[0].content, /Do not reply <silent>/);
+    const stubborn = localVoice({ transcripts: ['Nodie, hm'], replies: ['<silent>'] });
+    assert.equal((await stubborn.voice.converse(new Uint8Array(200))).reply, ADDRESSED_FALLBACK);
+});
+
+test('local mode: push-to-talk bypasses the gate and may not be silenced', async () => {
+    const t = localVoice({ transcripts: ['what is this'], replies: (said, body) => /Do not reply <silent>/.test(body.messages[0].content) ? 'A cooking show.' : '<silent>' });
+    const result = await t.voice.converse(new Uint8Array(200), { pushToTalk: true });
+    assert.equal(result.reply, 'A cooking show.');
+    const gated = localVoice({ transcripts: ['what is this'], replies: ['x'] });
+    assert.equal((await gated.voice.converse(new Uint8Array(200))).gated, 'media-unaddressed');
+});
+
+test('local mode: the model is told when nothing is playing', async () => {
+    const t = localVoice({ transcripts: ['what is the capital of France'], replies: ['Paris.'], nowPlaying: async () => ({ state: 'unavailable' }) });
+    await t.voice.converse(new Uint8Array(200));
+    assert.match(t.chats[0].messages[0].content, /Right now nothing is playing on the TV\./);
+    assert.doesNotMatch(t.chats[0].messages[0].content, /said to you by name/);
+});
+
+test('local mode: "Was that for me?" is asked once until she is addressed again; then silence', async () => {
+    const quiet = async () => ({ state: 'unavailable' });
+    const t = localVoice({ transcripts: ['hm right', 'hm okay then', 'Nodie, hello', 'hm well'], replies: said => said.startsWith('Nodie') ? 'Hello!' : 'Was that for me?', nowPlaying: quiet });
+    assert.equal((await t.voice.converse(new Uint8Array(200))).reply, 'Was that for me?');
+    assert.equal(t.voice.lastReply.opens, false);
+    const second = await t.voice.converse(new Uint8Array(200));
+    assert.equal(second.silent, true); assert.equal(second.reply, '');
+    assert.equal((await t.voice.converse(new Uint8Array(200))).reply, 'Hello!');
+    assert.equal((await t.voice.converse(new Uint8Array(200))).reply, 'Was that for me?');
+});
+
+test('local mode: a request to repeat is not repeat-guarded; a mid-reply sentinel is never spoken', async () => {
+    const previous = 'Tomorrow will be sunny with light winds.';
+    const t = localVoice({ transcripts: ['say that again'], replies: [previous], nowPlaying: async () => ({ state: 'unavailable' }), turns: [{ role: 'user', content: 'Nodie weather' }, { role: 'assistant', content: previous }] });
+    assert.equal((await t.voice.converse(new Uint8Array(200))).reply, previous);
+    const mid = localVoice({ transcripts: ['Nodie, thanks'], replies: ['Okay. <silent>'] });
+    const result = await mid.voice.converse(new Uint8Array(200));
+    assert.equal(result.reply, 'Okay.'); assert.deepEqual(mid.spoken, ['Okay.']);
+    assert.equal(stripSentinel('Fine. [silent] Bye.'), 'Fine. Bye.');
+});
+
+test('remote controls no longer bind Ctrl+Shift+T; push-to-talk stays a renderer/session option', () => {
+    const source = fs.readFileSync('modules/remote-controls.js', 'utf8');
+    assert.doesNotMatch(source, /pushToTalk/);
+    assert.match(fs.readFileSync('renderer.js', 'utf8'), /nodie_push_to_talk: true/);
 });
