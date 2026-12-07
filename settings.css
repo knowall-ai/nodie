@@ -74,15 +74,24 @@ pre:empty { display: none; }
     input[type='text'], input[type='url'], select { width: 100%; }
 }
 
-.person-link-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 16px; margin: 16px 0; }
-.person-link-fields label { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
-.person-link-fields input, .person-link-fields select { width: 100%; min-width: 0; height: 40px; }
-@media (max-width: 560px) { .person-link-fields { grid-template-columns: 1fr; } }
-
-/* One row per person (voices, faces, matched people): choosing a row offers what can be done. */
+/* People: the set-up button first and biggest, then one row per person; choosing a row offers what can be done. */
+.enrol-main { width: 100%; min-height: 48px; margin: 0 0 14px; font-size: 16px; font-weight: 700; }
+.people-intro { color: var(--ink); }
+.people-privacy { margin-top: 0; }
+.people-heading { margin-top: 18px; }
+.person-name { flex: 0 1 auto; min-width: 0; font-weight: 650; overflow-wrap: anywhere; }
+.person-details { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; margin: 0 10px 0 auto; font-weight: 500; }
+.person-details > span { padding: 1px 8px; border-radius: 99px; font-size: 12px; background: #f6ecd9; color: var(--muted); white-space: nowrap; }
+.person-details > .yes { background: #e2efd6; color: #2f5d14; }
+.person-details > .no { background: #f2ebe0; color: var(--muted); }
+.person-row.unmatched { border-style: dashed; }
+.people-note:empty { display: none; }
+.people-split { display: block; margin: 6px 0 12px; background: transparent; border-style: dashed; font-weight: 500; }
+.people-advanced { margin: 4px 0 14px; padding-left: 12px; border-left: 3px solid var(--line); }
+.people-advanced[hidden] { display: none; }
 .people { margin: 12px 0; }
 .people > p { margin: 0; }
-.person-row { display: flex; justify-content: space-between; align-items: center; width: 100%; margin: 0 0 8px; text-align: left; background: var(--card); }
+.person-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; width: 100%; margin: 0 0 8px; text-align: left; background: var(--card); }
 .person-row::after { content: '›'; font-size: 18px; line-height: 1; color: var(--muted); }
 .rename { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 12px; }
 .enrol-slot:empty { display: none; }

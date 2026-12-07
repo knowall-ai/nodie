@@ -521,7 +521,7 @@ class EnrolmentOverlay {
     async linkMemory(button) {
         button.disabled = true;
         try { await this.api.enrolLinkMemory(this.session.token); this.memoryNote.textContent = 'Linked. I’ll use those memories when I think it’s you.'; }
-        catch { this.memoryNote.textContent = 'That link could not be made. You can do it in Settings, under Linked people.'; }
+        catch { this.memoryNote.textContent = 'That link could not be made. You can do it in Settings, under People.'; }
         button.remove(); this.focusFirst();
     }
 }

@@ -53,6 +53,7 @@ tests/screenshots/
 !docs/images/*.jpg
 # Sofa Launcher backdrops used in --tv mode (copied from sofa-launcher)
 !assets/backgrounds/*.jpg
+!assets/christmas/*.jpg
 
 # Temporary files
 tmp/
@@ -89,3 +90,6 @@ __pycache__/
 
 .venv-face/
 recognition-models/
+
+# Tool-calling benchmark output
+tools/toolbench/results/

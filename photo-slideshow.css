@@ -37,3 +37,5 @@ body.photos::after {
     animation-play-state: paused !important;
     opacity: 0 !important;
 }
+/* Christmas snow (christmas.css) stops too: a hidden container runs no animations. */
+body.photos #christmas-snow { display: none !important; }

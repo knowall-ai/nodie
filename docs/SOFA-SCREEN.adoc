@@ -46,7 +46,11 @@ Watch history needs Sofa 0.9.13 or later, with watch history switched on in Sofa
 
 === Pop-up banners for announcements
 
-While Nod.ie is off screen (presence `away`), a `--say` announcement is shown as a silent pop-up banner on the TV rather than spoken over whatever is playing. This needs the next Sofa release (the `notify` command). Settings → Advanced → Announcements → _When I'm off screen_ chooses between *Show a pop-up* (the default) and *Wait until I'm back*, which holds the announcement and speaks it on return, as before. While she is on screen, announcements are spoken and no banner is sent.
+While Nod.ie is off screen (presence `away`), a `--say` announcement is shown as a silent pop-up banner on the TV rather than spoken over whatever is playing. This needs Sofa 0.9.16 or later, which adds the `notify` command. Sofa 0.9.15 and earlier reply "Unknown command", so the announcement is held instead. Settings → Advanced → Announcements → _When I'm off screen_ chooses between *Show a pop-up* (the default) and *Wait until I'm back*, which holds the announcement and speaks it on return, as before. While she is on screen, announcements are spoken and no banner is sent. When she goes off screen, announcements already waiting to be spoken are offered as banners too, but only after she has been away for 3 seconds. A brief flicker of presence therefore never puts up a pop-up while she is on screen. An announcement that arrives while she is away is sent straight away.
+
+Banners go one at a time, oldest first, and each announcement is tried once. Nod.ie keeps within Sofa's limits herself, counting them the way Sofa does, over sliding windows: at most 2 in any 10 seconds and at most 4 in any 60 seconds. She records when each banner is sent and sends the next at the earliest time both limits allow, plus a quarter-second margin. An announcement that has to wait for the budget is sent when it allows, if she is still away; otherwise it is spoken when she is back. The wait timer is cleared when she comes back and when Nod.ie quits.
+
+Sofa also limits all control requests to 10 a minute. A refused `notify` (`rate_limited` or `locked`) still uses up one of those, so Nod.ie never retries a banner. `{"ok":true}` means Sofa accepted the banner, not that anyone saw it. Just after Sofa starts, it may reply ok without showing anything, so a banner is best effort, not confirmed delivery.
 
 Request, one line on the same control socket, with the same directory and socket owner checks:
 
@@ -61,12 +65,13 @@ Request, one line on the same control socket, with the same directory and socket
 [cols="1,2",options="header"]
 |===
 |Reply |What Nod.ie does
-|`{"ok":true}` |Delivered. She does not also speak it later.
+|`{"ok":true}` |Accepted, and counted as delivered (best effort, see above). She does not also speak it later.
 |`locked` |Sofa never shows banners on the lock screen. The announcement is held.
-|`rate_limited` |Sofa allows 4 a minute, with a burst of 2. The announcement is held.
+|`rate_limited` |Sofa allows at most 2 in any 10 seconds and 4 in any 60 seconds. Nod.ie keeps within this herself, so this reply should not happen. The announcement is held.
 |`invalid` |The text, source or icon was refused. The announcement is held.
-|`{"ok":false,"error":"invalid","message":"Unknown command"}` |An older Sofa without `notify` (logged `needs-update`). The announcement is held.
-|No socket, a timeout, or an untrusted socket |The announcement is held.
+|`{"ok":false,"error":"invalid","message":"Unknown command"}` |Sofa 0.9.15 or earlier, which has no `notify` (logged `needs-update`). The announcement is held.
+|No socket or an untrusted socket |The announcement is held.
+|No reply in time (5 seconds) |The announcement is held. Sofa may still have shown the banner, so she may also say it when she is back. A duplicate is preferred to losing the announcement.
 |===
 
-A held announcement is spoken when she is back on screen, within the usual hold (`ANNOUNCEMENTS_HOLD_MINUTES`, default 15). The outcome is logged as `announcement.banner` with a code only (`shown`, `locked`, `rate_limited`, `invalid`, `needs-update`, `unavailable`, ...), never the text. The code is in `SofaScreen.notify` and `notifyText` (`lib/sofa-screen.js`) and `Announcements.showBanner` (`lib/announcements.js`). Tests: `tests/unit/announcement-banner.test.js`, which runs against a fake Sofa socket for each reply.
+A held announcement is spoken when she is back on screen, within the usual hold (`ANNOUNCEMENTS_HOLD_MINUTES`, default 15). The outcome is logged as `announcement.banner` with a code only (`shown`, `locked`, `rate_limited`, `invalid`, `needs-update`, `unavailable`, ...), never the text. The code is in `SofaScreen.notify` and `notifyText` (`lib/sofa-screen.js`), and in `Announcements.drainBanners` and `showBanner` (`lib/announcements.js`). Tests: `tests/unit/announcement-banner.test.js`, which runs against a fake Sofa socket for each reply.

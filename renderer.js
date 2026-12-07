@@ -247,6 +247,17 @@ const NodieRenderer = {
         };
     },
 
+    /** Christmas look (modules/christmas-mode.js): the hat and, on the full screen, snow. */
+    setupChristmas(config) {
+        // Kept unmodified (window.CONFIG later gains the system prompt) to tell a look-only change apart.
+        this.appliedConfig = { ...config };
+        if (!window.NodieChristmas) return;
+        try {
+            this.christmas ??= new window.NodieChristmas.ChristmasMode();
+            this.christmas.setConfig(config);
+        } catch (error) { console.error('Christmas look failed:', error); }
+    },
+
     // WebSocket Connection
     async getConfig() {
         const raw = window.nodie ? await window.nodie.getConfig() : window.NodieConfig;
@@ -520,7 +531,7 @@ ${window.PhotosNote}`;
                 try { this.announcements?.interrupt?.(); } catch {}
             }
             const changed = value === 'away' ? this.presence.setAway() : value === 'here' ? this.presence.setHere() : false;
-            // The full-screen backdrop animation stops while she is off screen (see ambient-backdrop.css).
+            // Full-screen backdrop animation (ambient-backdrop.css, Christmas snow) stops while she is off screen.
             if (value === 'away' || value === 'here') globalThis.document?.body?.classList.toggle('away', value === 'away');
             console.log(`👀 Presence ${value}${changed ? '' : ' (no change)'}`);
             this.controls?.update();
@@ -586,6 +597,7 @@ ${window.PhotosNote}`;
         this.state.wsHandler?.close();
         this.stopMicrophone(); this.stopPlayback();
         this.state.avatarManager?.cleanup();
+        this.christmas?.dispose();
         this.stopWaveform?.();
     },
 
@@ -709,6 +721,7 @@ ${window.PhotosNote}`;
         try {
             const config = await this.getConfig();
             this.state.avatarEnabled = config.AVATAR_ENABLED;
+            this.setupChristmas(config);
             if (config.VOICE_MODE === 'local' && window.nodie) this.localVoice = new window.LocalVoiceSession(this);
             else if (config.LIP_SYNC_CONFIGURED && window.nodie?.renderLipSegment) this.streamingLips = new window.StreamingLipSync(this);
         } catch (error) { this.showNotification(error.message, 'error'); }
@@ -719,7 +732,11 @@ ${window.PhotosNote}`;
             window.nodie.appVersion?.().then(version => { const label = document.getElementById('app-version'); if (label && typeof version === 'string' && /^[0-9][0-9A-Za-z.+-]{0,30}$/.test(version)) { label.textContent = `Nodie v${version}`; label.hidden = false; } }).catch(() => {});
             window.nodie.onQuit(() => this.cleanup());
             window.nodie.onConfigChanged(config => {
+                const previous = this.appliedConfig;
                 window.CONFIG = window.NodieConfig = config;
+                this.setupChristmas(config);
+                // A look-only change (the Christmas look) must not drop the microphone or the conversation.
+                if (window.NodieChristmas?.lookOnlyChange(previous, config)) return;
                 this.state.avatarEnabled = config.AVATAR_ENABLED;
                 this.state.avatarManager?.setEnabled(config.AVATAR_ENABLED);
                 if(this.state.avatarManager) {this.state.avatarManager.idleEnabled=config.AVATAR_IDLE_ENABLED;this.state.avatarManager.idle?.setEnabled(config.AVATAR_IDLE_ENABLED,config.AVATAR_ENABLED);}
