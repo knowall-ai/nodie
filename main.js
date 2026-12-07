@@ -77,8 +77,9 @@ function start() {
     presenceGate.set(launchFlags.initialPresence(process.argv, parsePresence(process.argv)));
     const isLocalFrame = (event, file) => event.senderFrame === event.sender.mainFrame && event.senderFrame.url === pathToFileURL(path.join(__dirname, file)).href;
     const trusted = event => [mainWindow, settingsWindow].some(win => win && !win.isDestroyed() && event.sender === win.webContents) && (isLocalFrame(event, 'index.html') || isLocalFrame(event, 'settings.html'));
-    const handle = (channel, callback, settingsOnly = false) => ipcMain.handle(channel, (event, ...args) => {
-        if (!trusted(event) || (settingsOnly && event.sender !== settingsWindow?.webContents)) throw new Error('Untrusted IPC sender');
+    // only: true = Settings window only; 'avatar' = her own (main) window only.
+    const handle = (channel, callback, only = false) => ipcMain.handle(channel, (event, ...args) => {
+        if (!trusted(event) || (only === true && event.sender !== settingsWindow?.webContents) || (only === 'avatar' && event.sender !== mainWindow?.webContents)) throw new Error('Untrusted IPC sender');
         return callback(...args);
     });
     // Guided enrolment handles camera frames and microphone clips: the avatar window only.
@@ -200,7 +201,9 @@ function start() {
     handle('presence-get', () => presenceGate.value);
     handle('announcement-pending', () => announcements.hasPending());
     handle('announcement-take', busy => announcements.take(busy));
-    handle('announcement-give-back', (id, reason) => announcements.giveBack(id, reason));
+    // Only her own window plays announcements, so only it may give one back or say it was played.
+    handle('announcement-give-back', (id, reason) => announcements.giveBack(id, reason), 'avatar');
+    handle('announcement-played', id => announcements.played(id), 'avatar');
     handle('announcement-waiting', () => announcements.waiting(), true);
     handle('voice-health', () => voice.health());
     // Unmute mode: the renderer forwards each real speech transcript; main parses, gates on direct

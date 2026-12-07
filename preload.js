@@ -71,6 +71,8 @@ contextBridge.exposeInMainWorld('nodie', {
     takeAnnouncement: busy => ipcRenderer.invoke('announcement-take', busy),
     // She went off screen holding one: 'away' (not played yet) or 'interrupted' (cut off). Main holds it again.
     giveBackAnnouncement: (id, reason) => ipcRenderer.invoke('announcement-give-back', id, reason),
+    // Played (or dropped) here: main forgets it, so a later give-back with its id is refused.
+    announcementPlayed: id => ipcRenderer.invoke('announcement-played', id),
     // Settings only: how many announcements are waiting for her to be on screen (a count, never the text).
     announcementWaiting: () => ipcRenderer.invoke('announcement-waiting'),
     voiceHealth: () => ipcRenderer.invoke('voice-health'),
