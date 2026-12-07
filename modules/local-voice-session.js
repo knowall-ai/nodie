@@ -128,6 +128,8 @@ class LocalVoiceSession {
         manager?.setSpeechVideo(Boolean(video));
         player.onended = () => {
             if (this.player !== player) return;
+            // Heard to the end: she finished speaking (renderer.herSpeechEnded starts the follow-up window).
+            if (generation === this.generation) this.renderer.herSpeechEnded?.();
             this.releasePlayback(); this.state = 'idle'; this.status(''); this.resumeListening();
         };
         const failed = () => {

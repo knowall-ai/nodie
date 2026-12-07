@@ -23,7 +23,21 @@ The code is `lib/sofa-screen.js` (commands, guards and spoken lines) and `lib/wa
 
 === Guards
 
-* *Direct address.* A screen change needs her name in the current words. TV audio, programme titles, camera images and background talk never count. The exception is a short answer to her own question ("Which one: Garden or Front door?" is held for 20 seconds; "Want it full screen instead?" for 8 seconds). From Sofa's push-to-talk mic the button press stands in for the name; see the Sofa voice service chapter.
+* *Direct address.* A screen change needs her name in the current words. TV audio, programme titles, camera images and background talk never count. The exception is a short answer to her own question ("Which one: Garden or Front door?" is held for 20 seconds; "Want it full screen instead?" for 8 seconds). From Sofa's push-to-talk mic the button press stands in for the name; see the Sofa voice service chapter. While she is on screen and talking with you, being on screen stands in for the name too (see <<sofa-on-screen>>).
+
+[[sofa-on-screen]]
+=== On screen: no name needed
+
+When Nod.ie is full screen on the TV and you are talking with her, you do not need to start every request with "Nodie": "open Netflix", "go home", "search YouTube for cats", "pause" and "show photos from last Christmas" just work. This is the Settings → Privacy option *Listen without her name while she's on screen*, on by default; turn it off to always need her name.
+
+* *On screen* means her presence is `here` (the launcher says here and her window is visible, not minimised) and her window is full screen. Sofa's screen-in-screen corner or picture-in-picture, hidden, closed to the tray, or off screen (`away`) all need her name, as before.
+* On the desktop (the floating avatar, not full screen) only a quick follow-up needs no name: a turn that starts within 20 seconds of her finishing a reply. The 20 seconds count from one time for "she finished speaking" and one for "you started speaking", used by every check in both voice modes. She finished speaking when her window finished playing her speech: a streamed reply once playback drains, a spoken-control acknowledgement or a local-voice reply when its player ends. Her page records this in one place (`herSpeechEnded`) and tells both main and the Unmute audio gate (`session.update` `nodie_replied`). Audio that was never played, such as a suppressed or control-only reply, does not count. You started speaking at the voice-activity `speech_started` before your first words; if there was none, when the words arrived. Local voice uses the recording's start.
+* While Sofa reports something playing, speech is never addressed by being on screen: TV dialogue is not for her. (When another app is full screen she is off screen anyway.)
+* Every other guard stays: quoted, negated ("don't open Netflix"), conditional, reported and later requests still never fire; local mode still runs the screen-intent model (told she is on screen instead of needing the name); Home Assistant, Jellyseerr and other write actions keep their own intent checks; and skills that hold back private answers (payments' `named` mode) still need her name or a recognised voice.
+* On screen she never asks "Was that for me?": the turn is for her, and such a reply is regenerated.
+* A request she kept silent on is held in memory only, for a few seconds, in case you answer "It is for you". The answer counts however you say it: "Nodie, it is for you", "yes" on push-to-talk, or on screen. "No, it wasn't for you" does not count. Clearing history, presence going `away`, turning this setting off or her leaving the screen forgets it and the follow-up window, in local voice and in the Unmute audio gate (`session.update` `nodie_forget`).
+
+Implementation: `lib/attention.js` (`attentionState`, `Attention`), read by local voice (`voice.attention`) and by main's Unmute transcript handlers (`sofa-voice-command`, `photo-voice-command`); her page sends it to the Unmute audio gate as `session.update` `nodie_attention` (`'on-screen' | 'window' | 'off'`).
 * *Wording.* Quotations, negation ("don't open Netflix"), conditional, hypothetical and reported speech, and explanatory questions are ignored.
 * *Unmute mode.* The desktop parses the real microphone transcript in the main process and runs the command there; the model is not involved.
 * *Local voice mode.* The model calls the `sofa_screen` tool, and a separate fail-closed model check confirms direct address against the real transcript before anything is sent. A search query must use only words the user actually said.
@@ -48,7 +62,7 @@ Watch history needs Sofa 0.9.13 or later, with watch history switched on in Sofa
 
 === Launcher background
 
-Changing the launcher background needs Sofa 0.9.19 or later, which adds the `background` command; an older Sofa gets "This needs a newer Sofa." Like the other screen commands it is handled by the app from the real transcript, with no model turn, in Unmute mode, local voice mode and the voice service (`ask`). It needs her name, or Sofa's mic button.
+Changing the launcher background needs Sofa 0.9.19 or later, which adds the `background` command; an older Sofa gets "This needs a newer Sofa." Like the other screen commands it is handled by the app from the real transcript, with no model turn, in Unmute mode, local voice mode and the voice service (`ask`). It needs her name, or Sofa's mic button (or her being on screen, see <<sofa-on-screen>>).
 
 [source,json]
 ----

@@ -134,6 +134,8 @@ An `ask` reply is spoken after the 60 s listening-and-thinking bound has stopped
 
 If her window is visible (not hidden or minimised) and its microphone is live, `ask` returns `in-conversation` rather than being routed into that conversation. In that state her microphone is already listening to the same room, so a second recording of the same words would make her answer twice. Sofa should show the error message ("I'm already listening in my own window. Just talk to me there."). Her renderer reports whether the mic is live: Unmute capture running and not muted, or a local voice turn in progress. The report is cleared when her window reloads.
 
+While her window is full screen and in a conversation, her own microphone needs no name for requests (Settings → Privacy, *Listen without her name while she's on screen*; see the TV screen control chapter). Sofa's `ask` is unchanged: push-to-talk and her own wake word already address her, and Sofa's own wake audio must still open with her name (or a soundalike at the very start, followed by a command or question).
+
 A hidden or minimised window never blocks Sofa, and neither does presence `away`. A hidden or minimised window is itself `away` (see below), so her own microphone is closed then anyway.
 
 Presence (`--presence=away|here`, `lib/presence.js`) gates only Nod.ie's own microphone and camera. `ask` and `transcribe` use audio from Sofa's push-to-talk mic, so they are not refused while she is away or hidden. That is exactly when Sofa's Home-screen mic is used. The service never opens her own devices and never shows her window.
