@@ -288,11 +288,12 @@ function start() {
     // snapshot is shown in her window only while she is on screen and kept in memory for "who is it?".
     const frigate = new (require('./lib/frigate').FrigateWatcher)({
         announce: doorAnnounce, logger, vision,
+        load: () => require('./unmute-service/frigate-core.cjs').loadConfig(env.getConfig('FRIGATE_CONFIG_PATH') || undefined),
         here: () => !presenceGate.away && Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible()),
         show: ({ image, place, ms }) => mainWindow?.webContents.send('door-snapshot', { image, place, ms }),
         allowRemote: remoteConnections
     });
-    void frigate.start().catch(() => logger.write('warn', 'frigate.config', { code: 'start-failed' }));
+    try { frigate.start(); } catch { logger.write('warn', 'frigate.config', { code: 'start-failed' }); }
     app.on('before-quit', () => frigate.stop());
     voice.door = frigate;
     handle('vision-analyse', presenceGate.guard('vision-analyse', OFF_SCREEN.vision, image => vision.analyse(image)));

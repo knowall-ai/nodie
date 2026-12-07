@@ -14,7 +14,7 @@ Nod.ie can tell you when someone is at the door. She watches the person detectio
 === How it works
 
 * *Announcements* run in Nod.ie's Electron app. Every few seconds (`pollSeconds`, default 5) it asks Frigate's HTTP events API (`/api/events`) for new events on your chosen cameras and labels. It does not need an MQTT client or broker credentials. Each event is announced once, through the normal announcement queue (`lib/announcements.js`), so the *Announcements* settings, the hold-while-away rules and the five-second rate limit all apply.
-* *A doorbell press and a person at the door* within 30 seconds give one announcement (see the doorbell chapter). Both go through the shared door announcer with the key `front-door` (`createDoorAnnouncer` in `lib/door-dedupe.js`), which claims the key only once the announcement queue accepts it. A person on a door-keyed camera is urgent like a doorbell press (it skips the five-second admission limit); other cameras and labels are not. A camera whose spoken name contains "front door" uses that key automatically; set `dedupeKeys` to choose another.
+* *A doorbell press and a person at the door* within 30 seconds give one announcement (see the doorbell chapter). Both go through the shared door announcer with the key `front-door` (`createDoorAnnouncer` in `lib/door-dedupe.js`), which claims the key only once the announcement queue accepts it. A person on a door-keyed camera is urgent like a doorbell press (it skips the five-second admission limit); other cameras and labels are not. A camera whose spoken name contains "front door" uses that key automatically; set the camera's `dedupeKey` to choose another.
 * *Door questions* use the read-only `door_activity` tool, with periods `last_hour`, `this_morning`, `this_afternoon`, `this_evening`, `today`, `last_night`, `yesterday` and `last_24_hours`. In Unmute mode it runs as the `frigate` MCP server inside `unmute-backend`; in local voice mode it runs in the Electron main process and is offered only on door-related turns.
 * *Alternative source.* Home Assistant's Frigate integration already exposes person detections as `binary_sensor` entities, and the Home Assistant skill's `get_door_activity` reads those (times only, see the Home Assistant chapter). That skill does not announce events or show snapshots. Use this integration for announcements and pictures; the two can run side by side.
 
@@ -30,28 +30,30 @@ install -m 600 /dev/null ~/.config/nodie/frigate.json
 # Edit it to contain, for example:
 # {
 #   "url": "http://<frigate-host>:5000",
-#   "cameras": { "<front-camera-name>": "the front door", "<drive-camera-name>": "the driveway" },
+#   "cameras": [
+#     { "camera": "<front-camera-name>", "place": "the front door", "zones": ["<zone-name>"] },
+#     { "camera": "<drive-camera-name>", "place": "the driveway" }
+#   ],
 #   "labels": ["person"],
-#   "zones": { "<front-camera-name>": ["<zone-name>"] },
 #   "cooldownMinutes": 3,
-#   "quietHours": { "start": "22:30", "end": "07:00" }
+#   "quietHours": "22:30-07:00"
 # }
 ----
 +
-Optional fields:
+Each camera has its Frigate name (`camera`) and how she says it (`place`). The fields use the integration kit's shared vocabulary (see the integrations chapter). Optional fields:
 +
 [cols="1,3"]
 |===
 |`token` |Bearer token for an authenticated Frigate port. Sent only in the `Authorization` header.
 |`labels` |Frigate labels to announce (default `["person"]`). Others are worded "There's a car at the driveway."
-|`zones` |Per camera, announce only events that entered one of these Frigate zones (for example the porch, not the pavement).
+|`zones` (per camera) |Announce only events that entered one of these Frigate zones (for example the porch, not the pavement).
 |`cooldownMinutes` |After an accepted announcement, that camera stays quiet for this long (0 to 120, default 3). An announcement the queue refused, or one the doorbell already made, does not start it.
-|`quietHours` |No announcements or pictures between these local times. The span may cross midnight. Door questions still work.
+|`quietHours` |No announcements or pictures between these local times (`"HH:MM-HH:MM"`). The span may cross midnight. Door questions still work.
 |`snapshotSeconds` |How long the picture stays up (3 to 30, default 10).
-|`pollSeconds` |How often to check (2 to 60, default 5). After failures it backs off to once a minute.
+|`pollSeconds` |How often to check (2 to 60, default 5). After failures it backs off to once a minute (the kit's poller; one check at a time).
 |`timeZone` |For quiet hours and spoken times (default: the system time zone).
 |`announce` |`false` keeps door questions but turns announcements off.
-|`dedupeKeys` |Per camera, the shared door key, e.g. `{"<camera>": "front-door"}`.
+|`dedupeKey` (per camera) |The shared door key, e.g. `"front-door"`.
 |===
 +
 The file is ignored unless only its owner can read it (`chmod 600`).
@@ -60,11 +62,11 @@ The file is ignored unless only its owner can read it (`chmod 600`).
 
 === Privacy and safety
 
-* *Home network only.* Frigate must be on this machine or the home network, unless `NODIE_ALLOW_REMOTE_AI=1`. Every request (polling, snapshots, door questions in both voice modes, and the Settings probe) runs the home-network check first (`checkedEndpoint` in `frigate-core.cjs`, the same approach as the doorbell). An IP address must be private. A name must be single-label, `*.local` or the container's Docker host gateway, and every address it resolves to must be private. The connection is then pinned to exactly those addresses, so a name cannot be rebound to a public address between the check and the request. `prepare-frigate.cjs` refuses to write a remote URL into `mcp.json`. Redirects are not followed, every request times out after four seconds, event lists are capped at 1 MB and snapshots at 512 KB (JPEG only).
+* *Home network only.* Frigate must be on this machine or the home network, unless the owner sets `NODIE_ALLOW_REMOTE_CONNECTIONS=1` (or `NODIE_ALLOW_REMOTE_AI=1`). Every request (polling, snapshots, door questions in both voice modes, and the Settings probe) goes through the integration kit's safe fetch: every address the name resolves to must be private, the connection is pinned to exactly those addresses, redirects are not followed, every request times out after four seconds, event lists are capped at 1 MB and snapshots at 512 KB. A snapshot must be declared `image/jpeg` and start with JPEG's own bytes. `prepare-frigate.cjs` refuses to write a public IP address into `mcp.json`.
 * *Counts and times only.* From each Frigate event Nod.ie keeps only its id, camera, label, start time and zones, each strictly validated. Sub-labels (which can hold face or number-plate names), scores and thumbnails are never read. Only configured cameras are queried or reported. Tool results are marked as untrusted data.
 * *Snapshots are display only.* A snapshot is fetched only while Nod.ie is on screen and shown for `snapshotSeconds`. It is then kept in memory for at most two minutes so "who is it?" can be answered, and is dropped as soon as she goes off screen or her window is hidden. It is never written to disk or logged. It is never sent to the conversation model. On "who is it?" it goes only to the local vision model (`LOCAL_VISION_MODEL` on `OLLAMA_URL`, the same path as her camera), and only the resulting description reaches the conversation. Each event is described once (a repeated question gets the same answer), and at most three descriptions are made in any two minutes. While she is away no snapshot is fetched, and "who is it?" is not answered from the camera.
 * *Read-only.* Nothing in this integration changes Frigate or any device, so no intent check is needed. It cannot unlock a door or talk through a doorbell.
-* *Logs* carry codes only (`frigate.event`: `announced`, `cooldown`, `quiet-hours`; `frigate.poll`: `auth`, `timeout`, ...; `frigate.snapshot`: `shown`), never camera names, places or images. The token never appears in URLs, results or logs; in Unmute mode it is kept in the private generated `mcp.json` (mode 600).
+* *Logs* carry codes only, through the kit's logger (`frigate.event`: `announced`, `cooldown`, `quiet-hours`; `frigate.poll`: `auth`, `timeout`, ...; `frigate.snapshot`: `shown`), never camera names, places or images. The token never appears in URLs, results or logs; in Unmute mode it is kept in the private generated `mcp.json` (mode 600).
 
 [[frigate-limits]]
 === Limits
@@ -73,4 +75,4 @@ The file is ignored unless only its owner can read it (`chmod 600`).
 * *Delay.* Polling adds up to `pollSeconds` of delay. Events that enter a chosen zone late are announced when they enter it, within two minutes of starting.
 * *Restarts.* Events from before Nod.ie started are never announced.
 * *"Who is it?" in Unmute mode* is answered by the app from the real transcript, as Sofa screen commands are. The backend's own reply to that turn is replaced.
-* *Code:* `unmute-service/frigate-core.cjs` (client, validation, tool), `frigate-readonly.cjs` (MCP bridge), `prepare-frigate.cjs`, `lib/frigate.js` (watcher, "who is it?", local tool), `modules/door-snapshot.js` (the picture). *Tests:* `tests/unit/frigate.test.js` (fake Frigate).
+* *Code:* `unmute-service/connections/frigate.cjs` (the connection manifest), `unmute-service/frigate-core.cjs` (client, validation, tool, on the integration kit), `frigate-readonly.cjs` (MCP bridge), `prepare-frigate.cjs`, `lib/frigate.js` (watcher, "who is it?", local tool), `modules/door-snapshot.js` (the picture). *Tests:* `tests/unit/frigate.test.js` (fake Frigate) and the conformance fixture `tests/conformance/fixtures/frigate.cjs`.
