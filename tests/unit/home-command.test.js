@@ -17,6 +17,7 @@ test('wake leads: a misheard wake phrase is offered dropped; never a question wo
     assert.deepEqual(wakeLeads('Hey no, turn off the lights in the lounge'), [], 'a lone "no" is an answer');
     assert.deepEqual(wakeLeads('Hey Nodie. Bedroom. Lights off'), ['Bedroom. Lights off'], 'the lead stops at its first full stop');
     assert.deepEqual(wakeLeads('Hey Nod.ie, lights off'), ['lights off']);
+    assert.deepEqual(wakeLeads('Hey Nodie kitchen, lights off'), ['kitchen, lights off'], 'her name ends the lead: the kitchen is kept');
     for (const text of ["Hey, no dear, don't turn off the lights", 'Hey nobody, never switch off the lamp', 'turn off the lights', '', null]) assert.deepEqual(wakeLeads(text), [], String(text));
 });
 
