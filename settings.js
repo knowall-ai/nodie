@@ -311,3 +311,47 @@ load().catch(error);
 loadFaces().catch(error);
 loadJournal().catch(error);
 loadPeople().catch(error);
+
+// Memory connection (desktop only). Credentials use dedicated Settings-only IPC, never public configuration.
+async function loadMemoryConnection() {
+    if (!api.memorySettings) return;
+    const status = await api.memorySettings();
+    for (const field of ['uri', 'database', 'username']) el('brain-' + field).value = status[field];
+    el('brain-password').value = '';
+    el('brain-password').placeholder = status.hasPassword ? 'Saved. Leave blank to keep it' : status.legacyImport ? "Blank: use the setup file's" : 'Password';
+    el('brain-save').disabled = !status.secureStorage;
+    el('brain-password-help').textContent = status.secureStorage ? "Kept in this computer's keyring, and only reused for the same address, database and username." : "This computer has no keyring Nodie can use, so a password can't be saved here.";
+    el('brain-warning').textContent = status.warning || ''; el('brain-warning').hidden = !status.warning;
+    el('brain-reset').disabled = status.mode === 'legacy';
+    el('brain-status').textContent = status.mode === 'legacy' ? 'Using the setup file.' : 'Using the connection saved here.';
+}
+let memoryBusy = false;
+async function memoryAction(action) {
+    if (memoryBusy) return;
+    memoryBusy = true;
+    const fields = ['uri', 'database', 'username', 'password'], buttons = ['brain-test', 'brain-save', 'brain-reset'];
+    const input = Object.fromEntries(fields.map(field => [field, el('brain-' + field).value]));
+    for (const field of fields) el('brain-' + field).disabled = true;
+    for (const id of buttons) el(id).disabled = true;
+    el('brain-status').textContent = action === 'test' ? 'Testing…' : 'Saving…';
+    let message = '';
+    try {
+        if (action === 'test') message = (await api.testMemoryConnection(input)).message;
+        else {
+            const result = action === 'save' ? await api.saveMemoryConnection(input) : await api.resetMemoryConnection();
+            message = action === 'reset' ? 'Back to the setup file. Restart Nodie to use it.'
+                : result?.imported ? 'Saved, and the password was moved out of the setup file into the keyring. Restart Nodie to use it.'
+                : 'Saved. Restart Nodie to use it.';
+        }
+    } catch (err) { message = String(err.message || err).replace(/^Error invoking remote method '[^']+': (Error: )?/, '') || "Nodie couldn't do that right now."; }
+    finally {
+        memoryBusy = false;
+        for (const field of fields) el('brain-' + field).disabled = false;
+        for (const id of buttons) el(id).disabled = false;
+        try { await loadMemoryConnection(); } catch { /* Keep the action result visible. */ }
+        el('brain-password').value = '';
+        el('brain-status').textContent = message;
+    }
+}
+for (const action of ['test', 'save', 'reset']) el('brain-' + action).onclick = () => memoryAction(action);
+loadMemoryConnection().catch(() => { el('brain-status').textContent = "Nodie can't show the memory connection right now."; });

@@ -68,7 +68,7 @@ It launches the installed Reverie package with allowlisted Neo4j connection vari
 Writes are limited to named facts; deletion and arbitrary database queries are not exposed.
 Qwen chooses search terms from the conversation; use names or relevant keywords rather than assuming a failed literal search proves nothing is stored.
 
-Run `node unmute-service/prepare-memory.cjs /absolute/path/to/Nod.ie/config.js neo4j` to reuse the existing configured connection.
+Run `node unmute-service/prepare-memory.cjs /absolute/path/to/Nod.ie/config.js neo4j` to reuse the existing configured connection. If desktop Settings has moved the password into the keyring (see MEMORY.adoc), prefix the command with `NEO4J_PASSWORD=...` for that run.
 The optional final hostname is used only to replace a loopback Neo4j address inside Docker.
 The generated MCP file is private, ignored by Git and mode 0600. Never print or publish it.
 Set `NODIE_NODE_MODULES` to the absolute path of the installed Nod.ie `node_modules` directory before applying the Compose override.

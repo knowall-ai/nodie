@@ -1,4 +1,4 @@
-const { app, BrowserWindow, globalShortcut, Tray, Menu, ipcMain, dialog, Notification, session, shell, powerSaveBlocker } = require('electron');
+const { app, BrowserWindow, globalShortcut, Tray, Menu, ipcMain, dialog, Notification, session, shell, powerSaveBlocker, safeStorage } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
 const { pathToFileURL } = require('node:url');
@@ -14,6 +14,10 @@ const { launch, parseSay, Announcements } = require('./lib/announcements');
 launch(app, process.argv, start);
 function start() {
     const store = new Store();
+    const memorySettingsLib=require('./lib/memory-settings');
+    const memorySettings=new memorySettingsLib.MemorySettings({store,safeStorage,legacy:new memorySettingsLib.LegacySetupFile({file:()=>env.getConfig('REVERIE_CONFIG_PATH'),server:()=>env.getConfig('REVERIE_CONFIG_SERVER')})});
+    // Snapshot the target for this launch; saved changes apply after restart.
+    const launchMemory=store.get('reverieConnection');
     const logger = new Logger(path.join(app.getPath('userData'), 'logs'));
     const diagnostics = new Diagnostics({ logger, notify: count => { if (Notification.isSupported()) new Notification({ title: 'Nod.ie: activity needs attention', body: `${count} health/activity signal(s). Open Settings to inspect; these may be expected changes.` }).show(); } });
     const historyStore = new (require('./lib/conversation-history').ConversationHistory)(path.join(require('node:os').homedir(), '.config/nodie/conversations/local.json'));
@@ -30,6 +34,7 @@ function start() {
     // SOFA_SEARCH_ENABLED=false/0/no/off turns off app search on the TV (both voice modes).
     const sofaScreen = new (require('./lib/sofa-screen').SofaScreen)({ logger, searchEnabled: () => require('./lib/sofa-screen').searchSettingEnabled(env.getConfig('SOFA_SEARCH_ENABLED')) });
     const voice = new LocalVoice({ logger, historyStore, journal, speakerRecognition, sofaScreen, avatarEnabled: () => config().AVATAR_ENABLED, diagnostics: () => diagnostics.status() });
+    voice.memoryCredentials=()=>launchMemory?new memorySettingsLib.MemorySettings({store:{get:key=>key==='reverieConnection'?launchMemory:undefined},safeStorage}).credentials():require('./lib/reverie-connection').legacyCredentials(env.getConfig,{passwordFor:credentials=>memorySettings.legacyPassword(credentials)});
     let windowMode;
     const launchFlags = require('./lib/launch-flags');
     // 'compact' | 'fullscreen' (Nod.ie owns full screen) | 'tv' (a TV launcher manages the window).
@@ -97,6 +102,10 @@ function start() {
     }
     handle('window-action', value => windowMode.action(value));
     handle('get-config', config);
+    handle('memory-settings',()=>memorySettings.status(),true);
+    handle('memory-test',input=>memorySettings.test(input),true);
+    handle('memory-save',input=>memorySettings.save(input),true);
+    handle('memory-reset',()=>memorySettings.reset(),true);
     handle('app-version', () => app.getVersion());
     handle('open-settings', section => { showSettings(section ?? null); return { status: 'opened' }; });
     // Both full-screen modes get the remote-friendly settings layout; only --tv follows Sofa's look.
@@ -116,9 +125,9 @@ function start() {
     handle('face-cancel', () => faces.cancel());
     handle('face-status', () => faces.store.status(), true);
     handle('face-enabled', enabled => { faces.cancel(); return faces.store.configure(enabled); }, true);
-    handle('face-edit', async (id, name) => identityChange(async()=>{await people.unlink('faces',id);await faces.store.edit(id,name);if(name)recorder.record({source:'face',kind:'name-confirmed',subject:name,uncertain:false});}), true);
-    handle('face-merge', async (source, target) => identityChange(async()=>{await people.unlink('faces',source);return faces.store.merge(source, target);}), true);
-    handle('face-forget', async () => identityChange(async()=>{ faces.cancel();await people.unlink('faces');return faces.store.forget(); }), true);
+    handle('face-edit', async (id, name) => identityChange(async()=>{await unlinkPeople('faces',id);await faces.store.edit(id,name);if(name)recorder.record({source:'face',kind:'name-confirmed',subject:name,uncertain:false});}), true);
+    handle('face-merge', async (source, target) => identityChange(async()=>{await unlinkPeople('faces',source);return faces.store.merge(source, target);}), true);
+    handle('face-forget', async () => identityChange(async()=>{ faces.cancel();await unlinkPeople('faces');return faces.store.forget(); }), true);
     app.on('before-quit', () => faces.cancel());
     const {SceneDelta,CuriosityLedger}=require('./lib/curiosity');
     const sceneDelta=new SceneDelta();
@@ -178,7 +187,11 @@ function start() {
         return result;
     }, true);
 
-    const people=new(require('./lib/person-registry').PersonRegistry)(path.join(require('node:os').homedir(),'.config/nodie/events/person-links.json'));
+    const memoryLinksDir=path.join(app.getPath('userData'),'memory-links');
+    const legacyLinksFile=path.join(require('node:os').homedir(),'.config/nodie/events/person-links.json');
+    // Shared DB connections use separate registries; database IDs are not portable.
+    const people=new(require('./lib/person-registry').PersonRegistry)(launchMemory?path.join(memoryLinksDir,require('./lib/memory-settings').targetKey(launchMemory)+'.json'):legacyLinksFile);
+    const unlinkPeople=(kind,id)=>require('./lib/person-link-registries').unlinkRegistries(memoryLinksDir,legacyLinksFile,kind,id);
     const linkedMemory=require('./unmute-service/linked-people.cjs');
     const memoryOptions=()=>linkedMemory.personOptions(()=>voice.memory());
     voice.linkedRecall=linkedMemory.createLinkedResolver(()=>voice.memory(),()=>people.read());
@@ -207,9 +220,9 @@ function start() {
     app.on('before-quit', () => liveSpeakers.cancel());
     handle('speaker-status', () => speakerRecognition.store.status(), true);
     handle('speaker-enabled', enabled => speakerRecognition.store.configure(enabled), true);
-    handle('speaker-edit', async (id, name) => identityChange(async()=>{await people.unlink('voices',id);await speakerRecognition.store.edit(id,name);if(name)recorder.record({source:'voice',kind:'name-confirmed',subject:name,uncertain:false});}), true);
-    handle('speaker-merge', async (source, target) => identityChange(async()=>{await people.unlink('voices',source);return speakerRecognition.store.merge(source, target);}), true);
-    handle('speaker-forget', async () => identityChange(async()=>{await people.unlink('voices');return speakerRecognition.store.forget();}), true);
+    handle('speaker-edit', async (id, name) => identityChange(async()=>{await unlinkPeople('voices',id);await speakerRecognition.store.edit(id,name);if(name)recorder.record({source:'voice',kind:'name-confirmed',subject:name,uncertain:false});}), true);
+    handle('speaker-merge', async (source, target) => identityChange(async()=>{await unlinkPeople('voices',source);return speakerRecognition.store.merge(source, target);}), true);
+    handle('speaker-forget', async () => identityChange(async()=>{await unlinkPeople('voices');return speakerRecognition.store.forget();}), true);
     handle('voice-cancel', () => {voice.cancel();recognitionNames.cancel();});
     handle('get-system-prompt', () => fs.readFileSync(path.join(__dirname, 'SYSTEM-PROMPT.md'), 'utf8'));
     handle('save-settings', settings => {
