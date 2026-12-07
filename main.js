@@ -150,6 +150,34 @@ function start() {
     // A --background start is away (no window, mic or camera) unless it explicitly says --presence=here;
     // presence is not persisted, so a fresh process would otherwise start 'here'. showMain() sets here.
     presenceGate.set(launchFlags.initialPresence(process.argv, parsePresence(process.argv)));
+    // On screen in a conversation, speech needs no name (lib/attention.js, Settings → Privacy). 'on-screen':
+    // here and full screen; 'window': here on the desktop (only a quick follow-up); 'off': away, hidden,
+    // Sofa's corner, or the setting off. Her page passes it to the Unmute audio gate; local voice reads it here.
+    const { Attention, attentionState } = require('./lib/attention');
+    const attention = new Attention({ state: () => attentionState({
+        enabled: config().LISTEN_ON_SCREEN, here: !presenceGate.away, mode: launchMode, fullscreen: Boolean(windowMode?.isFullscreen()),
+        visible: Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && !mainWindow.isMinimized())
+    }) });
+    voice.attention = attention;
+    let attentionSent = null;
+    // History cleared, presence away, the setting off, or she left the screen: forget the follow-up window and any
+    // silenced words held for a confirmation, here (local voice) and in the Unmute audio gate (session.update nodie_forget).
+    const forgetHeld = () => {
+        attention.reset();
+        try { voice.forgetHeld?.(); } catch { /* optional */ }
+        if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('voice-forget');
+    };
+    const sendAttention = (force = false) => {
+        const state = attention.state();
+        if (state === attentionSent && !force) return;
+        if (state !== attentionSent) logger.write('info', 'attention.changed', { code: state });
+        if (state === 'off' && attentionSent !== null && attentionSent !== 'off') forgetHeld();
+        attentionSent = state;
+        if (state === 'off') attention.reset();
+        if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('attention', state);
+    };
+    // A window change settles after the window controls' own handlers (full screen is inferred from bounds).
+    const attentionSoon = () => setImmediate(() => sendAttention());
     const isLocalFrame = (event, file) => event.senderFrame === event.sender.mainFrame && event.senderFrame.url === pathToFileURL(path.join(__dirname, file)).href;
     const trusted = event => [mainWindow, settingsWindow].some(win => win && !win.isDestroyed() && event.sender === win.webContents) && (isLocalFrame(event, 'index.html') || isLocalFrame(event, 'settings.html'));
     // only: true = Settings window only; 'avatar' = her own (main) window only.
@@ -339,7 +367,7 @@ function start() {
     handle('voice-health', () => voice.health());
     // Unmute mode: the renderer forwards each real speech transcript; main parses, gates on direct
     // address and executes it here. The backend container never sees the Sofa socket.
-    handle('sofa-voice-command', async text => {
+    handle('sofa-voice-command', async (text, heard) => {
         if (typeof text !== 'string' || text.length > 1000) return { handled: false };
         // "Who is it?" just after a Frigate announcement: the held snapshot goes to the local vision model only.
         const door = await frigate.describeVisitor(text);
@@ -348,7 +376,8 @@ function start() {
             catch { return { handled: true, status: door.status, say: door.say }; }
         }
         // Why a window transcript did not change the screen, as codes only (no text): not-addressed, not-command, echo, fell-through.
-        const result = await sofaScreen.voiceCommand(text, { report: (status, code) => logger.write('info', 'sofa.voice', { status, ...(code ? { code: String(code) } : {}) }) });
+        // On screen in a conversation (lib/attention.js), her name is optional; the parser's guards still apply.
+        const result = await sofaScreen.voiceCommand(text, { addressed: await attentionAddressed(heard), report: (status, code) => logger.write('info', 'sofa.voice', { status, ...(code ? { code: String(code) } : {}) }) });
         if (!result.handled || !result.say) return result;
         try { return { ...result, audio: new Uint8Array(await require('./lib/announcement-tts').synthesize(result.say, 6000, { config: (key, fallback) => config()[key] ?? env.getConfig(key, fallback) })) }; }
         catch { return result; }
@@ -381,8 +410,8 @@ function start() {
     }
     // Unmute mode: her window forwards each real transcript, as for Sofa commands; main parses and gates it.
     // Photo channels answer her own window only: photo-slide returns image bytes.
-    handleAvatar('photo-voice-command', async text => {
-        const result = await photoCommand(text);
+    handleAvatar('photo-voice-command', async (text, heard) => {
+        const result = await photoCommand(text, { addressed: await attentionAddressed(heard) });
         if (!result.handled || !result.say) return result;
         try { return { ...result, audio: new Uint8Array(await require('./lib/announcement-tts').synthesize(result.say, 6000, { config: (key, fallback) => config()[key] ?? env.getConfig(key, fallback) })) }; }
         catch { return result; }
@@ -464,7 +493,7 @@ function start() {
     voiceService.start().then(file => console.info(`Nod.ie voice service: ${file}`)).catch(() => logger.write('error', 'voice-service.failed', { code: 'start-failed' }));
     // The photo slideshow ends when she goes off screen; its ids are forgotten (lib/immich.js).
     const presenceChanged = presenceGate.onChange;
-    presenceGate.onChange = (value, reason) => { presenceChanged(value, reason); if (value === 'away') photos.stop(); voiceService.checkArmed(); lipResidency?.evaluate(); };
+    presenceGate.onChange = (value, reason) => { presenceChanged(value, reason); if (value === 'away') forgetHeld(); if (value === 'away') photos.stop(); voiceService.checkArmed(); sendAttention(); lipResidency?.evaluate(); };
     // Lip sync on demand (lib/lip-sync-residency.js, docs/LIP_SYNC.adoc): MuseTalk is loaded while her
     // full-size face is on screen (or always / never, Settings → Appearance → Lip sync), and the chat
     // model is reloaded around each change so it can use the GPU memory MuseTalk frees.
@@ -499,6 +528,19 @@ function start() {
         });
         app.on('before-quit', () => lipResidency.stop());
     }
+    handle('attention-get', () => attention.state());
+    // Unmute mode: her page says when she finished speaking a reply, for the follow-up window.
+    ipcMain.on('attention-replied', event => {
+        if (!trusted(event) || event.sender !== mainWindow?.webContents) return;
+        attention.replied();
+    });
+    // Something playing on Sofa (its now-playing report): speech is never addressed by attention alone.
+    const mediaPlayingNow = async () => { try { const np = require('./lib/now-playing'); return np.somethingPlaying(await np.nowPlaying()); } catch { return false; } };
+    // heard.sinceMs: how long ago the turn's speech began (her page); the follow-up window is judged from then.
+    const attentionAddressed = async heard => {
+        const since = Number.isFinite(heard?.sinceMs) ? Math.min(Math.max(heard.sinceMs, 0), 120000) : 0;
+        return Boolean(attention.addressed({ mediaPlaying: await mediaPlayingNow(), at: Date.now() - since }));
+    };
     handle('voice-turn', presenceGate.guard('voice-turn', OFF_SCREEN.voiceTurn, async audio => {
         // While the enrolment guide is open, speech is only read as a name: no model turn, no history.
         try { return await voice.converse(audio, { transcribeOnly: Boolean(enrolment.session) }); }
@@ -508,6 +550,7 @@ function start() {
     handle('transcript-save', (epoch, turn) => historyStore.upsert(epoch, turn));
     handle('clear-history', async () => {
         const result = await voice.clearHistory();
+        forgetHeld();
         mainWindow?.webContents.send('history-cleared', { epoch: (await historyStore.load()).epoch });
         return result;
     }, true);
@@ -653,6 +696,7 @@ function start() {
             if ('YOUTUBE_ANNOUNCEMENTS_ENABLED' in settings) youtube.reconcile();
             if ('WAKE_WORD' in settings) voiceService.checkArmed();
             if ('LIP_SYNC_MODE' in settings || 'AVATAR_ENABLED' in settings) lipResidency?.evaluate();
+            if ('LISTEN_ON_SCREEN' in settings) { if (!next.LISTEN_ON_SCREEN) forgetHeld(); sendAttention(); }
             mainWindow?.webContents.send('config-changed', next);
             logger.write('info', 'settings.saved', { count: Object.keys(settings).length });
             return next;
@@ -788,6 +832,8 @@ function start() {
         // A reload or crash of the avatar window ends any guided enrolment: its samples are dropped.
         for (const gone of ['did-navigate', 'render-process-gone', 'destroyed']) win.webContents.on(gone, () => enrolment.cancel());
         windowMode=require('./lib/window-controls').windowControls(win,pointerTracker,globalShortcut,{mode:launchMode,screen:require('electron').screen,onChange:()=>lipResidency?.evaluate()});
+        for (const event of ['show', 'hide', 'minimize', 'restore', 'resize', 'enter-full-screen', 'leave-full-screen']) win.on(event, attentionSoon);
+        win.webContents.on('did-finish-load', () => sendAttention(true));
         const position = store.get('position');
         const { screen } = require('electron');
         const area = screen.getPrimaryDisplay().workArea;

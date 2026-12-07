@@ -222,6 +222,20 @@ records a word only once it joins an accepted user turn. Each turn emits a text-
 interrupted, tool, latency, words, duration) that Nod.ie writes to its local `nodie.jsonl` log as `voice.turn`.
 Push-to-talk is a session flag (`nodie_push_to_talk`) in Unmute mode and `voice.converse(audio, { pushToTalk: true })` in
 local mode; the Sofa remote mic (#118) is its intended source, and there is no keyboard shortcut.
+**On screen (`on-screen` reason).** While she is full screen and here (`lib/attention.js`; Settings → Privacy *Listen
+without her name while she's on screen*, default on), every turn with nothing playing is addressed without her name, like
+push-to-talk: never silenced, and she never asks "Was that for me?". On the desktop (visible, not full screen) only a turn
+within 20 s of her finishing a reply counts. Sofa's corner, hidden, away or the setting off: her name is needed. Her page
+sends the state as the session flag `nodie_attention` (`on-screen` / `window` / `off`); local mode reads it in-process.
+It replaces only her name: command parsers, intent models and the recognised-speaker check are unchanged.
+**"Was that for me?"** Off screen she asks it only about speech that clearly looks like a question or request to her
+(`looks_aimed` and a question or request), and not again within 3 minutes (`CLARIFY_COOLDOWN_SEC`) unless she was
+addressed since; otherwise she stays silent. A spoken refusal ("That wasn't for me") is never spoken: it is silence
+(regenerated on an addressed turn). "Yes" / "It is for you" within 10 s of her clarification or of a turn she kept silent
+on (nothing playing) counts as addressed, like her name.
+**Name soundalikes.** Real-word soundalikes heard on the TV ("Navy", "Naughty", "Nadia", ...; `SOUNDALIKE_PATTERNS` in
+`modules/name-variants.js`, copied in `audio_gate.py`) address her only at the very start, followed by a command or a
+question; the wake word strips the same list. "Nogi" and "Nadie" are full name variants.
 Why deterministic rules: on the deployed 9b model the prompt's `<silent>` was chosen for only **1 of 36** overheard
 TV/family cases in the toolbench (0 false silences on 150 real requests), so the model path is safe but nearly inert. Do
 not rely on the model for silence; the media, monologue and idle-unaddressed rules do the dropping, and their rates
@@ -251,8 +265,9 @@ media-off items in local mode.
    load. Check no `silent` follows an addressed turn, that longer family statements with the TV off are
    `unaddressed-idle`, and that real requests without her name ("what's the time?", "lights off", "I need the weather")
    are `open`.
-7. **"Was that for me?"**: a short ambiguous fragment ("what about that one?") with nothing playing gets it once; a second
-   such fragment gets silence; using her name resets this.
+7. **"Was that for me?"**: off screen, a short ambiguous question or request ("what about that one?") with nothing
+   playing gets it once; a second within 3 minutes gets silence, and a vague fragment ("mm right") gets silence; using
+   her name resets this. On screen (full screen, Settings option on) she never asks it.
 8. **Sofa report cadence**: confirm the relayed report is refreshed about every 5 s during a session and that pausing or
    stopping media is reflected within a few seconds (an un-named question is then answered).
 9. **Name mis-transcriptions**: say her name naturally several times at TV volume; note how Kyutai STT spells it and check

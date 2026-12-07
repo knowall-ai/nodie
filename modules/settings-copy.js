@@ -330,13 +330,6 @@
         'status-file-unreadable': "Nodie can't check: the server's status file can't be read.",
         'host-unchecked': "Nodie can't check: the server couldn't look at its services."
     };
-    // Why the check couldn't be made (lib/diagnostics.js REASONS).
-    const UNAVAILABLE = {
-        'status-job-missing': "Nodie can't check: the server's status job isn't running.",
-        'status-job-stopped': "Nodie can't check: the server's status job has stopped.",
-        'status-file-unreadable': "Nodie can't check: the server's status file can't be read.",
-        'host-unchecked': "Nodie can't check: the server couldn't look at its services."
-    };
     /** System health: one sentence, then one short line for each thing to look at (critical server problems first). */
     function health(status = {}, now = Date.now()) {
         const problems = Array.isArray(status.serverProblems) ? status.serverProblems.filter(p => p?.summary) : [];

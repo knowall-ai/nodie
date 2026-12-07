@@ -26,16 +26,25 @@ function addressedIntent(text) {
     if(/^(?:open(?: yourself)?|show yourself|come back|reappear|bring yourself back)$/.test(request))return 'show';
     return null;
 }
+// A speech_started older than this before any words is VAD noise, not this turn's start.
+const ONSET_MAX_MS=30000;
 class SpokenControls {
     constructor(renderer){this.renderer=renderer;this.text='';this.pendingControl=false;}
     async event(data){
-        if(data.type==='nodie.turn'&&['gated','silent'].includes(data.outcome)){this.text='';this.pendingControl=false;return false;}
-        if(data.type==='conversation.item.input_audio_transcription.delta')this.text=(this.text+' '+(data.delta||'')).trim().slice(-1000);
-        if(data.type==='conversation.item.input_audio_transcription.completed'){const text=data.transcript||this.text;this.text='';this.pendingControl=await this.accept(text);return this.pendingControl;}
-        if(data.type==='response.created'){const text=this.text;this.text='';const handled=this.pendingControl;this.pendingControl=false;return handled || this.accept(text);}
+        if(data.type==='nodie.turn'&&['gated','silent'].includes(data.outcome)){this.text='';this.pendingControl=false;this.onsetAt=null;return false;}
+        // When this turn's speech began (the one "user started speaking" time): the latest VAD speech_started
+        // before its first words, else when the words arrived. Main judges the follow-up window from it.
+        // The Unmute adapter can send speech_started after the first words: that turn already has its start
+        // (the words' arrival, which is earlier), so a late one is dropped, never left for the next turn.
+        if(data.type==='input_audio_buffer.speech_started')this.onsetAt=this.text?null:Date.now();
+        if(data.type==='conversation.item.input_audio_transcription.delta'){if(!this.text&&String(data.delta||'').trim()){const onset=this.onsetAt;this.startedAt=Number.isFinite(onset)&&Date.now()-onset<=ONSET_MAX_MS?onset:Date.now();this.onsetAt=null;}this.text=(this.text+' '+(data.delta||'')).trim().slice(-1000);}
+        if(data.type==='conversation.item.input_audio_transcription.completed'){const text=data.transcript||this.text;const heard=this.heard();this.text='';this.onsetAt=null;this.pendingControl=await this.accept(text,heard);return this.pendingControl;}
+        if(data.type==='response.created'){const text=this.text;const heard=this.heard();this.text='';this.onsetAt=null;const handled=this.pendingControl;this.pendingControl=false;return handled || this.accept(text,heard);}
     }
-    async accept(text){
-        const intent=addressedIntent(text);if(!intent)return await this.settings(text)||await this.photos(text)||this.sofa(text);
+    /** How long ago this turn's speech began ({ sinceMs }), or undefined if unknown. */
+    heard(){const at=this.startedAt;this.startedAt=null;return Number.isFinite(at)?{sinceMs:Math.max(0,Date.now()-at)}:undefined;}
+    async accept(text,heard){
+        const intent=addressedIntent(text);if(!intent)return await this.settings(text)||await this.photos(text,heard)||this.sofa(text,heard);
         const r=this.renderer;
         if(intent==='speaker-off'||intent==='speaker-on')r.controls.setSpeakerMuted(intent==='speaker-off');
         else if(intent.startsWith('enrol-')){
@@ -69,20 +78,20 @@ class SpokenControls {
         return this.speak(result);
     }
     /** Unmute mode: an addressed photo request ("Nodie, show photos from last Christmas") is found and shown by main (lib/immich.js). */
-    async photos(text){
+    async photos(text,heard){
         const r=this.renderer;
         if(r.localVoice||typeof window==='undefined'||!window.nodie?.photoVoiceCommand||typeof text!=='string'||!text.trim())return false;
         let result;
-        try{result=await window.nodie.photoVoiceCommand(text);}catch{return false;}
+        try{result=await (heard?window.nodie.photoVoiceCommand(text,heard):window.nodie.photoVoiceCommand(text));}catch{return false;}
         return this.speak(result);
     }
     /** Unmute mode: main parses, gates and runs addressed Sofa screen commands from the real transcript. */
     // Unmute never sends input_audio_transcription.completed, so this runs on response.created: only after
     // #121's audio gate has accepted the turn. With media playing, a name with no pause after it may be gated first.
-    async sofa(text){
+    async sofa(text,heard){
         const r=this.renderer;
         if(r.localVoice||typeof window==='undefined'||!window.nodie?.sofaVoiceCommand||typeof text!=='string'||!text.trim())return false;
-        const result=await window.nodie.sofaVoiceCommand(text);
+        const result=await (heard?window.nodie.sofaVoiceCommand(text,heard):window.nodie.sofaVoiceCommand(text));
         return this.speak(result);
     }
     speak(result){
@@ -96,7 +105,9 @@ class SpokenControls {
     play(audio){
         const url=URL.createObjectURL(new Blob([audio],{type:'audio/wav'}));const player=new Audio(url);
         player.muted=Boolean(this.renderer.state?.speakerMuted);
-        const release=()=>URL.revokeObjectURL(url);player.onended=release;player.onerror=release;
+        const release=()=>URL.revokeObjectURL(url);player.onerror=release;
+        // Heard to the end: she finished speaking (renderer.herSpeechEnded starts the follow-up window).
+        player.onended=()=>{release();this.renderer.herSpeechEnded?.();};
         return Promise.resolve(player.play()).catch(error=>{release();throw error;});
     }
 }
