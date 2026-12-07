@@ -35,7 +35,7 @@ test('summarises totals, kinds and relationships with plain-language text', () =
     assert.equal(s.relationships, 12);
     assert.equal(s.version, '0.5.2');
     assert.deepEqual(s.labels.map(l => l.text), ['22 people', '5 facts', '5 places', '4 projects', '3 animals']);
-    assert.deepEqual(s.relationshipTypes.map(r => r.text), ['6 knows links', '5 parent links', '1 works at link']);
+    assert.deepEqual(s.relationshipTypes.map(r => r.text), ['6 links: knows', '5 links: parent', '1 link: works at']);
 });
 
 test('recent memories are newest first with relative times, names only', () => {
@@ -70,7 +70,7 @@ test('label and relationship wording', () => {
     assert.equal(labelText('Person', 1), '1 person');
     assert.equal(labelText('Activity', 2), '2 activities');
     assert.equal(labelText('ProjectNote', 3), '3 project notes');
-    assert.equal(relationshipText('PARENT_OF', 1), '1 parent link');
+    assert.equal(relationshipText('PARENT_OF', 1), '1 link: parent');
     assert.equal(relativeTime('not a date', NOW), null);
     assert.equal(relativeTime(new Date(NOW + 5000).toISOString(), NOW), 'just now');
 });
@@ -175,4 +175,25 @@ test('Memory fits the settings structure: declared in markup, under Advanced, re
 
 test('plain reasons: no internal names', () => {
     for (const text of Object.values(REASONS)) assert.doesNotMatch(text, /Reverie|MCP|Neo4j|config/i);
+});
+
+test('a non-JSON reply is a Reverie failure, and JSON-RPC -32601/-32602 on memory_stats falls back to list_memory_labels', async () => {
+    const text = value => ({ content: [{ type: 'text', text: value }] });
+    const garbled = await createMemoryOverview(async () => ({ callTool: async () => text('<html>not json') })).overview();
+    assert.equal(garbled.status, 'unavailable'); assert.equal(garbled.reason, REASONS.failed);
+    for (const code of [-32601, -32602]) {
+        const asked = [];
+        const client = { callTool: async ({ name }) => {
+            asked.push(name);
+            if (name === 'memory_stats') throw Object.assign(new Error('Unknown tool'), { code });
+            if (name === 'list_memory_labels') return text(JSON.stringify([{ labels: [{ label: 'Person', count: 2 }], totalMemories: 2 }]));
+            return text('[]');
+        } };
+        const result = await createMemoryOverview(async () => client).overview();
+        assert.equal(result.status, 'connected', `fell back on ${code}`); assert.equal(result.total, 2);
+        assert.deepEqual(asked.slice(0, 2), ['memory_stats', 'list_memory_labels']);
+    }
+    // Other failures (e.g. a timeout) are not retried.
+    const timeout = await createMemoryOverview(async () => ({ callTool: async () => { throw Object.assign(new Error('timed out'), { code: -32001 }); } })).overview();
+    assert.equal(timeout.reason, REASONS.timeout);
 });
