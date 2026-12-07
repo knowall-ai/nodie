@@ -18,9 +18,11 @@ function createDownloadsServer(downloads) {
 async function run() {
     let cached;
     const allowRemote = allowRemoteFromEnv();
-    // Validate lazily so a bad config yields a spoken "not set up" instead of a crashed bridge.
-    const downloads = createDownloads({ config: () => cached || (cached = configFromEnv()), allowRemote });
+    // Take the credentials out of the environment first (so child processes never inherit them),
+    // then validate lazily so a bad config yields a spoken "not set up" instead of a crashed bridge.
+    const raw = process.env.DOWNLOADS_CONFIG;
     delete process.env.DOWNLOADS_CONFIG;
+    const downloads = createDownloads({ config: () => cached || (cached = configFromEnv({ DOWNLOADS_CONFIG: raw })), allowRemote });
     const server = createDownloadsServer(downloads);
     const close = () => process.exit(0);
     process.on('SIGTERM', close); process.on('SIGINT', close); process.stdin.on('end', close);

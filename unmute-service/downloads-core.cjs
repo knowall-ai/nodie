@@ -54,6 +54,8 @@ function validConfig(raw) {
     if (t != null) {
         if (typeof t !== 'object' || Array.isArray(t)) throw new DownloadsError('invalid-config');
         const username = cleanSecret(t.username, 128), password = cleanSecret(t.password);
+        // HTTP Basic joins user and password with ':', so a username may not contain one (a password may).
+        if (username?.includes(':')) throw new DownloadsError('invalid-config');
         if ((username === undefined) !== (password === undefined)) throw new DownloadsError('invalid-config');
         out.transmission = { url: cleanUrl(t.url), ...(username !== undefined ? { username, password } : {}) };
     }
@@ -101,6 +103,23 @@ async function hostRefusal(value, { allowRemote = false, lookup = host => dns.lo
         return Array.isArray(addresses) && addresses.length && addresses.every(a => aiEndpoints().privateIp(a.address)) ? null : 'remote-host';
     }
     return aiEndpoints().endpointRefusal(value, { allowRemote: false, lookup });
+}
+
+/** Read the body incrementally and stop as soon as it passes the cap, so a hostile server cannot make us buffer it. */
+async function readCapped(response, max = MAX_BODY) {
+    try {
+        if (!response.body?.getReader) { const text = await response.text(); if (text.length > max) throw new DownloadsError('oversized'); return text; }
+        const reader = response.body.getReader(), decoder = new TextDecoder();
+        let total = 0, text = '';
+        for (;;) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            total += value.byteLength;
+            if (total > max) { reader.cancel().catch(() => {}); throw new DownloadsError('oversized'); }
+            text += decoder.decode(value, { stream: true });
+        }
+        return text + decoder.decode();
+    } catch (error) { throw error instanceof DownloadsError ? error : new DownloadsError('unreachable'); }
 }
 
 // --- Sanitising and plain-words helpers -------------------------------------------------------
@@ -152,20 +171,29 @@ function arrItem(record, kind) {
     name ||= clean(record.title, 80) || 'an unnamed download'; // release name: still untrusted data, only ever shown as text
     const percent = size !== undefined && left !== undefined ? percentOf(size, left) : undefined;
     let state = ARR_STATES[record.status] || 'downloading';
-    if (typeof record.trackedDownloadState === 'string' && ['importPending', 'importing', 'imported'].includes(record.trackedDownloadState)) state = 'finished';
+    const tracked = record.trackedDownloadState;
+    // A download that finished but failed to import, or failed outright, is a problem, not "ready".
+    if (['downloadFailed', 'failedPending', 'importFailed', 'importBlocked'].includes(tracked) || record.status === 'failed') state = 'failed';
+    else if (state !== 'failed' && ['importPending', 'importing', 'imported'].includes(tracked) && record.status !== 'warning') state = 'finished';
     const eta = state === 'downloading' ? humanEta(parseTimeleft(record.timeleft)) : undefined;
     return { name, kind: label, ...(percent !== undefined ? { percent } : {}), state, ...(eta ? { eta } : {}) };
 }
 
-// Transmission status codes: 0 stopped, 1-2 check, 3 queued to download, 4 downloading, 5-6 seeding.
+// Transmission status codes: 0 stopped, 1-2 check, 3 queued to download, 4 downloading, 5 queued to seed, 6 seeding.
+// Finished torrents (seeding or stopped at 100%) are kept so "is it ready yet?" can say yes.
 function torrentItem(t) {
-    if (!t || typeof t !== 'object' || ![3, 4].includes(t.status)) return null; // seeding and stopped torrents are not "downloading"
+    if (!t || typeof t !== 'object' || !Number.isInteger(t.status) || t.status < 0 || t.status > 6) return null;
     const done = num(t.percentDone);
     const percent = done !== undefined && done >= 0 && done <= 1 ? Math.round(done * 100) : undefined;
+    const complete = done === 1 || [5, 6].includes(t.status);
     const rate = num(t.rateDownload);
-    const state = t.status === 3 ? 'queued' : rate === 0 ? 'stalled' : 'downloading';
+    let state;
+    if (complete) state = 'finished';
+    else if (t.status === 0) state = 'paused';
+    else if ([1, 2, 3].includes(t.status)) state = 'queued';
+    else state = rate === 0 ? 'stalled' : 'downloading';
     const eta = state === 'downloading' && Number.isInteger(t.eta) && t.eta >= 0 ? humanEta(t.eta) : undefined;
-    return { name: clean(t.name, 80) || 'an unnamed download', kind: 'download', ...(percent !== undefined ? { percent } : {}), state, ...(eta ? { eta } : {}) };
+    return { name: clean(t.name, 80) || 'an unnamed download', kind: 'download', ...(complete ? { percent: 100 } : percent !== undefined ? { percent } : {}), state, ...(eta ? { eta } : {}) };
 }
 
 function bounded(result) {
@@ -216,9 +244,7 @@ function createDownloads({ config, fetchImpl = fetch, timeoutMs = 4000, allowRem
         if (!response.ok) throw new DownloadsError('http');
         const declared = Number(response.headers?.get?.('content-length'));
         if (declared > MAX_BODY) throw new DownloadsError('oversized');
-        let body;
-        try { body = await response.text(); } catch { throw new DownloadsError('unreachable'); }
-        if (body.length > MAX_BODY) throw new DownloadsError('oversized');
+        const body = await readCapped(response);
         try { return JSON.parse(body); } catch { throw new DownloadsError('invalid-response'); }
     }
 
@@ -269,6 +295,8 @@ function createDownloads({ config, fetchImpl = fetch, timeoutMs = 4000, allowRem
             const wanted = words(args.query);
             items = items.filter(i => { const have = words(i.name); return wanted.every(w => have.some(h => h.startsWith(w))); });
         }
+        // Still-running downloads first, finished ones after, so a long list of finished seeds never hides progress.
+        items = [...items.filter(i => i.state !== 'finished'), ...items.filter(i => i.state === 'finished')];
         const total = items.length;
         const results = items.slice(0, MAX_ITEMS);
         const note = total ? undefined : args.query ? 'Nothing matching that is downloading.' : 'Nothing is downloading right now.';
