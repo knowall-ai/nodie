@@ -17,8 +17,31 @@ test('the connection list is generated when it is needed, never committed', () =
     for (const c of listing.connections) for (const field of c.fields) assert.deepEqual(Object.keys(field), ['key', 'kind', 'secret', 'required']);
 });
 
+test('the registry is the folder: every manifest file is loaded, ordered by `order` then id', () => {
+    const orders = CONNECTIONS.map(c => [c.order ?? Infinity, c.id]);
+    for (let i = 1; i < orders.length; i++) assert.ok(orders[i - 1][0] < orders[i][0] || (orders[i - 1][0] === orders[i][0] && orders[i - 1][1] < orders[i][1]), `${orders[i - 1][1]} before ${orders[i][1]}`);
+    assert.doesNotMatch(fs.readFileSync(path.join(ROOT, 'unmute-service/connections/index.cjs'), 'utf8'), /require\('\.\/[a-z-]+\.cjs'\)(?<!helpers\.cjs'\))/, 'no hand-kept list of manifests');
+    assert.throws(() => defineConnection({ id: 'printer', order: 1.5 }), /order must be a whole number/);
+    // Payments sits right after LND.
+    const ids = CONNECTIONS.map(c => c.id);
+    assert.equal(ids.indexOf('payments'), ids.indexOf('lnd') + 1);
+});
+
+test('the registry loads only plain files named <id>.cjs: never a dotfile, folder, link or backup copy', () => {
+    const os = require('node:os');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nodie-manifests-'));
+    try {
+        for (const name of ['printer.cjs', 'jellyfin.bak.cjs', '.hidden.cjs', 'Upper.cjs', 'notes.js', 'index.cjs', 'helpers.cjs', 'build.cjs']) fs.writeFileSync(path.join(dir, name), 'throw new Error("must not load")');
+        fs.mkdirSync(path.join(dir, 'folder.cjs'));
+        fs.symlinkSync(path.join(dir, 'printer.cjs'), path.join(dir, 'linked.cjs'));
+        assert.deepEqual(registry.manifestFiles(dir), ['printer.cjs']);
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('every registry file is a manifest in the registry, and every manifest is a file of its own', () => {
-    const files = fs.readdirSync(path.join(ROOT, 'unmute-service/connections')).filter(f => f.endsWith('.cjs') && !['index.cjs', 'helpers.cjs', 'build.cjs'].includes(f));
+    const files = registry.manifestFiles(path.join(ROOT, 'unmute-service/connections'));
+    // Nothing in the folder looks like a manifest but is skipped.
+    assert.deepEqual(fs.readdirSync(path.join(ROOT, 'unmute-service/connections')).filter(f => f.endsWith('.cjs') && !['index.cjs', 'helpers.cjs', 'build.cjs'].includes(f)).sort(), files);
     // Each manifest file is named after its id.
     assert.deepEqual(files.map(f => f.replace(/\.cjs$/, '')).sort(), CONNECTIONS.map(c => c.id).sort());
 });
@@ -31,7 +54,10 @@ test('Settings, Settings → Connections and the store are views of the manifest
     assert.deepEqual(CONNECTION_TYPES.filter(t => t.editable).map(t => t.id), CONNECTIONS.filter(c => c.settings).map(c => c.id));
     assert.deepEqual(Object.keys(KINDS), CONNECTIONS.filter(c => c.settings).map(c => c.id));
     for (const type of CONNECTION_TYPES) assert.equal(type.fields, registry.byId(type.id).fields);
-    assert.deepEqual(SERVER_NAMES, { jellyfin: 'jellyfin', 'home-assistant': 'homeassistant', weather: 'weather' });
+    // Derived, not hand-kept: every Settings connection whose bridge Settings can write, named by its server.
+    assert.deepEqual(SERVER_NAMES, Object.fromEntries(CONNECTIONS.filter(c => c.settings && c.bridge?.serverEntry).map(c => [c.id, c.bridge.server])));
+    assert.equal(new Set(Object.values(SERVER_NAMES)).size, Object.keys(SERVER_NAMES).length, 'no two connections share a server');
+    for (const [id, server] of Object.entries(SERVER_NAMES)) assert.match(server, /^[a-z][a-z0-9]*$/, id);
 });
 
 test('each bridge exists, is mounted, lists the tools its server serves, and keeps its results whole', () => {
@@ -45,7 +71,11 @@ test('each bridge exists, is mounted, lists the tools its server serves, and kee
         const names = c.bridge.tools();
         assert.ok(names.length && names.every(name => /^[a-z_]+$/.test(name)), c.id);
     }
-    assert.deepEqual(registry.condensePrefixes(), ['jellyfin.', 'downloads.', 'homeassistant.', 'weather.']);
+    // Every bridge's results are kept whole: one prefix per bridge, its own server name, in registry order.
+    const prefixes = registry.condensePrefixes();
+    assert.deepEqual(prefixes, CONNECTIONS.filter(c => c.bridge).map(c => `${c.bridge.server}.`));
+    assert.equal(new Set(prefixes).size, prefixes.length, 'no duplicate prefixes');
+    for (const prefix of prefixes) assert.match(prefix, /^[a-z][a-z0-9]*\.$/);
 });
 
 test('local voice offers the skills of manifests with a local section, and an option replaces or turns one off', () => {

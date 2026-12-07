@@ -3,7 +3,7 @@ const path = require('node:path');
 const { defineConnection, httpAddress, defaultFetch, fail, passes, pick, statusCode, CONFIG_DIR } = require('./helpers.cjs');
 
 module.exports = defineConnection({
-    id: 'immich', name: 'Immich photos', description: 'Shows family photos on the TV when you ask. Read only, and only the albums and people you choose.', doc: 'docs/IMMICH.adoc',
+    id: 'immich', order: 65, name: 'Immich photos', description: 'Shows family photos on the TV when you ask. Read only, and only the albums and people you choose.', doc: 'docs/IMMICH.adoc',
     fields: [
         { key: 'url', kind: 'address', label: 'Address', placeholder: 'http://immich.local:2283', required: true },
         { key: 'apiKey', kind: 'secret', label: 'API key (read only)', help: 'In Immich: Account Settings → API Keys. Give it only asset.read, asset.view, album.read and person.read.', required: true },

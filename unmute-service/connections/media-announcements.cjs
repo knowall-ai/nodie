@@ -2,7 +2,7 @@
 const { defineConnection } = require('./helpers.cjs');
 
 module.exports = defineConnection({
-    id: 'media-announcements', name: 'New episodes and films', description: 'Sonarr and Radarr tell Nodie when something new arrives, so she can say so.', doc: 'docs/INSTALLATION.adoc', docSection: 'New episodes and films',
+    id: 'media-announcements', order: 110, name: 'New episodes and films', description: 'Sonarr and Radarr tell Nodie when something new arrives, so she can say so.', doc: 'docs/INSTALLATION.adoc', docSection: 'New episodes and films',
     status: { probe: 'media' },
     copy: {
         labels: { off: 'Switched off' },

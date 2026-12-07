@@ -10,7 +10,10 @@
  *   sensitivity: 'public' | 'household' | 'private'
  *                                 a host serves only the levels it allows (default public and
  *                                 household): a 'private' tool needs a host that opted in
- *   rateLimit: { max, perMs }     at most `max` calls in `perMs` (the host's rate store)
+ *   rateLimit: { max, perMs }     at most `max` calls in `perMs` (the host's rate store). The
+ *                                 allowance is taken only when the handler is about to run: after
+ *                                 argument validation and, for a gated write, after the gate allowed
+ *                                 it, so refused or invalid attempts never use it up
  * The input schema is a closed object whose properties use the subset validateArgs enforces
  * (string: minLength, maxLength, enum, pattern; integer/number: minimum, maximum, enum; boolean),
  * so a schema the host could not check fails at definition instead of passing anything at runtime.
@@ -18,6 +21,7 @@
  * argument normalising and strict validation, and the untrusted envelope.
  */
 const fs = require('node:fs');
+const path = require('node:path');
 const { deadline: makeDeadline, KitError } = require('./safe-fetch.cjs');
 const { envelope } = require('./untrusted.cjs');
 const { intentGatedWrite } = require('./intent.cjs');
@@ -90,8 +94,26 @@ function memoryRateStore() {
  * created, read or taken over (a read-only folder, another user's file) refuses the call.
  */
 const { withFileLock } = require('./file-lock.cjs');
+/**
+ * The rate file's folder must be private to this user: created 700 when missing, and refused when it
+ * exists but is a link, not a folder, owned by someone else, or writable by group or others (another
+ * user could otherwise replace the file or the lock and reset the limit).
+ */
+function privateFolder(dir) {
+    try { fs.mkdirSync(dir, { recursive: true, mode: 0o700 }); } catch { return false; }
+    let stat;
+    try { stat = fs.lstatSync(dir); } catch { return false; }
+    if (!stat.isDirectory()) return false;
+    if (process.platform === 'win32') return true;
+    if (!((typeof process.getuid !== 'function' || stat.uid === process.getuid()) && (stat.mode & 0o022) === 0)) return false;
+    // A parent anyone can write to, without the sticky bit (as /tmp has), lets anyone swap the folder.
+    let parent;
+    try { parent = fs.statSync(path.dirname(path.resolve(dir))); } catch { return false; }
+    return (parent.mode & 0o002) === 0 || (parent.mode & 0o1000) !== 0;
+}
 function fileRateStore(file) {
     return { take(name, { max, perMs }, now = Date.now()) {
+        if (!privateFolder(path.dirname(file))) return false;
         return withFileLock(file, stillMine => {
             let data = {};
             try { data = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (error) { if (error.code !== 'ENOENT') return false; }
@@ -184,22 +206,25 @@ function createToolHost({ id, tools, source, context, call, trust, maxChars = 24
         if (tool.effect === 'write' && (!turn || typeof turn.utterance !== 'string' || !turn.utterance.trim())) {
             return wrap({ status: 'not-authorized', reason: 'There is no current spoken request to act on, so nothing was changed.' }, tool);
         }
-        if (tool.rateLimit && !rateStore.take(tool.name, tool.rateLimit)) return wrap({ status: 'rate-limited', reason: 'Asked too often; try again shortly.', ...(tool.effect === 'write' ? { note: NOT_CONFIRMED } : {}) }, tool);
+        const limited = { status: 'rate-limited', reason: 'Asked too often; try again shortly.', ...(tool.effect === 'write' ? { note: NOT_CONFIRMED } : {}) };
+        // Taken just before the handler runs (see rateLimit above).
+        const allowance = () => !tool.rateLimit || rateStore.take(tool.name, tool.rateLimit);
         const dl = makeDeadline(deadlineMs, signal);
         try {
             const ctx = { ...extra, deadline: dl, signal: dl.signal, turn: turn || null };
             if (context) Object.assign(ctx, await context(ctx));
             const work = (async () => {
-                if (call && !tool.handler) return wrap(await call(name, rawArgs ?? {}, ctx), tool);
+                // Self-dispatched tools validate for themselves: the allowance is taken before the call.
+                if (call && !tool.handler) return wrap(allowance() ? await call(name, rawArgs ?? {}, ctx) : limited, tool);
                 const args = (tool.normalise || (a => normaliseArgs(tool.inputSchema, a)))(rawArgs ?? {});
                 if (!validateArgs(tool.inputSchema, args)) return wrap({ status: 'invalid', reason: 'Invalid arguments.' }, tool);
                 if (tool.effect === 'write' && !tool.intent.custom) {
                     // The host runs the gate, so a write handler cannot leave it out.
-                    const gate = await intentGatedWrite({ turn: ctx.turn, instruction: tool.intent.instruction, proposal: tool.intent.proposal(args, ctx), settings: intent.settings || {}, deadline: dl, ...(intent.check ? { check: intent.check } : {}), ...(intent.fetchImpl ? { fetchImpl: intent.fetchImpl } : {}), write: () => tool.handler(args, ctx) });
+                    const gate = await intentGatedWrite({ turn: ctx.turn, instruction: tool.intent.instruction, proposal: tool.intent.proposal(args, ctx), settings: intent.settings || {}, deadline: dl, ...(intent.check ? { check: intent.check } : {}), ...(intent.fetchImpl ? { fetchImpl: intent.fetchImpl } : {}), write: () => allowance() ? tool.handler(args, ctx) : limited });
                     if (!gate.allowed) return wrap({ status: 'not-authorized', code: gate.code, reason: 'The request could not be confirmed as yours, so nothing was changed.' }, tool);
                     return wrap(gate.result, tool);
                 }
-                return wrap(await tool.handler(args, ctx), tool);
+                return wrap(allowance() ? await tool.handler(args, ctx) : limited, tool);
             })();
             const expired = new Promise(resolve => { if (dl.signal.aborted) resolve('expired'); else dl.signal.addEventListener('abort', () => resolve('expired'), { once: true }); });
             const result = await Promise.race([work, expired]);

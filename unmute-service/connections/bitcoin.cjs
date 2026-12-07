@@ -3,7 +3,7 @@ const { defineConnection, httpAddress, fail, ConnectionError } = require('./help
 const nodes = () => require('../../lib/node-connections');
 
 module.exports = defineConnection({
-    id: 'bitcoin', name: 'Bitcoin Core', description: 'Lets Nodie tell you how your Bitcoin node is doing. Read only: it can never send or spend.', doc: 'docs/CONNECTIONS.adoc',
+    id: 'bitcoin', order: 90, name: 'Bitcoin Core', description: 'Lets Nodie tell you how your Bitcoin node is doing. Read only: it can never send or spend.', doc: 'docs/CONNECTIONS.adoc',
     fields: [
         { key: 'url', kind: 'address', label: 'RPC address', placeholder: 'http://bitcoin.local:8332', required: true },
         { key: 'username', kind: 'text', label: 'RPC user', help: 'A read-only user, limited with rpcwhitelist in bitcoin.conf.', required: true },
@@ -11,7 +11,14 @@ module.exports = defineConnection({
     ],
     // Saved: one read-only call now. Otherwise the status feed written on this computer.
     status: { probe: 'node', timeoutState: 'unreachable', file: 'nodeStatusFile', freshMs: 5 * 60 * 1000, checked: data => data?.bitcoin?.state === 'checked' },
-    copy: { feed: true, notSetUp: "Nodie hasn't seen a node on this computer." },
+    copy: {
+        feed: true, notSetUp: "Nodie hasn't seen a node on this computer.",
+        results: {
+            'not-restricted': 'Not saved: this RPC user can do more than read. Limit it with rpcwhitelist in bitcoin.conf (see the guide), restart the node and try again.',
+            'not-whitelisted': "The node refused a reading call. Add Nodie's calls to the rpcwhitelist line (see the guide).",
+            'rpc-error': 'The node answered with an error. Check that it has finished starting.'
+        }
+    },
     settings: {
         // Saving runs the test, which must prove bitcoind restricts this user.
         testBeforeSave: true,
