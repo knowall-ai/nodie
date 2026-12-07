@@ -4,12 +4,14 @@
   llm_utils.py      VLLMStream.chat_completion becomes _nodie_completion(messages, think=False), which sends
                     reasoning_effort 'low' when think is set and 'none' otherwise; the new chat_completion
                     asks thinking.think_stream() when to think, and strips any hidden reasoning. A reply
-                    to a tool result never thinks and is offered no write tool (thinking.WRITE_TOOLS).
+                    to a tool result never thinks; once a write tool's result is back in the turn, no
+                    write tool (thinking.WRITE_TOOLS) is offered again, in every mode.
   events            session.update accepts nodie_think: 'never' | 'auto' | 'always'.
   unmute_handler    keeps the session's choice, and hands each reply's request the choice (never on
                     proactive curiosity turns), whether it answers a tool result (_is_tool_response, read
-                    before the handler resets it), the audio gate's address kind and a code-only report
-                    that ends up in the turn's nodie.turn event (thought, think_code).
+                    into a local before the handler resets it), whether a write tool's result is already
+                    in the chat history after the last spoken user message, the audio gate's address
+                    kind and a code-only report that ends up in the nodie.turn event (thought, think_code).
 Run by prepare-backend.py after prepare-audio-gate.py; rerun prepare-backend.py rather than this script.
 """
 import ast
@@ -42,9 +44,9 @@ raw.args.kwonlyargs.append(ast.arg(arg='think'))
 raw.args.kw_defaults.append(ast.Constant(False))
 stream_cls.body.append(ast.parse('''
 def chat_completion(self, messages):
-    from unmute.thinking import after_tool, read_only_tools, think_stream
+    from unmute.thinking import after_tool, after_write, read_only_tools, think_stream
     follow_up = after_tool(messages, getattr(self, 'nodie_after_tool', None))
-    if follow_up and self.tools:
+    if self.tools and after_write(messages, getattr(self, 'nodie_written', None)):
         self.tools = read_only_tools(self.tools) or None
     return think_stream(self._nodie_completion, messages, mode=getattr(self, 'nodie_think', None),
                         tools=getattr(self, 'tools', None), address=getattr(self, 'nodie_address', None),
@@ -78,7 +80,8 @@ def method(name):
     return found[0]
 
 
-if not any(isinstance(n, ast.Attribute) and n.attr == '_nodie_gate' for n in ast.walk(tree)):
+if not any(isinstance(n, ast.Attribute) and n.attr == '_nodie_gate' for n in ast.walk(tree)) or \
+        not any(isinstance(n, ast.FunctionDef) and n.name == '_nodie_last_spoken' for n in ast.walk(tree)):
     raise SystemExit('Run prepare-audio-gate.py before prepare-thinking.py')
 response = method('_generate_response_task')
 curiosity = 'curiosity' in [a.arg for a in response.args.kwonlyargs]
@@ -92,12 +95,15 @@ parent, index = found[0]
 parent.body[index + 1:index + 1] = ast.parse(
     ("llm.nodie_think = 'never' if curiosity else getattr(self, '_nodie_think', None)\n" if curiosity
      else "llm.nodie_think = getattr(self, '_nodie_think', None)\n")
-    + 'llm.nodie_after_tool = self._nodie_after_tool\n'
+    + 'llm.nodie_after_tool = _nodie_after_tool\n'
+    + '_nodie_spoken = self._nodie_last_spoken()\n'
+    + "llm.nodie_written = __import__('unmute.thinking', fromlist=['wrote']).wrote("
+    + 'self.chatbot.chat_history[_nodie_spoken + 1:] if _nodie_spoken is not None else [])\n'
     + 'llm.nodie_address = self._nodie_gate.address_kind()\n'
     + 'llm.nodie_report = self._nodie_gate.thought\n').body
 # Read before the handler's own "if self._is_tool_response: ... = False" at the top of the method.
 first = 1 if response.body and isinstance(response.body[0], ast.Expr) and isinstance(response.body[0].value, ast.Constant) else 0
-response.body[first:first] = ast.parse("self._nodie_after_tool = bool(getattr(self, '_is_tool_response', False))").body
+response.body[first:first] = ast.parse("_nodie_after_tool = bool(getattr(self, '_is_tool_response', False))").body
 method('update_session').body += ast.parse('if session.nodie_think is not None:\n    self._nodie_think = session.nodie_think').body
 ast.fix_missing_locations(tree)
 

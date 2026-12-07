@@ -12,7 +12,8 @@ Automatic thinks only when it helps, from heuristics the backend already uses:
     kept and streamed on; a statement made without the tool is dropped and the request runs once more
     with thinking;
   - never on small talk, speech not aimed at her, a pure prohibition or a reply to a tool result.
-Replies to a tool result never think and are never offered a write tool, so a change cannot repeat.
+Replies to a tool result never think. Once a write tool's result is back in a turn, the rest of the turn is
+not offered write tools again, so a change cannot repeat; after a read they stay (search, then save).
 A thinking pass that shows nothing within THINK_BUDGET_SEC is abandoned for a fast pass; once it starts
 answering, its answer streams as it comes.
 
@@ -70,14 +71,16 @@ PROHIBITION = r"^(?:don't|dont|do not|never|no need to)\b"
 NOT_PROHIBITION = r"^(?:(?:don't|dont|do not|never) forget|never mind|do not disturb|(?:don't|dont) you)\b"
 CLAUSE = r"[,.;:!?]+|\b(?:but|instead|just|then|so)\b"
 PROMISE = r"\b(let me|let's|i'll|i will|i'm going to|i am going to|checking|looking|give me a)\b"
-REFUSAL = r"\b(?:i\s*(?:can't|cannot|can not|am not able|am unable|'m not able|'m unable)|i\s+(?:don't|do not) have (?:access|a way)|(?:isn't|is not) available|unavailable)\b"
-ACK = r"^\W*(?:okay|ok|sure|alright|all right|right|yes|yeah|got it|of course|certainly|hmm|well|great|no problem)\W*$"
+REFUSAL = r"\b(?:i\s*(?:can't|cannot|can not|am not able|am unable|'m not able|'m unable)|i\s+(?:don't|do not) (?:have (?:access|a way)|know)|i(?:'m| am) not sure|(?:isn't|is not) available|unavailable)\b"
+ACK = r"^\W*(?:(?:okay|ok|sure|sure thing|alright|all right|right|yes|yeah|got it|of course|certainly|hmm|well|great|no problem|no worries|good question|great question|happy to help|oh|ah|sorry)\W*)+$"
 ASKS_FOR = r"^\W*(?:please\W+)?(?:can|could|would|will) you\b"
 _F = re.I | re.ASCII
 TOOL_RESULT = '[TOOL RESULT'
-# Tools that change something (Home Assistant devices and music, Jellyfin playback, memory saves): never
-# offered to a reply that answers a tool result, so a change can never be made twice.
+# Tools that change something (Home Assistant devices and music, Jellyfin playback, memory saves). Once one
+# has come back in a turn (done, refused or failed), the rest of the turn is not offered them again, so a
+# change can never be made twice; after a read ("search first", "what is the heating at?") they stay.
 WRITE_TOOLS = ('control_home_device', 'play_music', 'control_music', 'play_media', 'save_memory')
+_MARKER = re.compile(r"\[TOOL RESULT - ([^\]\s]+)\]")
 
 
 def normalize_mode(value):
@@ -112,13 +115,19 @@ def prohibits(text):
     return not any(c.strip() and is_request(c.strip()) for c in re.split(CLAUSE, rest, flags=re.I)[1:])
 
 
+def asks(text):
+    """Asks for something: a request, or a question (her name before it does not count)."""
+    return is_request(text) or _gate.is_question(re.sub(r'^[\s,.!]+', '', _gate.NAME.sub(' ', straight(text))))
+
+
 def answers_question(text, previous_assistant):
     """A short reply to a question she just asked ("the kitchen one" after "Which light?")."""
     return (straight(previous_assistant).strip().endswith('?')
             and 0 < word_count(text) <= ANSWER_MAX_WORDS)
 
 
-def plan(mode=None, supported=True, text='', aimed=False, deep_skill=False, skill=False, prefetched=False, follow_up=False):
+def plan(mode=None, supported=True, text='', aimed=False, deep_skill=False, skill=False, prefetched=False, follow_up=False,
+         answering=False):
     """{'when': 'never' | 'first' | 'retry', 'code': why}; the same table as lib/thinking.js plan()."""
     mode = normalize_mode(mode)
     if mode == 'never':
@@ -139,7 +148,7 @@ def plan(mode=None, supported=True, text='', aimed=False, deep_skill=False, skil
         return {'when': 'first', 'code': 'skill'}
     if not prefetched and word_count(text) >= REASONING_MIN_WORDS and re.search(REASONING, straight(text), re.I):
         return {'when': 'first', 'code': 'reasoning'}
-    if skill:
+    if skill and (answering or asks(text)):
         return {'when': 'retry', 'code': 'skill'}
     return {'when': 'never', 'code': 'small-talk'}
 
@@ -193,10 +202,26 @@ def after_tool(messages, flag=None):
                for m in _since_assistant(messages))
 
 
+def is_write(name):
+    """A tool that changes something, by its offered name (homeassistant.control_home_device, reverie_save_memory)."""
+    return str(name or '').replace('_', '.').endswith(tuple('.' + w.replace('_', '.') for w in WRITE_TOOLS))
+
+
+def wrote(entries):
+    """A write tool's result ([TOOL RESULT - <write tool>], including the error form) is among `entries`."""
+    return any(is_write(name) for m in entries or [] if isinstance(m.get('content'), str)
+               for name in _MARKER.findall(m['content']))
+
+
+def after_write(messages, written=None):
+    """A write already came back this turn. written is the handler's answer from its chat history after the
+    last spoken user message; without it, any write result since her last reply in `messages` (merged or not)."""
+    return bool(written) if written is not None else wrote(_since_assistant(messages))
+
+
 def read_only_tools(tools):
     """The offered tools minus the ones that change something."""
-    return [t for t in tools or [] if not str((t.get('function') or {}).get('name', '')).replace('_', '.').endswith(
-        tuple('.' + w.replace('_', '.') for w in WRITE_TOOLS))]
+    return [t for t in tools or [] if not is_write((t.get('function') or {}).get('name', ''))]
 
 
 def _spoken(content):
@@ -232,7 +257,7 @@ def turn_plan(mode, messages, tools=None, address=None, model=None, follow_up=No
         or bool(re.search(_docker.TOPIC, text, re.I)) or bool(re.search(_now_playing.TOPIC, text, re.I))
     supported = model is None or bool(re.match(r"^(?:[\w.-]+-)?qwen3(?:\.\d+)?(?=:|$)", model, re.I))
     return plan(mode if mode is not None else os.environ.get('NODIE_THINK_MODE'), supported, text, aimed, deep, skill,
-                prefetched, follow)
+                prefetched, follow, answer)
 
 
 # --- Hidden reasoning --------------------------------------------------------------------------
