@@ -75,7 +75,7 @@ One request per connection:
 |`timeout` |No header within 2 s, more than 5 s between frames while listening, transcription over 20 s (`transcribe`), or listening plus thinking over 60 s (`ask`). Speaking has its own bound (see below) and never causes this error.
 |`not-addressed` |`source` `wake` and the transcript does not start with her name.
 |`ignored` |`source` `wake` and the audio gate judged it to be TV audio or a repeat (reserved until the audio gate lands; see #121).
-|`wake-unavailable` |`wake` request: the detector is not installed, or it failed. Sofa should wait at least 60 s before arming again.
+|`wake-unavailable` |`wake` request: the detector is not installed, failed, stopped keeping up or did not start in time. Sofa should wait at least 60 s before arming again. With the wake word off the reply is `woke:false` instead.
 |`no-speech` |Less than 0.2 s of audio, only silence or a short blip in the first 4 s of audio, or nothing was transcribed.
 |`unavailable` |The transcription service, or the model behind an answer, could not be reached, or one of them is not on this machine or the home network (see Configuration).
 |`failed` |Anything else.
@@ -107,7 +107,7 @@ All of this applies to `"source":"push"` (the default). `"source":"wake"` is for
 Nod.ie's own wake word (see the "Hey Nodie" wake word chapter) uses a separate request. Sofa owns the microphone: it streams audio, and Nod.ie never opens a microphone for the wake word.
 
 . Sofa sends `{"v":1,"type":"wake"}`, then streams `A` frames: 16 kHz mono `s16le` from its echo-cancelled source (`echo-cancel-source`). It keeps streaming for as long as it wants the wake word.
-. Nod.ie replies `{"type":"status","state":"armed"}` once, then the same frame every 5 s as a heartbeat. There is no 30 Hz status stream while armed. She pipes the audio to her local detector and keeps only a rolling ~2 s in memory. Nothing is logged but codes.
+. Nod.ie replies `{"type":"status","state":"armed"}` once, then the same frame every 5 s as a heartbeat. There is no 30 Hz status stream while armed. She pipes the audio to her local detector and keeps only a rolling ~3 s in memory (audio is not queued while the detector loads; a detector that stops keeping up is stopped with `wake-unavailable`). Nothing is logged but codes.
 . If Settings do not allow it now, she replies `{"type":"result","woke":false}` and closes instead of arming. That happens when the wake word is off, when she is on screen, or in "Sofa home screen only" mode when the last `screen` report is not `home` or is older than 75 s. She also disarms an armed request the same way when any of these changes.
 . On "Hey Nodie" she sends `{"type":"status","state":"wake"}`, and the same connection becomes an `ask`. Sofa should pop up its voice bar now and keep streaming. The audio used for the request starts 0.3 s before the wake phrase. The wake phrase counts for the transcript but not the endpointer, so a pause after "Hey Nodie" does not end listening. If the speech-to-text service writes the wake phrase as something other than her name ("Hey naughty, …"), it is removed. The turn is addressed, like push-to-talk, and partial captions are sent. After that come the usual `listening`, `endpoint`, `thinking`, `speaking` and `idle` statuses and endpointing, then one `result` with `"source":"wake"` (and `"quiet":true` for pause and play). Then the connection closes, and Sofa re-arms with a new `wake` request.
 . To disarm, Sofa sends `{"type":"end"}` (or `{"type":"cancel"}`) or closes the connection while armed. The reply is `{"type":"result","woke":false}`, then close. The buffer is dropped and the detector stopped.
@@ -116,7 +116,7 @@ Nod.ie's own wake word (see the "Hey Nodie" wake word chapter) uses a separate r
 
 ==== Pause and play
 
-For any addressed `ask` (push, a request woken by the `wake` request, or a `"source":"wake"` ask that starts with her name), a request that is only "pause", "stop", "play", "resume", "carry on" and the like (optionally "… the film", "… please") pauses or plays the app in front through Sofa's `media` command. Nothing else is involved: no model, no speech. The result is `{"type":"result","transcript","reply":"Paused.","action":{"kind":"sofa","action":"media","status":"done"},"spoken":false,"quiet":true}` (plus `"source":"wake"` after a wake). "Stop" pauses. "Pause" inside a longer sentence is never a media command.
+For any addressed `ask` (push, a request woken by the `wake` request, or a `"source":"wake"` ask that starts with her name), a request that is only "pause" or "stop" (optionally "it", "the film", "please"), or only "play", "resume", "continue" or "carry on", pauses or plays the app in front through Sofa's `media` command. Nothing else is involved: no model, no speech. The result is `{"type":"result","transcript","reply":"Paused.","action":{"kind":"sofa","action":"media","status":"done"},"spoken":false,"quiet":true}` (plus `"source":"wake"` after a wake). "Stop" pauses. "Pause" inside a longer sentence is never a media command. "Play it", "resume that", "resume the film" and "continue the show" stay watch-history follow-ups, and when a list, question or offer is waiting for an answer it goes first. If Sofa replies `no_base` (nothing in front), the request goes on as an ordinary `ask`.
 
 === Speaking
 

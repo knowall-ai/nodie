@@ -1443,3 +1443,91 @@ test('"Hey Nodie, pause" and "play" are fast play/pause commands: no model turn,
         assert.deepEqual([old.final.reply, old.final.action.status, old.final.spoken, old.final.quiet], ['That needs a newer Sofa.', 'error', false, true]);
     } finally { await s.svc.close(); }
 });
+
+test('pause/play fast path keeps watch-history follow-ups: a pending list or offer goes first; "play it" is never media; no_base falls through', async () => {
+    const media = [];
+    let pending = true;
+    const s = await service({ fakes: { transcript: 'play', sofa: text => /play/.test(text) && pending ? { handled: true, action: 'resume', status: 'done', say: 'Putting Bluey back on.' } : { handled: false } } });
+    s.svc.sofaScreen.media = async action => { media.push(action); return { status: 'done', say: 'Playing.' }; };
+    s.svc.sofaScreen.followUpPending = () => pending;
+    try {
+        // "What was I watching?" was just answered: a bare "play" answers that list first.
+        const first = await client(s.file, [header('ask'), ...audio(0.5), END]);
+        assert.deepEqual(first.final.action, { kind: 'sofa', action: 'resume', status: 'done' });
+        assert.deepEqual(media, []);
+        // "play it" is a resume follow-up, never Sofa media, whatever is pending.
+        s.svc.voice.transcribe = async () => 'Play it.';
+        pending = false;
+        s.svc.sofaScreen.voiceCommand = async (text, options) => { s.calls.sofa.push({ text, options }); return { handled: true, action: 'resume', status: 'done', say: 'Putting Bluey back on.' }; };
+        assert.equal((await client(s.file, [header('ask'), ...audio(0.5), END])).final.action.action, 'resume');
+        assert.deepEqual(media, []);
+        // Nothing pending: bare "play" is media.
+        s.svc.voice.transcribe = async () => 'play';
+        assert.equal((await client(s.file, [header('ask'), ...audio(0.5), END])).final.action.action, 'media');
+        assert.deepEqual(media, ['play']);
+        // Nothing pending and pending check answered unhandled: media is tried once, after voiceCommand ran once.
+        pending = true;
+        let calls = 0;
+        s.svc.sofaScreen.voiceCommand = async () => { calls++; return { handled: false }; };
+        assert.equal((await client(s.file, [header('ask'), ...audio(0.5), END])).final.action.action, 'media');
+        assert.equal(calls, 1);
+        // Sofa says nothing is in front: not "Nothing is playing.", the request goes on (here to the model).
+        pending = false; calls = 0;
+        s.svc.sofaScreen.media = async action => { media.push(action); return { status: 'error', code: 'no_base', say: 'Nothing is playing.' }; };
+        const none = await client(s.file, [header('ask'), ...audio(0.5), END]);
+        assert.equal(none.final.reply, 'Sunny and mild tomorrow.');
+        assert.equal(none.final.quiet, undefined);
+        assert.equal(calls, 1, 'voiceCommand had its turn');
+    } finally { await s.svc.close(); }
+});
+
+test('stripWake removes only the wake phrase or a known soundalike, never "greeting + any word"', () => {
+    const { stripWake } = require('../../lib/voice-service');
+    for (const [heard, kept] of [
+        ["Hey what's the weather tomorrow?", "what's the weather tomorrow?"], ['Okay pause it', 'pause it'], ['Naughty, pause.', 'pause.'],
+        ['Hey naughty, open Netflix', 'open Netflix'], ['Hey, no D, pause.', 'pause.'], ['Hey nod e resume', 'resume'], ['Hey, play the film', 'play the film'],
+        ['Hey Nodie, pause', 'Hey Nodie, pause'], ['Nobody is home', 'Nobody is home'], ['Hey.', 'Hey.']
+    ]) assert.equal(stripWake(heard), kept, heard);
+});
+
+test('wake: Off refuses with woke:false even without a detector; a stale home report disarms through VoiceService', async () => {
+    const { WakeWord } = require('../../lib/wake-word');
+    const off = await service({ service: { wake: new WakeWord({ mode: () => 'off', detector: () => null }) } });
+    try { assert.deepEqual((await client(off.file, [jsonFrame({ v: 1, type: 'wake' })])).messages, [{ type: 'result', woke: false }]); } finally { await off.svc.close(); }
+    // The real WakeWord, "home screen only", with a 150 ms stale limit and a fake detector process.
+    const { EventEmitter } = require('node:events');
+    const { PassThrough } = require('node:stream');
+    const spawnImpl = () => { const p = new EventEmitter(); Object.assign(p, { stdin: new PassThrough(), stdout: new PassThrough(), kill() {} }); p.stdin.resume(); setImmediate(() => p.stdout.write('{"type":"ready"}\n')); return p; };
+    const wake = new WakeWord({ mode: () => 'home', presence: () => 'away', detector: () => ({ command: 'python', args: [] }), spawnImpl, screenStaleMs: 150 });
+    const s = await service({ service: { wake } });
+    try {
+        await client(s.file, [jsonFrame({ v: 1, type: 'screen', value: 'home' })]);
+        const started = Date.now();
+        const c = armedClient(s.file);
+        await c.until(m => m.length >= 1);
+        assert.equal(c.messages[0].state, 'armed');
+        await c.closed;
+        assert.deepEqual(c.messages.at(-1), { type: 'result', woke: false });
+        assert.ok(Date.now() - started >= 100, 'disarmed when the report went stale');
+        assert.ok(s.calls.logs.some(l => l.event === 'wake-word.disarmed' && l.code === 'not-home' && Number.isFinite(l.durationMs)));
+    } finally { await s.svc.close(); }
+});
+
+test('wake: the split is measured from the first kept sample, and the ask duration excludes the armed time', async () => {
+    // A 1 s ring, and the wake reported for audio that has partly left it: start 0, end 1.4 s, heard after 2 s.
+    const wake = fakeWake({ wakeAt: { start: 0, end: 22400, after: 32000 } });
+    const s = await service({ service: { wake, timeouts: { wakeRingMs: 1000 } }, fakes: { transcript: 'Hey Nodie, what time is it' } });
+    try {
+        const c = armedClient(s.file, audioFrames(Buffer.concat([tone(1.4), tone(0.6, 0)])));
+        await c.until(m => m.some(x => x.state === 'wake'));
+        await new Promise(r => setTimeout(r, 20));
+        const session = [...s.svc.sockets].length && s.svc.active;
+        // The kept audio starts at 1.0 s: 0.4 s of it is the wake phrase (not endpointed), the rest goes through the endpointer.
+        assert.equal(session.audio[0].length, 0.4 * 32000);
+        for (const f of audioFrames(Buffer.concat([tone(0.5), tone(1.2, 0)]))) c.send(f);
+        await c.closed;
+        assert.equal(c.messages.filter(m => m.type === 'result').length, 1, JSON.stringify(c.messages.at(-1)));
+        const heard = s.calls.logs.find(l => l.event === 'wake-word.heard'), request = s.calls.logs.find(l => l.event === 'voice-service.request' && l.stage === 'ask');
+        assert.ok(Number.isFinite(heard.durationMs) && Number.isFinite(request.durationMs));
+    } finally { await s.svc.close(); }
+});

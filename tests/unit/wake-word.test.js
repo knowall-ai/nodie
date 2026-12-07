@@ -71,11 +71,16 @@ test('the detector gets the audio through a pipe and reports wake offsets; close
     const handle = wake.start({ onWake: (s, e) => wakes.push([s, e]), onError: code => errors.push(code) });
     const proc = spawn.procs[0];
     assert.equal(wake.status().state, 'listening');
+    // While the model loads, audio is dropped, not queued; wake offsets still count from the first byte.
+    handle.write(Buffer.alloc(3200));
+    await tick();
+    assert.equal(proc.written.length, 0);
+    line(proc, { type: 'ready', engine: 'vosk' });
+    await tick();
     handle.write(Buffer.alloc(3200));
     await tick();
     assert.equal(Buffer.concat(proc.written).length, 3200);
-    line(proc, { type: 'ready', engine: 'vosk' });
-    line(proc, { type: 'wake', start: 16000, end: 25600, score: 0.9 });
+    line(proc, { type: 'wake', start: 14400, end: 24000, score: 0.9 });
     line(proc, { type: 'wake', start: 'x', end: 1 });
     await tick();
     assert.deepEqual(wakes, [[16000, 25600]]); assert.deepEqual(errors, []);
@@ -121,4 +126,31 @@ test('detectorCommand is null until scripts/setup-wake-word.sh has installed the
     assert.deepEqual(command.args, ['-I', path.join(root, 'voice', 'wake_word.py'), '--engine', 'vosk', '--model', path.join(root, 'voice-models', 'vosk-model-small-en-us-0.15'), '--threshold', '0.6', '--us-accent']);
     // openWakeWord needs a model you trained yourself: no default.
     assert.equal(detectorCommand((key, fallback) => ({ NODIE_WAKE_ENGINE: 'openwakeword' })[key] ?? fallback, root, exists), null);
+});
+
+test('a detector that stops reading is stopped before audio piles up (bounded memory); one that never gets ready too', async () => {
+    // A detector whose stdin is never read: writes pile up in the stream until the stall limit.
+    const procs = [];
+    const spawnImpl = () => { const proc = new EventEmitter(); Object.assign(proc, { stdin: new PassThrough({ highWaterMark: 1024 }), stdout: new PassThrough(), killed: false, kill() { proc.killed = true; } }); procs.push(proc); return proc; };
+    const logs = [];
+    const wake = new WakeWord({ mode: () => 'all', detector: () => ({ command: 'python', args: [] }), spawnImpl, logger: { write: (l, event, fields) => logs.push({ event, ...fields }) } });
+    const errors = [];
+    const handle = wake.start({ onWake: () => {}, onError: code => errors.push(code) });
+    line(procs[0], { type: 'ready' }); await tick();
+    for (let i = 0; i < 60; i++) handle.write(Buffer.alloc(32000));
+    assert.deepEqual(errors, ['detector-stalled']);
+    assert.ok(procs[0].killed);
+    assert.ok(procs[0].stdin.writableLength <= 64 * 1024 + 32000 || procs[0].stdin.destroyed, 'bounded');
+    handle.close();
+    assert.equal(wake.armed, 0);
+    assert.deepEqual(logs, [{ event: 'wake-word.failed', code: 'detector-stalled' }]);
+    // Never ready: stopped after readyMs, and nothing was queued meanwhile.
+    const slow = new WakeWord({ mode: () => 'all', detector: () => ({ command: 'python', args: [] }), spawnImpl, readyMs: 20 });
+    const late = [];
+    const h2 = slow.start({ onWake: () => {}, onError: code => late.push(code) });
+    for (let i = 0; i < 10; i++) h2.write(Buffer.alloc(32000));
+    assert.equal(procs[1].stdin.writableLength, 0);
+    await new Promise(r => setTimeout(r, 40));
+    assert.deepEqual(late, ['detector-stalled']);
+    h2.close();
 });

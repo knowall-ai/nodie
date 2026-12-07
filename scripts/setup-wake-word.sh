@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Install the local "Hey Nodie" wake word detector (docs/WAKE-WORD.adoc): a Python venv with Vosk
 # (Apache-2.0) in .venv-wake and the small US English Vosk model (Apache-2.0, about 40 MB) in
-# voice-models/. Both are checked against pinned versions and SHA-256 sums. Nothing else is downloaded;
-# at run time the detector never uses the network. Turn it on in Settings → Privacy → "Hey Nodie" wake word.
+# voice-models/. Vosk is pinned to a version (its own dependencies are resolved by pip, not hash-pinned);
+# the model archive is checked against a pinned SHA-256. At run time the detector never uses the network. Turn it on in Settings → Privacy → "Hey Nodie" wake word.
 set -euo pipefail
 root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$root"

@@ -1,3 +1,4 @@
 # "Hey Nodie" wake word (voice/wake_word.py), installed by scripts/setup-wake-word.sh into .venv-wake.
-# Vosk: Apache-2.0. Its dependencies (cffi, requests, srt, tqdm, websockets, ...) are MIT/BSD/Apache.
+# Vosk: Apache-2.0, pinned by version (not by hash). Its dependencies are resolved by pip: cffi (MIT),
+# requests (Apache-2.0), srt (MIT), tqdm (MPL-2.0 and MIT), websockets (BSD-3-Clause) and theirs.
 vosk==0.3.45
