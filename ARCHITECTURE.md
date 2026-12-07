@@ -208,7 +208,7 @@ generated `unmute_handler.py` (run by `prepare-backend.py`, mounted by `compose.
 |---|---|---|
 | `_stt_loop` (each STT word) | first word over her reply interrupts her (not while a tool runs) | held out of history, transcript and speaker attribution; interrupts only on her name, or (nothing playing, no tool running) a stop word ("stop", "wait", "quiet", "enough", "cancel", "pause", "shush", "no no", "no!") or 2+ meaningful words within 3 s; within 2 s of an accepted turn it merges into that turn instead (once per turn, never while a tool runs) |
 | `receive` (voice activity) | any speech after 3 s interrupts her | off; the word rule decides |
-| `receive` (after the pause flush) | every utterance goes to the model | `_nodie_end_turn`: push-to-talk and addressed speech always pass; while Sofa reports media playing, otherwise only a short (≤12 s) reply within 5 s (10 s after her question) of her answering someone who addressed her, used push-to-talk or interrupted her; with nothing playing, an unbroken un-named monologue (25 s+, 50+ words) is dropped. Merged and interruption turns get the same length checks; while media plays a merged fragment over 6 words is dropped and the original turn answered |
+| `receive` (after the pause flush) | every utterance goes to the model | `_nodie_end_turn`: push-to-talk and addressed speech (her name anywhere, including in a merged fragment) always pass. While Sofa reports media playing, otherwise only a reply within 5 s (10 s after her question) of her answering someone who addressed her, used push-to-talk or interrupted her, at most 12 s long and either ≤12 words or a question (`media-unaddressed`). With nothing playing: an unbroken un-named monologue (25 s+, 50+ words) is dropped (`monologue`), and un-named speech outside the follow-up window is dropped without calling the model unless it looks aimed at her: ≤20 words and second person ("you", "your"), a question, or an imperative from a short verb list (open, play, turn, set, tell, show, remind, search, put ...) (`unaddressed-idle`). Merged and interruption turns get the length checks; while media plays an un-named merged fragment over 6 words is dropped (not answered, saved or attributed: `nodie.trim` tells the client to keep only the original's words) and the original turn answered |
 | reply stream | — | the model is told per turn whether something is playing and whether it was addressed by name. A `<silent>` reply (the prompt's sentinel for speech clearly not meant for her) is never spoken: its first tokens are held until they cannot be the sentinel, then the reply and the user turn are dropped (`nodie.turn` outcome `silent`). A turn that used her name or push-to-talk is never silenced: the reply is regenerated once with a nudge, then "Sorry, I didn't catch that." "Was that for me?" is asked at most once until she is next addressed (a second one is treated as silence) and never opens a follow-up window. A sentinel in mid-reply is stripped. A reply repeating the previous one is cut before speech, regenerated once, then "Sorry, was that for me?" (skipped when the person asked her to repeat) |
 
 Media state comes from Sofa's now-playing report, relayed by `modules/now-playing-relay.js` on
@@ -220,7 +220,12 @@ records a word only once it joins an accepted user turn. Each turn emits a text-
 interrupted, tool, latency, words, duration) that Nod.ie writes to its local `nodie.jsonl` log as `voice.turn`.
 Push-to-talk is a session flag (`nodie_push_to_talk`) in Unmute mode and `voice.converse(audio, { pushToTalk: true })` in
 local mode; the Sofa remote mic (#118) is its intended source, and there is no keyboard shortcut.
-Local mode applies the same rules (addressing, follow-up chaining, `<silent>` with the name override, the single
+Why deterministic rules: on the deployed 9b model the prompt's `<silent>` was chosen for only **1 of 36** overheard
+TV/family cases in the toolbench (0 false silences on 150 real requests), so the model path is safe but nearly inert. Do
+not rely on the model for silence; the media, monologue and idle-unaddressed rules do the dropping, and their rates
+(`voice.turn` `code`) are what to tune. Speaker-recognition audio for a turn is still sent for analysis while it is
+being spoken, before the gate decides (unchanged from master); only its words are kept out of attribution.
+Local mode applies the same rules (addressing, follow-up chaining, idle-unaddressed, `<silent>` with the name override, the single
 clarification, the repeat fallback) via `lib/audio-gate.js`. Thresholds are constants at the top of `audio_gate.py`
 (and `lib/audio-gate.js`); name variants that are also ordinary words ("naughty", "nerdy", "node e", "no d") count only
 at the start of an utterance or as a vocative at its end.
@@ -238,8 +243,11 @@ media-off items in local mode.
    her name stops her; programme dialogue (including "stop!") does not. While she runs a tool (weather), only her name stops her.
 5. **Merge**: "What's the weather like?" … (pause) … "tomorrow?" within 2 s of the turn ending is answered as one question
    (`merged`, then `replied` / `merged`); a third fragment is not merged again.
-6. **`<silent>` rate**: with media on and off, count `voice.turn` lines with `status: silent` against `replied` over an
-   evening; check none follow an addressed turn (`code: addressed` is never `silent`).
+6. **`<silent>` and gate rates**: with media on and off, count `voice.turn` lines by `status` / `code` over an evening
+   (`gated` with `media-unaddressed`, `unaddressed-idle` or `monologue`; `silent`; `replied`). Expect `silent` to be rare:
+   the benchmark had the 9b model choose `<silent>` for 1 of 36 overheard cases, so the deterministic codes carry the
+   load. Check no `silent` follows an addressed turn, and that family talk with the TV off is mostly `unaddressed-idle`
+   while real requests ("what's the time?", "turn it up") are `open`.
 7. **"Was that for me?"**: a short ambiguous fragment ("what about that one?") with nothing playing gets it once; a second
    such fragment gets silence; using her name resets this.
 8. **Sofa report cadence**: confirm the relayed report is refreshed about every 5 s during a session and that pausing or
