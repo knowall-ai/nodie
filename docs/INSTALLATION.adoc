@@ -221,3 +221,73 @@ shows an in-app notice and, where supported, a desktop notification. Speaker mut
 respected. The command never calls STT, an LLM, memory or conversation history and never
 starts/resumes microphone capture. Existing realtime capture continues but does not
 forward microphone audio during announcement synthesis/playback.
+
+=== New episodes and films (Sonarr and Radarr)
+
+Nod.ie can say when Sonarr has imported a new episode or Radarr a new film, for example
+"A new episode of _Series_ is ready: series 2, episode 3." or "_Film_ (2024) is ready to watch."
+It is off by default and has two switches:
+
+. In `.env`, set `MEDIA_WEBHOOK_SECRET` to a random string of at least 16 characters
+  (for example the output of `openssl rand -hex 24`), and restart Nod.ie. Without it nothing listens.
+. In Settings → Advanced → Announcements, turn on _New episodes and films_. The line under it
+  says whether she is listening, where, and when she last heard from Sonarr or Radarr (never titles).
+
+The listener is in Nod.ie's own process. It accepts only `POST /sonarr` and `POST /radarr`
+with a JSON body of at most 64 KB, carrying the secret either as the password of HTTP Basic
+auth (any user name) or in an `X-Nodie-Secret` header. More than 30 requests a minute with the
+right secret are refused (HTTP 429). Wrong secrets are counted per sending address: after five in
+ten minutes that address gets HTTP 429 for a while, but the right secret from Sonarr or Radarr
+still gets through. Slow or idle connections are closed after 5 seconds without headers, or
+10 seconds for the whole request.
+
+Only imports are announced (event _Download_, not upgrades). Several episodes of one series
+arriving within two minutes become one line ("Three new episodes of _Series_ are ready."), so
+episodes are announced up to two minutes after import; films are announced straight away.
+The same episode or film is not announced twice within an hour. Every line goes through the
+same queue as `--say`: the _Spoken announcements_ switch and the five-second spacing apply,
+and while she is off screen each line goes out as a silent pop-up banner or waits until she is
+back ("While you were away:"), as Settings → _When I'm off screen_ says. Titles come from Sonarr's and
+Radarr's metadata, so they are cleaned (control and formatting characters, markup, at most
+80 characters) and only spoken; they never go to the language model, memory or conversation
+history, and the log records only codes (`media.received`, `media.ignored`, `media.announced`,
+`media.rejected`, with the event type), never titles.
+
+==== Where to listen
+
+[cols="1,2,2",options="header"]
+|===
+|Sonarr/Radarr run... |`MEDIA_WEBHOOK_HOST` |Webhook URL in Sonarr/Radarr
+|on the same computer, not in Docker, or in Docker with `network_mode: host`
+|leave blank (`127.0.0.1`)
+|`http://127.0.0.1:8798/sonarr`
+|in Docker (bridge network) on the same computer
+|the Docker bridge gateway, usually `172.17.0.1` (`ip -4 addr show docker0`)
+|`http://host.docker.internal:8798/sonarr`, with `extra_hosts: ["host.docker.internal:host-gateway"]` on the container (or `http://172.17.0.1:8798/sonarr`)
+|===
+
+Use `/radarr` instead of `/sonarr` for Radarr. Only a loopback or private (10.x, 172.16–31.x,
+192.168.x) address is accepted; Nod.ie never listens on all addresses (`0.0.0.0`). If the
+bridge address is not there yet (Docker starts after Nod.ie), she tries again every minute.
+`MEDIA_WEBHOOK_PORT` changes the port (default 8798).
+
+Firewall: a host firewall that drops incoming traffic by default (for example `ufw`) also drops
+traffic from containers to the host. Allow only the Docker networks to that port, for example
+`sudo ufw allow in from 172.16.0.0/12 to 172.17.0.1 port 8798 proto tcp`. Do not open the port
+to the home network: plain HTTP carries the secret.
+
+==== Sonarr and Radarr settings
+
+In Sonarr (v4) and Radarr (v5): Settings → Connect → + → _Webhook_.
+
+* Name: `Nodie`.
+* Notification triggers: _On Import_ (Sonarr also calls it _On File Import_) only. _On Import
+  Complete_ also works; an episode reported by both is announced once. Leave _On Upgrade_ off
+  (upgrades are ignored anyway).
+* URL: as in the table above, for example `http://host.docker.internal:8798/sonarr`.
+* Method: `POST`.
+* Username: anything, for example `nodie`. Password: the `MEDIA_WEBHOOK_SECRET` value.
+  (Or, on versions with _Headers_, add `X-Nodie-Secret` with the secret and leave the password empty.)
+* Press _Test_. Sonarr/Radarr should show success, and Settings shows "Last heard from Sonarr just
+  now (a test)". While Nod.ie's Settings is open she also says "Sonarr is connected."
+  (at most once every ten minutes); otherwise a test is only recorded, never spoken.

@@ -90,6 +90,13 @@ The output-only renderer harness mocks media paths and verifies speaker mute,
 no microphone opening or listening restart, buffered-audio deferral, cleanup,
 and empty polling leaving continuous listening alone. Run `npm test` without Electron.
 
+`tests/unit/media-announcements.test.js` uses Sonarr v4 and Radarr v5 webhook payloads written
+from their documented schemas (`tests/fixtures/media/`, placeholder titles only): parsing, upgrade
+and other event types ignored, Test events, malformed bodies, title cleaning, two-minute batching
+and the hour's de-duplication, listen-address rules, and a real loopback listener for the secret
+(Basic auth and header), 401/413/415/405/404/429, off by default and when the setting is off,
+codes-only logs, and delivery through `Announcements.offer()` with presence holding.
+
 The announcement settings before/after screenshots are static Chromium fixtures of
 the real Connection Settings markup and stylesheet; they do not establish live
 Electron/audio behaviour. Live acceptance still requires the deployed TTS endpoint

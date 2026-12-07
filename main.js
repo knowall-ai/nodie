@@ -67,6 +67,26 @@ function start() {
             if (code === 'unavailable' && Notification.isSupported()) new Notification({ title: 'Nod.ie', body: 'Announcement unavailable: speech backend could not be reached.' }).show();
         }
     });
+    // New episodes and films from Sonarr/Radarr (lib/media-announcements.js): off by default; listens only
+    // while Settings → Announcements → New episodes and films is on and MEDIA_WEBHOOK_SECRET is set.
+    // Lines go through announcements.offer(), so the switch above, dedupe and the off-screen banner or hold all apply.
+    const media = require('./lib/media-announcements');
+    const mediaLog = (event, fields) => logger.write('info', event, fields);
+    const spokenMedia = new media.SpokenDelivery({ announcements, log: mediaLog });
+    const mediaHook = new media.MediaWebhook({
+        enabled: () => config().MEDIA_ANNOUNCEMENTS_ENABLED,
+        secret: () => env.getConfig('MEDIA_WEBHOOK_SECRET'),
+        host: () => env.getConfig('MEDIA_WEBHOOK_HOST'),
+        port: () => env.getConfig('MEDIA_WEBHOOK_PORT'),
+        deliver: item => spokenMedia.deliver(item),
+        // A Sonarr/Radarr "Test" is spoken only while Settings is open (someone is setting it up).
+        wantsTest: () => Boolean(settingsWindow && !settingsWindow.isDestroyed()),
+        // Turning the setting off also drops lines not yet handed to the queue.
+        onStop: () => spokenMedia.clear(),
+        log: mediaLog
+    });
+    void mediaHook.reconcile().catch(() => logger.write('error', 'media.listen-failed', { code: 'start-failed' }));
+    app.on('before-quit', () => { void mediaHook.stop('off'); });
     // Doorbell and parcel announcements from Home Assistant (lib/doorbell.js, docs/HOME-ASSISTANT.adoc).
     // doorDedupe is shared by every source that announces someone at the door (a Frigate person event
     // uses doorAnnounce(text, 'front-door', { urgent: true }) too): the first in a 30 s window speaks, the rest stay silent.
@@ -218,6 +238,7 @@ function start() {
     handle('announcement-played', id => announcements.played(id), 'avatar');
     app.on('before-quit', () => announcements.dispose());
     handle('announcement-waiting', () => announcements.waiting(), true);
+    handle('media-announcements-status', () => mediaHook.status(), true);
     handle('voice-health', () => voice.health());
     // Unmute mode: the renderer forwards each real speech transcript; main parses, gates on direct
     // address and executes it here. The backend container never sees the Sofa socket.
@@ -408,6 +429,7 @@ function start() {
             store.set(Object.fromEntries(Object.keys(settings).map(key => [aliases[key], next[key]])));
             stage = 'apply';
             shortcuts();
+            if ('MEDIA_ANNOUNCEMENTS_ENABLED' in settings) void mediaHook.reconcile().catch(() => {});
             mainWindow?.webContents.send('config-changed', next);
             logger.write('info', 'settings.saved', { count: Object.keys(settings).length });
             return next;

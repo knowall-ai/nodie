@@ -290,5 +290,24 @@
     /** "Today at 17:00 — Ben: came into view (not sure)" */
     const journalLine = (event, now = Date.now()) => `${capital(when(event.at, now))} — ${event.subject}: ${EVENTS[event.kind] || event.kind}${event.uncertain ? ' (not sure)' : ''}`;
 
-    return { when, ago, plural, capital, listStatus, updatesWaiting, updates, partName, updateCard, updatePlan, updateResult, updateFailure, health, avatarStatus, personName, personLine, linkedLine, peopleRows, memoryCount, personSummary, peopleStatus, journalLine };
+    /**
+     * The Sonarr/Radarr listener in one line: "Listening on 127.0.0.1:8798. Last heard from Sonarr today at 17:00."
+     * Never titles: only the source and what was done with it.
+     */
+    const MEDIA_SOURCES = { sonarr: 'Sonarr', radarr: 'Radarr' };
+    const MEDIA_OUTCOMES = { test: ' (a test)', 'test-announced': ' (a test)', upgrade: ' (an upgrade, not announced)', 'event-type': ' (not a new download, not announced)', duplicate: ' (already announced)', invalid: ' (not understood)', disabled: ' (switched off)' };
+    const MEDIA_ERRORS = { EADDRNOTAVAIL: 'that address is not on this computer yet', EADDRINUSE: 'the port is in use', EACCES: 'not allowed' };
+    function mediaStatus(status, now = Date.now()) {
+        if (!status) return '';
+        const last = status.last && MEDIA_SOURCES[status.last.source] ? ` Last heard from ${MEDIA_SOURCES[status.last.source]} ${when(status.last.at, now)}${MEDIA_OUTCOMES[status.last.outcome] || ''}.` : '';
+        switch (status.state) {
+            case 'listening': return `Listening on ${status.host}:${status.port}.${last || ' Nothing received yet.'}`;
+            case 'needs-secret': return 'Not set up: add MEDIA_WEBHOOK_SECRET (at least 16 characters) to .env and restart Nodie.';
+            case 'invalid-address': return 'Not listening: MEDIA_WEBHOOK_HOST or MEDIA_WEBHOOK_PORT in .env is not allowed.';
+            case 'error': return `Can't listen on ${status.host}:${status.port} (${MEDIA_ERRORS[status.code] || 'failed'}). Trying again every minute.`;
+            default: return 'Off.';
+        }
+    }
+
+    return { when, ago, plural, capital, listStatus, mediaStatus, updatesWaiting, updates, partName, updateCard, updatePlan, updateResult, updateFailure, health, avatarStatus, personName, personLine, linkedLine, peopleRows, memoryCount, personSummary, peopleStatus, journalLine };
 });
