@@ -181,3 +181,11 @@ The generated handler captures an assistant-response reference before adding its
 The reference is held only in the current handler, expires after two minutes, and is discarded once a later assistant reply contains text or the original history entry disappears. Empty response placeholders do not supersede it. Proactive visual-curiosity turns do not receive it. Facts are added to a copied model context, without quoting transcript text in system instructions, writing additional logs or changing saved conversation roles.
 
 Run `python3 tests/test_interruption_context.py` for event provenance, empty-text interruption, supersession, expiry, history replacement, user-role exclusion and generated user-turn hooks. The facts describe backend-generated text; they do not prove which sounds physically played, improve speech recognition accuracy or guarantee a correct model recovery.
+
+== Unprompted lines (greeting and curiosity)
+
+Nod.ie speaks first in two places: Unmute's initial greeting (the first audio after a session starts) and a proactive curiosity turn. `unmute-service/opener_context.py`, wired in by `prepare-opener.py` (run by `prepare-backend.py`), gives both turns what the TV shows, whether anything is playing, the local time and who is recognised, with the rule never to ask about anything that context answers; the greeting may also say nothing (`<silent>`). Only coarse state reaches these turns: app names and playing/paused, never titles, and no tools are offered. If Sofa is not reporting, she is told not to mention the TV at all.
+
+The client relays Sofa's report and a fixed-form local clock line (`nodie_local_time`, e.g. `Sunday 13:15 (afternoon)`) when it connects, when she comes back on screen and before a curiosity turn; the greeting waits up to three seconds of audio for that report.
+
+Each unprompted line stays its own assistant message in the model's context, behind a short marker, on every later turn: upstream put a fabricated "Hello." before the greeting and merged a curiosity line into her previous reply, so an answer such as "No, can't you tell?" lost its referent. Local voice reads saved turns the same way (`modelTurns` in `lib/conversation-history.js`). Run `python3 tests/test_opener_context.py` and `node --test tests/unit/unprompted-lines.test.js`.
