@@ -27,7 +27,8 @@ function start() {
     nodePublisher.start();app.on('before-quit',()=>nodePublisher.stop());
     const speakerRecognition = new (require('./lib/speaker-recognition').SpeakerRecognition)();
     // Sofa Launcher's control socket is in this user's runtime dir; only this process opens it.
-    const sofaScreen = new (require('./lib/sofa-screen').SofaScreen)({ logger });
+    // SOFA_SEARCH_ENABLED=false turns off app search on the TV (both voice modes).
+    const sofaScreen = new (require('./lib/sofa-screen').SofaScreen)({ logger, searchEnabled: () => env.getConfig('SOFA_SEARCH_ENABLED') !== 'false' });
     const voice = new LocalVoice({ logger, historyStore, journal, speakerRecognition, sofaScreen, avatarEnabled: () => config().AVATAR_ENABLED, diagnostics: () => diagnostics.status() });
     let windowMode;
     const launchFlags = require('./lib/launch-flags');
