@@ -240,13 +240,17 @@
             <p class="connection-line" role="status"></p>
             <p class="connection-how">How to set up: see <code>docs/SOLUTION_DESIGN.adoc</code> in Nodie's folder.</p>
         </li>
-        <!-- SLOT for feat/media-announcements: the Sonarr/Radarr row. Its status comes from the
-             'media-announcements' entry in lib/connections.js; give it a doc there and here. -->
         <li class="connection" data-connection="media-announcements">
             <div class="connection-head"><h3>New episodes and films</h3><span class="connection-pill" data-tone="unknown">Checking…</span></div>
             <p class="connection-desc">Sonarr and Radarr tell Nodie when something new arrives, so she can say so.</p>
             <p class="connection-line" role="status"></p>
-            <p class="connection-how">Arrives in a coming update.</p>
+            <p class="connection-how">How to set up: see “New episodes and films” in <code>docs/INSTALLATION.adoc</code> in Nodie's folder.</p>
+        </li>
+        <li class="connection" data-connection="youtube">
+            <div class="connection-head"><h3>New YouTube videos</h3><span class="connection-pill" data-tone="unknown">Checking…</span></div>
+            <p class="connection-desc">Nodie checks the channels you follow and tells you about new videos.</p>
+            <p class="connection-line" role="status"></p>
+            <p class="connection-how">How to set up: see “New YouTube videos” in <code>docs/INSTALLATION.adoc</code> in Nodie's folder.</p>
         </li>
         </ul>
     </div>
@@ -354,6 +358,35 @@
             </select>
         </div>
         <p id="announcements-waiting" role="status" hidden></p>
+        <div class="setting-row">
+            <div class="setting-label">
+                <h3><label for="mediaAnnouncementsEnabled">New episodes and films</label></h3>
+                <p>Say when Sonarr or Radarr has a new episode or film ready. Needs setting up first: see the Announcements section of the installation guide.</p>
+            </div>
+            <input type="checkbox" id="mediaAnnouncementsEnabled">
+        </div>
+        <p id="media-announcements-status" role="status"></p>
+        <div class="setting-row">
+            <div class="setting-label">
+                <h3><label for="youtubeAnnouncementsEnabled">New YouTube videos</label></h3>
+                <p>Say when a channel below posts a new video. Nodie checks each channel about every half hour.</p>
+            </div>
+            <input type="checkbox" id="youtubeAnnouncementsEnabled">
+        </div>
+        <div class="setting-row">
+            <div class="setting-label">
+                <h3><label for="youtubeSkipShorts">Skip Shorts</label></h3>
+                <p>Don't mention YouTube Shorts.</p>
+            </div>
+            <input type="checkbox" id="youtubeSkipShorts">
+        </div>
+        <h3>YouTube channels</h3>
+        <ul id="youtube-channels" class="youtube-channels"></ul>
+        <div class="memory-search">
+            <label for="youtube-add-input">Add a channel</label>
+            <div class="memory-search-row"><input type="text" id="youtube-add-input" maxlength="200" placeholder="Channel link or channel ID (UC…)"><button id="youtube-add">Add</button></div>
+        </div>
+        <p id="youtube-status" role="status"></p>
     </div>
 
     <div class="section" id="sec-shortcut" data-tv-name="Keyboard shortcut" data-tv-group="advanced" data-tv-hide>

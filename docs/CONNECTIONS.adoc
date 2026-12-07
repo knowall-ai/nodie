@@ -24,6 +24,7 @@ image::settings-connections-tv.png[Connections on the TV,336]
 |Needs fixing |Its setup is there but wrong: a shared or broken setup file, a setup file the voice service was never given, or a service that answered "not ready".
 |Out of date |A status feed exists but has not been written recently, so the job that writes it may have stopped.
 |Can't check from here |The evidence is not on this computer (for example, the voice service runs elsewhere and keeps its own setup).
+|Switched off |Turned off in Settings → Announcements.
 |Coming soon |A slot kept for an integration that is not in this version yet.
 |===
 
@@ -39,7 +40,8 @@ image::settings-connections-tv.png[Connections on the TV,336]
 |Sofa Launcher |Sofa's control socket is present and trusted (`SofaScreen.available()`), and Nod.ie's voice socket for Sofa's microphone button is listening. |`docs/SOFA-SCREEN.adoc`
 |Server health |`~/.config/nodie/events/server-status.json`: under 10 minutes old is Up to date. |`docs/SOLUTION_DESIGN.adoc`
 |Bitcoin and Lightning node |`~/.config/nodie/events/node-status.json`: under 5 minutes old with Bitcoin Core or LND checked is Up to date. |`docs/SOLUTION_DESIGN.adoc`
-|New episodes and films |Slot for Sonarr/Radarr announcements (the `media-announcements` entry in `lib/connections.js`). |—
+|New episodes and films |The Sonarr/Radarr listener's own state (`lib/media-announcements.js` `status()`), with its address and any titles dropped. Connected once Sonarr or Radarr has sent something it understood; Set up while listening with nothing heard yet; Switched off, Not set up (no `MEDIA_WEBHOOK_SECRET`) or Needs fixing (address not allowed, or it can't listen). |`docs/INSTALLATION.adoc`
+|New YouTube videos |Counts from `lib/youtube-announcements.js` `health()`: whether it is switched on, whether any channel is followed, and how the last check went. No channel names or ids. Connected when YouTube answered the last check (with a note if some channels didn't); Can't reach when every channel failed; Set up before the first check; Switched off or Not set up (no channels). |`docs/INSTALLATION.adoc`
 |===
 
 === Adding a connection type
