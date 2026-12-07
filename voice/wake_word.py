@@ -1,6 +1,6 @@
 """Local "Hey Nodie" wake-word detector for the TV (CPU only, no network).
 
-Nod.ie's main process (lib/wake-word.js) pipes raw microphone audio to this process on stdin:
+Nod.ie (lib/wake-word.js) pipes the audio Sofa streams on a `wake` request to this process on stdin:
 16 kHz, mono, signed 16-bit little-endian. It writes one JSON object per line on stdout:
 
     {"type":"ready","engine":"vosk"}

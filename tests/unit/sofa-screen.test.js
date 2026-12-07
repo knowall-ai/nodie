@@ -1050,7 +1050,7 @@ test('parseMedia: whole-utterance play/pause only, with her name or a wake/butto
     assert.equal(parseCommand('play Netflix', { addressed: true }).action, 'open');
 });
 
-test('media, wake-mic and voice requests: exact Sofa contract lines, honest lines when Sofa refuses', async () => {
+test('media requests: exact Sofa contract lines, honest lines when Sofa refuses', async () => {
     const sofa = await fakeSofa(message => message.cmd === 'media' && message.action === 'play' ? { ok: false, error: 'no_base', message: 'nothing in front' } : { ok: true });
     const logs = [];
     const screen = new SofaScreen({ file: sofa.file, logger: { write: (level, event, fields) => logs.push({ event, ...fields }) } });
@@ -1058,20 +1058,15 @@ test('media, wake-mic and voice requests: exact Sofa contract lines, honest line
         assert.deepEqual(await screen.media('pause'), { status: 'done', say: 'Paused.' });
         assert.deepEqual(await screen.media('play'), { status: 'error', code: 'no_base', say: 'Nothing is playing.' });
         assert.equal((await screen.media('rewind')).status, 'error');
-        await screen.wakeMic(true); await screen.wakeMic(false);
-        await screen.startVoice('c'.repeat(32));
-        await assert.rejects(screen.startVoice('not-a-ticket'), { code: 'invalid-request' });
         assert.deepEqual(sofa.requests, [
-            { v: 1, cmd: 'media', action: 'pause' }, { v: 1, cmd: 'media', action: 'play' },
-            { v: 1, cmd: 'wake-mic', live: true, source: 'nodie' }, { v: 1, cmd: 'wake-mic', live: false, source: 'nodie' },
-            { v: 1, cmd: 'voice', source: 'wake', ticket: 'c'.repeat(32) }
+            { v: 1, cmd: 'media', action: 'pause' }, { v: 1, cmd: 'media', action: 'play' }
         ]);
+        assert.equal(screen.wakeMic, undefined, 'Sofa owns the wake microphone and its indicator');
         assert.deepEqual(logs.map(l => [l.event, l.code || l.stage]), [['sofa.media', 'pause'], ['sofa.media-failed', 'no_base']]);
     } finally { await sofa.close(); }
     const old = await fakeSofa(() => ({ ok: false, error: 'invalid', message: 'Unknown command' }));
     try {
         const screen = new SofaScreen({ file: old.file });
         assert.deepEqual(await screen.media('pause'), { status: 'error', code: 'needs-update', say: 'That needs a newer Sofa.' });
-        await assert.rejects(screen.wakeMic(true), { code: 'needs-update' });
     } finally { await old.close(); }
 });

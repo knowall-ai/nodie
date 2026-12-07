@@ -5,12 +5,12 @@ const os = require('node:os');
 const path = require('node:path');
 const { EventEmitter } = require('node:events');
 const { PassThrough } = require('node:stream');
-const { WakeWord, detectorCommand, recordersFor, RECORDERS } = require('../../lib/wake-word');
+const { WakeWord, detectorCommand } = require('../../lib/wake-word');
 const schema = require('../../lib/config-schema');
 const copy = require('../../modules/settings-copy');
 
-/** Fake child processes: the detector (stdin/stdout) and recorders (stdout). */
-function fakeSpawn({ failFirstRecorder = false } = {}) {
+/** A fake detector process (stdin/stdout). */
+function fakeSpawn() {
     const procs = [];
     const spawnImpl = (command, args) => {
         const proc = new EventEmitter();
@@ -18,29 +18,19 @@ function fakeSpawn({ failFirstRecorder = false } = {}) {
         proc.stdin.on('data', chunk => proc.written.push(chunk));
         proc.kill = () => { proc.killed = true; };
         procs.push(proc);
-        if (failFirstRecorder && command === RECORDERS[0][0]) setImmediate(() => proc.emit('exit', 1));
         return proc;
     };
-    return { procs, spawnImpl, detector: () => procs.find(p => p.command === 'python'), recorder: () => procs.filter(p => p.command !== 'python').at(-1) };
+    return { procs, spawnImpl };
 }
-function fakeSofa({ refuse = null } = {}) {
-    const calls = [];
-    return {
-        calls,
-        wakeMic: async live => { calls.push(['wake-mic', live]); if (refuse && live) throw Object.assign(new Error(refuse), { code: refuse }); return { ok: true }; },
-        startVoice: async ticket => { calls.push(['voice', ticket]); return { ok: true }; }
-    };
-}
-function make({ mode = 'all', presence = 'away', sofa = fakeSofa(), busy = false, spawn = fakeSpawn(), detector = { command: 'python', args: ['wake_word.py'] }, now, timing } = {}) {
-    const state = { mode, presence, busy }, logs = [];
-    const wake = new WakeWord({ mode: () => state.mode, presence: () => state.presence, sofa, busy: () => state.busy, detector: () => detector, spawnImpl: spawn.spawnImpl, logger: { write: (level, event, fields) => logs.push({ event, ...fields }) }, ...(now ? { now } : {}), timing: { retryMs: 60000, ...timing } });
-    return { wake, state, sofa, spawn, logs };
+function make({ mode = 'all', presence = 'away', installed = true, now } = {}) {
+    const state = { mode, presence, installed }, logs = [], spawn = fakeSpawn();
+    const wake = new WakeWord({ mode: () => state.mode, presence: () => state.presence, detector: () => state.installed ? { command: 'python', args: ['wake_word.py'] } : null, spawnImpl: spawn.spawnImpl, logger: { write: (level, event, fields) => logs.push({ event, ...fields }) }, ...(now ? { now } : {}) });
+    return { wake, state, spawn, logs };
 }
 const tick = () => new Promise(resolve => setImmediate(resolve));
-const pcm = (samples, value = 100) => { const b = Buffer.alloc(samples * 2); for (let i = 0; i < samples; i++) b.writeInt16LE(value, i * 2); return b; };
 const line = (proc, message) => proc.stdout.write(JSON.stringify(message) + '\n');
 
-test('the wake word is opt-in: Settings default to off, and off never opens a microphone or asks Sofa', async () => {
+test('the wake word is opt-in: Settings default to off, and off refuses every wake request', () => {
     assert.equal(schema.normalize({}).WAKE_WORD, 'off');
     assert.equal(schema.normalize({ wakeWord: 'all' }).WAKE_WORD, 'all');
     assert.equal(schema.normalize({ WAKE_WORD: 'always' }).WAKE_WORD, 'off');
@@ -48,139 +38,78 @@ test('the wake word is opt-in: Settings default to off, and off never opens a mi
     assert.throws(() => schema.validateSettingsPatch({ WAKE_WORD: 'always' }), /wake word/);
     const html = fs.readFileSync(path.join(__dirname, '../../settings.html'), 'utf8');
     for (const [value, label] of [['off', 'Off'], ['home', 'Sofa home screen only'], ['all', 'All apps']]) assert.match(html, new RegExp(`<option value="${value}">${label}</option>`));
-    const { wake, sofa, spawn } = make({ mode: 'off' });
-    wake.update(); await tick();
-    assert.equal(spawn.procs.length, 0); assert.deepEqual(sofa.calls, []);
+    const { wake } = make({ mode: 'off' });
+    assert.equal(wake.refusal(), 'off');
     assert.deepEqual(wake.status(), { mode: 'off', state: 'off', code: 'off' });
+    assert.equal(copy.wakeWordStatus(wake.status()), '');
 });
 
-test('the mic opens only after Sofa accepts the indicator, and the indicator comes down when it closes', async () => {
-    const { wake, state, sofa, spawn, logs } = make();
-    wake.update(); await tick(); await tick();
-    assert.deepEqual(sofa.calls[0], ['wake-mic', true]);
-    assert.ok(spawn.detector(), 'detector started');
-    assert.equal(spawn.recorder().command, 'pw-record');
-    assert.deepEqual(spawn.recorder().args, RECORDERS[0][1]);
-    assert.equal(wake.status().state, 'listening');
-    // Nod.ie comes on screen: her own mic is the one listening.
-    state.presence = 'here'; wake.update(); await tick();
-    assert.ok(spawn.recorder().killed && spawn.detector().killed);
-    assert.deepEqual(sofa.calls.at(-1), ['wake-mic', false]);
-    assert.deepEqual(wake.status(), { mode: 'all', state: 'paused', code: 'on-screen' });
-    assert.ok(logs.some(l => l.event === 'wake-word.closed' && l.code === 'on-screen'));
-    wake.stop();
-});
-
-test('an older Sofa that cannot show the indicator means no microphone at all', async () => {
-    const { wake, spawn } = make({ sofa: fakeSofa({ refuse: 'needs-update' }) });
-    wake.update(); await tick(); await tick();
-    assert.equal(spawn.procs.length, 0);
-    assert.deepEqual(wake.status(), { mode: 'all', state: 'unavailable', code: 'needs-update' });
-    assert.equal(copy.wakeWordStatus(wake.status()), 'Needs a newer Sofa, which can show the microphone sign.');
-    wake.stop();
-});
-
-test('"Sofa home screen only" listens only while Sofa reports its home screen, and closes when an app comes in front', async () => {
+test('refusal: on screen, and "Sofa home screen only" without a fresh home report', () => {
     let clock = 1000;
-    const { wake, spawn } = make({ mode: 'home', now: () => clock });
-    wake.update(); await tick();
-    assert.equal(spawn.procs.length, 0, 'no report yet: closed');
-    assert.equal(wake.status().code, 'not-home');
-    wake.setScreen('home'); await tick(); await tick();
-    assert.equal(wake.status().state, 'listening');
-    wake.setScreen('app'); await tick();
-    assert.ok(spawn.recorder().killed);
-    assert.equal(wake.status().code, 'not-home');
-    // A stale home report no longer counts.
-    wake.setScreen('home'); await tick(); await tick();
-    assert.equal(wake.status().state, 'listening');
-    clock += 80000; wake.update(); await tick();
-    assert.equal(wake.status().code, 'not-home');
-    wake.setScreen('nonsense');
-    assert.equal(wake.screen, 'home');
-    wake.stop();
+    const { wake, state } = make({ mode: 'home', now: () => clock });
+    let changes = 0; wake.onChange = () => changes++;
+    assert.equal(wake.refusal(), 'not-home', 'no report yet: fail closed');
+    wake.setScreen('home');
+    assert.equal(wake.refusal(), null);
+    assert.equal(wake.staleIn(), 75000);
+    clock += 80000;
+    assert.equal(wake.refusal(), 'not-home', 'a stale home report no longer counts');
+    wake.setScreen('home'); wake.setScreen('app');
+    assert.equal(wake.refusal(), 'not-home');
+    assert.equal(changes, 2, 'told on each change, not on repeats');
+    wake.setScreen('nonsense'); assert.equal(wake.screen, 'app');
+    state.mode = 'all'; assert.equal(wake.refusal(), null, 'all apps ignores the screen');
+    assert.equal(wake.staleIn(), null);
+    state.presence = 'here'; assert.equal(wake.refusal(), 'on-screen');
+    assert.equal(copy.wakeWordStatus(wake.status()), 'Paused while Nodie is on screen: her own microphone is listening.');
 });
 
-test('a missing recorder is skipped for the next one', async () => {
-    const spawn = fakeSpawn({ failFirstRecorder: true });
-    const { wake } = make({ spawn });
-    wake.update(); await tick(); await tick(); await tick();
-    assert.deepEqual([spawn.recorder().command, spawn.recorder().args.at(-1)], ['parec', '--device=echo-cancel-source']);
+test('the detector gets the audio through a pipe and reports wake offsets; close stops it', async () => {
+    const { wake, spawn } = make();
+    assert.equal(wake.status().code, 'waiting');
+    const wakes = [], errors = [];
+    const handle = wake.start({ onWake: (s, e) => wakes.push([s, e]), onError: code => errors.push(code) });
+    const proc = spawn.procs[0];
     assert.equal(wake.status().state, 'listening');
-    wake.stop();
-});
-
-test('audio goes to the detector and only the last few seconds are held, in memory', async () => {
-    const { wake, spawn } = make({ timing: { ringMs: 1000 } });
-    wake.update(); await tick(); await tick();
-    for (let i = 0; i < 30; i++) spawn.recorder().stdout.write(pcm(1600));
+    handle.write(Buffer.alloc(3200));
     await tick();
-    assert.equal(Buffer.concat(spawn.detector().written).length, 30 * 1600 * 2);
-    const held = wake.ring.reduce((n, c) => n + c.data.length, 0) / 2;
-    assert.ok(held <= 16000 + 1600, `held ${held} samples`);
-    wake.close('test');
-    assert.deepEqual(wake.ring, []);
-    wake.stop();
-});
-
-test('the wake word asks Sofa to pop up its voice bar with a one-time ticket; the voice service claims its audio', async () => {
-    const { wake, sofa, spawn } = make();
-    wake.update(); await tick(); await tick();
-    const rec = spawn.recorder();
-    rec.stdout.write(pcm(16000, 1)); rec.stdout.write(pcm(8000, 2)); rec.stdout.write(pcm(8000, 3));
+    assert.equal(Buffer.concat(proc.written).length, 3200);
+    line(proc, { type: 'ready', engine: 'vosk' });
+    line(proc, { type: 'wake', start: 16000, end: 25600, score: 0.9 });
+    line(proc, { type: 'wake', start: 'x', end: 1 });
     await tick();
-    // The detector heard "Hey Nodie" between 1.0 s and 1.5 s.
-    line(spawn.detector(), { type: 'wake', start: 16000, end: 24000, score: 0.9 });
-    await tick(); await tick();
-    const [kind, ticket] = sofa.calls.at(-1);
-    assert.equal(kind, 'voice'); assert.match(ticket, /^[0-9a-f]{32}$/);
-    assert.equal(wake.claim('0'.repeat(32)), null, 'a wrong ticket is refused');
-    const feed = wake.claim(ticket);
-    assert.ok(feed);
-    assert.equal(wake.claim(ticket), null, 'single use');
-    // The wake phrase starts 300 ms before the detector's start; what follows is kept separately.
-    assert.equal(feed.wake.length, (8000 + 4800) * 2);
-    assert.equal(feed.wake.readInt16LE(0), 1); assert.equal(feed.wake.readInt16LE(feed.wake.length - 2), 2);
-    assert.equal(feed.after.length, 8000 * 2); assert.equal(feed.after.readInt16LE(0), 3);
-    const live = []; feed.onAudio(chunk => live.push(chunk));
-    let ended = 0; feed.onEnd(() => ended++);
-    rec.stdout.write(pcm(1600, 4)); await tick();
-    assert.equal(live.length, 1);
-    // A second wake while the first is in use is ignored.
-    line(spawn.detector(), { type: 'wake', start: 30000, end: 33000, score: 0.9 }); await tick();
-    assert.equal(sofa.calls.filter(c => c[0] === 'voice').length, 1);
-    // The mic closing ends the claimed request.
-    wake.close('on-screen');
-    assert.equal(ended, 1);
-    wake.stop();
+    assert.deepEqual(wakes, [[16000, 25600]]); assert.deepEqual(errors, []);
+    handle.close(); handle.close();
+    assert.ok(proc.killed);
+    assert.equal(wake.armed, 0);
+    assert.equal(wake.status().code, 'waiting');
 });
 
-test('an unclaimed ticket expires and its audio is dropped; a wake while busy is ignored', async () => {
-    const { wake, state, sofa, spawn, logs } = make({ timing: { ticketMs: 30 } });
-    wake.update(); await tick(); await tick();
-    spawn.recorder().stdout.write(pcm(32000)); await tick();
-    line(spawn.detector(), { type: 'wake', start: 16000, end: 24000, score: 0.9 }); await tick(); await tick();
-    const ticket = sofa.calls.at(-1)[1];
-    await new Promise(resolve => setTimeout(resolve, 60));
-    assert.equal(wake.claim(ticket), null);
-    assert.ok(logs.some(l => l.event === 'wake-word.unclaimed'));
-    state.busy = true;
-    line(spawn.detector(), { type: 'wake', start: 40000, end: 44000, score: 0.9 }); await tick(); await tick();
-    assert.equal(sofa.calls.filter(c => c[0] === 'voice').length, 1);
-    assert.ok(logs.some(l => l.event === 'wake-word.ignored' && l.code === 'busy'));
-    // Logs never carry audio or words.
-    assert.ok(logs.every(l => Object.keys(l).every(k => ['event', 'code'].includes(k))));
-    wake.stop();
-});
-
-test('a detector that cannot load reports why and the mic closes', async () => {
-    const { wake, spawn, sofa } = make();
-    wake.update(); await tick(); await tick();
-    line(spawn.detector(), { type: 'error', code: 'engine-missing' }); await tick();
-    assert.ok(spawn.recorder().killed);
-    assert.deepEqual(sofa.calls.at(-1), ['wake-mic', false]);
+test('a detector that cannot load reports a code once; a missing detector is not-installed', async () => {
+    const { wake, spawn, logs } = make();
+    const errors = [];
+    const handle = wake.start({ onWake: () => {}, onError: code => errors.push(code) });
+    line(spawn.procs[0], { type: 'error', code: 'engine-missing' });
+    spawn.procs[0].emit('exit', 2);
+    await tick();
+    assert.deepEqual(errors, ['engine-missing']);
+    assert.deepEqual(logs, [{ event: 'wake-word.failed', code: 'engine-missing' }]);
+    handle.close();
     assert.equal(wake.status().code, 'engine-missing');
-    wake.stop();
+    const missing = make({ installed: false });
+    assert.equal(missing.wake.available(), false);
+    assert.deepEqual(missing.wake.status(), { mode: 'all', state: 'unavailable', code: 'not-installed' });
+    const gone = [];
+    missing.wake.start({ onWake: () => {}, onError: code => gone.push(code) });
+    assert.deepEqual(gone, ['not-installed']);
+    assert.equal(missing.spawn.procs.length, 0);
+});
+
+test('Nod.ie never opens a microphone for the wake word herself', () => {
+    const source = fs.readFileSync(path.join(__dirname, '../../lib/wake-word.js'), 'utf8');
+    for (const recorder of ['pw-record', 'parec', 'arecord', 'getUserMedia']) assert.ok(!source.includes(recorder), recorder);
+    const sofa = fs.readFileSync(path.join(__dirname, '../../lib/sofa-screen.js'), 'utf8');
+    assert.ok(!sofa.includes("'wake-mic'") && !sofa.includes("cmd: 'voice'"));
 });
 
 test('detectorCommand is null until scripts/setup-wake-word.sh has installed the detector', () => {
@@ -192,15 +121,4 @@ test('detectorCommand is null until scripts/setup-wake-word.sh has installed the
     assert.deepEqual(command.args, ['-I', path.join(root, 'voice', 'wake_word.py'), '--engine', 'vosk', '--model', path.join(root, 'voice-models', 'vosk-model-small-en-us-0.15'), '--threshold', '0.6', '--us-accent']);
     // openWakeWord needs a model you trained yourself: no default.
     assert.equal(detectorCommand((key, fallback) => ({ NODIE_WAKE_ENGINE: 'openwakeword' })[key] ?? fallback, root, exists), null);
-});
-
-test('the echo-cancelled PipeWire source is captured by name first, then the default source', () => {
-    const source = ([, args]) => args.find(a => a === '--target') ? args[args.indexOf('--target') + 1] : (args.find(a => a.startsWith('--device=')) || '').slice(9) || 'default';
-    assert.deepEqual(RECORDERS.map(r => [r[0], source(r)]), [['pw-record', 'echo-cancel-source'], ['parec', 'echo-cancel-source'], ['parec', 'default'], ['arecord', 'default']]);
-    assert.deepEqual(recordersFor('default').map(r => r[0]), ['pw-record', 'parec', 'arecord']);
-    assert.ok(recordersFor('default').every(([, args]) => !args.some(a => /target|device/.test(a))));
-    // A source name is a plain node name, never an option.
-    assert.deepEqual(recordersFor('--evil x').map(r => r[0]), ['pw-record', 'parec', 'arecord']);
-    const main = fs.readFileSync(path.join(__dirname, '../../main.js'), 'utf8');
-    assert.match(main, /recordersFor\(env\.getConfig\('NODIE_WAKE_SOURCE'/);
 });

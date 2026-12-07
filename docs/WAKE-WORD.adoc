@@ -4,65 +4,73 @@ On a TV run by Sofa Launcher, saying "Hey Nodie" while Nod.ie is off screen does
 
 It is off unless the owner turns it on.
 
+=== How it works
+
+Sofa owns the microphone. Nod.ie never opens one for the wake word.
+
+. While the wake word is wanted, Sofa opens a `wake` request on Nod.ie's voice socket and streams audio from its echo-cancelled source (below).
+. Nod.ie pipes that audio to a local detector process and keeps only a rolling ~2 s in memory.
+. On "Hey Nodie", she tells Sofa (`wake` status). Sofa pops up the voice bar, and the same connection becomes an ordinary voice request. It starts just before the wake phrase, so nothing said straight after "Hey Nodie" is lost.
+
+The frames are in the Sofa voice service chapter, under The wake request.
+
 === Settings
 
 Settings → Privacy → *"Hey Nodie" wake word*:
 
 [cols="1,3"]
 |===
-|*Off* (the default) |No wake word. The microphone is never opened for it.
-|*Sofa home screen only* |Listens only while Sofa reports its home screen in front. When any app comes to the front, the microphone is closed.
-|*All apps* |Listens whatever app is in front (Netflix, YouTube, Jellyfin, Prime and so on), so "Hey Nodie, pause" and "Hey Nodie, play" work during a programme.
+|*Off* (the default) |No wake word. Every `wake` request is refused with `{"type":"result","woke":false}`.
+|*Sofa home screen only* |Accepted only while Sofa reports its home screen in front. When any app comes to the front, the request is disarmed (`woke:false`).
+|*All apps* |Accepted whatever app is in front (Netflix, YouTube, Jellyfin, Prime and so on), so "Hey Nodie, pause" and "Hey Nodie, play" work during a programme.
 |===
 
-The line under the setting says whether it is listening now, and if not, why: paused while Nod.ie is on screen, paused off the home screen, needs setting up, needs a newer Sofa, and so on. The setting is `WAKE_WORD` (`off`, `home` or `all`) in Nod.ie's settings store.
+While Nod.ie is on screen, her own microphone is the one listening, so wake requests are refused then too. The line under the setting says whether she is listening for the wake word now, and if not, why: waiting for Sofa, paused while she is on screen, paused off the home screen, or needs setting up. The setting is `WAKE_WORD` (`off`, `home` or `all`) in Nod.ie's settings store. Changing it, her presence or Sofa's screen report disarms a request that is no longer allowed.
 
 === Privacy
 
-Nod.ie normally never keeps a microphone open while she is off screen. The wake word is a deliberate, owner-approved exception, allowed because everything stays on the TV:
+The wake word means a microphone is open while Nod.ie is off screen. That is a deliberate, owner-approved exception, allowed because everything stays on the TV:
 
-* The microphone is open only while the wake word is on, Nod.ie is off screen (presence `away`) and, for *Sofa home screen only*, Sofa reports its home screen. On screen, her own microphone is the one listening, so the wake microphone is closed.
-* Detection runs on this computer's CPU. The detector has no network access of its own and Nod.ie sends its audio nowhere.
-* Nothing is recorded or stored. Nod.ie keeps only the last 4 seconds in memory, so that the words around "Hey Nodie" are not lost, and drops them as new audio arrives. Audio leaves that buffer only when the wake word fires and Sofa claims it for one voice request. That request then follows the voice service's own rules: audio goes only to the speech service on this machine or the home network, and nothing is written to disk.
-* An indicator is always shown. Before opening the microphone, Nod.ie asks Sofa to show its microphone sign (`wake-mic`, below) and opens it only once Sofa has accepted. She repeats that every 30 seconds and closes the microphone if Sofa stops accepting it. An older Sofa that cannot show the sign means no wake word at all.
-* Logs hold event codes only (`wake-word.listening`, `wake-word.closed` with a reason, `wake-word.heard`, `wake-word.claimed`, `wake-word.unclaimed`, `wake-word.ignored`, `wake-word.indicator-refused`), never audio or words.
+* Sofa's microphone streams to Nod.ie only while Sofa holds a `wake` request open, and Nod.ie accepts it only as the setting allows (above).
+* Sofa shows its own microphone indicator, a dot, for as long as it streams.
+* Detection runs on this computer's CPU. The detector has no network access of its own, and Nod.ie sends wake audio nowhere.
+* Nothing is recorded or stored. Only the last ~2 s are held in memory, for the words around "Hey Nodie". They are dropped as new audio arrives and when the request is disarmed or closed. The detector writes back only event lines with sample offsets, never words.
+* Audio goes further only once the wake word has fired. That request then follows the voice service's own rules: audio goes only to the speech service on this machine or the home network, and nothing is written to disk.
+* Logs hold event codes only: `wake-word.armed`, `wake-word.heard`, `wake-word.disarmed` with a reason, `wake-word.ignored` and `wake-word.failed`.
 
-=== What happens when it fires
+=== After the wake word
 
-. The detector reports "Hey Nodie" with its position in the audio.
-. Nod.ie makes a one-time ticket (128 random bits) and asks Sofa, over its control socket, to pop up the voice bar: `{"v":1,"cmd":"voice","source":"wake","ticket":"…"}`.
-. Sofa opens an `ask` on Nod.ie's voice socket with `"source":"wake"` and the ticket, and shows the voice bar from the status frames as for a press of its mic button. Sofa sends no audio: Nod.ie feeds the request from her wake microphone, starting just before "Hey Nodie". The pause while the bar appears does not end listening; the quiet after the request does.
-. The turn counts as addressed, like push-to-talk: screen commands, answers and watch history work without saying her name again. If the speech-to-text service writes the wake phrase as something other than her name ("Hey naughty, …"), it is removed before the request is parsed.
-. An unclaimed ticket expires after 4 seconds and its audio is dropped. A second "Hey Nodie" while a request is running is ignored.
+* The turn is addressed, like push-to-talk: screen commands, answers and watch history work without saying her name again. If the speech-to-text service writes the wake phrase as something other than her name ("Hey naughty, …"), it is removed before the request is parsed.
+* The pause while the voice bar appears does not end listening; the quiet after the request does.
+* A "Hey Nodie" while another request is running is ignored, and Sofa's wake request stays armed.
 
 ==== Pause and play
 
-"Hey Nodie, pause", "stop", "play", "resume", "carry on" and similar short commands pause or play whatever is on screen. They are handled as fast screen commands, never as a model turn. Nod.ie does not speak over the programme: Sofa's voice bar shows a brief "Paused." or "Playing.". "Stop" pauses, so the place in the programme is kept. Only the whole request counts: "let me pause here" is not a command, and without "Hey Nodie" (or the mic button, or her name first) "pause" is never acted on.
+"Hey Nodie, pause", "stop", "play", "resume", "carry on" and similar short commands pause or play whatever is on screen, through Sofa's `media` command. They are handled as fast screen commands, never as a model turn. Nod.ie does not speak over the programme: the result has `"quiet":true`, and Sofa's voice bar shows a brief "Paused." or "Playing.". "Stop" pauses, so the place in the programme is kept. Only the whole request counts: "let me pause here" is not a command, and without "Hey Nodie" (or the mic button, or her name first) "pause" is never acted on.
 
 === Engine and model
 
 [cols="1,3"]
 |===
-|Detector |`voice/wake_word.py`, a separate Python process. Nod.ie pipes raw 16 kHz mono audio to it and reads one JSON line per event. No words are ever printed.
+|Detector |`voice/wake_word.py`, a separate Python process started for each armed `wake` request. It reads raw 16 kHz mono audio on stdin and writes one JSON line per event.
 |Default engine |https://alphacephei.com/vosk/[Vosk] 0.3.45 (Apache-2.0) with `vosk-model-small-en-us-0.15` (Apache-2.0, about 40 MB), held to a tiny grammar: the wake phrases, a few soundalike decoys ("hey nobody", "nodding", "hey buddy" and so on) and "unknown". "Nod.ie" is not in the model's vocabulary, so it is spelt the way it sounds: "noddy", or "node e". Greetings are "hey", "hi" and "okay". No training is needed.
 |Optional engine |https://github.com/dscripka/openWakeWord[openWakeWord] (Apache-2.0 code) with a model you trained yourself (see below). Its stock models (such as "hey jarvis") are CC BY-NC-SA 4.0, so they are neither used nor shipped.
 |CPU |About 4% of one core while people are talking (measured: 175 s of continuous speech in 7 s), less in silence.
-|Microphone |PipeWire's echo-cancelled source, `echo-cancel-source`, by node name. It is a webrtc echo canceller that uses the TV's own sound as its reference, so programme audio and Nod.ie's voice are largely removed before detection. Without that node, the default source is used. Recorders are tried in order: `pw-record --target echo-cancel-source`, `parec --device=echo-cancel-source`, then `parec` and `arecord` on the default source. A recorder that is missing or refuses straight away is skipped for the next one. Capture is not done in a browser, so no second echo canceller, gain control or noise suppression is stacked on the echo-cancelled source. If it is ever moved into a page, use `getUserMedia` with `echoCancellation`, `autoGainControl` and `noiseSuppression` all `false` for that node.
+|Microphone |Sofa's capture of PipeWire's echo-cancelled source, `echo-cancel-source`, by node name. It is a webrtc echo canceller that uses the TV's HDMI output as its reference, so programme audio and Nod.ie's voice are largely removed before detection. Sofa falls back to the default source when that node is absent. Sofa must not stack a second echo canceller, gain control or noise suppression on top: if it captures with `getUserMedia`, set `echoCancellation`, `autoGainControl` and `noiseSuppression` to `false` for that node.
 |===
 
 Measured on synthetic speech in three voices: 15 of 18 "Hey Nodie …" phrases were detected, with no false wakes on 45 near-miss and ordinary sentences ("nobody told me", "hey buddy", "hey, nodding off are we?", "somebody pause the film"). In many American accents "Nod.ie" sounds exactly like "naughty". `NODIE_WAKE_US_ACCENT=1` also accepts "hey naughty" (17 of 18 in the same test). It is off by default because "naughty" is an ordinary word.
 
 === Setup on the TV
 
-. Run `bash scripts/setup-wake-word.sh`. It creates `.venv-wake` with the pinned Vosk, downloads the model into `voice-models/` and checks its SHA-256 (`voice/wake-models.json`).
-. Make sure Sofa is new enough to support `wake-mic`, `voice`, `media` and the `screen` report (see the Sofa voice service chapter).
+. Run `bash scripts/setup-wake-word.sh`. It creates `.venv-wake` with the pinned Vosk, downloads the model into `voice-models/` and checks its SHA-256 (`voice/wake-models.json`). `pong.caps` lists `wake` once the detector is installed.
+. Make sure Sofa is new enough to send `wake` and `screen` and to handle `media` (see the Sofa voice service chapter).
 . Turn it on in Settings → Privacy → "Hey Nodie" wake word.
 
 Optional environment settings:
 
 [cols="1,3"]
 |===
-|`NODIE_WAKE_SOURCE` |PipeWire or PulseAudio source name. Default `echo-cancel-source`; `default` uses the default source.
 |`NODIE_WAKE_ENGINE` |`vosk` (the default) or `openwakeword`.
 |`NODIE_WAKE_MODEL` |Vosk model directory, or the openWakeWord model file (required for openWakeWord).
 |`NODIE_WAKE_THRESHOLD` |Vosk: minimum word confidence (default 0.5). openWakeWord: minimum score (default 0.5).
@@ -81,8 +89,8 @@ The Vosk grammar needs no training. A dedicated model can be more robust in a no
 
 === Code and tests
 
-* `lib/wake-word.js`: when the microphone may open, the Sofa indicator, the recorders, the 4 s buffer and the tickets.
+* `lib/wake-word.js`: the setting, presence and screen rules, the detector process and the status line.
 * `voice/wake_word.py`: the detector.
-* `lib/voice-service.js`: `screen` reports, ticketed `ask` requests and the pause/play fast path.
-* `lib/sofa-screen.js`: `parseMedia`, and Sofa's `media`, `wake-mic` and `voice` requests.
+* `lib/voice-service.js`: the `wake` request (arming, heartbeat, the rolling buffer, becoming an `ask`, disarming), `screen` reports and the pause/play fast path.
+* `lib/sofa-screen.js`: `parseMedia`, and Sofa's `media` request.
 * Tests: `tests/unit/wake-word.test.js`, `tests/unit/voice-service.test.js`, `tests/unit/sofa-screen.test.js` and `tests/test_wake_word.py` (the Vosk test runs only when the model is installed).
