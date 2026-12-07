@@ -438,3 +438,16 @@ test('local voice fast path: no name needed while she is on screen; off screen, 
     await voice.converse(null, { text: 'volume up' });
     assert.equal(changes(), 1); assert.equal(sink.volume, 45);
 });
+
+test('Unmute mode (main.js): the forwarded transcript needs no name while she is on screen, and her name off screen', async () => {
+    const main = require('node:fs').readFileSync(require('node:path').join(__dirname, '../../main.js'), 'utf8');
+    // The same attention rule as the screen and photo handlers (lib/attention.js via attentionAddressed).
+    assert.match(main, /volume\.voiceCommand\(text, \{ addressed: await attentionAddressed\(heard\) \}\)/);
+    assert.ok(main.indexOf('volume.voiceCommand(text') < main.indexOf('sofaScreen.voiceCommand(text'));
+    // What that handler gets in each case.
+    const sink = fakeSink({ volume: 40 }), volume = new Volume({ run: sink.run });
+    assert.equal((await volume.voiceCommand('volume up', { addressed: true })).say, 'Volume 45%');
+    assert.deepEqual(await volume.voiceCommand('volume up', { addressed: false }), { handled: false });
+    assert.equal(sink.volume, 45);
+    assert.equal((await volume.voiceCommand('Nodie, volume up', { addressed: false })).say, 'Volume 50%');
+});

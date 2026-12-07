@@ -372,8 +372,9 @@ function start() {
             catch { return { handled: true, status: door.status, say: door.say }; }
         }
         // "Nodie, turn it up" / "mute" / "what's the volume?": the system volume, before any screen command. While
-        // something is playing the result is shown, not spoken, so she does not talk over the film.
-        const level = await volume.voiceCommand(text);
+        // something is playing the result is shown, not spoken, so she does not talk over the film. On screen in a
+        // conversation (lib/attention.js) her name is optional, as for screen and photo commands; off screen it is required.
+        const level = await volume.voiceCommand(text, { addressed: await attentionAddressed(heard) });
         if (level.handled) {
             let playing = false;
             try { playing = require('./lib/now-playing').somethingPlaying(await require('./lib/now-playing').nowPlaying()); } catch { playing = false; }
@@ -475,9 +476,10 @@ function start() {
             try { credentials = await voice.memoryCredentials(); } catch { return 'not-configured'; }
             return credentials ? endpointRefusal(credentials.NEO4J_URI) : null;
         },
-        // Partial captions while listening (push and transcribe only), so Sofa's voice bar shows what she hears:
-        // on unless NODIE_VOICE_PARTIALS=0.
+        // Partial captions while listening (Record, wake-word asks and dictation), so Sofa's voice bar shows the words
+        // as they are spoken: on unless NODIE_VOICE_PARTIALS=0, due every NODIE_VOICE_PARTIAL_MS (default 400 ms).
         partials: require('./lib/voice-service').partialsEnabled(env.getConfig('NODIE_VOICE_PARTIALS')),
+        timeouts: { partialMs: require('./lib/voice-service').partialInterval(env.getConfig('NODIE_VOICE_PARTIAL_MS')) },
         voice, sofaScreen, volume, logger, debug,
         // Busy while a local voice turn runs, or while she is here with her window on screen and its mic live.
         // Away, hidden or minimised is never a conversation, even if her mic was left on.
