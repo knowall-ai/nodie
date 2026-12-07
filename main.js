@@ -491,6 +491,8 @@ function start() {
     handle('memory-search',query=>sharedScreen()?memoryOverviewLib.SHARED_SCREEN_SEARCH:memoryOverview.search(query),true);
     // Settings → Connections: one read-only, time-limited check per integration (lib/connections.js).
     // Fixed status codes only, so it is the same on the TV (a shared screen) as on the desktop.
+    // Frigate's row in Unmute mode: was the voice service given the door cameras? (lib/frigate.js)
+    const frigateApplied=require('./lib/frigate').voiceServiceApplied({local:()=>config().VOICE_MODE==='local',mcpFile:unmuteMcpFile});
     const connections=require('./lib/connections').createConnections({
         mode:()=>config().VOICE_MODE==='local'?'local':'unmute',
         backendUrl:()=>config().UNMUTE_BACKEND_URL,
@@ -502,7 +504,7 @@ function start() {
         voiceServiceRunning:()=>Boolean(voiceService.server),
         getConfig:env.getConfig,
         // 'live' status checks the app runs itself (unmute-service/connections/*.cjs status.probe 'live').
-        live:{immich:signal=>photos.immich.probe(signal),frigate:signal=>frigate.liveStatus(signal,{applied:async()=>{if(config().VOICE_MODE==='local')return null;const names=await require('./lib/connections').serverToolNames(unmuteMcpFile());return names?names.has('frigate'):null;}})},
+        live:{immich:signal=>photos.immich.probe(signal),frigate:signal=>frigate.liveStatus(signal,{applied:frigateApplied})},
         // Written by unmute-service/prepare-*.cjs and by connectionStore.apply(); only its server names are read.
         mcpFile:unmuteMcpFile,
         saved:id=>connectionStore.saved(id),pendingApply:id=>connectionStore.pendingApply(id),check:id=>connectionStore.check(id)
