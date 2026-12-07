@@ -158,8 +158,9 @@ test('one request at a time: a second request is busy, ping reports busy; her ow
 test('limits: listening ends at the 15 s endpoint cap even without a pause; under 0.2 s is no-speech without calling the services', async () => {
     const s = await service();
     try {
-        // 31 s of unbroken speech-level audio: the server ends listening at the 15 s cap (audio time) and ignores the rest.
-        const long = await client(s.file, [header('transcribe'), ...audio(31)]);
+        // 31 s of speech with only short gaps between syllables: the server ends listening at the 15 s cap (audio time)
+        // and ignores the rest. (A perfectly steady tone is a hum instead; see the steady-noise test.)
+        const long = await client(s.file, [header('transcribe'), ...pcm([31, 4000, 200, 60])]);
         assert.ok(long.statuses.some(m => m.state === 'endpoint'));
         assert.equal(long.final.type, 'result');
         assert.equal(Buffer.from(s.calls.transcribe[0].wav).readUInt32LE(40), 15 * 32000, 'only the first 15 s are transcribed');
@@ -980,11 +981,12 @@ function pcm(...sections) {
 }
 const seconds = wav => Buffer.from(wav).readUInt32LE(40) / 32000;
 
-test('no-speech: soft continuous speech (about -39 dBFS) is not cut off at 4 s; it is transcribed once quiet', async () => {
+test('no-speech: soft speech (about -39 dBFS) is not cut off at 4 s; it is transcribed once quiet', async () => {
     const s = await service();
     try {
-        // Amplitude 500 sine: RMS about 0.0108, below the endpointer's 0.012 voiced threshold. No end is sent.
-        const r = await client(s.file, [header('transcribe'), ...pcm([6, 500], [1.5, 0])]);
+        // Amplitude 500: RMS about 0.0108, below the endpointer's 0.012 voiced threshold, in syllables with
+        // short gaps like real speech (a perfectly steady tone is treated as a hum). No end is sent.
+        const r = await client(s.file, [header('transcribe'), ...pcm([6, 500, 200, 60], [1.5, 0])]);
         assert.equal(r.final.type, 'result');
         assert.ok(r.statuses.some(m => m.state === 'endpoint'));
         assert.ok(seconds(s.calls.transcribe[0].wav) >= 6.9, 'all of the soft speech was transcribed');
@@ -1016,5 +1018,32 @@ test('no-speech: speech starting at 3.9 s is kept; silence or a 200 ms blip stil
         const blip = await client(s.file, [header('ask'), ...pcm([0.2, 4000], [6, 0])]);
         assert.equal(blip.final.code, 'no-speech');
         assert.equal(s.calls.transcribe.length, 0);
+    } finally { await s.svc.close(); }
+});
+
+test('steady noise or a hum ends by 8 s (never the 15 s cap); speech over noise is still transcribed', async () => {
+    const { TIMEOUTS } = require('../../lib/voice-service');
+    assert.equal(TIMEOUTS.endpointUnclearCapMs, 8000);
+    // A steady tone at RMS 0.01 (below the voiced threshold) and 0.02 (above it, so the endpointer calls it speech).
+    for (const amplitude of [463, 926]) {
+        const s = await service();
+        try {
+            const started = Date.now();
+            const r = await client(s.file, [header('transcribe'), ...pcm([14, amplitude])]);
+            assert.ok(r.final.code === 'no-speech' || r.final.type === 'result', JSON.stringify(r.final));
+            assert.ok(s.calls.transcribe.length <= 1, 'transcribed at most once');
+            if (s.calls.transcribe.length) assert.ok(seconds(s.calls.transcribe[0].wav) <= 8, `ended by 8 s: ${seconds(s.calls.transcribe[0].wav)}`);
+            else assert.ok(r.statuses.length < 600 || Date.now() - started < 8000);
+        } finally { await s.svc.close(); }
+    }
+    // Speech (with syllable gaps) over a 0.01 hum: the hum sets the floor, the speech still counts and is transcribed.
+    const s = await service();
+    try {
+        const mixed = (secs, speech) => { const n = Math.round(16000 * secs), buf = Buffer.alloc(n * 2); for (let i = 0; i < n; i++) { const ms = i / 16, on = speech && ms % 260 < 200; buf.writeInt16LE(Math.round(Math.sin(i / 5) * 463 + (on ? Math.sin(i / 8) * 4000 : 0)), i * 2); } return buf; };
+        const all = Buffer.concat([mixed(2, false), mixed(2, true), mixed(1.5, false)]), frames = [];
+        for (let at = 0; at < all.length; at += 32000) frames.push(encodeFrame(KIND.audio, all.subarray(at, at + 32000)));
+        const r = await client(s.file, [header('transcribe'), ...frames]);
+        assert.equal(r.final.type, 'result');
+        assert.ok(seconds(s.calls.transcribe[0].wav) >= 4, 'the speech was kept');
     } finally { await s.svc.close(); }
 });
