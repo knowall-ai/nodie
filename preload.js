@@ -9,6 +9,21 @@ contextBridge.exposeInMainWorld('nodie', {
     personOptions:()=>ipcRenderer.invoke('person-options'),
     savePerson:choice=>ipcRenderer.invoke('person-save',choice),
     removePerson:id=>ipcRenderer.invoke('person-remove',id),
+    // Guided enrolment: guidance comes back, never pictures, audio or the stored numbers.
+    enrolBegin:mode=>ipcRenderer.invoke('enrol-begin',mode),
+    enrolConsent:token=>ipcRenderer.invoke('enrol-consent',token),
+    enrolFaceFrame:(token,image)=>ipcRenderer.invoke('enrol-face-frame',token,image),
+    enrolVoiceClip:(token,audio)=>ipcRenderer.invoke('enrol-voice-clip',token,audio),
+    enrolSkip:(token,kind)=>ipcRenderer.invoke('enrol-skip',token,kind),
+    enrolSuggest:token=>ipcRenderer.invoke('enrol-suggest',token),
+    roomOptions:()=>ipcRenderer.invoke('room-options'),
+    enrolCheck:(token,name)=>ipcRenderer.invoke('enrol-check',token,name),
+    enrolCommit:(token,name,replace)=>ipcRenderer.invoke('enrol-commit',token,name,replace===true),
+    onEnrolmentExpired:callback=>subscribe('enrolment-expired',callback),
+    enrolLinkMemory:token=>ipcRenderer.invoke('enrol-link-memory',token),
+    enrolCancel:()=>ipcRenderer.invoke('enrol-cancel'),
+    openEnrolment:mode=>ipcRenderer.invoke('enrol-open',mode),
+    onEnrolmentOpen:callback=>subscribe('enrolment-open',callback),
     proposeRecognitionName:turn=>ipcRenderer.invoke('recognition-propose',turn),
     onRecognitionProposal:callback=>{const listener=(_event,value)=>callback(value);ipcRenderer.on('recognition-proposal',listener);return ()=>ipcRenderer.removeListener('recognition-proposal',listener);},
     cancelRecognition:()=>ipcRenderer.invoke('recognition-cancel'),
@@ -24,6 +39,8 @@ contextBridge.exposeInMainWorld('nodie', {
     clearJournal:()=>ipcRenderer.invoke('journal-clear'),
     windowAction: action => ipcRenderer.invoke('window-action',action),
     onWindowMode: callback => subscribe('window-mode',callback),
+    onPresence: callback => subscribe('presence', callback),
+    presence: () => ipcRenderer.invoke('presence-get'),
     onSofaAppearance: callback => subscribe('sofa-appearance',callback),
     transcriptSession: () => ipcRenderer.invoke('transcript-session'),
     saveTranscript: (epoch, turn) => ipcRenderer.invoke('transcript-save', epoch, turn),
@@ -52,6 +69,10 @@ contextBridge.exposeInMainWorld('nodie', {
     takeAnnouncement: busy => ipcRenderer.invoke('announcement-take', busy),
     voiceHealth: () => ipcRenderer.invoke('voice-health'),
     sofaVoiceCommand: text => ipcRenderer.invoke('sofa-voice-command', text),
+    // Tells main whether this window is in a voice conversation, so the Sofa voice service stays out of it.
+    reportConversation: active => ipcRenderer.send('conversation-state', active === true),
+    // Her speaker button, so replies spoken for Sofa (from main) honour a mute.
+    reportSpeakerMuted: muted => ipcRenderer.send('speaker-muted', muted === true),
     nowPlaying: () => ipcRenderer.invoke('now-playing'),
     voiceTurn: async (audio) => {
         const result = await ipcRenderer.invoke('voice-turn', audio);
