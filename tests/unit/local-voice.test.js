@@ -161,7 +161,7 @@ test('an empty successful transcription is no-speech, not a failed service', asy
 test('stage timings diagnose slow and failed requests without logging conversation content', async () => {
     const events = []; const wav = Buffer.alloc(44); wav.write('RIFF');
     const voice = new LocalVoice({ config, logger: { write: (_level, event, fields) => events.push({ event, ...fields }) }, fetchImpl: async url => {
-        if (url.includes('transcriptions')) return Response.json({ text: 'private conversation' });
+        if (url.includes('transcriptions')) return Response.json({ text: 'tell me about the private conversation' });
         if (url.includes('/api/chat')) return Response.json({ message: { tool_calls: [{ function: { name: 'respond_to_user', arguments: { reply: 'private reply' } } }] } });
         return new Response(wav);
     } });

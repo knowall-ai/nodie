@@ -35,13 +35,13 @@ test('local gate: unaddressed speech is dropped only while media plays, with a f
     assert.equal(localTurnGate({ text: 'and tomorrow', mediaPlaying: true, lastReply: { at: now - 14000, asked: false, opens: true }, now }).accept, false);
     assert.equal(localTurnGate({ text: 'yes please', mediaPlaying: true, lastReply: { at: now - 14000, asked: true, opens: true }, now }).accept, true);
     assert.equal(localTurnGate({ text: 'word '.repeat(40), mediaPlaying: true, lastReply, now }).accept, false, 'a long follow-up is TV');
-    assert.deepEqual(replyEnd('Shall I? Yes?', 0), { at: 1200, asked: true, opens: true });
+    assert.deepEqual(replyEnd('Shall I? Yes?', 0), { at: 1200, asked: true, opens: true, clarifying: false });
     // Only a reply to someone who addressed her (or push-to-talk, or an interruption) opens the window.
     assert.equal(replyEnd('Rain tomorrow.', 0, 'follow-up').opens, false);
     assert.equal(replyEnd('Paris.', 0, 'open').opens, false);
     assert.equal(localTurnGate({ text: 'and tomorrow', mediaPlaying: true, lastReply: { ...lastReply, opens: false }, now }).accept, false);
     // "Was that for me?" never opens a window and is not a question that lengthens it.
-    assert.deepEqual(replyEnd('Was that for me?', 0, 'addressed'), { at: 1600, asked: false, opens: false });
+    assert.deepEqual(replyEnd('Was that for me?', 0, 'addressed'), { at: 1600, asked: false, opens: false, clarifying: true });
     assert.deepEqual(localTurnGate({ text: 'what is this', mediaPlaying: true, now, pushToTalk: true }), { accept: true, reason: 'push-to-talk' });
 });
 
@@ -167,7 +167,7 @@ test('local mode: a <silent> reply speaks nothing and saves no history', async (
     const appended = [], logs = []; let ttsCalls = 0;
     const historyStore = { load: async () => ({ epoch: 'e', turns: [] }), append: async (...args) => { appended.push(args); return { epoch: 'e', turns: [] }; } };
     const voice = new LocalVoice({ config, historyStore, logger: { write: (level, event, fields) => logs.push([event, fields]) }, nowPlaying: async () => ({ state: 'unavailable' }), fetchImpl: async url => {
-        if (url.includes('transcriptions')) return Response.json({ text: 'and then the detective opened the door' });
+        if (url.includes('transcriptions')) return Response.json({ text: 'do you know who opened the door' });
         if (url.includes('/api/chat')) return Response.json({ message: { tool_calls: [{ function: { name: 'respond_to_user', arguments: { reply: '<silent>' } } }] } });
         if (url.includes('/api/tts')) ttsCalls++;
         return new Response(wav());
@@ -209,7 +209,7 @@ test('local mode: a turn that used her name is never silenced; it is regenerated
     const result = await t.voice.converse(new Uint8Array(200));
     assert.equal(result.reply, 'It is a nature documentary.');
     assert.match(t.chats[0].messages[0].content, /something is playing on the TV/);
-    assert.match(t.chats[0].messages[0].content, /said to you by name/);
+    assert.match(t.chats[0].messages[0].content, /The latest speech used your name/);
     assert.match(t.chats.at(-1).messages[0].content, /Do not reply <silent>/);
     const stubborn = localVoice({ transcripts: ['Nodie, hm'], replies: ['<silent>'] });
     assert.equal((await stubborn.voice.converse(new Uint8Array(200))).reply, ADDRESSED_FALLBACK);
@@ -227,12 +227,12 @@ test('local mode: the model is told when nothing is playing', async () => {
     const t = localVoice({ transcripts: ['what is the capital of France'], replies: ['Paris.'], nowPlaying: async () => ({ state: 'unavailable' }) });
     await t.voice.converse(new Uint8Array(200));
     assert.match(t.chats[0].messages[0].content, /Right now nothing is playing on the TV\./);
-    assert.doesNotMatch(t.chats[0].messages[0].content, /said to you by name/);
+    assert.doesNotMatch(t.chats[0].messages[0].content, /The latest speech (?:used your name|came from someone pressing)/);
 });
 
 test('local mode: "Was that for me?" is asked once until she is addressed again; then silence', async () => {
     const quiet = async () => ({ state: 'unavailable' });
-    const t = localVoice({ transcripts: ['hm right', 'hm okay then', 'Nodie, hello', 'hm well'], replies: said => said.startsWith('Nodie') ? 'Hello!' : 'Was that for me?', nowPlaying: quiet });
+    const t = localVoice({ transcripts: ['what about that one', 'what about this one', 'Nodie, hello', 'what about the other one'], replies: said => said.startsWith('Nodie') ? 'Hello!' : 'Was that for me?', nowPlaying: quiet });
     assert.equal((await t.voice.converse(new Uint8Array(200))).reply, 'Was that for me?');
     assert.equal(t.voice.lastReply.opens, false);
     const second = await t.voice.converse(new Uint8Array(200));
@@ -265,4 +265,36 @@ test('a Sofa ask (push-to-talk text turn) while media plays is answered even if 
     assert.notEqual(answer.silent, true);
     assert.match(t.chats[0].messages[0].content, /something is playing on the TV/);
     assert.ok(!t.logs.some(([event, fields]) => event === 'voice.turn' && ['gated', 'silent'].includes(fields.status)));
+});
+
+test('local gate: with nothing playing, un-named talk outside a follow-up window is dropped unless it looks aimed at her', () => {
+    const now = 100000;
+    for (const text of ["he said he'd be back by six", 'the dog needs a walk later', 'you '.repeat(25)]) assert.deepEqual(localTurnGate({ text, mediaPlaying: false, now }), { accept: false, reason: 'unaddressed-idle' }, text);
+    for (const text of ['what time is it', 'is it going to rain?', 'can you help me', 'turn the lights off', 'please play some music', 'Hello', 'thank you']) assert.equal(localTurnGate({ text, mediaPlaying: false, now }).reason, 'open', text);
+    // Within the window after any reply of hers (not a clarification), a plain statement is a reply.
+    assert.equal(localTurnGate({ text: 'sure go on then', mediaPlaying: false, now, lastReply: { at: now - 1000, asked: true, opens: false, clarifying: false } }).reason, 'open');
+    assert.equal(localTurnGate({ text: 'yeah fine', mediaPlaying: false, now, lastReply: { at: now - 1000, asked: false, opens: false, clarifying: true } }).reason, 'unaddressed-idle');
+});
+
+test('local gate: a media follow-up must be short (12 words) or a question', () => {
+    const now = 100000, lastReply = { at: now - 1000, asked: false, opens: true, clarifying: false };
+    assert.equal(localTurnGate({ text: 'and then we went down to the river and sat there for an hour or two', mediaPlaying: true, now, lastReply }).accept, false);
+    assert.equal(localTurnGate({ text: 'and what about the weekend if we go to the coast with the kids?', mediaPlaying: true, now, lastReply }).reason, 'follow-up');
+});
+
+test('sentinel spellings, clarification variants and "Node E" match audio_gate.py', () => {
+    const { isSilentReply, isClarification } = require('../../lib/audio-gate');
+    for (const reply of ['Assistant: <silent>', '_silent_', '(stays silent)', '<silenced>', '<no response>', '&lt;silent&gt;', '< silent >', '<think>tv</think> <silent>', '</silent>']) assert.ok(isSilentReply(reply), reply);
+    for (const reply of ['Assistants are useful.', '(about 9 degrees)', 'Tom & Jerry']) assert.equal(isSilentReply(reply), false, reply);
+    assert.equal(stripSentinel('Okay. < silent >'), 'Okay.'); assert.equal(stripSentinel('Fine. (stays silent) Bye.'), 'Fine. Bye.');
+    for (const text of ['Was that for me?', 'Was that meant for me?', 'Were you talking to me?', 'Did you mean me?']) assert.ok(isClarification(text), text);
+    assert.equal(isClarification('That one is for me to decide, but here is a long answer about it all.'), false);
+    assert.ok(addressed('Node E what is this')); assert.equal(addressed('the node exporter is down'), false);
+});
+
+test('local mode: un-named idle talk never reaches the model and is logged as unaddressed-idle', async () => {
+    const t = localVoice({ transcripts: ['so then he told her everything'], replies: ['x'], nowPlaying: async () => ({ state: 'unavailable' }) });
+    const result = await t.voice.converse(new Uint8Array(200));
+    assert.equal(result.gated, 'unaddressed-idle'); assert.equal(t.chats.length, 0);
+    assert.equal(t.logs.find(([event]) => event === 'voice.turn')[1].code, 'unaddressed-idle');
 });
