@@ -38,7 +38,7 @@ test('registry: every type has an id, name, description, fields and a probe; set
     for (const type of CONNECTION_TYPES) {
         assert.match(type.id, /^[a-z-]+$/);
         assert.ok(type.name && type.description && Array.isArray(type.fields) && typeof type.probe === 'function', type.id);
-        for (const field of type.fields) assert.ok(['address', 'text', 'secret'].includes(field.kind), `${type.id}.${field.key}`);
+        for (const field of type.fields) assert.ok(['address', 'text', 'secret', 'certificate'].includes(field.kind), `${type.id}.${field.key}`);
         if (type.doc) assert.ok(fs.existsSync(type.doc), `${type.id} points at a doc that exists: ${type.doc}`);
     }
     const html = fs.readFileSync('settings.html', 'utf8');

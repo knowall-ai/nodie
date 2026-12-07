@@ -190,6 +190,18 @@ dialog.choice h2 { margin: 0 0 10px; line-height: 1.35; }
 .connection-pill[data-tone='warn'] { background: #fbe1d9; color: #8a2b17; }
 .connection-pill[data-tone='off'] { background: #f1ece4; color: #6b5a48; }
 .connection-fields { margin-top: 10px; padding-top: 6px; border-top: 1px dashed var(--line); }
+.connection-actions, .connection-form-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.connection-actions button, .connection-form-actions button { margin: 0; }
+.connection-actions button[hidden] { display: none; }
+.connection-form { margin-top: 10px; padding-top: 6px; border-top: 1px dashed var(--line); }
+.connection-form textarea { width: 100%; box-sizing: border-box; font: 12px/1.4 ui-monospace, monospace; }
+.connection-result { font-weight: 600; }
+.connection-result[data-tone='ok'] { color: #2f5d17; }
+.connection-result[data-tone='warn'] { color: #8a2b17; }
+#connections-apply-result[data-tone='ok'] { color: #2f5d17; }
+#connections-apply-result[data-tone='warn'] { color: #8a2b17; }
+/* The certificate box needs the full width: label above it. */
+.connection-form .setting-row:has(textarea) { flex-direction: column; align-items: stretch; }
 /* Google account: the sign-in code is typed on another device, so it is big and spaced. */
 .google-privacy { font-weight: 600; color: var(--ink); }
 .google-status { font-weight: 600; color: var(--ink); }

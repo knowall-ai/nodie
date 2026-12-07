@@ -215,6 +215,21 @@ html.tv .connection-pill { flex-shrink: 0; display: inline-flex; align-items: ce
 html.tv .connection-pill::before { content: ''; width: .7rem; height: .7rem; border-radius: 50%; background: currentColor; }
 html.tv .connection-pill[data-tone='ok'] { color: #7fd66a; }
 html.tv .connection-pill[data-tone='warn'] { color: #ff9a7a; }
+html.tv .connection-actions, html.tv .connection-form-actions { display: flex; flex-wrap: wrap; gap: .8rem; margin-top: .8rem; }
+html.tv .connection-actions button[hidden] { display: none; }
+html.tv .connection-form textarea { width: 100%; box-sizing: border-box; font-size: 1.1rem; }
+html.tv .connection-result { font-weight: 650; color: var(--tv-ink); }
+html.tv .connection-result[data-tone='ok'] { color: #7fd66a; }
+html.tv .connection-result[data-tone='warn'] { color: #ff9a7a; }
+/* Connection forms: secret and certificate fields look like the other text fields. */
+html.tv .connection-form input[type='password'], html.tv .connection-form textarea {
+    font-weight: 600; font-size: 1.4rem; line-height: 1.2; font-family: inherit; min-height: 3.6rem; padding: .7rem 1.4rem; border-radius: .8rem;
+    border: 0; background: rgba(255, 255, 255, 0.08); color: var(--tv-ink); width: 100%; box-sizing: border-box;
+}
+html.tv .connection-form .setting-row > input, html.tv .connection-form .setting-row > textarea { width: 100%; }
+html.tv #connections-apply-result { font-weight: 650; color: var(--tv-ink); }
+html.tv #connections-apply-result[data-tone='ok'] { color: #7fd66a; }
+html.tv #connections-apply-result[data-tone='warn'] { color: #ff9a7a; }
 /* Google account: the code is read from the sofa and typed on a phone, so it is the biggest thing on screen. */
 html.tv .google-privacy, html.tv .google-followed { color: var(--tv-ink); }
 html.tv .google-status { display: flex; align-items: center; gap: .8rem; font-size: 1.45rem; font-weight: 650; color: var(--tv-ink); }

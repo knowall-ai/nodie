@@ -261,6 +261,93 @@ function showConnection(row, item) {
     pill.textContent = status.label; pill.dataset.tone = status.tone;
     row.querySelector('.connection-line').textContent = status.line;
 }
+/* Connection editors (lib/connection-store.js): Test, Set up / Change, Save, Remove. Keys and
+   passwords go to the main process and never come back: a saved one only shows as "Saved". */
+const editors = {};
+function showConnectionResult(node, result) {
+    const words = copy.connectionResult(result);
+    node.textContent = words.text; node.dataset.tone = words.tone; node.hidden = false;
+}
+function editorInput(id) {
+    const input = {};
+    for (const field of editors[id].type.fields) input[field.key] = el(`conn-${id}-${field.key}`).value;
+    return input;
+}
+async function fillEditor(id) {
+    const editor = editors[id], settings = await api.connectionSettings(id);
+    editor.saved = settings.saved;
+    for (const field of editor.type.fields) {
+        const input = el(`conn-${id}-${field.key}`);
+        if (field.kind === 'secret' || field.kind === 'certificate') {
+            input.value = '';
+            input.placeholder = settings.secrets[field.key] ? 'Saved. Leave blank to keep it' : (field.placeholder || '');
+        } else input.value = settings.values[field.key] || '';
+    }
+    editor.edit.textContent = settings.saved ? 'Change' : 'Set up';
+    editor.edit.hidden = !editor.form.hidden;
+    editor.test.hidden = !settings.saved && editor.form.hidden;
+    editor.remove.hidden = !settings.saved;
+    editor.save.disabled = !settings.secureStorage;
+    editor.keyring.hidden = settings.secureStorage;
+}
+async function connectionAction(id, action) {
+    const editor = editors[id];
+    if (editor.busy) return;
+    if (action === 'remove' && !await ui.confirm(copy.connectionRemoveQuestion(!el('connections-apply-box').hidden), 'Remove', 'Keep')) return;
+    editor.busy = true;
+    const buttons = [editor.test, editor.save, editor.remove, editor.edit];
+    buttons.forEach(button => { button.disabled = true; });
+    editor.result.hidden = false; editor.result.dataset.tone = 'unknown';
+    editor.result.textContent = action === 'test' ? 'Testing…' : action === 'save' ? 'Saving…' : 'Removing…';
+    let result;
+    try {
+        result = action === 'test' ? await api.testConnection(id, editorInput(id)) : action === 'save' ? await api.saveConnection(id, editorInput(id)) : await api.removeConnection(id);
+    } catch { result = { code: 'failed' }; }
+    editor.busy = false;
+    buttons.forEach(button => { button.disabled = false; });
+    showConnectionResult(editor.result, result);
+    if (['saved', 'removed'].includes(result.code)) { editor.form.hidden = true; await fillEditor(id).catch(() => {}); loadConnections().catch(() => {}); }
+}
+function buildEditor(type) {
+    const row = document.querySelector(`#connections-list [data-connection="${type.id}"]`);
+    if (!row || editors[type.id]) return;
+    const button = (text, className) => make('button', { type: 'button', textContent: text, className });
+    const editor = editors[type.id] = { type, test: button('Test', 'connection-test'), edit: button('Set up', 'connection-edit'), save: button('Save', 'btn-primary'), remove: button('Remove', 'connection-remove'), cancel: button('Cancel', 'connection-cancel') };
+    editor.save.id = `conn-${type.id}-save`;
+    editor.result = make('p', { className: 'connection-result', hidden: true }); editor.result.setAttribute('role', 'status');
+    editor.keyring = make('p', { className: 'note', hidden: true, textContent: "This computer has no keyring Nodie can use, so keys and passwords can't be saved here." });
+    const fields = type.fields.map(field => {
+        const id = `conn-${type.id}-${field.key}`;
+        const input = field.kind === 'certificate' ? make('textarea', { id, rows: 4, spellcheck: false }) : make('input', { id, type: field.kind === 'secret' ? 'password' : field.kind === 'address' ? 'url' : 'text', spellcheck: false, autocomplete: field.kind === 'secret' ? 'new-password' : 'off' });
+        if (field.placeholder) input.placeholder = field.placeholder;
+        input.dataset.tvSubmit = editor.save.id;
+        const label = make('div', { className: 'setting-label' }, make('h3', {}, make('label', { htmlFor: id, textContent: field.label })));
+        if (field.help) label.append(make('p', { textContent: field.help }));
+        return make('div', { className: 'setting-row' }, label, input);
+    });
+    editor.form = make('div', { className: 'connection-form', hidden: true }, ...fields, editor.keyring, make('div', { className: 'connection-form-actions' }, editor.save, editor.cancel));
+    row.append(make('div', { className: 'connection-actions' }, editor.test, editor.edit, editor.remove), editor.form, editor.result);
+    editor.test.onclick = () => connectionAction(type.id, 'test');
+    editor.save.onclick = () => connectionAction(type.id, 'save');
+    editor.remove.onclick = () => connectionAction(type.id, 'remove');
+    editor.edit.onclick = () => { editor.form.hidden = false; editor.test.hidden = false; editor.edit.hidden = true; el(`conn-${type.id}-${type.fields[0].key}`).focus(); };
+    editor.cancel.onclick = () => { editor.form.hidden = true; editor.edit.hidden = false; editor.result.hidden = true; fillEditor(type.id).catch(() => {}); editor.edit.focus(); };
+    fillEditor(type.id).catch(() => {});
+}
+async function loadEditors() {
+    if (!api.connectionTypes) return;
+    for (const type of await api.connectionTypes()) buildEditor(type);
+}
+el('connections-apply').onclick = async () => {
+    const button = el('connections-apply'), note = el('connections-apply-result');
+    button.disabled = true;
+    let result;
+    try { result = await api.applyConnections(); } catch { result = { code: 'failed' }; }
+    button.disabled = false;
+    showConnectionResult(note, result);
+    loadConnections().catch(() => {});
+};
+
 async function loadConnections() {
     if (!api.connectionsStatus) return;
     const rows = [...document.querySelectorAll('#connections-list [data-connection]')];
@@ -269,6 +356,7 @@ async function loadConnections() {
         publish('connections', status.items);
         for (const row of rows) showConnection(row, status.items.find(item => item.id === row.dataset.connection) || { id: row.dataset.connection, state: 'unknown' });
         el('connections-checked').textContent = `Checked ${copy.when(status.checkedAt)}.`;
+        el('connections-apply-box').hidden = status.mode !== 'unmute' || !api.applyConnections;
     } catch {
         publish('connections', null);
         for (const row of rows) showConnection(row, { id: row.dataset.connection, state: 'unknown' });
@@ -538,6 +626,7 @@ load().catch(error);
 loadPeople().catch(error);
 loadJournal().catch(error);
 loadConnections().catch(() => {});
+loadEditors().catch(() => {});
 
 // Memory connection (desktop only). Credentials use dedicated Settings-only IPC, never public configuration.
 async function loadMemoryConnection() {
