@@ -1,0 +1,101 @@
+/*
+ * Ambient backdrop for full screen ("aurora"): broad, soft bands of light in the backdrop's own
+ * colours sway and fold very slowly behind Nod.ie (cycles of 46 s and 63 s). Meant to be felt
+ * rather than watched.
+ *
+ * - Only transform animates, so the compositor moves layers that are drawn once; no repaint
+ *   per frame.
+ * - Shown only while she fills the screen and is on screen: not in the floating avatar, not in
+ *   Sofa's screen-in-screen corner (body.tv-corner) and not while away (body.away, set from
+ *   presence). backgroundThrottling is off for her window, so this must be explicit.
+ * - The light lifts a little while she is thinking and settles while muted.
+ * - Sofa's glow backdrops tint the bands with the theme accent; the darkest Sofa backdrops get
+ *   fainter bands; Sofa's pictures stay still.
+ * - Off under prefers-reduced-motion.
+ */
+body.fullscreen {
+    --ambient-a: rgba(84, 104, 130, 0.26);
+    --ambient-b: rgba(58, 76, 100, 0.22);
+    --ambient-c: rgba(104, 124, 150, 0.12);
+}
+:root[data-sofa-background="corner-glow"] body.tv-fullscreen,
+:root[data-sofa-background="horizon-glow"] body.tv-fullscreen,
+:root[data-sofa-background="brand-wash"] body.tv-fullscreen {
+    --ambient-a: color-mix(in srgb, var(--sofa-accent) 9%, transparent);
+    --ambient-b: color-mix(in srgb, var(--sofa-accent) 5%, transparent);
+    --ambient-c: rgba(104, 124, 150, 0.08);
+}
+:root[data-sofa-background="midnight"] body.tv-fullscreen,
+:root[data-sofa-background="dot-grid"] body.tv-fullscreen,
+:root[data-sofa-background="near-black"] body.tv-fullscreen {
+    --ambient-a: rgba(84, 104, 130, 0.12);
+    --ambient-b: rgba(58, 76, 100, 0.10);
+    --ambient-c: rgba(104, 124, 150, 0.06);
+}
+
+body.fullscreen::before,
+body.fullscreen::after {
+    content: '';
+    position: fixed;
+    inset: -15% -25%;
+    z-index: -1;
+    pointer-events: none;
+    transition: opacity 2.5s ease;
+    will-change: transform;
+}
+body.fullscreen::before {
+    opacity: 0.9;
+    background:
+        radial-gradient(60% 14% at 50% 30%, var(--ambient-a), transparent 70%),
+        radial-gradient(48% 10% at 38% 44%, var(--ambient-b), transparent 72%);
+    animation: aurora-a 46s ease-in-out infinite alternate;
+}
+body.fullscreen::after {
+    opacity: 0.8;
+    background:
+        radial-gradient(55% 12% at 60% 62%, var(--ambient-c), transparent 70%),
+        radial-gradient(40% 9% at 70% 24%, var(--ambient-b), transparent 72%);
+    animation: aurora-b 63s ease-in-out infinite alternate;
+}
+
+@keyframes aurora-a {
+    0%   { transform: translate3d(-6%, 0, 0) rotate(-7deg) skewX(-12deg) scaleY(1); }
+    50%  { transform: translate3d(3%, -3%, 0) rotate(-2deg) skewX(8deg) scaleY(1.35); }
+    100% { transform: translate3d(7%, 2%, 0) rotate(-9deg) skewX(-4deg) scaleY(0.9); }
+}
+@keyframes aurora-b {
+    0%   { transform: translate3d(5%, 2%, 0) rotate(6deg) skewX(10deg) scaleY(1.2); }
+    50%  { transform: translate3d(-4%, -2%, 0) rotate(2deg) skewX(-9deg) scaleY(0.85); }
+    100% { transform: translate3d(-7%, 3%, 0) rotate(8deg) skewX(4deg) scaleY(1.3); }
+}
+
+/* She is working something out: the light lifts a touch. Muted: it settles down. */
+body.fullscreen:has(#circle.thinking)::before,
+body.fullscreen:has(#circle.thinking)::after { opacity: 1; }
+body.fullscreen:has(#circle.muted)::before,
+body.fullscreen:has(#circle.muted)::after { opacity: 0.4; }
+
+/* Not on screen, or only in Sofa's corner: nothing is drawn or animated. */
+body.fullscreen.away::before,
+body.fullscreen.away::after,
+body.fullscreen.tv-corner::before,
+body.fullscreen.tv-corner::after { display: none; }
+
+/* Sofa's pictures are left exactly as Sofa shows them. */
+:root[data-sofa-background="horizon"] body.tv-fullscreen::before,
+:root[data-sofa-background="horizon"] body.tv-fullscreen::after,
+:root[data-sofa-background="ribbons"] body.tv-fullscreen::before,
+:root[data-sofa-background="ribbons"] body.tv-fullscreen::after,
+:root[data-sofa-background="smoke-left"] body.tv-fullscreen::before,
+:root[data-sofa-background="smoke-left"] body.tv-fullscreen::after,
+:root[data-sofa-background="smoke-right"] body.tv-fullscreen::before,
+:root[data-sofa-background="smoke-right"] body.tv-fullscreen::after,
+:root[data-sofa-background="nebula"] body.tv-fullscreen::before,
+:root[data-sofa-background="nebula"] body.tv-fullscreen::after,
+:root[data-sofa-background="planet"] body.tv-fullscreen::before,
+:root[data-sofa-background="planet"] body.tv-fullscreen::after { display: none; }
+
+@media (prefers-reduced-motion: reduce) {
+    body.fullscreen::before,
+    body.fullscreen::after { animation: none; }
+}

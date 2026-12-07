@@ -162,9 +162,9 @@ const line = from => { const at = source.indexOf(from); return source.slice(at, 
 test('section list: family sections first, then Advanced as a second list; desktop-only sections are left out', () => {
     const sections = sectionsOfSettings();
     const lists = buildList(sections);
-    assert.deepEqual(lists.root.map(entry => entry.name), ['Appearance', 'Voices', 'Faces', 'Questions', 'Privacy', 'Advanced']);
+    assert.deepEqual(lists.root.map(entry => entry.name), ['People', 'Appearance', 'Questions', 'Privacy', 'Advanced']);
     assert.deepEqual(lists.root.at(-1), { type: 'group', group: 'advanced', name: 'Advanced', id: 'advanced' });
-    assert.deepEqual(lists.advanced.map(entry => entry.name), ['Name', 'Updates', 'System health', 'Match voices and faces', 'Activity log entries', 'Announcements']);
+    assert.deepEqual(lists.advanced.map(entry => entry.name), ['Name', 'Updates', 'System health', 'Activity log entries', 'Announcements']);
     const listed = [...lists.root, ...lists.advanced].map(entry => entry.name);
     for (const name of ['Connection', 'Keyboard shortcut', 'Memory connection']) assert.ok(!listed.includes(name), `${name} is for the desktop window only`);
     for (const entry of [...lists.root, ...lists.advanced].filter(entry => entry.type === 'section')) assert.equal(sections[entry.index].name, entry.name);
@@ -196,17 +196,20 @@ test('buildList and findSection work from the attributes alone', () => {
 test('spoken deep links: every section main.js can open exists in settings.html by data-tv-key, not by its visible name', () => {
     const main = fs.readFileSync('main.js', 'utf8');
     const keys = JSON.parse(/const SETTINGS_SECTIONS = (\[[^\]]*\])/.exec(main)[1].replace(/'/g, '"'));
-    assert.deepEqual(keys, ['voices', 'faces']);
+    assert.deepEqual(keys, ['people']);
+    // "Open faces" / "open voices" (modules/spoken-controls.js) still land on People.
+    assert.match(main, /const SETTINGS_SECTION_ALIASES = \{ voices: 'people', faces: 'people' \};/);
+    assert.ok(main.indexOf('SETTINGS_SECTION_ALIASES[section]') < main.indexOf("throw new Error('Unknown settings section')"), 'aliases are resolved before the check');
     const sections = sectionsOfSettings();
-    assert.deepEqual(findSection(sections, 'voices'), { list: 'root', position: 1, index: sections.findIndex(s => s.id === 'sec-voices') });
-    assert.deepEqual(findSection(sections, 'faces'), { list: 'root', position: 2, index: sections.findIndex(s => s.id === 'sec-faces') });
+    assert.deepEqual(findSection(sections, 'people'), { list: 'root', position: 0, index: sections.findIndex(s => s.id === 'sec-people') }, 'People is the first section in the main list, not under Advanced');
     // Renaming a section does not break the link: only the key matters.
     const renamed = sections.map(section => ({ ...section, name: `${section.name} (renamed)` }));
     for (const key of keys) assert.equal(findSection(renamed, key).index, findSection(sections, key).index);
     assert.doesNotMatch(source, /SECTION_TITLES|textContent\.trim\(\) === /, 'settings-tv.js no longer matches sections on their heading text');
-    // The guided enrolment entry point sits in its slot, before anything else in both sections.
+    // The guided set-up is the first control in People: where the remote lands when it opens.
     const html = fs.readFileSync('settings.html', 'utf8');
-    for (const key of keys) assert.match(html, new RegExp(`data-tv-key="${key}">\\s*<h2>[^<]*</h2>\\s*<!--[^]*?-->\\s*<div class="enrol-slot" data-enrol-slot="${key}"><button id="enrol-(person|face)" type="button">[^<]+</button></div>`));
+    assert.match(html, /data-tv-key="people">\s*<h2>People<\/h2>\s*<!--[^]*?-->\s*<div class="enrol-slot" data-enrol-slot="people"><button id="enrol-person" type="button" class="btn-primary enrol-main">Set up face and voice<\/button><\/div>/);
+    for (const gone of ['sec-voices', 'sec-faces', 'sec-match', 'enrol-face', 'speaker-forget', 'face-forget', 'person-save']) assert.ok(!html.includes(`id="${gone}"`), `${gone} is folded into People`);
 });
 
 /** The real key handler and view switching of modules/settings-tv.js, with the real router, without Electron. */

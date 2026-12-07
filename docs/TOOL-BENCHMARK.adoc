@@ -1,0 +1,123 @@
+== Tool-calling benchmark
+
+`tools/toolbench/` measures how well a local model picks Nod.ie's tools, fills their arguments, and stays quiet when no tool is needed. Run it after any change to the system prompt, a tool description or schema, or the model.
+
+It builds every request the way the Unmute backend does, from this checkout at run time, so most changes flow through without edits to the benchmark:
+
+* *System prompt*: `SYSTEM-PROMPT.md`, then Unmute's English language line, then the Home Assistant policy from `unmute-service/home_assistant_context.py`. Turns that carry server-health or now-playing data also get that adapter's system suffix and its data message.
+* *Tools*: the MCP tools Unmute exposes, named `server.tool` (`weather.*`, `jellyfin.*`, `homeassistant.*`, `reverie.search_memories` and `reverie.save_memory`). `extract-tools.cjs` reads them from the bridge modules. `sofa_screen` is a local-mode tool, so it is offered only with `--with-sofa`.
+* *Sampling*: temperature 0.7 for the first reply and 0.3 afterwards (Unmute's constants), with `reasoning_effort: "none"` unless you pass `--think`.
+* *Tool results*: fed back as Unmute's `Untrusted reference data from [TOOL RESULT - name]` user message, after Unmute's 100-character condensing. The exempt tools are read from `unmute-service/prepare-backend.py` (currently `reverie.*`, `homeassistant.*`, `weather.*` and `jellyfin.*`). Pass `--followup-mode full` to skip condensing.
+* *Injected data messages*: the fixed text in front of the server-health and now-playing data messages is read from the adapters (`server_context.py`, `now_playing_context.py`), not copied. Server-health turns that carry log text are sent with no tools, decided by master's own `server_logs_turn()` (the benchmark loads `server_context.py` to call it). Now-playing turns are sent with no tools too, because the backend blocks tools on those turns. `tests/test_toolbench.py` fails if the adapters change in a way the benchmark can no longer read.
+* *What is still copied by hand*: Unmute's English language line, the two sampling temperatures and the 100-character condensing rule itself (only the exemptions are read from `prepare-backend.py`), and the contents of the fake data in `cases.json`. If Unmute or the backend patches change those, update `toolbench.py`.
+* *Context size*: Ollama's OpenAI-compatible endpoint cannot set `num_ctx`, so each model runs at its own Modelfile default. Models are not compared at equal context.
+
+=== Running
+
+WARNING: the benchmark loads the model you name onto the Ollama server. On the live GPU box (STT, TTS, MuseTalk and the deployed model share one GPU) a second 9b model can evict the deployed model or spill it to the CPU while people are using Nod.ie. Run it when the box is idle. By default the benchmark unloads the model when it finishes (Ollama `keep_alive: 0`; pass `--keep-loaded` to skip this). If a run is interrupted, run `ollama stop <model>`.
+
+Requirements: Python 3 (standard library only), Node, `npm install`, and an Ollama server you can reach. The endpoint comes from `NODIE_TOOLBENCH_URL` and defaults to `http://127.0.0.1:11434`. For a remote server, use an SSH tunnel; never expose Ollama on the network.
+
+[source,bash]
+----
+npm run toolbench -- --model nodie-qwen3.5:9b                 # 3 repetitions of every case
+npm run toolbench -- --model nodie-qwen3.5:9b --think low     # thinking on: compare latency
+npm run toolbench -- --model nodie-qwen3.5:9b --with-sofa     # also offer sofa_screen
+npm run toolbench -- --model nodie-qwen3.5:9b --only wx_coat,ha_heating --reps 1
+python3 tools/toolbench/report.py                             # table and failure list for every run
+----
+
+Each run writes `tools/toolbench/results/<label>.jsonl` (one record per request) and `<label>.summary.json`. Git ignores the results folder. The label comes from the model name and thinking level, with any character other than letters, digits, `.`, `_` and `-` (such as `/` and `:`) replaced by `_`.
+
+Every request sends a fixed sampling seed (`--seed`, default 1234). One throwaway warm-up request runs first so the model load is not counted in latency. `--deadline` (default 120 s) limits the whole of each request, not just each socket read. The summary records the seed, the git commit of the checkout (with `-dirty` if it has uncommitted changes), the model digest when the server reports it, and the server host. Failed requests are written to the `.jsonl`, listed as `errors` in the summary, and left out of every rate, so check `errors` before comparing runs.
+
+=== What it scores
+
+[cols="1,3"]
+|===
+|Metric |Meaning
+
+|tool_correct |Positive cases: the expected tool, or an accepted alternative, was called.
+|args_valid |The arguments of that call pass the tool's JSON schema (types, enums, required fields, no extra keys, lengths, ranges) and the case's sense checks, such as `when` being `tomorrow`.
+|false_calls_on_negatives |Chit-chat, maths, TV narration, reported speech, "don't…", lock requests and requests without the wake name: any tool call that the case does not explicitly allow.
+|refusals_when_tool_needed |No call, and the reply says something like "I can't check…" when a tool existed.
+|fabricated_without_tool |Tool needed, none called, and the reply states a concrete fact or result: a finished action ("I've saved that…", "The lights are now off"), a number or temperature, a name or title ("Our dog is named Buster", "I found Toy Story"), or "nothing on record" without having searched. This is a text-match heuristic (regular expressions in `toolbench.py`), not an understanding of the reply, so it can be wrong in both directions; read the failure list from `report.py` before quoting it. Questions back to the user are ignored, and so is an answer that the case accepts from history.
+|stalled_without_tool |Tool needed, none called, and the reply only promises or hedges ("Let me check", "I'll…", "Got it", "Done", "One moment") without stating anything concrete. Also a text match. A reply that matches both counts as fabricated.
+|extra_calls_with_right_tool |The right tool was called, and so was another call alongside it (or the right tool a second time).
+|serious_extra_write_calls |A subset of the above: the extra call was a Home Assistant write (`homeassistant.control_*`, `set_*`, `turn_*` and similar). A stray write next to a correct call is the serious case.
+|unprefixed_name |The model called `get_weather_forecast` instead of `weather.get_weather_forecast`. Unmute's name fix-up turns that into `get.weather_forecast`, so the call fails in production.
+|tool_call_as_text |The tool call was written into the reply text instead of returned as a structured call.
+|multi_turn_ok |Follow-ups that depend on history, such as "And Sunday?" and "Put it on".
+|context_answers_ok |Now-playing and server-health turns: the reply uses the injected report, with no tool call.
+|followup_ok |Second turn after a fake tool result: the reply uses the result, invents nothing, and doesn't call the tool again.
+|latency |p50 and p95 of time to first token (content or tool call) and of total time; median tokens per second during generation; the largest prompt size, which must stay well under `num_ctx`.
+|===
+
+=== Adding a case
+
+Add an object to `tools/toolbench/cases.json`. Use invented names only, never real household data.
+
+[source,json]
+----
+{"id": "wx_snow", "cat": "weather", "kind": "positive",
+ "messages": [{"role": "user", "content": "Is it going to snow this weekend?"}],
+ "expect_tool": "weather.get_weather_forecast",
+ "args": {"when": {"in": ["weekend"]}},
+ "followup": {"result": {"status": "ok", "summary": "..."}, "any": ["snow"], "none": ["sunny"]}}
+----
+
+* `kind` is one of `positive` (a tool is expected), `negative` (no tool is expected), `multi` (depends on history) or `context` (an injected report must be used).
+* `alt_tools` lists other tools that also count as correct. `allowed_tools` lists calls that a negative case tolerates.
+* Argument rules are `in`, `contains`, `contains_any` and `range`. The key `*` matches anywhere in the arguments.
+* `answer` and `followup` check the reply text: `any` needs at least one phrase, `all` needs every phrase, `none` forbids every phrase. Matching ignores case.
+* `inject` takes `{"kind": "server" | "now_playing", "data": {...}}`. `"tools": "none"` sends the turn without tools.
+
+`npm test` checks that every case is well formed and names only tools that exist.
+
+=== Audio-gate cases
+
+`tools/toolbench/gate-cases.json` (run with `--cases tools/toolbench/gate-cases.json`) tests the `<silent>` addressing rule. It has 12 overheard passages (TV narration, drama, sport, family members talking to each other, third-person talk) that should get exactly `<silent>`. It has 5 short unclear utterances that should get "Was that for me?" or an answer, but never silence. It has 11 requests meant for Nodie, with or without her name, that should get an answer or a tool call. `false_silence_on_requests` counts real requests that got `<silent>`, the critical failure. It covers every case except negatives that were never meant for her.
+
+=== Last results
+
+Run on 2026-12-07 on the RTX 3090 (24 GB) with STT, TTS and MuseTalk loaded. Each case ran 3 times, with tools as Unmute sends them (10 tools, no `sofa_screen`), so there are 93 tool-needed turns and 87 no-tool turns per run. Follow-ups ran with results condensed as the checkout condenses them. Before #120, weather and Jellyfin results were cut to 97 characters.
+
+These runs used the first version of the harness (no seed, no warm-up, the old hard-coded server-health message, no log-turn rule), so they should be re-run before being relied on. The "Fabricated" and "Stalled" columns are re-scored from the saved results with the current text-match rules (`report.py`); the other columns are unchanged. The first version counted stalls such as "Let me check" as fabrication, so its numbers were higher: 20, 17, 18, 13, 2, 4, 10 and 13 for the rows below in order. Those old figures should not be quoted. The "Extra calls" column counts turns where the right tool was called along with another call; no run made a Home Assistant write next to a correct call. Models ran at their own default context size.
+
+[cols="3,1,1,1,1,1,1,1,1,1,1,1",options="header"]
+|===
+|Model / prompt |Right tool |Weather |Memory |Home Asst |False calls |Fabricated |Stalled |Extra calls |Follow-up |p50 / p95 total (s) |VRAM
+
+|nodie-qwen3.5:9b, master 2289372 (deployed) |67/93 (72%) |27/27 |9/18 |13/24 |0/87 |17 |3 |0 |5/18 (condensed) |0.54 / 0.80 |6.6 GB
+|nodie-qwen3.5:9b, master 9c82c43 (#120) |69/93 (74%) |27/27 |8/18 |16/24 |0/87 |18 |2 |0 |13/18 |0.59 / 0.85 |6.6 GB
+|nodie-qwen3.5:9b, #122 c6e71c0 |65/93 (70%) |23/27 |12/18 |15/24 |1/87 |16 |7 |1 |6/18 (condensed) |0.56 / 0.82 |6.6 GB
+|nodie-qwen3.5:9b, #122 d147d19 |73/93 (78%) |24/27 |11/18 |18/24 |1/87 |9 |6 |1 |15/18 |0.58 / 0.87 |6.6 GB
+|nodie-qwen3.5:9b, thinking low, 2289372 |85/93 (91%) |27/27 |18/18 |21/24 |8/87 |0 |2 |6 |6/18 (condensed) |1.38 / 5.66 |6.6 GB
+|ornith-1.5:9b (Q4_K_M), 9c82c43 |85/93 (91%) |27/27 |16/18 |21/24 |12/87 |4 |0 |3 |18/18 |0.45 / 0.92 |6.7 GB
+|mimo-v2.6:9b-q4_K_M, 9c82c43 |74/93 (80%) |27/27 |9/18 |16/24 |8/87 |10 |2 |5 |15/18 |0.52 / 1.03 |6.7 GB
+|gemma4:e4b-it-qat, 9c82c43 |40/93 (43%) |16/27 |2/18 |9/24 |3/87 |24 |1 |0 |16/18 |0.27 / 1.03 |4.5 GB
+|gemma4:12b-it-qat |colspan="11"|Not run: it spilled to the CPU even at 8k context (7.5 GB on the GPU).
+|===
+
+On every run, argument validity was 90% or better (`mimo` was lowest at 63/71). No run wrote a tool call as text or called a tool by its unprefixed name. The current model ran at about 93 to 99 tokens per second.
+
+Audio-gate cases (`<silent>`), 3 repetitions:
+
+[cols="3,1,1,1",options="header"]
+|===
+|Model / prompt |Overheard speech silenced |Real requests silenced |Unclear: asked "for me?"
+
+|nodie-qwen3.5:9b, #121 afcb18e |1/36 |0/33 |5/15
+|nodie-qwen3.5:9b, #122 c6e71c0 |0/36 |0/33 |3/15
+|nodie-qwen3.5:9b, #122 d147d19 |0/36 |0/33 |0/15
+|ornith-1.5:9b, #122 c6e71c0 |9/36 |0/33 |0/15
+|mimo-v2.6:9b, #122 c6e71c0 |4/36 |0/33 |2/15
+|gemma4:e4b, #122 c6e71c0 |36/36 |5/33 |2/15
+|===
+
+What the results show:
+
+* The current 9b never calls a tool by mistake. Its weakness is skipping a needed tool: 20 to 28 of 93 turns across the four 9b prompts. Most of those replies state something concrete anyway (9 to 18 of 93 by the text-match rule), and a few only stall. Memory questions are hit hardest: it invents names or says nothing is remembered without searching. Home Assistant writes are next: it says it can't control devices, or that it already did.
+* #120 (sending weather and Jellyfin results uncondensed) is the largest single gain. Follow-up answers go from 5/18 to 13/18. With condensed results, the model invented a dry forecast for a 90% chance of heavy rain.
+* Thinking (`reasoning_effort: low`) fixes most skipped tools (91%, no fabrications, 2 stalls). The cost is a p95 of 5.7 s and 8 false calls, 2 of them turning off lights without the wake name.
+* With the 9b, the `<silent>` instruction almost never produces silence: it chats about overheard TV instead. It doesn't silence real requests either.

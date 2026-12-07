@@ -156,10 +156,12 @@ test('the guide is wired into the avatar window, Settings and the web allow-list
     assert.ok(index.indexOf('modules/enrolment-flow.js') < index.indexOf('modules/enrolment-overlay.js'));
     assert.ok(index.indexOf('modules/enrolment-overlay.js') < index.indexOf('src="renderer.js"'));
     assert.match(index, /href="enrolment\.css"/);
-    assert.match(fs.readFileSync('settings.html', 'utf8'), /<button id="enrol-person" type="button">/);
+    assert.match(fs.readFileSync('settings.html', 'utf8'), /<button id="enrol-person" type="button"[^>]*>Set up face and voice<\/button>/);
+    // One entry point, the whole guide (consent, face, voice, name) unchanged.
     assert.match(fs.readFileSync('settings.js', 'utf8'), /el\('enrol-person'\)\.onclick = \(\) => api\.openEnrolment\('both'\)/);
-    assert.match(fs.readFileSync('settings.js', 'utf8'), /el\('enrol-face'\)\.onclick = \(\) => api\.openEnrolment\('face'\)/);
-    assert.match(fs.readFileSync('settings.html', 'utf8'), /data-enrol-slot="faces"><button id="enrol-face" type="button">/);
+    // Adding the missing half for someone uses the same guide, for just that half.
+    assert.match(fs.readFileSync('settings.js', 'utf8'), /\['Add their face', \(\) => api\.openEnrolment\('face'\)/);
+    assert.match(fs.readFileSync('settings.js', 'utf8'), /\['Add their voice', \(\) => api\.openEnrolment\('voice'\)/);
     const css = fs.readFileSync('enrolment.css', 'utf8');
     assert.match(css, /@media \(prefers-reduced-motion: reduce\)/);
     for (const file of ['modules/enrolment-flow.js', 'modules/enrolment-overlay.js', 'enrolment.css']) assert.ok(fs.readFileSync('lib/web-server.js', 'utf8').includes(`'${file}'`), file);
