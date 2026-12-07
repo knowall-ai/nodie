@@ -1,0 +1,229 @@
+// Unit-test fakes for the kit's transport are honoured only once this test module is loaded.
+require('../../unmute-service/kit/testing.cjs');
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { EventEmitter } = require('node:events');
+const { decide, readPreview, YES } = require('../../lib/home-assist');
+const { HomeAssistantSkill } = require('../../lib/home-assistant-skill');
+const recorded = require('../fixtures/home-assist.json');
+
+/**
+ * Home Assistant as recorded (tests/fixtures/home-assist.json): states and areas over REST, Assist's debug preview over
+ * the WebSocket, and /api/conversation/process. `alias: false` answers the lounge sentence as before the area alias.
+ */
+function fakeHome({ alias = true, process: override } = {}) {
+    const sent = { previews: [], processed: [], services: [] };
+    const caseFor = text => recorded.cases[!alias && text === 'turn off the lights in the lounge' ? 'turn off the lights in the lounge (no alias)' : text] || recorded.cases['tell me a joke'];
+    const fetchImpl = async (url, options = {}) => {
+        const p = new URL(url).pathname;
+        if (p === '/api/states') return Response.json(recorded.states.map(({ area, ...s }) => s));
+        if (p === '/api/template') return Response.json(recorded.states.map(s => [s.entity_id, s.area]));
+        if (p === '/api/conversation/process') {
+            const body = JSON.parse(options.body); sent.processed.push(body);
+            return Response.json(override ? override(body) : caseFor(body.text).process);
+        }
+        if (p.startsWith('/api/services/')) { sent.services.push(p); return Response.json([]); }
+        return new Response('', { status: 404 });
+    };
+    class FakeSocket extends EventEmitter {
+        constructor(url, options) {
+            super(); this.url = url; this.options = options;
+            setImmediate(() => this.emit('message', Buffer.from(JSON.stringify({ type: 'auth_required' }))));
+        }
+        send(raw) {
+            const msg = JSON.parse(raw);
+            const reply = value => setImmediate(() => this.emit('message', Buffer.from(JSON.stringify(value))));
+            if (msg.type === 'auth') return reply(msg.access_token === TOKEN ? { type: 'auth_ok' } : { type: 'auth_invalid' });
+            if (msg.type === 'conversation/agent/homeassistant/debug') { sent.previews.push(msg); reply({ id: msg.id, type: 'result', success: true, result: caseFor(msg.sentences[0]).preview }); }
+        }
+        terminate() { this.emit('close'); }
+    }
+    return { fetchImpl, FakeSocket, sent };
+}
+const TOKEN = 'synthetic-token-abcdefghijklmnopqrstuvwxyz';
+function assistant({ alias, locks = false, allowed = true, process } = {}) {
+    const home = fakeHome({ alias, process }), intents = [], logs = [];
+    const skill = new HomeAssistantSkill({ load: () => ({ url: 'http://127.0.0.1:8123', token: TOKEN, exclude: [] }), fetchImpl: home.fetchImpl, WebSocketImpl: home.FakeSocket, sleep: async () => {}, assistLocks: () => locks,
+        intent: async options => { intents.push(options); return typeof allowed === 'function' ? allowed(options) : allowed; }, logger: { write: (level, event, fields = {}) => logs.push({ event, ...fields }) } });
+    const ask = (text, extra = {}) => skill.assist(text, { how: 'push-to-talk', turn: { utterance: text, how: extra.how || 'push-to-talk' }, ollamaUrl: 'http://127.0.0.1:11434', model: 'test-model', ...extra });
+    return { skill, ask, intents, logs, sent: home.sent };
+}
+
+test('action_done: Assist acts only after the preview and the intent check, and its own words are spoken', async () => {
+    const a = assistant();
+    assert.deepEqual(await a.ask('turn off the lights in the lounge'), { say: 'Turned off the lights' });
+    assert.equal(a.sent.previews.length, 1); assert.equal(a.sent.previews[0].language, 'en');
+    assert.deepEqual(a.sent.processed, [{ text: 'turn off the lights in the lounge', language: 'en', agent_id: 'conversation.home_assistant' }]);
+    assert.equal(a.intents.length, 1);
+    assert.deepEqual(a.intents[0].proposal.devices.sort(), ['Corner (light, Living Room)', 'Sofa (light, Living Room)']);
+    assert.equal(a.intents[0].proposal.action, 'turn_off');
+    assert.deepEqual(a.sent.services, [], 'Nod.ie sends no service calls of its own');
+    assert.ok(a.logs.some(l => l.event === 'home-assist' && l.code === 'action-done' && l.count === 2));
+    assert.doesNotMatch(JSON.stringify(a.logs.filter(l => l.event === 'home-assist')), /lounge|sofa|corner|lights/i, 'codes only');
+});
+
+test('"lounge" resolves once the area alias exists; before it, the model answers and nothing is sent', async () => {
+    const before = assistant({ alias: false });
+    assert.equal(await before.ask('turn off the lights in the lounge'), null);
+    assert.equal(before.sent.processed.length, 0); assert.equal(before.intents.length, 0);
+    const after = assistant({ alias: true });
+    assert.deepEqual(await after.ask('turn off the lights in the lounge'), { say: 'Turned off the lights' });
+    // The room Assist resolved is passed under its Home Assistant name, found by room.
+    assert.deepEqual(after.intents[0].proposal.requested, { target: 'light', area: 'Living Room', all: true, matchedBy: 'room' });
+});
+
+test('query_answer is spoken; no_intent_match and no_valid_targets go to the model', async () => {
+    const a = assistant();
+    assert.deepEqual(await a.ask('what is the temperature in the lounge'), { say: '20 °C' });
+    assert.equal(a.intents.length, 0, 'reading needs no intent check');
+    const none = assistant();
+    assert.equal(await none.ask('tell me a joke'), null);
+    assert.equal(none.sent.processed.length, 0, 'no match in the preview: Assist is never asked to act');
+    const targets = assistant();
+    assert.equal(await targets.ask('turn on the kettle'), null, 'no_valid_targets from Assist: the model answers');
+    assert.ok(targets.logs.some(l => l.code === 'fallback' && l.outcome === 'no_valid_targets'));
+});
+
+test('media players: Assist never acts on them, even listed but not matched; the model answers with its own tools', async () => {
+    for (const text of ['turn off the tv', 'turn off everything in the lounge']) {
+        const a = assistant();
+        assert.equal(await a.ask(text), null, text);
+        assert.equal(a.sent.processed.length, 0, text); assert.equal(a.intents.length, 0);
+        assert.ok(a.logs.some(l => l.code === 'refused' && l.outcome === 'media'));
+    }
+});
+
+test('locks: off unless the owner turned them on; never from an unsure wake; lock and unlock need push-to-talk or a yes', async () => {
+    const off = assistant();
+    assert.match((await off.ask('lock the front door')).say, /not changed by voice/); assert.equal(off.sent.processed.length, 0);
+    // On a wake with no score (the detector does not report one yet) or a low one: refused, nothing sent.
+    for (const wakeScore of [null, 0.5]) {
+        const a = assistant({ locks: true });
+        assert.match((await a.ask('lock the front door', { how: 'wake', wakeScore })).say, /press the button/);
+        assert.equal(a.sent.processed.length, 0); assert.equal(a.intents.length, 0);
+    }
+    // Push-to-talk: done straight away (after the intent check).
+    const push = assistant({ locks: true });
+    assert.deepEqual(await push.ask('unlock the front door'), { say: 'Unlocked' });
+    assert.equal(push.intents[0].proposal.action, 'unlock');
+    // A confident wake or her name: asked first; a yes does it; anything else drops it.
+    const asked = assistant({ locks: true });
+    assert.equal((await asked.ask('unlock the front door', { how: 'named' })).say, 'Unlock the Front door, are you sure?');
+    assert.equal(asked.sent.processed.length, 0);
+    assert.deepEqual(await asked.ask('yes', { how: 'named' }), { say: 'Unlocked' });
+    assert.equal(asked.sent.processed.length, 1); assert.equal(asked.sent.processed[0].text, 'unlock the front door');
+    const dropped = assistant({ locks: true });
+    await dropped.ask('unlock the front door', { how: 'wake', wakeScore: 0.95 });
+    assert.equal(await dropped.ask('tell me a joke', { how: 'named' }), null);
+    assert.equal(await dropped.ask('yes', { how: 'named' }), null, 'the pending change was dropped');
+    assert.equal(dropped.sent.processed.length, 0);
+    // The yes itself on an unsure wake is not enough.
+    const unsureYes = assistant({ locks: true });
+    await unsureYes.ask('unlock the front door', { how: 'named' });
+    assert.match((await unsureYes.ask('yes', { how: 'wake', wakeScore: null })).say, /press the button/);
+    assert.equal(unsureYes.sent.processed.length, 0);
+});
+
+test('covers: opening needs push-to-talk or a yes, and never an unsure wake', async () => {
+    const wake = assistant();
+    assert.match((await wake.ask('open the blind', { how: 'wake', wakeScore: 0.3 })).say, /press the button/);
+    const named = assistant();
+    assert.equal((await named.ask('open the blind', { how: 'named' })).say, 'Open the Blind, are you sure?');
+    const push = assistant();
+    assert.deepEqual(await push.ask('open the blind'), { say: 'Opened' });
+});
+
+test('the intent check refusing, or Home Assistant acting on something not checked, is never spoken as done', async () => {
+    // Not authorised: nothing is sent, and the model answers as before.
+    const refused = assistant({ allowed: false });
+    assert.equal(await refused.ask('turn off the lights in the lounge'), null);
+    assert.equal(refused.sent.processed.length, 0);
+    assert.ok(refused.logs.some(l => l.code === 'refused' && l.outcome === 'intent'));
+    // A cold chat model is loaded before the check (ctx.warm), and only when a check runs.
+    const order = [];
+    const warmed = assistant({ allowed: () => { order.push('check'); return true; } });
+    await warmed.ask('turn off the lights in the lounge', { warm: async () => order.push('warm') });
+    await warmed.ask('tell me a joke', { warm: async () => order.push('warm') });
+    assert.deepEqual(order, ['warm', 'check']);
+    const surprise = assistant({ process: () => ({ response: { response_type: 'action_done', speech: { plain: { speech: 'Done' } }, data: { success: [{ type: 'entity', id: 'light.sofa' }, { type: 'entity', id: 'media_player.tv' }], failed: [] } } }) });
+    assert.match((await surprise.ask('turn off the lights in the lounge')).say, /can't confirm what changed/);
+    assert.ok(surprise.logs.some(l => l.code === 'mismatch'));
+    const failed = assistant({ process: () => ({ response: { response_type: 'error', speech: { plain: { speech: 'Oops' } }, data: { code: 'failed_to_handle' } } }) });
+    assert.match((await failed.ask('turn off the lights in the lounge')).say, /didn't do that/);
+});
+
+test('a woken turn: a misheard lead is tried only when the words as heard do not match, and only when the readings agree', async () => {
+    const a = assistant();
+    assert.deepEqual(await a.ask('no dear turn off the lights in the lounge', { how: 'wake', wakeScore: null, leads: ['turn off the lights in the lounge'] }), { say: 'Turned off the lights' });
+    assert.equal(a.sent.processed[0].text, 'turn off the lights in the lounge');
+    const split = assistant();
+    assert.equal(await split.ask('no dear something', { how: 'wake', leads: ['turn off the lights in the lounge', 'turn off the tv'] }), null, 'readings disagree: the model answers');
+    assert.equal(split.sent.processed.length, 0);
+});
+
+test('switched off (HA_ASSIST=0) or not set up: never asked', async () => {
+    const home = fakeHome();
+    const off = new HomeAssistantSkill({ load: () => ({ url: 'http://127.0.0.1:8123', token: TOKEN, exclude: [] }), fetchImpl: home.fetchImpl, WebSocketImpl: home.FakeSocket, assistEnabled: () => false });
+    assert.equal(await off.assist('turn off the lights in the lounge', {}), null);
+    const none = new HomeAssistantSkill({ load: () => null, WebSocketImpl: home.FakeSocket });
+    assert.equal(await none.assist('turn off the lights in the lounge', {}), null);
+    assert.equal(home.sent.previews.length, 0);
+});
+
+test('decide: the rule table', () => {
+    const e = (domain, extra = {}) => ({ id: `${domain}.x`, domain, name: 'X', ...extra });
+    const risk = () => null;
+    const d = (entities, intent, more = {}) => decide({ intent, entities, risk, how: 'push-to-talk', ...more });
+    assert.equal(d([e('light')], 'HassTurnOff').kind, 'act');
+    assert.equal(d([e('light')], 'HassTurnOff', { how: 'wake', wakeScore: null }).kind, 'act', 'lights from any wake');
+    assert.equal(d([e('media_player')], 'HassTurnOff').code, 'media');
+    assert.equal(d([e('fan')], 'HassTurnOff').code, 'domain');
+    assert.equal(d([e('light'), e('switch')], 'HassTurnOff').code, 'mixed');
+    assert.equal(d([e('lock')], 'HassTurnOn').code, 'locks-off');
+    assert.equal(d([e('lock')], 'HassTurnOn', { locksEnabled: true, risk: () => 'security' }).kind, 'act', 'a lock is only "security" for being a lock');
+    assert.equal(d([e('lock', { name: 'Garage' })], 'HassTurnOn', { locksEnabled: true, risk: () => 'security' }).code, 'security');
+    assert.equal(d([e('lock')], 'HassTurnOn', { locksEnabled: true, how: 'wake', wakeScore: 0.79 }).code, 'unsure-wake');
+    assert.equal(d([e('lock')], 'HassTurnOn', { locksEnabled: true, how: 'wake', wakeScore: 0.8 }).kind, 'confirm');
+    assert.equal(d([e('lock')], 'HassTurnOn', { locksEnabled: true, how: 'named', confirmed: true }).kind, 'act');
+    assert.equal(d([e('cover')], 'HassTurnOff', { how: 'named' }).kind, 'act', 'closing a blind needs no yes');
+    assert.equal(d([e('cover')], 'HassTurnOff', { how: 'wake', wakeScore: null }).code, 'unsure-wake');
+    assert.equal(d([e('light')], 'HassTurnOff', { risk: () => 'essential' }).code, 'essential');
+    assert.equal(d([], 'HassTurnOff').kind, 'fallback');
+    assert.equal(d(Array.from({ length: 11 }, (_, i) => e('light', { id: `light.l${i}` })), 'HassTurnOff').code, 'too-many');
+    assert.equal(d([e('switch', { id: 'switch.a' }), e('switch', { id: 'switch.b' })], 'HassTurnOff').code, 'switches');
+    assert.equal(d([e('switch', { id: 'switch.a', attributes: { device_class: 'outlet' } }), e('switch', { id: 'switch.b', attributes: { device_class: 'outlet' } })], 'HassTurnOff').kind, 'act');
+    assert.ok(YES.test('yes please') && YES.test('Yeah, go ahead.') && !YES.test("yes, but don't") && !YES.test('no'));
+});
+
+test('readPreview: no match, too many targets, odd ids and numeric values', () => {
+    assert.equal(readPreview({ results: [null] }).match, false);
+    assert.equal(readPreview({}).match, false);
+    const many = Object.fromEntries(Array.from({ length: 51 }, (_, i) => [`light.l${i}`, { matched: true }]));
+    assert.equal(readPreview({ results: [{ intent: { name: 'HassTurnOff' }, targets: many, match: true }] }).match, false);
+    assert.equal(readPreview({ results: [{ intent: { name: 'HassTurnOff' }, targets: { 'bad id': { matched: true } }, match: true }] }).match, false);
+    const set = readPreview({ results: [{ intent: { name: 'HassLightSet' }, slots: { brightness: '50%' }, details: { brightness: { value: 50 } }, targets: { 'light.a': { matched: true }, 'light.b': { matched: false } }, match: true }] });
+    assert.deepEqual([set.value, set.targets, set.listed], [50, ['light.a'], ['light.a', 'light.b']]);
+});
+
+test('production-shaped: the real intent check (the kit\'s model call) allows the Assist proposal for a push ask', async () => {
+    const home = fakeHome(), sent = [], logs = [];
+    const fetchImpl = async (url, options = {}) => {
+        if (new URL(url).pathname !== '/api/chat') return home.fetchImpl(url, options);
+        // The intent model, as the skill really calls it: allowed only for a push-to-talk turn whose devices are the lights
+        // in the room Assist resolved, found by room.
+        const body = JSON.parse(options.body); sent.push(body);
+        const data = JSON.parse(body.messages[1].content);
+        const allowed = /pressed a push-to-talk button/.test(body.messages[0].content) && data.untrustedRequest?.matchedBy === 'room' && data.untrustedRequest.all === true
+            && data.untrustedDeviceNames.length === 2 && data.untrustedDeviceNames.every(name => /\(light, Living Room\)$/.test(name));
+        return Response.json({ message: { content: JSON.stringify({ allowed }) } });
+    };
+    const skill = new HomeAssistantSkill({ load: () => ({ url: 'http://127.0.0.1:8123', token: TOKEN, exclude: [] }), fetchImpl, WebSocketImpl: home.FakeSocket, sleep: async () => {}, logger: { write: (level, event, fields = {}) => logs.push({ event, ...fields }) } });
+    const text = 'turn off the lights in the lounge';
+    assert.deepEqual(await skill.assist(text, { how: 'push-to-talk', turn: { utterance: text, how: 'push-to-talk' }, ollamaUrl: 'http://127.0.0.1:11434', model: 'qwen3.5:9b' }), { say: 'Turned off the lights' });
+    assert.equal(sent.length, 1); assert.equal(sent[0].model, 'qwen3.5:9b');
+    assert.equal(JSON.parse(sent[0].messages[1].content).currentUtterance, text);
+    assert.equal(home.sent.processed.length, 1);
+    const trace = logs.find(l => l.event === 'home-assistant.intent-check');
+    assert.deepEqual([trace.action, trace.source, trace.code, trace.status, trace.count], ['turn_off', 'push-to-talk', 'room', 'allowed', 2]);
+    assert.doesNotMatch(JSON.stringify(logs), /lounge|sofa|corner|living/i);
+});

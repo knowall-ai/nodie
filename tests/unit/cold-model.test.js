@@ -2,7 +2,6 @@
 require('../../unmute-service/kit/testing.cjs');
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { HomeAssistantSkill } = require('../../lib/home-assistant-skill');
 const { LocalVoice } = require('../../lib/local-voice');
 const { CHAT_NUM_CTX } = require('../../lib/chat-context');
 
@@ -22,7 +21,8 @@ function localVoice({ homeAssistant, ps }) {
     } });
     return { voice, ollama, logs, push: text => voice.converse(null, { text, pushToTalk: true, persist: false, speak: false, controls: false, history: [] }) };
 }
-const skill = order => ({ tools: () => [haTool], handles: name => name === 'control_home_device', call: async () => { order.push('home-assistant'); return JSON.stringify({ status: 'confirmed' }); } });
+// Assist (lib/home-assist.js) loads a cold model through ctx.warm before its intent check, then acts.
+const skill = order => ({ tools: () => [haTool], handles: name => name === 'control_home_device', call: async () => '{}', assist: async (text, ctx) => { await ctx.warm(); order.push('home-assistant'); return { say: 'The lounge lights are off.' }; } });
 
 test('the fast path loads a cold chat model, at the turn context size, before the 4 s intent check', async () => {
     const v = localVoice({ homeAssistant: skill([]), ps: { models: [] } });
@@ -69,28 +69,6 @@ function fakeHomeAssistant(rows, areas) {
     };
     return { fetchImpl, services };
 }
-
-test('production-shaped push ask: lights with no room are matched by name, and the intent check is told so', async () => {
-    for (const [areas, expected] of [[{}, 'name'], [{ 'light.lounge_lamp': 'Lounge' }, 'room']]) {
-        const fake = fakeHomeAssistant([['light.lounge_lamp', 'Lounge Lamp']], areas), sent = [];
-        const fetchImpl = async (url, options = {}) => {
-            if (new URL(url).pathname !== '/api/chat') return fake.fetchImpl(url, options);
-            const body = JSON.parse(options.body); sent.push(body);
-            const shown = JSON.parse(body.messages[1].content);
-            return Response.json({ message: { content: JSON.stringify({ allowed: /matchedBy states how the home system found the devices/.test(body.messages[0].content) && ['room', 'name', 'mixed'].includes(shown.untrustedRequest?.matchedBy) }) } });
-        };
-        const traces = [];
-        const ha = new HomeAssistantSkill({ load: () => ({ url: 'http://127.0.0.1:8123', token: 'synthetic-token-abcdefghijklmnopqrstuvwxyz', exclude: [] }), fetchImpl, sleep: async () => {}, logger: { write: (level, event, fields = {}) => traces.push({ event, ...fields }) } });
-        const v = localVoice({ homeAssistant: ha, ps: { models: [{ name: 'qwen3.5:9b', context_length: CHAT_NUM_CTX }] } });
-        assert.equal((await v.push('Turn the lounge lights off.')).reply, 'The lounge lights are off.', expected);
-        assert.deepEqual(fake.services, ['turn_off:light.lounge_lamp']);
-        const shown = JSON.parse(sent[0].messages[1].content);
-        assert.equal(shown.untrustedRequest.matchedBy, expected);
-        assert.deepEqual(shown.untrustedDeviceNames, [expected === 'room' ? 'Lounge Lamp (light, Lounge)' : 'Lounge Lamp (light)']);
-        assert.match(sent[0].messages[0].content, /pressed a push-to-talk button/);
-        assert.equal(traces.find(t => t.event === 'home-assistant.intent-check').code, expected, 'the trace says how the devices were found');
-    }
-});
 
 test('matchedBy states only what the match established: the whole room name, no such room, or mixed', async () => {
     const ha = require('../../unmute-service/home-assistant.cjs');

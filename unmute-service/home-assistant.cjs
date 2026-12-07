@@ -495,4 +495,4 @@ function createHomeAssistantHost({ client, authorize }) {
     } });
 }
 
-module.exports = { definitions, createHomeAssistantHost, musicTools: music.tools, MUSIC_NAMES: music.NAMES, HomeAssistant, HomeAssistantError, loadHomeAssistantConfig, validateConfig, validateControl, checkControlIntent, runTool, tools, openAiTools, ACTIONS, CONTROL_DOMAINS, READ_DOMAINS, intentInstruction };
+module.exports = { matchedBy, KINDS, definitions, createHomeAssistantHost, musicTools: music.tools, MUSIC_NAMES: music.NAMES, HomeAssistant, HomeAssistantError, loadHomeAssistantConfig, validateConfig, validateControl, checkControlIntent, runTool, tools, openAiTools, ACTIONS, CONTROL_DOMAINS, READ_DOMAINS, intentInstruction };
