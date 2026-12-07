@@ -343,6 +343,10 @@
     [
       "Nodie, turn off all the lights",
       "All the lights have been switched off."
+    ],
+    [
+      "Nodie, lounge lights back on please",
+      "The lounge lights are back on."
     ]
   ],
   "deviceStateNotClaims": [
@@ -377,6 +381,10 @@
     [
       "Nodie, turn the lounge lamp off",
       "Check whether the lounge lamp is off."
+    ],
+    [
+      "Can you show the heating status please",
+      "The heating is on."
     ]
   ]
 }

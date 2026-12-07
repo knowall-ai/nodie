@@ -119,9 +119,10 @@ VERB_WORD = r"\b(?:" + '|'.join(_forms(_ALL_VERBS)) + r")\b"
 INHERENT_WORD = r"^(?:" + '|'.join(_forms([v for v in _ALL_VERBS if v[0] in INHERENT])) + r")$"
 REQUEST_VERB_WORD = r"\b(?:" + '|'.join(_forms(_ALL_VERBS) + REQUEST_EXTRA) + r")\b"
 # A home device said to be in a state ("The lounge lights are back on."): a claim only when the request named such a
-# device (see lib/action-claims.js STATE).
+# device change (see lib/action-claims.js STATE).
 DEVICE = r"(?:light|lamp|heating|heater|radiator|fan|plug|socket|blind|curtain)"
-DEVICE_REQUEST = r"\b" + DEVICE + r"s?\b"
+DEVICE_REQUEST = (r"^(?=.*\b" + DEVICE + r"s?\b)(?=.*(?:\b(?:turn|switch|put|flick|shut)\b.*\b(?:on|off)\b|\b" + DEVICE
+                  + r"s?\s+(?:back\s+)?(?:on|off)\b))")
 STATE_REST = r"(?:now\s+|back\s+|all\s+|both\s+|switched\s+|turned\s+)*(?:on|off)\b(?!\s+(?:a|an|the|your|my|at|by|for|until|from|and off)\b)"
 NOT_STATE_WORD = r"(?!(?:if|when|whenever|whether|once|unless|until|while|because|check|see|make sure|in case)\b)"
 STATE = (r"^(?:(?:the|your|all(?: of)?(?: the)?|both(?: of)?(?: the)?)\s+)?(?:" + NOT_STATE_WORD + r"[\w'-]+\s+){0,3}?" + DEVICE + r"(?:s?\s+(?:is|are|has been|have been)\s+|'s\s+)" + STATE_REST
