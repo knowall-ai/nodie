@@ -9,6 +9,8 @@
 const os = require('node:os');
 const path = require('node:path');
 const kit = require('./kit/index.cjs');
+// Unit-test fakes reach the transport only through the kit's test seams.
+const { seams } = require('./kit/testing.cjs');
 
 const DEFAULT_CONFIG_PATH = path.join(os.homedir(), '.config/nodie/downloads.json');
 const API_KEY = /^[A-Za-z0-9]{16,128}$/;
@@ -188,7 +190,7 @@ function createDownloads({ config, fetchImpl, timeoutMs = 4000, allowRemote = fa
     /** One request through the kit: local-network check, pinned connection, no redirects, streamed cap. */
     async function send(base, pathname, { method = 'GET', headers = {}, body, signal, deadline, acceptStatus = [] } = {}) {
         try {
-            return await kit.safeFetch(base + pathname, { method, headers, body, signal, deadline, timeoutMs, maxBytes: MAX_BODY, accept: 'application/json', acceptStatus, allowRemote: remoteOk(), ...(lookup ? { lookup } : {}), ...(fetchImpl ? { fetchImpl } : {}) });
+            return await kit.safeFetch(base + pathname, { method, headers, body, signal, deadline, timeoutMs, maxBytes: MAX_BODY, accept: 'application/json', acceptStatus, allowRemote: remoteOk(), ...seams({ fetchImpl, lookup }) });
         } catch (error) { throw new DownloadsError(downloadsCode(error?.code)); }
     }
     function readJson(response) {
@@ -293,7 +295,7 @@ const connection = {
 const DEFINITIONS = TOOLS.map(tool => kit.defineTool({ ...tool, effect: 'read', sensitivity: 'household' }));
 /** The tool host both voice modes serve. */
 function createDownloadsHost(client) {
-    return kit.createToolHost({ id: 'downloads', tools: DEFINITIONS, call: (name, args, ctx) => client.call(name, args, ctx) });
+    return kit.createToolHost({ id: 'downloads', trust: TRUST, maxChars: MAX_OUTPUT, tools: DEFINITIONS, call: (name, args, ctx) => client.call(name, args, ctx), timeoutResult: () => ({ status: 'unavailable', reason: 'The download service took too long to answer.', note: 'Do not guess what is downloading.' }) });
 }
 
 module.exports = { DEFAULT_CONFIG_PATH, TOOLS, DEFINITIONS, createDownloadsHost, TRUST, MAX_OUTPUT, DownloadsError, createDownloads, loadConfig, configFromEnv, allowRemoteFromEnv, validConfig, validArgs, normaliseArgs, humanEta, parseTimeleft, staticRefusal, hostRefusal, bounded, connection };

@@ -329,8 +329,10 @@ test('result codes: only known ones reach the page; a locked keyring is reported
 
 test('pinned fetch: connects to the checked addresses only, refuses redirects, caps the body and has a deadline', async () => {
     const { pinnedFetch } = require('../../lib/pinned-fetch');
+    const { checkedEndpoint } = require('../../unmute-service/kit/hosts.cjs');
+    const { seams } = require('../../unmute-service/kit/testing.cjs');
     const { EventEmitter } = require('node:events');
-    const lookup = () => {};
+    const checked = await checkedEndpoint('http://homeassistant.local:8123', { lookup: async () => [{ address: '192.168.1.20', family: 4 }] });
     let options;
     const reply = (status, chunks) => (url, opts, onResponse) => {
         options = opts;
@@ -338,13 +340,18 @@ test('pinned fetch: connects to the checked addresses only, refuses redirects, c
         req.end = () => setImmediate(() => { const res = new EventEmitter(); res.statusCode = status; onResponse(res); for (const c of chunks) res.emit('data', Buffer.from(c)); res.emit('end'); });
         return req;
     };
-    const ok = await pinnedFetch(lookup, { requestImpl: reply(200, ['{"a":1}']) })('http://homeassistant.local:8123/api/', { headers: { A: 'b' } });
-    assert.equal(options.lookup, lookup);
+    const ok = await pinnedFetch(checked, seams({ requestImpl: reply(200, ['{"a":1}']) }))('http://homeassistant.local:8123/api/', { headers: { A: 'b' } });
+    assert.equal(options.lookup, checked.lookup);
     assert.equal(ok.status, 200); assert.equal(await ok.text(), '{"a":1}');
-    await assert.rejects(pinnedFetch(lookup, { requestImpl: reply(302, []) })('http://x/'), /RedirectError/);
-    await assert.rejects(pinnedFetch(lookup, { requestImpl: reply(200, ['x'.repeat(10)]), maxBytes: 5 })('http://x/'), /TooLarge/);
+    const url = 'http://homeassistant.local:8123/x';
+    await assert.rejects(pinnedFetch(checked, seams({ requestImpl: reply(302, []) }))(url), /RedirectError/);
+    await assert.rejects(pinnedFetch(checked, { maxBytes: 5, ...seams({ requestImpl: reply(200, ['x'.repeat(10)]) }) })(url), /TooLarge/);
     const hang = () => { const req = new EventEmitter(); req.end = () => {}; req.destroy = () => {}; return req; };
-    await assert.rejects(pinnedFetch(lookup, { requestImpl: hang, timeoutMs: 30 })('http://x/'), /TimeoutError/);
+    await assert.rejects(pinnedFetch(checked, { timeoutMs: 30, ...seams({ requestImpl: hang }) })(url), /TimeoutError/);
+    // Only the kit's own check result counts, and only for the host it checked.
+    await assert.rejects(pinnedFetch(checked, seams({ requestImpl: reply(200, ['{}']) }))('http://other.local:8123/'), /bad-check/);
+    assert.throws(() => pinnedFetch(() => {}), /bad-check/);
+    assert.throws(() => pinnedFetch(null), /bad-check/);
 });
 
 test('Send with a keyring that can no longer open a saved key: says locked, and leaves the file alone', async () => {

@@ -26,6 +26,8 @@ async function probe(fetchImpl, url, options = {}) {
     try { return await fetchImpl(url, { redirect: 'error', signal: AbortSignal.timeout(options.timeoutMs || TIMEOUT_MS), ...options }); }
     catch (error) { return fail(error?.name === 'TimeoutError' ? 'timeout' : 'unreachable'); }
 }
+/** Test's transport when the store gave none: the kit (local network only, pinned, capped, no redirects). */
+const defaultFetch = (options = {}) => require('../kit/safe-fetch.cjs').fetchLike({ timeoutMs: TIMEOUT_MS, maxBytes: 1024 * 1024, ...options });
 const statusCode = response => response.status === 401 || response.status === 403 ? 'refused-credentials' : response.status === 429 ? 'quota' : 'bad-reply';
 
 const FIELD_KINDS = Object.freeze(['address', 'text', 'secret', 'certificate']);
@@ -71,4 +73,4 @@ function defineConnection(manifest) {
     return Object.freeze({ ...manifest, fields: Object.freeze(fields.map(field => Object.freeze({ ...field }))) });
 }
 
-module.exports = { defineConnection, ConnectionError, fail, pick, passes, httpAddress, probe, statusCode, CONFIG_DIR, TIMEOUT_MS, FIELD_KINDS, PROBES };
+module.exports = { defineConnection, ConnectionError, fail, pick, passes, httpAddress, probe, defaultFetch, statusCode, CONFIG_DIR, TIMEOUT_MS, FIELD_KINDS, PROBES };

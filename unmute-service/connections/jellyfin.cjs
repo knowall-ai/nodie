@@ -1,5 +1,5 @@
 /** Jellyfin library: read-only search, details and what is new. */
-const { defineConnection, httpAddress, probe, fail, passes, statusCode } = require('./helpers.cjs');
+const { defineConnection, httpAddress, probe, defaultFetch, fail, passes, statusCode } = require('./helpers.cjs');
 
 module.exports = defineConnection({
     id: 'jellyfin', name: 'Jellyfin library', description: 'Lets Nodie find films, programmes and music in your library.', doc: 'README.md',
@@ -22,7 +22,7 @@ module.exports = defineConnection({
     },
     settings: {
         normalise: input => passes(() => ({ ...require('../jellyfin-core.cjs').validConfig({ url: httpAddress(input.url), apiKey: String(input.apiKey || '').trim(), userId: String(input.userId || '').trim() }) })),
-        async test(config, { fetchImpl = fetch } = {}) {
+        async test(config, { fetchImpl = defaultFetch() } = {}) {
             const response = await probe(fetchImpl, config.url + '/System/Info', { headers: { Accept: 'application/json', Authorization: `MediaBrowser Client="Nodie", Device="Nodie", DeviceId="nodie-voice", Version="1.1.0", Token="${config.apiKey}"` } });
             if (!response.ok) fail(statusCode(response));
         }

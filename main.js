@@ -22,9 +22,11 @@ function start() {
     // Settings → Connections: connections saved by the owner, secrets in the OS keyring (lib/connection-store.js).
     const unmuteMcpFile=()=>path.join(env.getConfig('NODIE_UNMUTE_DIR')||path.join(__dirname,'unmute-service'),'generated/mcp.json');
     let onConnectionChange=()=>{},jellyfinAtStart=false;
+    // One remote switch for every connection: Settings Test, saved connections, local voice and the bridges.
+    // Local-network addresses only (LAN names that resolve privately included) unless NODIE_ALLOW_REMOTE_CONNECTIONS=1 (or NODIE_ALLOW_REMOTE_AI=1).
+    const remoteConnections=()=>require('./unmute-service/kit/hosts.cjs').allowRemoteConnections(env.getConfig);
     const connectionStore=new(require('./lib/connection-store').ConnectionStore)({store,safeStorage,mcpFile:unmuteMcpFile,
-        // Local-network addresses only, like the AI endpoints (#135), unless NODIE_ALLOW_REMOTE_CONNECTIONS=1.
-        allowRemote:()=>['1','true','yes'].includes(String(env.getConfig('NODIE_ALLOW_REMOTE_CONNECTIONS')||'').toLowerCase()),
+        allowRemote:remoteConnections,
         voiceMode:()=>config().VOICE_MODE==='local'?'local':'unmute',
         // Local voice builds its Jellyfin tools at start-up: a first Jellyfin connection needs a restart.
         restartNeeded:id=>id==='jellyfin'&&!jellyfinAtStart,
@@ -44,7 +46,6 @@ function start() {
     void journal.load().catch(()=>console.warn('Event journal unavailable'));
     const nodeConnections=require('./lib/node-connections');
     // Runtime node status goes through the integration kit: local network only (unless the owner allowed remote connections), pinned, capped.
-    const remoteConnections=()=>['1','true','yes'].includes(String(env.getConfig('NODIE_ALLOW_REMOTE_CONNECTIONS')||'').toLowerCase());
     const nodeClients={bitcoin:()=>{const c=savedConfig('bitcoin');return c?nodeConnections.bitcoinClient(c,{allowRemote:remoteConnections()}):null;},lnd:()=>{const c=savedConfig('lnd');try{return c?nodeConnections.lndClient(c,{allowRemote:remoteConnections()}):null;}catch{return null;}}};
     const nodePublisher=new(require('./lib/node-status-publisher').NodeStatusPublisher)(path.join(require('node:os').homedir(),'.config/nodie/events/node-status.json'),{snapshot:()=>require('./lib/node-snapshot').nodeSnapshot({clients:nodeClients})});
     nodePublisher.start();app.on('before-quit',()=>nodePublisher.stop());
@@ -55,7 +56,7 @@ function start() {
     // In Unmute mode LOCAL_LLM_MODEL may be unset; the voice service then answers with LLM_MODEL from Ollama.
     const voiceConfig = (key, fallback = null) => key === 'LOCAL_LLM_MODEL' ? env.getConfig(key) || env.LLM_MODEL || fallback : env.getConfig(key, fallback);
     // Home Assistant and Jellyfin: a connection saved in Settings is used before the private setup file.
-    const homeAssistant = new (require('./lib/home-assistant-skill').HomeAssistantSkill)({ logger, load: file => savedConfig('home-assistant') || require('./unmute-service/home-assistant.cjs').loadHomeAssistantConfig(file) });
+    const homeAssistant = new (require('./lib/home-assistant-skill').HomeAssistantSkill)({ logger, allowRemote: remoteConnections, allowRemoteModel: () => require('./lib/ai-endpoints').allowRemoteAi(env.getConfig), load: file => savedConfig('home-assistant') || require('./unmute-service/home-assistant.cjs').loadHomeAssistantConfig(file) });
     const jellyfin = require('./lib/jellyfin').createJellyfinSkill({ config: voiceConfig, saved: () => savedConfig('jellyfin') });
     jellyfinAtStart = Boolean(jellyfin);
     const voice = new LocalVoice({ config: voiceConfig, logger, historyStore, journal, speakerRecognition, sofaScreen, homeAssistant, jellyfin, avatarEnabled: () => config().AVATAR_ENABLED, diagnostics: () => diagnostics.status() });

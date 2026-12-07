@@ -351,7 +351,8 @@ test('never connects to a remote host (unless the owner allows remote services)'
     await until(() => h.logs.some(l => l.event === 'doorbell.refused'));
     assert.equal(constructed, 0);
     assert.equal(h.logs.find(l => l.event === 'doorbell.refused').code, 'remote-host');
-    assert.equal(await probe({ load: () => ({ url: 'https://ha.example.com', token: TOKEN }), WebSocketImpl: Never }), 'remote-host');
+    // A name is looked up: refused because it resolves to a public address.
+    assert.equal(await probe({ load: () => ({ url: 'https://ha.example.com', token: TOKEN }), WebSocketImpl: Never, lookup: async () => [{ address: '93.184.216.34', family: 4 }] }), 'remote-host');
     assert.equal(constructed, 0);
 });
 

@@ -11,5 +11,8 @@ module.exports = {
     ...require('./untrusted.cjs'),
     ...require('./log.cjs'),
     ...require('./intent.cjs'),
-    ...require('./tool.cjs')
+    ...require('./tool.cjs'),
+    ...require('./poller.cjs'),
+    ...require('./worker.cjs')
 };
+// Test seams (kit/testing.cjs) are deliberately not re-exported here.

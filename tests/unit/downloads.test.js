@@ -186,7 +186,8 @@ test('remote hosts are refused without contacting them unless the owner opted in
     const calls = [];
     const impl = async url => { calls.push(url); return Response.json({ records: [] }); };
     const remote = { radarr: { url: 'https://radarr.example.com', apiKey: RADARR_KEY } };
-    const refused = await createDownloads({ config: remote, fetchImpl: impl }).call('download_progress', {});
+    // The name resolves to a public address (a fake lookup), so it is refused before any request.
+    const refused = await createDownloads({ config: remote, fetchImpl: impl, lookup: async () => [{ address: '93.184.216.34', family: 4 }] }).call('download_progress', {});
     assert.equal(refused.status, 'unavailable');
     assert.match(refused.reason, /not on the local network/);
     assert.deepEqual(calls, []);
@@ -259,7 +260,8 @@ test('Unmute MCP config is opt-in, rewrites loopback to the Docker host and refu
     assert.equal(downloads.env.NODIE_ALLOW_REMOTE_AI, undefined);
     settings.DOWNLOADS_DOCKER_HOST = 'radarr';
     assert.equal(JSON.parse(downloadsMcpServers(get).downloads.env.DOWNLOADS_CONFIG).radarr.url, 'http://radarr:7878');
-    const remote = privateConfig(t, { radarr: { url: 'https://radarr.example.com', apiKey: RADARR_KEY } });
+    // Prepare refuses what no lookup can rescue (a public IP address); names are checked by the bridge on every request.
+    const remote = privateConfig(t, { radarr: { url: 'https://203.0.113.7', apiKey: RADARR_KEY } });
     assert.throws(() => downloadsMcpServers((k, d) => ({ DOWNLOADS_CONFIG_PATH: remote })[k] ?? d), e => /not on the local network/.test(e.message) && !e.message.includes(RADARR_KEY));
     assert.equal(downloadsMcpServers((k, d) => ({ DOWNLOADS_CONFIG_PATH: remote, NODIE_ALLOW_REMOTE_AI: '1' })[k] ?? d).downloads.env.NODIE_ALLOW_REMOTE_AI, '1');
     if (process.platform !== 'win32') { fs.chmodSync(file, 0o644); assert.throws(() => downloadsMcpServers(get), e => /not-private/.test(e.message) && !e.message.includes(RADARR_KEY)); }

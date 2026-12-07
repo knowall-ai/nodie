@@ -1,6 +1,6 @@
 /** Home Assistant: home status, and device and music control behind the turn-intent check. */
 const path = require('node:path');
-const { defineConnection, httpAddress, probe, fail, pick, passes, statusCode, CONFIG_DIR } = require('./helpers.cjs');
+const { defineConnection, httpAddress, probe, defaultFetch, fail, pick, passes, statusCode, CONFIG_DIR } = require('./helpers.cjs');
 
 module.exports = defineConnection({
     id: 'home-assistant', name: 'Home Assistant', description: 'Lets Nodie check and switch your lights and devices.', doc: 'docs/HOME-ASSISTANT.adoc',
@@ -22,7 +22,7 @@ module.exports = defineConnection({
         // Settings with no field in the form (exclude list, music players) come from the setup file.
         extras: data => pick(data, ['exclude', 'music']),
         normalise: (input, extras = {}) => passes(() => require('../home-assistant.cjs').validateConfig({ ...extras, url: httpAddress(input.url), token: String(input.token || '').trim() })),
-        async test(config, { fetchImpl = fetch } = {}) {
+        async test(config, { fetchImpl = defaultFetch() } = {}) {
             const response = await probe(fetchImpl, config.url + '/api/', { headers: { Authorization: `Bearer ${config.token}`, Accept: 'application/json' } });
             if (!response.ok) fail(statusCode(response));
         }

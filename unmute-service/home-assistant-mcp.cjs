@@ -18,14 +18,16 @@ const CONFIG_VARS = ['HA_URL', 'HA_TOKEN', 'HA_EXCLUDE', 'HA_MUSIC', 'HA_ALLOW_R
  */
 function createHomeAssistantServer({ env = process.env, turnEnv = env, fetchImpl, lookup, now = () => Date.now(), sleep } = {}) {
     let ha;
+    // One remote switch for the bridge: the prepare step writes HA_ALLOW_REMOTE (the owner's connections opt-in).
+    const remote = ['1', 'true', 'yes'].includes(String(env.HA_ALLOW_REMOTE || '').toLowerCase()) || kit.allowRemoteFromEnv(env);
     const client = () => {
         if (ha !== undefined) return ha;
         try {
-            ha = new core.HomeAssistant({ url: env.HA_URL, token: env.HA_TOKEN, exclude: JSON.parse(env.HA_EXCLUDE || '[]'), ...(env.HA_MUSIC ? { music: JSON.parse(env.HA_MUSIC) } : {}), allowRemote: ['1', 'true', 'yes'].includes(String(env.HA_ALLOW_REMOTE || '').toLowerCase()) || kit.allowRemoteFromEnv(env), fetchImpl, lookup, now, ...(sleep ? { sleep } : {}), budgetMs: 7500, requestTimeoutMs: 2500 });
+            ha = new core.HomeAssistant({ url: env.HA_URL, token: env.HA_TOKEN, exclude: JSON.parse(env.HA_EXCLUDE || '[]'), ...(env.HA_MUSIC ? { music: JSON.parse(env.HA_MUSIC) } : {}), allowRemote: remote, fetchImpl, lookup, now, ...(sleep ? { sleep } : {}), budgetMs: 7500, requestTimeoutMs: 2500 });
         } catch { ha = null; }
         return ha;
     };
-    const authorize = (proposal, ctx) => core.checkControlIntent({ ...(fetchImpl ? { fetchImpl } : {}), url: env.HA_INTENT_LLM_URL, model: env.HA_INTENT_LLM_MODEL, turn: ctx.turn, proposal, timeoutMs: Math.max(1, Math.min(3500, ctx.deadline.left() - 1500)), numCtx: Number.parseInt(env.HA_INTENT_NUM_CTX, 10) || 8192 });
+    const authorize = (proposal, ctx) => core.checkControlIntent({ ...(fetchImpl ? { fetchImpl } : {}), allowRemote: remote, signal: ctx.signal, url: env.HA_INTENT_LLM_URL, model: env.HA_INTENT_LLM_MODEL, turn: ctx.turn, proposal, timeoutMs: Math.max(1, Math.min(3500, ctx.deadline.left() - 1500)), numCtx: Number.parseInt(env.HA_INTENT_NUM_CTX, 10) || 8192 });
     const host = core.createHomeAssistantHost({ client, authorize });
     // Music tools exist only when the owner configured music players (HA_MUSIC).
     const listed = () => host.tools.filter(tool => env.HA_MUSIC || !core.MUSIC_NAMES.has(tool.name));

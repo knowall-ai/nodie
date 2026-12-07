@@ -20,8 +20,8 @@ module.exports = defineConnection({
             if (!/^-----BEGIN CERTIFICATE-----[\s\S]+-----END CERTIFICATE-----$/.test(certificate) || certificate.length > 8192) fail('bad-certificate');
             return { url: httpAddress(input.url, ['https:']), macaroon: nodes().macaroonBytes(macaroon).toString('hex'), certificate };
         },
-        async test(config, { request, lookup } = {}) {
-            try { await nodes().lndClient(config, { ...(request ? { request } : {}), ...(lookup ? { lookup } : {}) }).get('/v1/getinfo'); }
+        async test(config, { request, checked } = {}) {
+            try { await nodes().lndClient(config, { ...(request ? { request } : {}), ...(checked ? { checked } : {}) }).get('/v1/getinfo'); }
             catch (error) { fail(error.code || 'unreachable'); }
         }
     }

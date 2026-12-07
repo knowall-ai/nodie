@@ -4,7 +4,7 @@
  */
 const os = require('node:os');
 const path = require('node:path');
-const { defineConnection, probe, fail, pick, statusCode, CONFIG_DIR } = require('./helpers.cjs');
+const { defineConnection, probe, defaultFetch, fail, pick, statusCode, CONFIG_DIR } = require('./helpers.cjs');
 
 module.exports = defineConnection({
     id: 'weather', name: 'Met Office weather', description: 'The forecast for where you live.', doc: 'docs/WEATHER.adoc',
@@ -31,6 +31,7 @@ module.exports = defineConnection({
     settings: {
         // A well-known public service: no address to check.
         remote: true,
+        allowHosts: [require('../weather.cjs').API_HOST],
         setupFile: path.join(CONFIG_DIR, 'weather.json'),
         extras: data => pick(data, ['timeZone', 'cacheMinutes', 'dailyCallLimit']),
         normalise(input, extras = {}) {
@@ -38,7 +39,7 @@ module.exports = defineConnection({
             return config || fail('invalid');
         },
         // One forecast request (it counts towards the daily allowance).
-        async test(config, { fetchImpl = fetch } = {}) {
+        async test(config, { fetchImpl = defaultFetch() } = {}) {
             const { API_BASE } = require('../weather.cjs');
             const url = new URL('daily', API_BASE);
             url.search = new URLSearchParams({ latitude: String(config.latitude), longitude: String(config.longitude), excludeParameterMetadata: 'true' });

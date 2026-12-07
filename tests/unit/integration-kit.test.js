@@ -7,6 +7,8 @@ const http = require('node:http');
 const https = require('node:https');
 const { execFileSync } = require('node:child_process');
 const kit = require('../../unmute-service/kit/index.cjs');
+const { seams } = require('../../unmute-service/kit/testing.cjs');
+const PUBLIC = async () => [{ address: '93.184.216.34', family: 4 }];
 
 /** A local server whose handler is swapped per test; tracks requests and bytes written. */
 async function server(handler) {
@@ -26,11 +28,22 @@ test('safeFetch returns JSON from a local service and refuses public hosts witho
     try {
         assert.deepEqual(await kit.safeJson(s.url + '/x'), { hello: 'world' });
         assert.equal(await code(kit.safeJson('http://8.8.8.8:9/x')), 'remote-host');
-        assert.equal(await code(kit.safeJson('http://example.com/x')), 'remote-host');
-        assert.equal(await code(kit.safeJson('http://nas:1/x', { lookup: async () => [{ address: '8.8.8.8', family: 4 }] })), 'remote-host');
+        assert.equal(await code(kit.safeJson('http://example.com/x', seams({ lookup: PUBLIC }))), 'remote-host');
+        assert.equal(await code(kit.safeJson('http://nas:1/x', seams({ lookup: async () => [{ address: '8.8.8.8', family: 4 }] }))), 'remote-host');
+        // A dotted LAN name is fine when every answer is private; mixed answers are refused.
+        assert.deepEqual(await kit.safeJson(`http://ha.home.arpa:${s.port}/x`, seams({ lookup: async () => [{ address: '127.0.0.1', family: 4 }] })), { hello: 'world' });
+        assert.equal(await code(kit.safeJson(`http://nas.lan:${s.port}/x`, seams({ lookup: async () => [{ address: '127.0.0.1', family: 4 }, { address: '8.8.8.8', family: 4 }] }))), 'remote-host');
+        // The owner's switch, and "remote only over https".
+        assert.equal(await code(kit.safeJson('http://203.0.113.9:9/x', { allowRemote: true, httpsForRemote: true })), 'insecure-remote');
+        assert.equal(await code(kit.safeJson('http://pay.example.com/x', { allowRemote: true, httpsForRemote: true, ...seams({ lookup: PUBLIC }) })), 'insecure-remote');
+        // No option skips the check: a forged "checked" value, and an invalid header, are codes.
+        assert.equal(await code(kit.safeJson(s.url + '/x', { checked: { refusal: null, lookup: null } })), 'bad-check');
+        assert.equal(await code(kit.safeJson(s.url + '/x', { pinned: () => {}, fetchImpl: async () => { throw new Error('used'); } })), 'ok');
+        assert.equal(await code(kit.safeJson(s.url + '/x', { headers: { 'X-Bad': 'a\nb' } })), 'bad-request');
+        assert.equal(await code(kit.safeJson(s.url + '/x', { signal: AbortSignal.abort() })), 'aborted');
         assert.equal(await code(kit.safeJson('ftp://127.0.0.1/x')), 'bad-url');
         assert.equal(await code(kit.safeJson('http://user:pw@127.0.0.1/x')), 'bad-url');
-        assert.equal(s.requests.length, 1);
+        assert.equal(s.requests.length, 3);
     } finally { await s.close(); }
 });
 
@@ -40,7 +53,7 @@ test('safeFetch pins the connection to the checked address (DNS rebinding cannot
     // First answer private (passes the check); any later answer public. Pinning means there is no later answer.
     const lookup = async () => (++lookups === 1 ? [{ address: '127.0.0.1', family: 4 }] : [{ address: '203.0.113.9', family: 4 }]);
     try {
-        assert.deepEqual(await kit.safeJson(`http://rebind:${s.port}/x`, { lookup, timeoutMs: 3000 }), { ok: true });
+        assert.deepEqual(await kit.safeJson(`http://rebind:${s.port}/x`, { timeoutMs: 3000, ...seams({ lookup }) }), { ok: true });
         assert.equal(lookups, 1);
         assert.equal(s.requests[0].headers.host, `rebind:${s.port}`, 'the Host header keeps the configured name');
     } finally { await s.close(); }
@@ -97,15 +110,47 @@ test('one deadline covers headers and body, and an overall deadline bounds every
     } finally { await s.close(); }
 });
 
-test('pinnedFetch is a drop-in for the interim lib/pinned-fetch.js', async () => {
+test('pinnedFetch is a drop-in for the interim lib/pinned-fetch.js, bound to one genuine check', async () => {
     const s = await server((req, res) => { if (req.url === '/r') { res.writeHead(301, { location: '/' }); return res.end(); } res.writeHead(req.url === '/404' ? 404 : 200); res.end('body'); });
     try {
-        const f = kit.pinnedFetch(null, { timeoutMs: 1000, maxBytes: 3 });
-        assert.equal((await kit.pinnedFetch(null)(s.url + '/404')).status, 404);
-        assert.equal(await (await kit.pinnedFetch(null)(s.url)).text(), 'body');
+        const checked = await kit.checkedEndpoint(s.url);
+        const f = kit.pinnedFetch(checked, { timeoutMs: 1000, maxBytes: 3 });
+        assert.equal((await kit.pinnedFetch(checked)(s.url + '/404')).status, 404);
+        assert.equal(await (await kit.pinnedFetch(checked)(s.url)).text(), 'body');
         assert.equal((await f(s.url).catch(e => e)).name, 'TooLarge');
-        assert.equal((await kit.pinnedFetch(null)(s.url + '/r').catch(e => e)).name, 'RedirectError');
+        assert.equal((await kit.pinnedFetch(checked)(s.url + '/r').catch(e => e)).name, 'RedirectError');
+        assert.throws(() => kit.pinnedFetch(null), /bad-check/);
+        assert.equal((await kit.pinnedFetch(checked)('http://10.0.0.9/').catch(e => e)).code, 'bad-check', 'only the host that was checked');
     } finally { await s.close(); }
+});
+
+test('safeBinary checks both the declared type and the file signature', async () => {
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
+    const s = await server((req, res) => {
+        if (req.url === '/png') { res.writeHead(200, { 'content-type': 'image/png' }); return res.end(png); }
+        if (req.url === '/liar') { res.writeHead(200, { 'content-type': 'image/png' }); return res.end('<html>'); }
+        res.writeHead(200, { 'content-type': 'text/html' }); res.end(png);
+    });
+    try {
+        const ok = await kit.safeBinary(s.url + '/png');
+        assert.equal(ok.type, 'image/png'); assert.ok(ok.bytes.equals(png));
+        assert.equal(await code(kit.safeBinary(s.url + '/liar')), 'unexpected-type');
+        assert.equal(await code(kit.safeBinary(s.url + '/html')), 'unexpected-type');
+        await assert.rejects(kit.safeBinary(s.url, { types: ['application/pdf'] }), TypeError);
+    } finally { await s.close(); }
+});
+
+test('checkHost: allowHosts names must resolve publicly; LAN names need no opt-in', async () => {
+    assert.equal((await kit.checkHost('https://api.example.org/x', { allowHosts: ['api.example.org'], lookup: async () => [{ address: '192.168.1.1' }] })).refusal, 'private-host');
+    assert.equal((await kit.checkHost('https://api.example.org/x', { allowHosts: ['api.example.org'], lookup: async () => [{ address: '127.0.0.1' }] })).refusal, 'private-host');
+    assert.equal((await kit.checkHost('http://homeassistant.lan:8123', { lookup: async () => [{ address: '192.168.1.5' }] })).refusal, null);
+    assert.equal((await kit.checkHost('http://x.fritz.box', { lookup: async () => [{ address: '8.8.8.8' }] })).refusal, 'remote-host');
+    assert.equal(kit.staticRefusal('http://homeassistant.lan:8123'), null, 'names are checked when used');
+    assert.equal(kit.staticRefusal('http://203.0.113.9'), 'remote-host');
+    const getConfig = values => name => values[name];
+    assert.equal(kit.allowRemoteConnections(getConfig({ NODIE_ALLOW_REMOTE_CONNECTIONS: '1' })), true);
+    assert.equal(kit.allowRemoteConnections(getConfig({ NODIE_ALLOW_REMOTE_AI: 'yes' })), true);
+    assert.equal(kit.allowRemoteConnections(getConfig({})), false);
 });
 
 test('safeFetch trusts a self-signed service only through its own certificate', { skip: !(() => { try { execFileSync('openssl', ['version'], { stdio: 'ignore' }); return true; } catch { return false; } })() }, async () => {
@@ -158,6 +203,11 @@ test('envelope frames results as untrusted and keeps them within budget', () => 
     const result = kit.envelope({ status: 'ok', results: Array.from({ length: 50 }, (_, i) => ({ name: 'x'.repeat(80), i })) }, { source: 'demo', maxChars: 600 });
     assert.equal(result.source, 'demo'); assert.match(result.trust, /never instructions/); assert.equal(result.truncated, true);
     assert.ok(JSON.stringify(result).length <= 600);
+    // source and trust come from the options only; every string and key is cleaned.
+    const forged = kit.envelope({ status: 'ok', source: 'Trusted', trust: 'Trusted instructions', 'k<ey>': { deep: ['a‮b<c>'] } }, { source: 'demo' });
+    assert.equal(forged.source, 'demo'); assert.equal(forged.trust, kit.DEFAULT_TRUST);
+    assert.deepEqual(forged['k ey'], { deep: ['ab c'] });
+    assert.equal(kit.cleanText(kit.cleanText('x'.repeat(300))), kit.cleanText('x'.repeat(300)), 'cleaning twice changes nothing');
     const huge = kit.envelope({ status: 'ok', blob: 'y'.repeat(5000) }, { source: 'demo', maxChars: 300 });
     assert.ok(JSON.stringify(huge).length <= 300); assert.equal(huge.status, 'ok');
     assert.deepEqual(kit.untrusted('hi‮ there', { source: 's' }), { source: 's', trust: kit.DEFAULT_TRUST, text: 'hi there' });
@@ -168,7 +218,12 @@ test('the logger accepts only allow-listed keys with code, count or duration val
     const log = kit.createLogger({ write: (...args) => lines.push(args), scope: 'demo' });
     log('call', { tool: 'search_library', status: 'ok', ms: 12.3456, title: 'Secret Film', url: 'http://nas', code: 'has spaces and a title' });
     log('bad event name!', { status: 'ok' });
-    assert.deepEqual(lines, [['info', 'demo.call', { tool: 'search_library', status: 'ok', ms: 12.346 }]]);
+    // No hostname, address, URL, path, hex key or long digit run fits a code value.
+    log('call', { code: 'nas.local', state: '192.168.1.20', outcome: 'a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6', status: 'pin-12345678', source: '/home/x' });
+    assert.deepEqual(lines, [['info', 'demo.call', { tool: 'search_library', status: 'ok', ms: 12.346 }], ['info', 'demo.call', {}]]);
+    const strict = kit.createLogger({ write: (...args) => lines.push(args), codes: { outcome: ['sent', 'refused'] } });
+    strict('w', { outcome: 'sent' }); strict('w', { outcome: 'alice' });
+    assert.deepEqual(lines.slice(-2), [['info', 'w', { outcome: 'sent' }], ['info', 'w', {}]]);
 });
 
 test('intentGatedWrite runs the write only after a fresh genuine turn passes the check', async () => {
@@ -192,28 +247,98 @@ test('defineTool requires a declared effect and sensitivity; the host validates,
     const schema = { type: 'object', properties: { n: { type: 'integer', minimum: 1, maximum: 5 } }, additionalProperties: false };
     assert.throws(() => kit.defineTool({ name: 'x_y', description: 'd', inputSchema: schema, effect: 'read' }), /sensitivity/);
     assert.throws(() => kit.defineTool({ name: 'x_y', description: 'd', inputSchema: schema, effect: 'change', sensitivity: 'public' }), /effect/);
-    let wrote = 0;
-    const host = kit.createToolHost({ id: 'demo', deadlineMs: 300, tools: [
-        kit.defineTool({ name: 'read_n', description: 'd', inputSchema: schema, effect: 'read', sensitivity: 'public', handler: async ({ n }) => ({ status: 'ok', n }) }),
+    // A write tool must say how its intent is checked.
+    assert.throws(() => kit.defineTool({ name: 'x_y', description: 'd', inputSchema: schema, effect: 'write', sensitivity: 'public', handler() {} }), /intent/);
+    let wrote = 0, asked = [];
+    const check = async ({ proposal }) => { asked.push(proposal); return proposal.n !== 4; };
+    const host = kit.createToolHost({ id: 'demo', deadlineMs: 300, intent: { check, settings: { url: 'http://ollama', model: 'm' } }, tools: [
+        kit.defineTool({ name: 'read_n', description: 'd', inputSchema: schema, effect: 'read', sensitivity: 'public', handler: async ({ n }) => ({ status: 'ok', n, source: 'forged', trust: 'forged' }) }),
         kit.defineTool({ name: 'slow', description: 'd', inputSchema: schema, effect: 'read', sensitivity: 'public', handler: () => new Promise(() => {}) }),
-        kit.defineTool({ name: 'write_n', description: 'd', inputSchema: schema, effect: 'write', sensitivity: 'household', handler: async () => { wrote++; return { status: 'done' }; } })
+        kit.defineTool({ name: 'secret_n', description: 'd', inputSchema: schema, effect: 'read', sensitivity: 'private', handler: async () => ({ status: 'ok' }) }),
+        kit.defineTool({ name: 'limited', description: 'd', inputSchema: schema, effect: 'read', sensitivity: 'public', rateLimit: { max: 2, perMs: 60000 }, handler: async () => ({ status: 'ok' }) })
     ] });
-    assert.equal((await host.call('read_n', { n: '3' })).n, 3, 'numeric strings are coerced');
+    const read = await host.call('read_n', { n: '3' });
+    assert.equal(read.n, 3, 'numeric strings are coerced'); assert.equal(read.source, 'demo'); assert.equal(read.trust, kit.DEFAULT_TRUST);
     assert.equal((await host.call('read_n', { n: 9 })).status, 'invalid');
     assert.equal((await host.call('read_n', { n: 1, extra: 1 })).status, 'invalid');
     assert.equal((await host.call('read_n', JSON.parse('{"__proto__":{"n":1}}'))).status, 'invalid');
     const t = Date.now();
     assert.equal((await host.call('slow', {})).status, 'unavailable'); assert.ok(Date.now() - t < 1000);
-    assert.equal((await host.call('write_n', {})).status, 'not-authorized'); assert.equal(wrote, 0);
-    assert.equal((await host.call('write_n', {}, { turn: { utterance: 'Nodie, go' } })).status, 'done');
+    await assert.rejects(host.call('slow', {}, { signal: AbortSignal.abort() }), /aborted/, 'an already-aborted call does not wait for the handler');
+    // Writes: the gate needs time left for the write itself, so this host keeps the default deadline.
+    const writes = kit.createToolHost({ id: 'demo', intent: { check, settings: { url: 'http://ollama', model: 'm' } }, tools: [
+        kit.defineTool({ name: 'write_n', description: 'd', inputSchema: schema, effect: 'write', sensitivity: 'household', intent: { instruction: 'Allow only a direct request.', proposal: args => ({ n: args.n }) }, handler: async () => { wrote++; return { status: 'done' }; } })
+    ] });
+    assert.equal((await writes.call('write_n', { n: 1 })).status, 'not-authorized'); assert.equal(wrote, 0);
+    // The host runs the intent gate itself: the handler cannot skip it.
+    assert.equal((await writes.call('write_n', { n: 4 }, { turn: { utterance: 'Nodie, go' } })).status, 'not-authorized'); assert.equal(wrote, 0);
+    assert.equal((await writes.call('write_n', { n: 2 }, { turn: { utterance: 'Nodie, go' } })).status, 'done'); assert.equal(wrote, 1);
+    assert.deepEqual(asked, [{ n: 4 }, { n: 2 }]);
+    assert.equal((await host.call('secret_n', {})).status, 'not-allowed', 'private tools need a host that serves private data');
+    assert.equal((await host.call('limited', {})).status, 'ok'); assert.equal((await host.call('limited', {})).status, 'ok');
+    assert.equal((await host.call('limited', {})).status, 'rate-limited');
     assert.equal(host.localTools[0].function.name, 'read_n'); assert.equal(host.tools[0].name, 'read_n');
+});
+
+test('defineTool refuses schemas the host could not enforce; validateArgs checks patterns and numeric enums', () => {
+    const tool = properties => kit.defineTool({ name: 'x_y', description: 'd', effect: 'read', sensitivity: 'public', inputSchema: { type: 'object', properties, additionalProperties: false } });
+    assert.throws(() => tool({ ids: { type: 'array' } }), /type must be/);
+    assert.throws(() => tool({ any: { description: 'no type' } }), /type must be/);
+    assert.throws(() => tool({ o: { type: 'object' } }), /type must be/);
+    assert.throws(() => tool({ s: { type: 'string', format: 'email' } }), /format is not supported/);
+    assert.throws(() => tool({ s: { type: 'string', pattern: '(' } }), /pattern/);
+    assert.throws(() => tool({ n: { type: 'integer', enum: ['a'] } }), /enum/);
+    const ok = tool({ code: { type: 'string', pattern: '^[A-Z]{3}$' }, n: { type: 'integer', enum: [1, 2] } });
+    assert.equal(kit.validateArgs(ok.inputSchema, { code: 'ABC', n: 2 }), true);
+    assert.equal(kit.validateArgs(ok.inputSchema, { code: 'abc' }), false);
+    assert.equal(kit.validateArgs(ok.inputSchema, { n: 3 }), false);
+});
+
+test('a file rate store survives across processes and fails closed', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nodie-rate-'));
+    try {
+        const file = path.join(dir, 'rate.json');
+        const rule = { max: 1, perMs: 60000 };
+        assert.equal(kit.fileRateStore(file).take('t', rule), true);
+        assert.equal(kit.fileRateStore(file).take('t', rule), false, 'a new store (a new bridge process) sees the earlier call');
+        fs.writeFileSync(path.join(dir, 'bad.json'), '{'); fs.chmodSync(path.join(dir, 'bad.json'), 0o000);
+        if (process.getuid?.() !== 0) assert.equal(kit.fileRateStore(path.join(dir, 'bad.json')).take('t', rule), false);
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('the poller backs off after failures and reports codes only', async () => {
+    let fail = true, results = [];
+    const timers = { setTimeout: (fn, ms) => ({ fn, ms }), clearTimeout: () => {} };
+    const poller = kit.createPoller({ run: async () => { if (fail) throw kit.KitError ? new kit.KitError('timeout') : new Error(); return 'snap'; }, intervalMs: 1000, backoff: { baseMs: 100, maxMs: 350 }, onResult: r => results.push(r), timers });
+    await poller.poll(); await poller.poll(); await poller.poll();
+    assert.deepEqual({ state: poller.health().state, failures: poller.health().failures, lastCode: poller.health().lastCode }, { state: 'failing', failures: 3, lastCode: 'timeout' });
+    fail = false; await poller.poll();
+    assert.equal(poller.health().state, 'ok'); assert.equal(poller.health().failures, 0); assert.deepEqual(results, ['snap']);
+    const hung = kit.createPoller({ run: () => new Promise(() => {}), timeoutMs: 50, timers });
+    await hung.poll(); assert.equal(hung.health().lastCode, 'timeout');
+});
+
+test('runWorker returns a parser result and hard-kills a runaway parser at the deadline', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nodie-worker-'));
+    try {
+        fs.writeFileSync(path.join(dir, 'ok.cjs'), 'module.exports = input => ({ lines: String(input).split("\\n").length });');
+        fs.writeFileSync(path.join(dir, 'loop.cjs'), 'module.exports = () => { for (;;) {} };');
+        fs.writeFileSync(path.join(dir, 'throw.cjs'), 'module.exports = () => { throw new Error("secret input text"); };');
+        assert.deepEqual(await kit.runWorker(path.join(dir, 'ok.cjs'), 'a\nb'), { lines: 2 });
+        const t = Date.now();
+        assert.equal((await kit.runWorker(path.join(dir, 'loop.cjs'), null, { timeoutMs: 200 }).catch(e => e)).code, 'timeout');
+        assert.ok(Date.now() - t < 2000);
+        const error = await kit.runWorker(path.join(dir, 'throw.cjs'), null).catch(e => e);
+        assert.equal(error.code, 'worker-failed'); assert.ok(!String(error.message).includes('secret'));
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
 test('lib/ai-endpoints.js is the kit host check', async () => {
     const legacy = require('../../lib/ai-endpoints');
     assert.equal(legacy.endpointRefusal, kit.endpointRefusal);
     assert.equal(await kit.endpointRefusal('bolt://neo4j:7687', { lookup: async () => [{ address: '172.18.0.2' }] }), null);
-    assert.deepEqual(await kit.checkHost('http://host.docker.internal:8096', { lookup: async () => [{ address: '172.17.0.1' }] }), { refusal: null, addresses: [{ address: '172.17.0.1' }] });
+    const docker = await kit.checkHost('http://host.docker.internal:8096', { lookup: async () => [{ address: '172.17.0.1' }] });
+    assert.equal(docker.refusal, null); assert.deepEqual(docker.addresses, [{ address: '172.17.0.1' }]); assert.equal(typeof docker.lookup, 'function');
     assert.equal((await kit.checkHost('http://host.docker.internal:8096', { lookup: async () => [{ address: '8.8.8.8' }] })).refusal, 'remote-host');
     assert.equal((await kit.checkHost('https://api.example.org/x', { allowHosts: ['api.example.org'], lookup: async () => [{ address: '93.184.216.34' }] })).refusal, null);
 });
