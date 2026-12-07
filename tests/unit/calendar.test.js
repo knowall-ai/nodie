@@ -461,20 +461,25 @@ test('large ordinary feeds fit the production worker deadline, in a fresh worker
     assert.equal(again.truncated, true);
 });
 
-test('a TZID without its VTIMEZONE is not looked up again for every time: twice the feed, well under three times the work', () => {
+test('a TZID without its VTIMEZONE is not looked up again for every time: ical.js scans for zones a fixed number of times', () => {
     const { parseFeed, expand } = require('../../unmute-service/calendar-expand.cjs');
+    // The same ical.js module instance that calendar-expand.cjs loads.
+    const ICAL = require(require.resolve('ical.js', { paths: [path.join(__dirname, '../../unmute-service')] }));
     const from = Date.parse('2026-12-07T00:00:00Z'), to = from + 86400000;
-    // One-off events only, each with a TZID and no VTIMEZONE: without the zone seeding the lookups
-    // rescan the feed and doubling costs about ×4; with it about ×2.
+    // One-off events only, each with a TZID and no VTIMEZONE. Without the zone seeding, ical.js
+    // rescans the whole feed for a VTIMEZONE on every such time (n + 1 scans); with it, about once.
     const oneOffs = n => ics(...Array.from({ length: n }, (_, i) => vevent({ UID: `one-${i}`, SUMMARY: `Thing ${i}`, DTSTART: `;TZID=Europe/London:2018${String(1 + (i % 12)).padStart(2, '0')}${String(1 + (i % 28)).padStart(2, '0')}T100000`, DURATION: 'PT1H' })));
-    const texts = [oneOffs(3000), oneOffs(6000)];
-    const cost = text => { const started = process.hrtime.bigint(); const result = expand(parseFeed(text), { name: 'C' }, from, to, 'Europe/London', { deadlineAt: Date.now() + 60000 }); assert.ok(!result.incomplete); return Number(process.hrtime.bigint() - started); };
-    texts.forEach(cost); // warm up
-    // Interleaved (small, large, small, large ...) and the best of five each, so a busy stretch of a
-    // full test run falls on both sizes and does not decide it.
-    let small = Infinity, large = Infinity;
-    for (let round = 0; round < 5; round++) { small = Math.min(small, cost(texts[0])); large = Math.min(large, cost(texts[1])); }
-    assert.ok(large < 3 * small, `doubling cost ×${(large / small).toFixed(2)}`);
+    const original = ICAL.Component.prototype.getAllSubcomponents;
+    let scans = 0;
+    ICAL.Component.prototype.getAllSubcomponents = function (name) { if (name === 'vtimezone') scans++; return original.apply(this, arguments); };
+    try {
+        for (const n of [3000, 6000]) {
+            scans = 0;
+            const result = expand(parseFeed(oneOffs(n)), { name: 'C' }, from, to, 'Europe/London', { deadlineAt: Date.now() + 60000 });
+            assert.ok(!result.incomplete);
+            assert.ok(scans <= 2, `${n} events: ${scans} VTIMEZONE scans (expected a small constant, not one per time)`);
+        }
+    } finally { ICAL.Component.prototype.getAllSubcomponents = original; }
 });
 
 test('a cut-short expansion is flagged, never spoken as "nothing on"; one malformed event is skipped', async () => {
