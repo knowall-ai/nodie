@@ -200,20 +200,25 @@ def claims_action(text, request='', names=()):
     return any(sentence_claims(s, request, names) for s in _SENTENCE_END.split(straight(text)))
 
 
-def _actionable_request(said, names=()):
-    """An action verb in the request acts on a target: a target word or known name, or a pronoun (or nothing) after a
-    device-only verb ("pause it", "mute yourself"). "Tell me a story", "give me an example" never do."""
-    # A bare target is an elliptical command: "YouTube please", "More music please", with up to two words before it,
-    # as the request pattern allows (a misheard name: "Hey nerdy, YouTube please").
-    bare = _TARGET.sub(' ', said)
+def _bare_request(said, names=(), strict=False):
+    """A bare target or navigation word is an elliptical command: "YouTube please", "More music please", "Nodie, home".
+    Loose: up to two words may come before a target, as the request pattern allows ("Hey nerdy, YouTube please").
+    Strict (no verb or "please" said): only a greeting, her name and a request opener may ("Nodie, back to the home
+    screen"), so "Nodie, I love Netflix" is not one. A navigation word is always strict: never "Describe your home please"."""
+    target = _ADDRESS_PREFIX.sub('', said, count=1) if strict else said
+    bare = _TARGET.sub(' ', target)
     for name in names or ():
         if isinstance(name, str) and len(name.strip()) > 1:
             bare = re.sub(r"(?:^|\W)" + re.escape(name.strip()) + r"(?=\W|$)", ' ', bare, flags=re.I)
-    if bare != said and any(_PRONOUN_ONLY.search(re.sub(r"^\W*(?:[\w']+\W+){%d}" % n, '', bare)) for n in (0, 1, 2)):
+    if bare != target and any(_PRONOUN_ONLY.search(re.sub(r"^\W*(?:[\w']+\W+){%d}" % n, '', bare)) for n in ((0,) if strict else (0, 1, 2))):
         return True
-    # A bare navigation word ("Nodie, back please", "home please"): "home" and "back" are ordinary words, so only a
-    # greeting, her (possibly misheard) name and a request opener may come before it, never "Describe your home please".
-    if _NAV_ONLY.search(_ADDRESS_PREFIX.sub('', said, count=1)):
+    return bool(_NAV_ONLY.search(_ADDRESS_PREFIX.sub('', said, count=1)))
+
+
+def _actionable_request(said, names=()):
+    """An action verb in the request acts on a target: a target word or known name, or a pronoun (or nothing) after a
+    device-only verb ("pause it", "mute yourself"). "Tell me a story", "give me an example" never do."""
+    if _bare_request(said, names):
         return True
     for verb in _REQUEST_VERB_WORD.finditer(said):
         rest = said[verb.end():]
@@ -227,9 +232,11 @@ def _actionable_request(said, names=()):
 def looks_like_request(text, names=()):
     """The user's words were an actionable request: only then is a claim in the reply checked, so no reply to a
     story, an example or an explanation is ever replaced. A leading greeting and her name ("Hey Nod.ie, ...") come
-    off first (audio_gate.NAME_LEAD, the copy of modules/name-variants.js)."""
-    rest = NAME_LEAD.sub('', straight(text), count=1)
-    return bool(_REQUEST.search(rest)) and _actionable_request(rest, names)
+    off first (audio_gate.NAME_LEAD, the copy of modules/name-variants.js). Addressed by name, a bare target or
+    navigation word needs no verb: "Nodie, home"."""
+    said = straight(text)
+    rest = NAME_LEAD.sub('', said, count=1)
+    return (bool(_REQUEST.search(rest)) and _actionable_request(rest, names)) or (rest != said and _bare_request(rest, names, True))
 
 
 def request_of(messages):
