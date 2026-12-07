@@ -700,15 +700,16 @@ function start() {
     // Unmute mode's lightning_summary (docs/LIGHTNING.adoc): the voice service's bridge asks over a Unix socket in
     // NODIE_LIGHTNING_DIR (default ~/.config/nodie/lightning, mounted by compose.lightning.yml). Nodie reads the node
     // and decides who hears amounts from her own speaker recognition for that turn. Only while the node is saved.
-    const lightningDesktop=require('./lib/lightning-desktop').createDesktopToken();
-    // The desktop window asks on each Unmute connection (rotating it); the TV layouts get none.
-    handle('lightning-desktop-token',()=>launchMode==='compact'?lightningDesktop.issue():null);
+    const lightningWindow=require('./lib/lightning-window').createWindowToken();
+    // Her window asks on each Unmute connection (rotating it). A new connection's audio clock starts again, so
+    // earlier recognition is dropped with it (lib/lightning-window.js).
+    handle('lightning-window-token',()=>{liveSpeakers.cancel();return lightningWindow.issue();});
     const lightningEndpoint=new(require('./lib/lightning-endpoint').LightningEndpoint)({
         dir:env.getConfig('NODIE_LIGHTNING_DIR')||path.join(require('node:os').homedir(),'.config/nodie/lightning'),
         lightning:require('./lib/lightning').lightningFor(connectionContext),
-        // Desktop: only this window's own Unmute conversation, by its per-connection token; voices: only this
-        // question's own audio, waiting up to 1.5 s for its last chunk (lib/lightning-desktop.js, lib/lightning.js).
-        context:require('./lib/lightning-desktop').createTurnContext({desktopActive:()=>launchMode==='compact'&&conversationActive,token:lightningDesktop,read:()=>({observations:liveSpeakers.observations,gaps:liveSpeakers.gaps})}),
+        // Only turns from her own window's connection (its per-connection token): then the desktop exemption, or the
+        // voices in this question's own audio, waiting up to 1.5 s for its last chunk (lib/lightning-window.js, lib/lightning.js).
+        context:require('./lib/lightning-window').createTurnContext({desktopActive:()=>launchMode==='compact'&&conversationActive,token:lightningWindow,read:()=>({observations:liveSpeakers.observations,gaps:liveSpeakers.gaps})}),
         onAnswer:()=>lightningTranscript.answered(),
         logger});
     reconcileLightning=async()=>{

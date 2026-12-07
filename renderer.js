@@ -321,7 +321,7 @@ ${window.VolumeNote}`;
             this.unmuteBasePrompt = config.SYSTEM_PROMPT;
             this.messageQueue = Promise.resolve();
             const handler = new window.WebSocketHandler(config, {
-                onConnect: () => { this.curiosity?.reset();this.state.isConnected = true; this.watchAttention(); if(window.RecognitionSession&&window.nodie?.analyseSpeakers){this.recognition ||= new window.RecognitionSession(this);this.recognition.start();} this.sendDesktopToken(); this.updateWSStatus('Connected'); this.checkIfFullyLoaded(); if(this.visionContext)this.visionContext.memoryBlocked=false; this.visionContext?.update(); this.refreshNowPlaying(); },
+                onConnect: () => { this.curiosity?.reset();this.state.isConnected = true; this.watchAttention(); if(window.RecognitionSession&&window.nodie?.analyseSpeakers){this.recognition ||= new window.RecognitionSession(this);this.recognition.start();} this.sendWindowToken(); this.updateWSStatus('Connected'); this.checkIfFullyLoaded(); if(this.visionContext)this.visionContext.memoryBlocked=false; this.visionContext?.update(); this.refreshNowPlaying(); },
                 onClose: () => { this.setAnnouncementUserSpeaking(false); this.transcript?.finish(); this.state.isConnected = false; this.stopMicrophone(); this.stopPlayback(); this.updateWSStatus('Reconnecting...'); },
                 onError: error => this.showNotification(error.message, 'error'),
                 onMessage: data => {
@@ -376,14 +376,13 @@ ${window.VolumeNote}`;
         this.state.wsHandler.send({ type: 'session.update', session: { allow_recording: false, ...fields } });
     },
     /**
-     * Unmute mode, desktop window only: a fresh token for this connection, so the voice service can show
-     * Nodie that a turn came from this conversation (the desktop exemption for Lightning amounts,
-     * lib/lightning-desktop.js). The TV layouts get none. Never logged or shown.
+     * Unmute mode: a fresh token for this connection, so the voice service can show Nodie that a turn came
+     * from her own window's conversation (Lightning amounts, lib/lightning-window.js). Never logged or shown.
      */
-    sendDesktopToken() {
-        if (this.localVoice || !window.nodie?.lightningDesktopToken) return;
-        window.nodie.lightningDesktopToken().then(token => {
-            if (typeof token === 'string' && this.state.isConnected && this.state.wsHandler) this.state.wsHandler.send({ type: 'session.update', session: { allow_recording: false, nodie_desktop: token } });
+    sendWindowToken() {
+        if (this.localVoice || !window.nodie?.lightningWindowToken) return;
+        window.nodie.lightningWindowToken().then(token => {
+            if (typeof token === 'string' && this.state.isConnected && this.state.wsHandler) this.state.wsHandler.send({ type: 'session.update', session: { allow_recording: false, nodie_window: token } });
         }).catch(() => {});
     },
     sendAttention() {

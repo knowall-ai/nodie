@@ -49,7 +49,7 @@ class SessionConfig(BaseModel):
     nodie_attention: Literal["on-screen", "window", "off"] | None = None
     nodie_replied: bool | None = None
     nodie_forget: bool | None = None
-    nodie_desktop: str | None = None''')
+    nodie_window: str | None = None''')
 events = events.replace('ServerEvent = Union[', 'ServerEvent = Union[\n    NodieTurn,\n    NodieTrim,')
 ast.parse(events)
 
@@ -158,9 +158,9 @@ method('update_session').body += statements("if getattr(session, 'nodie_attentio
 # away or the setting off: forget silenced words and the windows (audio_gate.py reply_played, forget).
 method('update_session').body += statements("if getattr(session, 'nodie_replied', None):\n    self._nodie_gate.reply_played()")
 method('update_session').body += statements("if getattr(session, 'nodie_forget', None):\n    self._nodie_gate.forget()")
-# Nodie's desktop window, this connection only: its per-connection token (lib/lightning-desktop.js), kept per
+# Nodie's own window, this connection only: its per-connection token (lib/lightning-window.js), kept per
 # websocket session and published with this session's turn (home_assistant_context.py). Never logged.
-method('update_session').body += statements("if getattr(session, 'nodie_desktop', None) is not None:\n    self._nodie_desktop = session.nodie_desktop if __import__('re').fullmatch('[0-9a-f]{64}', session.nodie_desktop) else None")
+method('update_session').body += statements("if getattr(session, 'nodie_window', None) is not None:\n    self._nodie_window = session.nodie_window if __import__('re').fullmatch('[0-9a-f]{64}', session.nodie_window) else None")
 
 cls.body += statements('''
 async def _nodie_emit_turn(self, metrics):

@@ -334,7 +334,7 @@ test('the skill exists only once the Lightning node is saved, and reads the save
 });
 
 test('routing: node, channel and payments-sent questions are Lightning turns; shop takings are not', () => {
-    for (const text of ['How many channels do I have?', 'What is my on-chain balance?', 'How much have I spent this week?', 'Is the lightning node synced?', 'Any inactive channels?', 'How many payments did I make? Payments sent this month', 'What did LND do today?']) assert.ok(lightning.requiresLightning(text), text);
+    for (const text of ['How many channels do I have?', 'What is my on-chain balance?', 'How much have I spent this week?', 'Is the lightning node synced?', 'Any inactive channels?', 'How many payments did I make? Payments sent this month', 'What did LND do today?', 'How many payments did I make in March?', 'How much came in on Lightning this month?']) assert.ok(lightning.requiresLightning(text), text);
     for (const text of ['What is the weather?', 'Did that invoice get paid?', 'How much came in today?', 'Play some music']) assert.equal(lightning.requiresLightning(text), false, text);
     const history = [{ role: 'user', content: 'How much have I sent this week?', at: new Date().toISOString() }];
     assert.ok(lightning.requiresLightning('And this month?', history));
@@ -527,11 +527,11 @@ for (const [label, guestChunk] of [
     });
 }
 
-/* ---------- Unmute: the desktop exemption is bound to the desktop window's own conversation ---------- */
-const { createDesktopToken, createTurnContext } = require('../../lib/lightning-desktop');
+/* ---------- Unmute: amounts are decided only for turns from Nodie's own window's connection ---------- */
+const { createWindowToken, createTurnContext } = require('../../lib/lightning-window');
 
-test('desktop token: fresh per connection, constant-format, and an older one stops matching', () => {
-    const token = createDesktopToken();
+test('window token: fresh per connection, well-formed only, and an older one stops matching', () => {
+    const token = createWindowToken();
     assert.equal(token.matches('ab'.repeat(32)), false, 'none issued yet');
     const first = token.issue();
     assert.match(first, /^[0-9a-f]{64}$/);
@@ -546,54 +546,52 @@ test('desktop token: fresh per connection, constant-format, and an older one sto
 });
 
 /** The endpoint with main.js's context, reached through the real bridge host, as the voice service does. */
-async function desktopRig({ active = true } = {}) {
-    const lnd = await fakeLnd(), rig = liveRig(), token = createDesktopToken();
-    const state = { active };
-    const ep = await endpoint(lnd, { context: createTurnContext({ desktopActive: () => state.active, token, read: () => ({ observations: rig.live.observations, gaps: rig.live.gaps }) }) });
+async function windowRig({ desktop = true } = {}) {
+    const lnd = await fakeLnd(), rig = liveRig(), token = createWindowToken();
+    const state = { desktop };
+    const ep = await endpoint(lnd, { context: createTurnContext({ desktopActive: () => state.desktop, token, read: () => ({ observations: rig.live.observations, gaps: rig.live.gaps }) }) });
     const bridge = createLightningBridgeHost({ ask: request => askNodie({ ...request, dir: ep.dir }) });
     const ask = async turn => JSON.parse(JSON.stringify(await bridge.call('lightning_summary', { topic: 'balance' }, { turn: { ...freshTurn('What is my balance?'), ...turn } })));
     return { lnd, rig, token, state, ep, ask, close: async () => { await ep.close(); lnd.close(); rig.live.cancel(); } };
 }
 const figures = out => /1400000/.test(JSON.stringify(out));
+const refused = out => !figures(out) && /I only share that with Sam/.test(JSON.stringify(out));
 
-test('Unmute desktop: another client on the same voice service is refused while the desktop window talks, unless its voice is recognised', { skip }, async () => {
-    const d = await desktopRig();
+test('Unmute: another client on the same voice service (the web page) is refused while the desktop window talks, even at clock times where Nodie\'s own window heard the owner', { skip }, async () => {
+    const d = await windowRig();
     try {
-        d.token.issue();                                             // the desktop window is connected and talking
-        for (const turn of [{}, { desktop: 'ab'.repeat(32) }, { audio: GUEST_Q }]) {
-            const out = await d.ask(turn);
-            assert.ok(!figures(out), JSON.stringify(turn));
-            assert.match(JSON.stringify(out), /I only share that with Sam/);
-        }
-        assert.equal(d.lnd.requests.length, 0);
-        // The same web client, with the owner's own voice recognised on its question: the voice rule, not the desktop.
+        d.token.issue();                                             // her desktop window is connected and talking
         d.rig.queue.push(d.rig.ready([SAM_HEARD]));
-        await d.rig.live.analyse(d.rig.chunk, { start: 12.8, end: 15.7 });
-        assert.ok(figures(await d.ask({ audio: GUEST_Q })));
+        await d.rig.live.analyse(d.rig.chunk, { start: 12.8, end: 15.7 });  // the owner, on her window's audio clock
+        for (const turn of [{}, { audio: GUEST_Q }, { window: 'ab'.repeat(32), audio: GUEST_Q }]) assert.ok(refused(await d.ask(turn)), JSON.stringify(turn));
+        assert.equal(d.lnd.requests.length, 0);
     } finally { await d.close(); }
 });
 
-test('Unmute desktop: the desktop window\'s own turn, with its current token, gets the figures; a stale one after a reconnect does not', { skip }, async () => {
-    const d = await desktopRig();
+test('Unmute: her own window\'s turn: the desktop exemption, or the owner\'s recognised voice on the TV; a stale token after a reconnect is refused', { skip }, async () => {
+    const d = await windowRig();
     try {
         const first = d.token.issue();
-        assert.ok(figures(await d.ask({ desktop: first })), 'matching token');
+        assert.ok(figures(await d.ask({ window: first })), 'desktop, matching token');
         const second = d.token.issue();                              // reconnected
-        const stale = await d.ask({ desktop: first });
-        assert.ok(!figures(stale)); assert.match(JSON.stringify(stale), /I only share that with Sam/);
-        assert.ok(figures(await d.ask({ desktop: second })));
-        d.state.active = false;                                      // the desktop conversation ended
-        assert.ok(!figures(await d.ask({ desktop: second })));
+        assert.ok(refused(await d.ask({ window: first })), 'stale token');
+        assert.ok(figures(await d.ask({ window: second })));
+        d.state.desktop = false;                                     // the TV layout, or the desktop conversation ended
+        assert.ok(refused(await d.ask({ window: second, audio: GUEST_Q })), 'no voice recognised');
+        d.rig.queue.push(d.rig.ready([SAM_HEARD]));
+        await d.rig.live.analyse(d.rig.chunk, { start: 12.8, end: 15.7 });
+        assert.ok(figures(await d.ask({ window: second, audio: GUEST_Q })), 'the owner\'s own voice on her window\'s connection');
+        assert.ok(refused(await d.ask({ window: first, audio: GUEST_Q })), 'but not on a replaced connection');
     } finally { await d.close(); }
 });
 
-test('Unmute desktop: the token is never logged', { skip }, async () => {
-    const lnd = await fakeLnd(), token = createDesktopToken(), logs = [];
+test('Unmute: the window token is never logged', { skip }, async () => {
+    const lnd = await fakeLnd(), token = createWindowToken(), logs = [];
     const ep = await endpoint(lnd, { logs, context: createTurnContext({ desktopActive: () => true, token, read: () => ({ observations: [], gaps: [] }) }) });
     try {
         const value = token.issue();
-        await askNodie({ dir: ep.dir, args: { topic: 'balance' }, turn: { ...freshTurn('What is my balance?'), desktop: value } });
-        await askNodie({ dir: ep.dir, args: { topic: 'balance' }, turn: { ...freshTurn('What is my balance?'), desktop: 'ab'.repeat(32) } });
+        await askNodie({ dir: ep.dir, args: { topic: 'balance' }, turn: { ...freshTurn('What is my balance?'), window: value } });
+        await askNodie({ dir: ep.dir, args: { topic: 'balance' }, turn: { ...freshTurn('What is my balance?'), window: 'ab'.repeat(32) } });
         assert.ok(logs.length > 0);
         assert.ok(!JSON.stringify(logs).includes(value) && !JSON.stringify(logs).includes('ab'.repeat(32)));
     } finally { await ep.close(); lnd.close(); }
@@ -692,10 +690,10 @@ test('Unmute bridge: forwards only the arguments and the genuine turn, wraps the
     const asked = [];
     const host = createLightningBridgeHost({ ask: async request => { asked.push(request); return { status: 'withheld', say: 'I only share that with Sam.' }; } });
     assert.deepEqual(host.tools.map(t => t.name), ['lightning_summary']);
-    const out = await host.call('lightning_summary', { topic: 'balance' }, { turn: { utterance: 'What is my balance?', at: 1781089200, previousUser: 'secret earlier turn', audio: { start: 3.5, end: 5, extra: 'x' }, desktop: 'ef'.repeat(32) } });
+    const out = await host.call('lightning_summary', { topic: 'balance' }, { turn: { utterance: 'What is my balance?', at: 1781089200, previousUser: 'secret earlier turn', audio: { start: 3.5, end: 5, extra: 'x' }, window: 'ef'.repeat(32) } });
     assert.match(JSON.stringify(out), /I only share that with Sam/);
     assert.deepEqual(asked[0].args, { topic: 'balance' });
-    assert.deepEqual(asked[0].turn, { utterance: 'What is my balance?', at: 1781089200, audio: { start: 3.5, end: 5 }, desktop: 'ef'.repeat(32) }, 'the question\'s audio span, numbers only');
+    assert.deepEqual(asked[0].turn, { utterance: 'What is my balance?', at: 1781089200, audio: { start: 3.5, end: 5 }, window: 'ef'.repeat(32) }, 'the question\'s audio span, numbers only');
     assert.match(JSON.stringify(await host.call('lightning_summary', { topic: 'balance' }, {})), /no current spoken question/);
     assert.equal(asked.length, 1);
 });

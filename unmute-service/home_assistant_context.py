@@ -65,7 +65,7 @@ def audio_span(windows,utterance):
     except Exception:
         return None
 
-def home_assistant_messages(messages,history,environ=None,now=None,config_path=MCP_CONFIG,windows=None,desktop=None):
+def home_assistant_messages(messages,history,environ=None,now=None,config_path=MCP_CONFIG,windows=None,window=None):
     environ=os.environ if environ is None else environ
     turn=current_turn(history)
     if not turn:
@@ -78,7 +78,7 @@ def home_assistant_messages(messages,history,environ=None,now=None,config_path=M
     # previousAt is the stamp of the previous genuine utterance, known only if it was published here.
     previous_at=_published.get('previous_at') if turn['previousUser'] and _published.get('previous_text')==turn['previousUser'] else None
     span=audio_span(windows,turn['utterance'])
-    environ['NODIE_HA_TURN']=json.dumps({**turn,'at':_published['at'],**({'previousAt':previous_at} if previous_at is not None else {}),**({'audio':span} if span else {}),**({'desktop':desktop} if isinstance(desktop,str) and re.fullmatch(r'[0-9a-f]{64}',desktop) else {})})
+    environ['NODIE_HA_TURN']=json.dumps({**turn,'at':_published['at'],**({'previousAt':previous_at} if previous_at is not None else {}),**({'audio':span} if span else {}),**({'window':window} if isinstance(window,str) and re.fullmatch(r'[0-9a-f]{64}',window) else {})})
     # A confirmation ("It is for you") after a request she kept silent on (audio_gate.py confirmed): that request's topic counts.
     topic=turn['utterance']+(' '+turn['previousUser'] if _confirms(turn['utterance']) else '')
     if not re.search(TOPIC,topic,re.I) or not configured(config_path):return messages
