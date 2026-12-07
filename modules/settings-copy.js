@@ -38,6 +38,8 @@
      * @param {{faceOn?:boolean, theme?:string, people?:{enabled:boolean,count:number},
      *   curiosity?:string, journal?:{enabled:boolean,retentionDays:number}, updates?:number, alerts?:number}} data
      */
+    // Settings → Google account (modules/google-settings.js), by sign-in state.
+    const GOOGLE = { 'signed-in': 'Signed in', 'signed-out': 'Not signed in', waiting: 'Waiting for the code', unconfigured: 'Not set up' };
     function listStatus(data = {}) {
         const updates = data.updates ? `${plural(data.updates, 'update')}` : '';
         const health = data.alerts ? `${plural(data.alerts, 'thing')} to look at` : '';
@@ -48,6 +50,7 @@
             privacy: !data.journal ? '' : data.journal.enabled ? `Log on · ${RETENTION[data.journal.retentionDays] || plural(data.journal.retentionDays, 'day')}` : 'Log off',
             memory: data.memory === undefined ? '' : data.memory === null ? "Can't reach" : `${data.memory.toLocaleString()} ${data.memory === 1 ? 'memory' : 'memories'}`,
             connections: connectionsSummary(data.connections),
+            google: GOOGLE[data.google] || '',
             updates, health,
             advanced: updates || health
         };

@@ -109,6 +109,15 @@ contextBridge.exposeInMainWorld('nodie', {
     resetMemoryConnection:()=>ipcRenderer.invoke('memory-reset'),
     // Settings only: fixed status codes for each connection (lib/connections.js), never addresses or keys.
     connectionsStatus:()=>ipcRenderer.invoke('connections-status'),
+    // Google account (Settings only): status and channel ids/titles, never a token.
+    googleStatus:()=>ipcRenderer.invoke('google-status'),
+    googleSignIn:()=>ipcRenderer.invoke('google-sign-in'),
+    googleCancelSignIn:()=>ipcRenderer.invoke('google-cancel'),
+    googleSignOut:()=>ipcRenderer.invoke('google-sign-out'),
+    onGoogleStatus:callback=>subscribe('google-status',callback),
+    googleSubscriptions:()=>ipcRenderer.invoke('google-subscriptions'),
+    googleFollowedChannels:()=>ipcRenderer.invoke('google-followed-channels'),
+    googleFollowChannels:(shown,ticked)=>ipcRenderer.invoke('google-follow-channels',shown,ticked),
     getConfig: () => ipcRenderer.invoke('get-config'),
     getSystemPrompt: () => ipcRenderer.invoke('get-system-prompt'),
     appVersion: () => ipcRenderer.invoke('app-version'),
