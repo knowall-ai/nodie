@@ -1,0 +1,10 @@
+# Optional Home Assistant skill. Apply after compose.override.yml (which mounts node_modules and
+# the generated private MCP config). Run prepare-home-assistant.cjs first.
+services:
+  unmute-backend:
+    extra_hosts:
+      # Reach Home Assistant's published port on the Docker host (http://host.docker.internal:8123).
+      - host.docker.internal:host-gateway
+    volumes:
+      - ${NODIE_UNMUTE_DIR:?}/home-assistant.cjs:/app/nodie/home-assistant.cjs:ro
+      - ${NODIE_UNMUTE_DIR:?}/home-assistant-mcp.cjs:/app/nodie/home-assistant-mcp.cjs:ro

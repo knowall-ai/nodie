@@ -88,6 +88,11 @@ for old, new in scene_patches:
         raise SystemExit('Unsupported Unmute scene integration: review upstream source.')
     handler = handler.replace(old, new)
 
+# Home Assistant skill: publish the real transcribed turn for the bridge's intent check.
+old = '        messages = await asyncio.to_thread(docker_messages, messages, self.chatbot.chat_history)'
+assert handler.count(old) == 1
+handler = handler.replace(old, old + '\n        from unmute.home_assistant_context import home_assistant_messages\n        messages = await asyncio.to_thread(home_assistant_messages, messages, self.chatbot.chat_history)')
+
 # This old fork logs transcripts, tool arguments, results and process environments.
 # Retain event locations without logging variable data from those modules.
 import ast
