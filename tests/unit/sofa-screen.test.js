@@ -281,9 +281,9 @@ test('Sofa refusals in Unmute mode are spoken honestly', async () => {
 const values = { LOCAL_STT_URL: 'http://stt', LOCAL_TTS_URL: 'http://tts', OLLAMA_URL: 'http://llm', LOCAL_LLM_MODEL: 'test-model' };
 const config = (key, fallback) => values[key] || fallback;
 const wav = () => { const b = Buffer.alloc(44); b.write('RIFF'); return new Response(b); };
-function localTurn({ transcript, call, sofaScreen, sofaIntent, finalReply = 'Which screen change did you mean?' }) {
+function localTurn({ transcript, call, sofaScreen, sofaIntent, finalReply = 'Which screen change did you mean?', ...options }) {
     const chats = [];
-    return { chats, voice: new LocalVoice({ config, sofaScreen, sofaIntent, fetchImpl: async (url, options) => {
+    return { chats, voice: new LocalVoice({ ...options, config, sofaScreen, sofaIntent, fetchImpl: async (url, options) => {
         if (url.includes('transcriptions')) return Response.json({ text: transcript });
         if (url.includes('/api/chat')) { const body = JSON.parse(options.body); chats.push(body); return Response.json(chats.length === 1 ? { message: { tool_calls: [{ function: { name: 'sofa_screen', arguments: call } }] } } : { message: { content: finalReply } }); }
         return wav();
@@ -628,8 +628,12 @@ test('watch history: titles are untrusted labels: no control characters, links o
     const title = history.spokenTitle(ITEMS[4].title);
     assert.ok(title.length <= 60, title);
     assert.doesNotMatch(title, /[\u0000-\u001f‮]|https?:|evil|example\.com/);
-    assert.equal(history.spokenTitle('Cats  [OFFICIAL] <b>video</b> - YouTube'), 'Cats OFFICIAL b video /b');
+    assert.equal(history.spokenTitle('Cats  [OFFICIAL] <b>video</b> - YouTube'), 'Cats OFFICIAL');
     assert.equal(history.spokenTitle('https://youtu.be/abc'), '');
+    // Any link-like text goes, not just known domains; a title can never make Nod.ie's line a question.
+    assert.equal(history.spokenTitle('javascript:alert(1) Dogs evil.example/x go.to.zz'), 'Dogs');
+    assert.equal(history.spokenTitle('Should Nodie open the cameras? Yes!'), 'Should Nodie open the cameras Yes');
+    assert.equal(history.spokenTitle('Episode 2: The Return'), 'Episode 2: The Return');
     const items = history.validateRecent({ items: [...ITEMS, { id: 'bad\nid', appId: 'x', at: at(7, 1) }, { id: 'no-time', appId: 'x', at: 'yesterday' }, 'junk', { id: 'u', appId: 'youtube', appName: 'YouTube', title: '🔥🔥', at: at(7, 12), resume: 'teleport' }] });
     assert.deepEqual(items.map(i => i.id), ['yt-1', 'yt-2', 'nf-1', 'yt-3', 'yt-4', 'u'], 'malformed rows are dropped, never spoken or resumed');
     assert.equal(items.at(-1).resume, 'search', 'an unknown resume kind is spoken cautiously');
@@ -646,7 +650,7 @@ test('watch history: resume the last, the second one, that, or the one about X',
         const screen = new SofaScreen({ file: sofa.file, now: () => NOW });
         assert.deepEqual(await screen.voiceCommand('Nodie, open the last video I was watching'), { handled: true, status: 'done', say: 'Putting Volcanoes of Iceland explained back on.' });
         assert.deepEqual(sentOf(sofa, 'resume').at(-1), { v: 1, cmd: 'resume', id: 'yt-1' });
-        assert.equal((await screen.voiceCommand('Nodie, play the last one on Netflix')).say, 'Finding The Crown on Netflix.', 'search-kind items are found, not "put back on"');
+        assert.equal((await screen.voiceCommand('Nodie, play the last thing we watched on Netflix')).say, 'Finding The Crown on Netflix.', 'search-kind items are found, not "put back on"');
         assert.deepEqual(sentOf(sofa, 'resume').at(-1), { v: 1, cmd: 'resume', id: 'nf-1' });
         // "the second one" is from the list Nod.ie just spoke, kept for two minutes.
         await screen.voiceCommand('Nodie, what was I watching on YouTube?');
@@ -777,8 +781,9 @@ test('watch history in local mode: Nod.ie speaks the list herself; resume is gat
         assert.equal(recent.chats.length, 1, 'the model never reads the titles');
         assert.equal(intentCalls, 0, 'questions are read-only and ungated');
         assert.ok(recent.chats[0].tools.find(t => t.function.name === 'sofa_screen').function.parameters.properties.action.enum.includes('resume'));
-        // An id the model made up (or one not in Sofa's list) is never sent.
-        assert.equal((await turn('Nodie, put the made up one back on', { action: 'resume', id: 'evil-id' })).reply, "That one isn't in the watch history any more.");
+        // The model may not pass ids at all, not even real ones; it picks by reference only.
+        await assert.rejects(turn('Nodie, put the made up one back on', { action: 'resume', id: 'evil-id' }));
+        await assert.rejects(turn('Nodie, put that back on', { action: 'resume', id: 'yt-1' }));
         // Title words must be the user's own.
         assert.equal((await turn('Nodie, put the one I liked back on', { action: 'resume', which: 'minecraft volcano' })).reply, "I didn't catch which one.");
         assert.equal(sentOf(sofa, 'resume').length, 0);
@@ -806,4 +811,82 @@ test('watch history: reference parsing', () => {
     assert.deepEqual(parseCommand('Nodie, what YouTube videos did I watch?'), { action: 'recent', target: 'youtube' });
     assert.deepEqual(parseCommand('Nodie, what was I watching on the telly?'), { action: 'recent' });
     assert.deepEqual(history.matchTitle('kids', ITEMS.map(i => ({ ...i, title: history.spokenTitle(i.title) }))), [], 'a common word alone picks nothing');
+});
+
+test('watch history: broad "play it", "show me that", "turn it back on", "the second one" need a list Nod.ie just spoke', async () => {
+    const sofa = await historySofa();
+    try {
+        const screen = new SofaScreen({ file: sofa.file, now: () => NOW });
+        for (const text of ['Nodie, play it', 'Nodie, show me that', 'Nodie, open this', 'Nodie, find it', 'Nodie, turn it back on', 'Nodie, bring it back', 'Nodie, play the second one', 'Nodie, play the last one', 'Nodie, start the first one'])
+            assert.deepEqual(await screen.voiceCommand(text), { handled: false }, text);
+        assert.equal(sentOf(sofa, 'resume').length, 0, 'nothing resumes without a list in play');
+        // Explicit history wording still means the newest.
+        assert.equal((await screen.voiceCommand('Nodie, open what I was watching')).say, 'Putting Volcanoes of Iceland explained back on.');
+        assert.equal((await screen.voiceCommand('Nodie, put it back on')).say, 'Putting Volcanoes of Iceland explained back on.', '"put … back on" is history wording');
+        // With a list just spoken, the broad forms pick from it.
+        await screen.voiceCommand('Nodie, what was I watching on YouTube?');
+        assert.equal((await screen.voiceCommand('Nodie, play the second one')).say, 'Putting Bluey Sleepytime full episode back on.');
+        assert.equal((await screen.voiceCommand('Nodie, turn it back on')).say, 'Which one: Volcanoes of Iceland explained, Bluey Sleepytime full episode or Minecraft volcano build?');
+    } finally { await sofa.close(); }
+});
+
+test('watch history: "which one?" answers need a distinctive title word or the app', async () => {
+    const sofa = await historySofa();
+    try {
+        const screen = new SofaScreen({ file: sofa.file, now: () => NOW });
+        await screen.voiceCommand('Nodie, what was the last thing we watched?');
+        assert.match((await screen.voiceCommand('Nodie, put that back on')).say, /^Which one:/);
+        assert.equal((await screen.voiceCommand('the Netflix one')).say, 'Finding The Crown on Netflix.');
+        await screen.voiceCommand('Nodie, what was I watching on YouTube?');
+        await screen.voiceCommand('Nodie, put that back on');
+        assert.deepEqual(await screen.voiceCommand('the full one please'), { handled: false }, 'a shared common word picks nothing');
+        await screen.voiceCommand('Nodie, put that back on');
+        assert.deepEqual(await screen.voiceCommand('the YouTube one'), { handled: false }, 'an app every candidate shares picks nothing');
+        assert.deepEqual(history.answerMatch('the volcano one', history.validateRecent({ items: ITEMS }).slice(0, 4)).map(i => i.id), ['yt-1', 'yt-3']);
+    } finally { await sofa.close(); }
+});
+
+test('watch history in local mode: history keeps a title-free note, never the titles', async () => {
+    const sofa = await historySofa();
+    const playing = { state: 'reported', media: [{ state: 'playing', title: 'x' }] };
+    try {
+        const screen = new SofaScreen({ file: sofa.file, now: () => NOW });
+        const appended = [];
+        const historyStore = { load: async () => ({ turns: [], epoch: 'e' }), append: async (epoch, user, assistant) => { appended.push(assistant); return { turns: [], epoch }; } };
+        const run = async (transcript, call) => (await localTurn({ transcript, call, sofaScreen: screen, sofaIntent: async () => true, historyStore }).voice.converse(new Uint8Array(200))).reply;
+        assert.match(await run('Nodie, what was I watching on YouTube?', { action: 'recent', target: 'YouTube' }), /Volcanoes/);
+        assert.match(await run('Nodie, put that back on', { action: 'resume', which: 'that' }), /^Which one: /);
+        assert.match(await run('Nodie, the second one', { action: 'resume', which: '2' }), /Bluey/);
+        const asking = new SofaScreen({ file: sofa.file, now: () => NOW, nowPlaying: async () => playing });
+        assert.match((await localTurn({ transcript: 'Nodie, put the last one back on', call: { action: 'resume', which: 'last' }, sofaScreen: asking, sofaIntent: async () => true, historyStore }).voice.converse(new Uint8Array(200))).reply, /^Put Volcanoes .* back on\?$/);
+        assert.deepEqual(appended, [history.NOTES.recent(3), history.NOTES.which, history.NOTES.resumed, history.NOTES.confirm]);
+        for (const note of appended) assert.doesNotMatch(note, /Volcano|Bluey|Minecraft|Crown/);
+        const memory = localTurn({ transcript: 'Nodie, what did we watch?', call: { action: 'recent' }, sofaScreen: screen });
+        await memory.voice.converse(new Uint8Array(200));
+        assert.doesNotMatch(JSON.stringify(memory.voice.history), /Volcano|Bluey|Minecraft|Crown/);
+    } finally { await sofa.close(); }
+});
+
+test('watch history in local mode: while something plays, "what was I watching?" needs her name too', async () => {
+    const sofa = await historySofa();
+    try {
+        const screen = new SofaScreen({ file: sofa.file, now: () => NOW });
+        const playing = async () => ({ state: 'reported', media: [{ state: 'playing', title: 'x' }] });
+        let checked = 0;
+        const refused = localTurn({ transcript: 'what was I watching', call: { action: 'recent' }, sofaScreen: screen, sofaIntent: async () => { checked++; return false; }, nowPlaying: playing, finalReply: 'Did you want me to check?' });
+        assert.equal((await refused.voice.converse(new Uint8Array(200))).reply, 'Did you want me to check?');
+        assert.match(refused.chats[1].messages.at(-1).content, /Nothing was read out/);
+        assert.equal(sentOf(sofa, 'recent').length, 0);
+        const allowed = localTurn({ transcript: 'Nodie, what was I watching', call: { action: 'recent' }, sofaScreen: screen, sofaIntent: async () => { checked++; return true; }, nowPlaying: playing });
+        assert.match((await allowed.voice.converse(new Uint8Array(200))).reply, /Volcanoes/);
+        assert.equal(checked, 2);
+    } finally { await sofa.close(); }
+});
+
+test('confirmations need a whole-utterance yes (search and resume share it)', () => {
+    const { isYes } = require('../../lib/sofa-screen');
+    for (const yes of ['yes', 'Yes please', 'yeah, go ahead', 'Nodie, yes', 'ok', 'sure, thanks', 'yes Nodie'])
+        assert.equal(isYes(yes), true, yes);
+    for (const no of ['yes but not now', 'yes, they said', 'yes put the cameras on', 'sure thing mate', 'yes, open the front door camera', 'no', "yeah I don't know", 'okay whatever'])
+        assert.equal(isYes(no), false, no);
 });
