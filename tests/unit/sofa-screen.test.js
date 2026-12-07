@@ -1180,8 +1180,8 @@ test('background: Unmute-mode transcripts set, cycle, read and ask, with short s
         assert.equal(state.value, 'snowy-night');
         assert.equal((await screen.voiceCommand('Nodie, switch to the tree background')).say, 'Tree glow it is.');
         assert.equal((await screen.voiceCommand('Nodie, Christmas background')).say, 'Snowy night it is.');
-        assert.equal((await screen.voiceCommand('Nodie, Christmas background')).say, "It's already Snowy night.");
-        assert.equal(sets().length, 3, 'nothing sent when it is already showing');
+        assert.equal((await screen.voiceCommand('Nodie, Christmas background')).say, 'Snowy night it is.');
+        assert.equal(sets().length, 4, 'always sent, even when it looks current');
         assert.equal((await screen.voiceCommand('Nodie, next background')).say, 'Fairy lights it is.');
         assert.equal((await screen.voiceCommand('Nodie, what background is this?')).say, 'This is Fairy lights.');
         assert.equal((await screen.voiceCommand('Nodie, what backgrounds are there?')).say, "There's Midnight, Corner glow, Horizon glow, Brand wash, Dot grid and 10 more.");
@@ -1279,5 +1279,56 @@ test('background in local mode: changed by the app before any model turn; histor
         const talk = localTurn({ transcript: 'Nodie, the background noise is loud', call: { action: 'list' }, sofaScreen: screen, finalReply: 'Sorry about that.' });
         await talk.voice.converse(new Uint8Array(200));
         assert.ok(talk.chats.length >= 1);
+    } finally { await sofa.close(); }
+});
+
+test('background: a negated answer to "X or Y?" never picks the rejected option; it re-asks once, then drops', async () => {
+    const { state, handler } = backgroundSofa();
+    const sofa = await fakeSofa(handler);
+    try {
+        const screen = new SofaScreen({ file: sofa.file });
+        const sets = () => sofa.requests.filter(r => r.cmd === 'background' && r.value !== undefined);
+        const ask = async () => assert.equal((await screen.voiceCommand('Nodie, change the background to smoke')).say, 'Smoke left or Smoke right?');
+        for (const rejection of ['not the first one', "Nodie, don't choose the second one", 'no, not that one', 'not smoke left']) {
+            await ask();
+            const again = await screen.voiceCommand(rejection);
+            assert.equal(again.say, 'OK, which one then?', rejection);
+            assert.equal(again.status, 'ambiguous');
+            assert.equal(sets().length, 0, rejection);
+            // A second rejection drops the question; nothing is sent.
+            assert.equal((await screen.voiceCommand('not the second one either')).say, "OK, I'll leave it.");
+            assert.deepEqual(await screen.voiceCommand('the first one'), { handled: false }, 'the question is gone');
+        }
+        await ask();
+        assert.equal((await screen.voiceCommand("don't pick the first one")).say, 'OK, which one then?');
+        assert.equal((await screen.voiceCommand('smoke right')).say, 'Smoke right it is.', 'after a re-ask a clear answer still works');
+        assert.equal(state.value, 'smoke-right');
+        for (const cancel of ['no', 'neither', 'never mind']) {
+            await ask();
+            assert.equal((await screen.voiceCommand(cancel)).say, "OK, I'll leave it.", cancel);
+        }
+        // Unrelated talk is not an answer: it ends the question and takes the normal path.
+        await ask();
+        const before = sets().length;
+        assert.deepEqual(await screen.voiceCommand("Nodie, don't open Netflix"), { handled: false });
+        assert.deepEqual(await screen.voiceCommand('the first one'), { handled: false });
+        await ask();
+        assert.deepEqual(await screen.voiceCommand('what time is it'), { handled: false });
+        assert.equal(sets().length, before);
+    } finally { await sofa.close(); }
+});
+
+test('background: a set is never skipped on cached state (the Sofa menu may have changed it)', async () => {
+    const { state, handler } = backgroundSofa();
+    const sofa = await fakeSofa(handler);
+    try {
+        const screen = new SofaScreen({ file: sofa.file });
+        const sets = () => sofa.requests.filter(r => r.cmd === 'background' && r.value !== undefined).map(r => r.value);
+        assert.equal((await screen.voiceCommand('Nodie, change the background to nebula')).say, 'Nebula it is.');
+        state.value = 'planet'; // changed in Sofa's own menu
+        assert.equal((await screen.voiceCommand('Nodie, change the background to nebula')).say, 'Nebula it is.');
+        assert.deepEqual(sets(), ['nebula', 'nebula']);
+        assert.equal(state.value, 'nebula');
+        assert.equal(sofa.requests.filter(r => r.cmd === 'background' && r.value === undefined).length, 1, 'the option list is still cached');
     } finally { await sofa.close(); }
 });
