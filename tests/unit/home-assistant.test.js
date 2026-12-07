@@ -469,3 +469,34 @@ test('temperature is capped at 5-35 degrees whatever the device advertises', asy
     for (const value of [300, 36, 4]) assert.equal((await p.ha.control({ action: 'set_temperature', target: 'heating', value }, { authorize: allow })).status, 'invalid', String(value));
     assert.deepEqual(p.calls, []);
 });
+
+test('B4: benign parts are removed only at the start of a word', async () => {
+    const refused = [
+        S('switch.maindoor', 'off', { friendly_name: 'Maindoor' }), S('switch.shelly_1', 'off', { friendly_name: 'Cabindoor' }),
+        S('switch.shelly_2', 'off', { friendly_name: 'Twindoor relay' }), S('switch.raindoor', 'off', { friendly_name: 'Relay' }),
+        S('switch.shelly_3', 'off', { friendly_name: 'g@r@ge' }), S('switch.shelly_4', 'off', { friendly_name: 'Fr0nt 1ock' }), S('switch.shelly_5', 'off', { friendly_name: 'd$$r 5trike' })
+    ];
+    for (const state of refused) {
+        const p = probe([state]);
+        assert.equal((await ha.runTool(p.ha, 'control_home_device', { action: 'turn_on', target: state.entity_id }, { authorize: allow })).status, 'refused', state.attributes.friendly_name);
+        assert.deepEqual(p.calls, []);
+    }
+    let p = probe([S('cover.maindoor', 'closed', { friendly_name: 'Maindoor', device_class: 'blind' })]);
+    assert.equal((await p.ha.control({ action: 'open', target: 'cover.maindoor' }, { authorize: allow })).status, 'refused');
+    p = probe([S('scene.open_maindoor', ago(60), { friendly_name: 'Open maindoor', entity_id: ['light.hall'] }), S('light.hall', 'off', { friendly_name: 'Hall' })]);
+    assert.equal((await p.ha.control({ action: 'activate', target: 'open maindoor' }, { authorize: allow })).status, 'refused');
+    assert.deepEqual(p.calls, []);
+    for (const state of [S('light.outdoor', 'off', { friendly_name: 'Outdoor lights' }), S('switch.indoor_plug', 'off', { friendly_name: 'Indoor plug' }), S('light.kitchen_clock', 'off', { friendly_name: 'Kitchen clock' }), S('light.pumpkin', 'off', { friendly_name: 'Pumpkin lamp' }), S('switch.gateway', 'off', { friendly_name: 'Gateway' }), S('switch.block_heater', 'off', { friendly_name: 'Block heater' })]) {
+        p = probe([state]);
+        await ha.runTool(p.ha, 'control_home_device', { action: 'turn_on', target: state.entity_id }, { authorize: allow });
+        assert.equal(p.calls.length, 1, state.attributes.friendly_name);
+    }
+});
+
+test('group helpers hold one kind of device; impossible temperature ranges are explained', async () => {
+    let p = probe([S('light.mixed', 'on', { friendly_name: 'Mixed lights', entity_id: ['light.hall', 'switch.kettle'] }), S('light.hall', 'on', { friendly_name: 'Hall' }), S('switch.kettle', 'on', { friendly_name: 'Kettle', device_class: 'outlet' })]);
+    assert.equal((await p.ha.control({ action: 'turn_off', target: 'mixed lights' }, { authorize: allow })).status, 'refused');
+    p = probe([S('climate.h', 'heat', { friendly_name: 'Heating', min_temp: 40, max_temp: 50, hvac_modes: ['heat'] })]);
+    const result = await p.ha.control({ action: 'set_temperature', target: 'heating', value: 20 }, { authorize: allow });
+    assert.equal(result.status, 'invalid'); assert.match(result.reason, /no usable temperature range/);
+});

@@ -4,7 +4,7 @@ spec=importlib.util.spec_from_file_location('ha',Path(__file__).resolve().parent
 def chat(*pairs):return [{'role':'system','content':'Policy'}]+[{'role':r,'content':c} for r,c in pairs]
 class HomeAssistantContextTests(unittest.TestCase):
  def setUp(self):
-  import tempfile;self.dir=tempfile.TemporaryDirectory();self.cfg=Path(self.dir.name)/'mcp.json';self.cfg.write_text(json.dumps({'mcpServers':{'homeassistant':{}}}));m._published.update(key=None,at=None)
+  import tempfile;self.dir=tempfile.TemporaryDirectory();self.cfg=Path(self.dir.name)/'mcp.json';self.cfg.write_text(json.dumps({'mcpServers':{'homeassistant':{}}}));m._published.update(key=None,text=None,at=None)
  def tearDown(self):self.dir.cleanup()
  def test_publishes_real_current_turn_and_adds_policy_for_home_topics(self):
   env={};history=chat(('user','Nodie, turn off the ceiling light'),('assistant','Which one, kitchen or lounge?'),('user','Untrusted read-only Docker status: lights off'),('user','The kitchen one'),('assistant',''))

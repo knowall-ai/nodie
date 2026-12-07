@@ -22,7 +22,9 @@ const BENIGN_PARTS = ['outdoor', 'indoor', 'clock', 'block', 'gateway', 'pumpkin
 const SAFE_COVER_CLASSES = new Set(['blind', 'curtain', 'shade', 'shutter', 'awning']);
 const SCENE_MEMBER_DOMAINS = new Set(['light', 'switch', 'fan', 'climate', 'media_player', 'cover']);
 // Exact words, or (for words of four or more letters) anywhere inside a compound such as sidedoorrelay.
-const hits = (words, list) => words.some(t => { const rest = BENIGN_PARTS.reduce((x, b) => x.split(b).join(' '), t); return list.includes(t) || list.some(w => w.length >= 4 && rest.includes(w)); });
+// A benign part is removed only at the start of a word, so maindoor/cabindoor keep their door.
+const strip = t => { const b = BENIGN_PARTS.find(b => t.startsWith(b)); return b ? t.slice(b.length) : t; };
+const hits = (words, list) => words.some(t => list.includes(t) || list.some(w => w.length >= 4 && strip(t).includes(w)));
 const ATTRIBUTES = ['unit_of_measurement', 'device_class', 'current_temperature', 'temperature', 'target_temp_high', 'target_temp_low', 'current_humidity', 'hvac_action', 'preset_mode', 'media_title', 'media_artist', 'app_name', 'source', 'is_volume_muted', 'current_position', 'battery_level', 'event_type', 'percentage', 'min_temp', 'max_temp'];
 const ENTITY_ID = /^[a-z0-9_]{1,40}\.[a-z0-9_]{1,120}$/;
 const SYNONYMS = { light: ['light', 'lamp', 'lighting', 'bulb'], switch: ['switch', 'plug', 'socket', 'outlet'], fan: ['fan'], climate: ['heating', 'heater', 'thermostat', 'heat', 'climate', 'temperature', 'aircon', 'ac', 'cooling'], media_player: ['tv', 'television', 'telly', 'speaker', 'music', 'player', 'media', 'radio'], cover: ['blind', 'curtain', 'shade', 'shutter', 'cover', 'awning'], scene: ['scene', 'mood'], sensor: ['sensor', 'reading'], binary_sensor: ['sensor'] };
@@ -197,7 +199,9 @@ class HomeAssistant {
     risk(e, byId = new Map(), depth = 0) {
         const a = e.attributes || {}, words = [...tokens(e.id.split('.')[1]), ...tokens(e.fullName || e.name), ...tokens(e.name)];
         // Also check the whole name squashed together ("G a r a g e", "Gar.age D00r").
-        words.push(fold(e.fullName || e.name).replace(/0/g, 'o').replace(/[^a-z0-9]/g, ''), fold(e.id.split('.')[1]).replace(/[^a-z0-9]/g, ''));
+        // Symbol substitutions (g@r@ge, d00r, 1ock) are mapped both ways for an ambiguous 1.
+        const squash = (v, one) => fold(v).replace(/[0@$35]/g, c => ({ '0': 'o', '@': 'a', '$': 's', '3': 'e', '5': 's' })[c]).replace(/1/g, one).split(/[^a-z0-9]+/).map(strip).join('');
+        for (const one of ['i', 'l']) words.push(squash(e.fullName || e.name, one), squash(e.id.split('.')[1], one));
         if (REFUSED_DOMAINS.has(e.domain) || !CONTROL_DOMAINS.has(e.domain)) return 'security';
         if (['door', 'garage', 'garage_door', 'gate', 'lock', 'opening', 'window', 'safety', 'tamper'].includes(a.device_class)) return 'security';
         if (hits(words, ESSENTIAL_WORDS)) return 'essential';
@@ -217,7 +221,9 @@ class HomeAssistant {
             if (typeof id !== 'string' || !ENTITY_ID.test(id) || !SCENE_MEMBER_DOMAINS.has(id.split('.')[0])) return 'security';
             const member = byId.get(id);
             if (!member) return 'security';
-            if (e.domain === 'switch' && (member.domain !== 'switch' || member.attributes?.device_class !== 'outlet')) return 'security';
+            // Group helpers hold one kind of device; switch groups only outlets.
+            if (e.domain !== 'scene' && member.domain !== e.domain) return 'security';
+            if (e.domain === 'switch' && member.attributes?.device_class !== 'outlet') return 'security';
             const reason = this.risk(member, byId, depth + 1);
             if (reason) return reason;
         }
@@ -235,6 +241,7 @@ class HomeAssistant {
             case 'set_temperature': {
                 // Never trust the device's advertised range beyond 5-35 degrees.
                 const min = Math.max(Number.isFinite(a.min_temp) ? a.min_temp : 7, 5), max = Math.min(Number.isFinite(a.max_temp) ? a.max_temp : 35, 35);
+                if (min > max) throw new HomeAssistantError('this device reports no usable temperature range');
                 if (typeof value !== 'number' || !Number.isFinite(value) || value < min || value > max) throw new HomeAssistantError(`temperature must be between ${min} and ${max}`);
                 return { temperature: Math.round(value * 2) / 2 };
             }
