@@ -921,3 +921,15 @@ test('watch history: a "which one?" answer must fit the chosen title or app in e
     assert.deepEqual(pick('the crown on netflix'), ['c']);
     assert.deepEqual(pick('um the volcano one'), ['b']);
 });
+
+test('"home" understands Sofa Launcher phrasings and common mishearings', () => {
+    const { parseCommand } = require('../../lib/sofa-screen');
+    const tiles = [{ id: 'netflix', name: 'Netflix' }, { id: 'youtube', name: 'YouTube' }];
+    for (const said of ['Nodie, go home', 'Nodie, home screen', 'Nodie, go back to the home screen', 'Nodie, Sofa home',
+        'Nodie, go to the Sofa Launcher home screen', "Nodie, go to the Sofa Launcher's home screen", 'Nodie, go to the Safe Launcher home screen',
+        'Nodie, go to the sofa lounge her home screen', 'Nodie, so far launcher home screen', 'Nodie, open the sofa launcher',
+        'Nodie, back to the launcher', 'Nodie, go to the launcher', 'Nodie, take me home', 'Nodie, show the home screen'])
+        assert.deepEqual(parseCommand(said, { tiles }), { action: 'home' }, said);
+    for (const said of ["Nodie, don't go home", 'Nodie, the sofa is comfy', 'Nodie, what is the home screen', 'Nodie, go back to the sofa', 'Sofa home'])
+        assert.equal(parseCommand(said, { tiles }), null, said);
+});
