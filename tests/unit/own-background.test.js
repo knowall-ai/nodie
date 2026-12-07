@@ -228,3 +228,42 @@ test('main saves her look through the same settings path as the Settings page', 
     assert.match(main, /handle\('save-settings', settings => saveSettings\(settings\), true\);/);
     assert.match(main, /sofaScreen\.own = new \(require\('\.\/lib\/own-background'\)\.OwnBackground\)\(\{\n\s+settings: \(\) => config\(\),\n\s+save: patch => saveSettings\(patch\),/);
 });
+
+test('review: while "Mine or Sofa\'s?" waits, only a complete selection answers it; other speech runs nothing', async () => {
+    for (const text of ['what do you mean', 'are you there', 'turn off the TV', 'yours is nice', 'sofa is comfy']) assert.deepEqual(ownerAnswer(text), {}, text);
+    for (const text of ['mine', 'yours', 'your one', "Nodie's", 'Nodie, yours please', "it's mine", 'the first one']) assert.deepEqual(ownerAnswer(text), { owner: 'own' }, text);
+    for (const text of ["Sofa's", 'Sofa', "the TV's", 'the launcher', 'the home screen', 'the second one', "Sofa's please"]) assert.deepEqual(ownerAnswer(text), { owner: 'sofa' }, text);
+    for (const text of ['not yours', "not Sofa's either", "don't do Sofa's", 'not the first one', 'not that one']) assert.deepEqual(ownerAnswer(text), { rejected: true }, text);
+    const sofa = await fakeSofa({ screen: 'app' });
+    try {
+        const look = ownLook({ here: false });
+        const screen = new SofaScreen({ file: sofa.file, own: look.own });
+        for (const text of ['what do you mean', 'are you there', 'turn off the TV']) {
+            assert.equal((await screen.voiceCommand('Nodie, change the background to snowy night')).say, "Mine or Sofa's?");
+            assert.deepEqual(await screen.voiceCommand(text), { handled: false }, text);
+            assert.deepEqual(await screen.voiceCommand('yours'), { handled: false }, `${text}: the question ended`);
+        }
+        assert.deepEqual(look.saves, []);
+        assert.deepEqual(sofa.sets(), []);
+        await screen.voiceCommand('Nodie, change the background to snowy night');
+        assert.equal((await screen.voiceCommand("the TV's")).say, 'Snowy night it is.');
+        await screen.voiceCommand('Nodie, change the background to snowy night');
+        assert.equal((await screen.voiceCommand('Nodie, yours please')).say, 'Christmas theme on, with the snowy night.');
+    } finally { await sofa.close(); }
+});
+
+test('review: owner questions ("does Sofa have", "have you got", "Sofa\'s background") parse before owner words are removed', async () => {
+    const parse = text => parseBackgroundRequest(text, { own: true });
+    assert.deepEqual(parse('Nodie, what backgrounds does Sofa have?'), { owner: 'sofa', request: { kind: 'list' } });
+    assert.deepEqual(parse('Nodie, what backgrounds has the launcher got?'), { owner: 'sofa', request: { kind: 'list' } });
+    assert.deepEqual(parse('Nodie, what backgrounds have you got?'), { owner: 'own', request: { kind: 'list' } });
+    assert.deepEqual(parse('Nodie, what backgrounds do you have?'), { owner: 'own', request: { kind: 'list' } });
+    assert.deepEqual(parse("Nodie, what's Sofa's background?"), { owner: 'sofa', request: { kind: 'current' } });
+    const sofa = await fakeSofa({ screen: 'home' });
+    try {
+        const screen = new SofaScreen({ file: sofa.file, own: ownLook({ here: true }).own });
+        assert.equal((await screen.voiceCommand('Nodie, what backgrounds does Sofa have?')).say, "There's Midnight, Near black, Nebula, Planet, Snowy night and 2 more.");
+        assert.equal((await screen.voiceCommand('Nodie, what backgrounds have you got?')).say, 'My christmas backgrounds are Snowy night, Falling snow and Snowy evening by the tree.');
+        assert.equal((await screen.voiceCommand("Nodie, what's Sofa's background?")).say, 'This is Midnight.');
+    } finally { await sofa.close(); }
+});
