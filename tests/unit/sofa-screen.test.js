@@ -628,7 +628,7 @@ test('watch history: titles are untrusted labels: no control characters, links o
     const title = history.spokenTitle(ITEMS[4].title);
     assert.ok(title.length <= 60, title);
     assert.doesNotMatch(title, /[\u0000-\u001f‮]|https?:|evil|example\.com/);
-    assert.equal(history.spokenTitle('Cats  [OFFICIAL] <b>video</b> - YouTube'), 'Cats OFFICIAL');
+    assert.equal(history.spokenTitle('Cats  [OFFICIAL] <b>video</b> - YouTube'), 'Cats OFFICIAL b video');
     assert.equal(history.spokenTitle('https://youtu.be/abc'), '');
     // Any link-like text goes, not just known domains; a title can never make Nod.ie's line a question.
     assert.equal(history.spokenTitle('javascript:alert(1) Dogs evil.example/x go.to.zz'), 'Dogs');
@@ -779,11 +779,15 @@ test('watch history in local mode: Nod.ie speaks the list herself; resume is gat
         const recent = await turn('What was I watching on YouTube?', { action: 'recent', target: 'YouTube' });
         assert.equal(recent.reply, 'Earlier today on YouTube: Volcanoes of Iceland explained, Bluey Sleepytime full episode and Minecraft volcano build.');
         assert.equal(recent.chats.length, 1, 'the model never reads the titles');
-        assert.equal(intentCalls, 0, 'questions are read-only and ungated');
+        assert.equal(intentCalls, 1, 'reading the household history aloud needs her name too');
         assert.ok(recent.chats[0].tools.find(t => t.function.name === 'sofa_screen').function.parameters.properties.action.enum.includes('resume'));
         // The model may not pass ids at all, not even real ones; it picks by reference only.
-        await assert.rejects(turn('Nodie, put the made up one back on', { action: 'resume', id: 'evil-id' }));
-        await assert.rejects(turn('Nodie, put that back on', { action: 'resume', id: 'yt-1' }));
+        // A model call with an id gets a soft refusal (the turn still answers), never a resume.
+        for (const id of ['evil-id', 'yt-1']) {
+            const softly = await turn('Nodie, put that back on', { action: 'resume', id });
+            assert.equal(softly.reply, 'Which screen change did you mean?');
+            assert.match(softly.chats[1].messages.at(-1).content, /never an id\. Nothing on the TV changed/);
+        }
         // Title words must be the user's own.
         assert.equal((await turn('Nodie, put the one I liked back on', { action: 'resume', which: 'minecraft volcano' })).reply, "I didn't catch which one.");
         assert.equal(sentOf(sofa, 'resume').length, 0);
@@ -861,25 +865,28 @@ test('watch history in local mode: history keeps a title-free note, never the ti
         assert.match((await localTurn({ transcript: 'Nodie, put the last one back on', call: { action: 'resume', which: 'last' }, sofaScreen: asking, sofaIntent: async () => true, historyStore }).voice.converse(new Uint8Array(200))).reply, /^Put Volcanoes .* back on\?$/);
         assert.deepEqual(appended, [history.NOTES.recent(3), history.NOTES.which, history.NOTES.resumed, history.NOTES.confirm]);
         for (const note of appended) assert.doesNotMatch(note, /Volcano|Bluey|Minecraft|Crown/);
-        const memory = localTurn({ transcript: 'Nodie, what did we watch?', call: { action: 'recent' }, sofaScreen: screen });
+        const memory = localTurn({ transcript: 'Nodie, what did we watch?', call: { action: 'recent' }, sofaScreen: screen, sofaIntent: async () => true });
         await memory.voice.converse(new Uint8Array(200));
         assert.doesNotMatch(JSON.stringify(memory.voice.history), /Volcano|Bluey|Minecraft|Crown/);
     } finally { await sofa.close(); }
 });
 
-test('watch history in local mode: while something plays, "what was I watching?" needs her name too', async () => {
+test('watch history in local mode: "what was I watching?" needs her name, playing or not (TV dialogue never reads it out)', async () => {
     const sofa = await historySofa();
     try {
         const screen = new SofaScreen({ file: sofa.file, now: () => NOW });
         const playing = async () => ({ state: 'reported', media: [{ state: 'playing', title: 'x' }] });
         let checked = 0;
-        const refused = localTurn({ transcript: 'what was I watching', call: { action: 'recent' }, sofaScreen: screen, sofaIntent: async () => { checked++; return false; }, nowPlaying: playing, finalReply: 'Did you want me to check?' });
-        assert.equal((await refused.voice.converse(new Uint8Array(200))).reply, 'Did you want me to check?');
-        assert.match(refused.chats[1].messages.at(-1).content, /Nothing was read out/);
+        const quiet = async () => ({ state: 'unavailable' });
+        for (const nowPlaying of [playing, quiet]) {
+            const refused = localTurn({ transcript: 'what was I watching', call: { action: 'recent' }, sofaScreen: screen, sofaIntent: async () => { checked++; return false; }, nowPlaying, finalReply: 'Did you want me to check?' });
+            assert.equal((await refused.voice.converse(new Uint8Array(200))).reply, 'Did you want me to check?');
+            assert.match(refused.chats[1].messages.at(-1).content, /Nothing was read out/);
+        }
         assert.equal(sentOf(sofa, 'recent').length, 0);
         const allowed = localTurn({ transcript: 'Nodie, what was I watching', call: { action: 'recent' }, sofaScreen: screen, sofaIntent: async () => { checked++; return true; }, nowPlaying: playing });
         assert.match((await allowed.voice.converse(new Uint8Array(200))).reply, /Volcanoes/);
-        assert.equal(checked, 2);
+        assert.equal(checked, 3);
     } finally { await sofa.close(); }
 });
 
@@ -887,6 +894,30 @@ test('confirmations need a whole-utterance yes (search and resume share it)', ()
     const { isYes } = require('../../lib/sofa-screen');
     for (const yes of ['yes', 'Yes please', 'yeah, go ahead', 'Nodie, yes', 'ok', 'sure, thanks', 'yes Nodie'])
         assert.equal(isYes(yes), true, yes);
-    for (const no of ['yes but not now', 'yes, they said', 'yes put the cameras on', 'sure thing mate', 'yes, open the front door camera', 'no', "yeah I don't know", 'okay whatever'])
+    for (const no of ['please', 'thanks', 'thank you', 'Nodie, please', 'please thanks', 'yes but not now', 'yes, they said', 'yes put the cameras on', 'sure thing mate', 'yes, open the front door camera', 'no', "yeah I don't know", 'okay whatever'])
         assert.equal(isYes(no), false, no);
+});
+
+test('watch history: link stripping is narrow, so real titles with dots, colons and slashes survive', () => {
+    for (const keep of ['Mrs.Doubtfire', '50/50', 'AC/DC', 'Re:Zero', 'E.T.', 'L.A. Confidential', 'S.H.I.E.L.D.', 'The U.S. vs. Them', 'Episode 2: The Return'])
+        assert.equal(history.spokenTitle(keep), keep, keep);
+    for (const [title, left] of [['Cats evil.xyz/path', 'Cats'], ['go bit.do/abc now', 'go now'], ['youtu.be/abc123 Song', 'Song'], ['evil.com Cats', 'Cats'], ['Evil.Com Cats', 'Cats'], ['http://x.y/z?a=b Dogs', 'Dogs'], ['javascript:alert(1) Dogs', 'Dogs'], ['see /etc/passwd now', 'see now'], ['data:text/html,hi Fish', 'Fish'], ['sub.evil.com/a Fish', 'Fish'], ['a/b/c Birds', 'Birds']])
+        assert.equal(history.spokenTitle(title), left, title);
+});
+
+test('watch history: a "which one?" answer must fit the chosen title or app in every meaningful word', () => {
+    const items = [
+        { id: 'a', appId: 'youtube', appName: 'YouTube', title: 'Minecraft movie night' },
+        { id: 'b', appId: 'youtube', appName: 'YouTube', title: 'Volcanoes of Iceland explained' },
+        { id: 'c', appId: 'netflix', appName: 'Netflix', title: 'The Crown' }
+    ];
+    const pick = answer => history.answerMatch(answer, items).map(i => i.id);
+    for (const miss of ['good night everyone', 'what a night', 'the YouTube one', 'um', 'the full one'])
+        assert.ok(pick(miss).length !== 1, miss);
+    assert.deepEqual(pick('the Minecraft one'), ['a']);
+    assert.deepEqual(pick('the night one'), ['a'], 'a distinctive word from one title is a fair answer');
+    assert.deepEqual(pick('the minecraft movie one please'), ['a']);
+    assert.deepEqual(pick('the Netflix one'), ['c']);
+    assert.deepEqual(pick('the crown on netflix'), ['c']);
+    assert.deepEqual(pick('um the volcano one'), ['b']);
 });
