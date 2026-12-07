@@ -323,13 +323,22 @@
         unhealthy: 'is not responding properly', 'out-of-memory': 'ran out of memory', stopped: 'has stopped',
         'restart-loop': 'keeps restarting', restarted: 'restarted', 'new-container': 'is new'
     };
-    /** System health: one sentence, then one short line for each thing to look at. */
+    // Why the check couldn't be made (lib/diagnostics.js REASONS).
+    const UNAVAILABLE = {
+        'status-job-missing': "Nodie can't check: the server's status job isn't running.",
+        'status-job-stopped': "Nodie can't check: the server's status job has stopped.",
+        'status-file-unreadable': "Nodie can't check: the server's status file can't be read.",
+        'host-unchecked': "Nodie can't check: the server couldn't look at its services."
+    };
+    /** System health: one sentence, then one short line for each thing to look at (critical server problems first). */
     function health(status = {}, now = Date.now()) {
-        const alerts = status.alerts || [];
-        const items = alerts.map(alert => alert.code === 'resource-pressure' ? 'This computer is running low on memory or is very busy'
-            : ALERTS[alert.code] ? `${alert.service} ${ALERTS[alert.code]}` : `${alert.service}: ${alert.message}`);
+        const problems = Array.isArray(status.serverProblems) ? status.serverProblems.filter(p => p?.summary) : [];
+        // A server problem about the same service says more than the container alert, so it replaces it.
+        const alerts = (status.alerts || []).filter(alert => !problems.some(p => p.component && p.component === alert.service));
+        const items = [...problems.map(p => capital(String(p.summary))), ...alerts.map(alert => alert.code === 'resource-pressure' ? 'This computer is running low on memory or is very busy'
+            : ALERTS[alert.code] ? `${alert.service} ${ALERTS[alert.code]}` : `${alert.service}: ${alert.message}`)];
         const checked = status.checkedAt ? ` Checked ${when(status.checkedAt, now)}.` : '';
-        const headline = status.state === 'unavailable' ? `Nodie can't check right now.${checked}`
+        const headline = status.state === 'unavailable' ? `${UNAVAILABLE[status.reason] || "Nodie can't check right now."}${checked}`
             : status.state !== 'checked' ? 'Not checked yet.'
                 : items.length ? `${capital(plural(items.length, 'thing'))} to look at.${checked}` : `All good.${checked}`;
         const facts = [];

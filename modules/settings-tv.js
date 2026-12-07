@@ -183,7 +183,7 @@
             curiosity: data.config ? value('curiosityLevel').value : undefined,
             thinking: data.config ? value('thinkMode').value : undefined,
             journal: data.journal && { enabled: Boolean(data.journal.enabled), retentionDays: data.journal.retentionDays },
-            updates: copy.updatesWaiting(data.security), alerts: (data.diagnostics?.alerts || []).length,
+            updates: copy.updatesWaiting(data.security), alerts: data.diagnostics ? copy.health(data.diagnostics).items.length : 0,
             memory: data.memory === undefined ? undefined : data.memory?.status === 'connected' ? data.memory.total : null,
             connections: data.connections || undefined,
             google: data.google?.state
