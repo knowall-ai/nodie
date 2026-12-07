@@ -1219,3 +1219,31 @@ test('the status ticker keeps running through slow transcription, thinking and s
         assert.ok(r.statuses.length > 100, `about 30 Hz over 4.5 s: ${r.statuses.length}`);
     } finally { await s.svc.close(); }
 });
+
+test('frame cap follow-ups: lazy truncation, encoded-byte shrinking, caption capped once', () => {
+    const { truncateBytes, capMessage, VoiceService } = require('../../lib/voice-service');
+    // Lazy: a 20 MB string is cut to 100 bytes without segmenting all of it.
+    const huge = '日本語😀'.repeat(2_000_000), started = Date.now();
+    assert.ok(Buffer.byteLength(truncateBytes(huge, 100)) <= 100);
+    assert.ok(Date.now() - started < 500, `took ${Date.now() - started} ms`);
+    // Heavily escaped text (each \u0001 is 6 bytes in JSON) shrinks to real text plus "…", using most of the frame.
+    for (const escaped of ['\u0001'.repeat(5000), '"\\'.repeat(4000), '\u0001😀"'.repeat(2000)]) {
+        const body = capMessage({ type: 'result', text: 'short', final: true, other: escaped });
+        const parsed = JSON.parse(body);
+        assert.ok(Buffer.byteLength(body) <= 4096, `${Buffer.byteLength(body)}`);
+        assert.ok(parsed.other.endsWith('…') && parsed.other.length > 1, 'shortened, not emptied');
+        assert.ok(escaped.startsWith(parsed.other.slice(0, -1)));
+        assert.ok(Buffer.byteLength(body) > 3500, `room used: ${Buffer.byteLength(body)}`);
+    }
+    // Captions are capped once, when set; the ticker then only re-sends the stored caption.
+    const svc = new VoiceService({ file: '/nonexistent/voice.sock' });
+    const written = [];
+    const session = { phase: 'working', level: 0, socket: { writableNeedDrain: false, destroyed: false, write: frame => written.push(frame) } };
+    svc.setState(session, 'speaking', 'Here you go 😀 '.repeat(1000));
+    assert.ok(Buffer.byteLength(session.caption) <= 1500 && session.caption.endsWith('…'));
+    const stored = session.caption;
+    svc.status(session); svc.status(session);
+    assert.equal(session.caption, stored);
+    assert.ok(written.every(frame => frame.length - 5 <= 4096));
+    assert.equal(JSON.parse(written.at(-1).subarray(5)).caption, stored);
+});
