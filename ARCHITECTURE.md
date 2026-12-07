@@ -1,5 +1,7 @@
 # Nod.ie Architecture Guide
 
+> **Historical.** This guide describes the early Unmute-only design. Several files it names (`renderer-common.js`, `renderer-electron.js`, `renderer-web.js`) no longer exist, and the app now uses a preload bridge with context isolation. The current design is in [docs/SOLUTION_DESIGN.adoc](docs/SOLUTION_DESIGN.adoc) and the other chapters of [docs/TECHNICAL_SOLUTION_DOCUMENT.adoc](docs/TECHNICAL_SOLUTION_DOCUMENT.adoc).
+
 This document explains how Nod.ie is built, its components, and how they work together to create a low-latency voice assistant.
 
 ## Overview
@@ -197,6 +199,67 @@ setStatus('idle')
 - **musetalk** (optional): Lip-sync avatar generation on port 8766
 
 All services run on the `ai-stack` Docker network for inter-service communication.
+
+### Audio gate (who is Nodie listening to?)
+Nodie sits by the family TV, so most speech she hears is not for her. The gate decides which
+speech becomes a turn. In Unmute mode it runs in the backend, where STT words become model turns:
+`unmute-service/audio_gate.py` holds the decisions and `prepare-audio-gate.py` wires them into the
+generated `unmute_handler.py` (run by `prepare-backend.py`, mounted by `compose.override.yml`).
+
+| Where in Unmute | Upstream behaviour | With the gate |
+|---|---|---|
+| `_stt_loop` (each STT word) | first word over her reply interrupts her (not while a tool runs) | held out of history, transcript and speaker attribution; interrupts only on her name, or (nothing playing, no tool running) a stop word ("stop", "wait", "quiet", "enough", "cancel", "pause", "shush", "no no", "no!") or 2+ meaningful words within 3 s; within 2 s of an accepted turn it merges into that turn instead (once per turn, never while a tool runs) |
+| `receive` (voice activity) | any speech after 3 s interrupts her | off; the word rule decides |
+| `receive` (after the pause flush) | every utterance goes to the model | `_nodie_end_turn`: push-to-talk and addressed speech (her name anywhere, including in a merged fragment) always pass. While Sofa reports media playing, otherwise only a reply within 5 s (10 s after her question) of her answering someone who addressed her, used push-to-talk or interrupted her, at most 12 s long and either ≤12 words or a question (`media-unaddressed`). With nothing playing: an unbroken un-named monologue (25 s+, 50+ words) is dropped (`monologue`). Outside the quiet-room follow-up window, only what is clearly not for her is dropped without calling the model (`unaddressed-idle`): an un-named statement of more than 6 words that does not look aimed at her. Aimed means ≤20 words and second person, a question (including which/whose), an imperative from a short verb list, a first-person request ("I need", "I want", "can we", "let's"), a short on/off/up/down/please command, a greeting ("good morning"), a repeat request ("pardon", "again") or an introduction ("my name is"). Shorter speech goes to the model, which answers, asks "Was that for me?" once, or replies `<silent>`. The quiet-room window is 15 s after her reply to speech that was for her (named, push-to-talk, interruption, merged or aimed); a reply to any other turn does not renew it. A short yes/no within 10 s of "Was that for me?" is always heard. On the toolbench cases, all 43 requests with an expected tool or answer pass this rule, and 6 of the 12 overheard TV/family lines are dropped before the model. Merged and interruption turns get the length checks; while media plays an un-named merged fragment over 6 words is dropped (not answered, saved or attributed: `nodie.trim` tells the client to keep only the original's words) and the original turn answered |
+| reply stream | — | the model is told per turn whether something is playing and whether it was addressed by name. A `<silent>` reply (the prompt's sentinel for speech clearly not meant for her) is never spoken: its first tokens are held until they cannot be the sentinel, then the reply and the user turn are dropped (`nodie.turn` outcome `silent`). A turn that used her name or push-to-talk is never silenced: the reply is regenerated once with a nudge, then "Sorry, I didn't catch that." "Was that for me?" is asked at most once until she is next addressed (a second one is treated as silence) and never opens a follow-up window. A sentinel in mid-reply is stripped. A reply repeating the previous one is cut before speech, regenerated once, then "Sorry, was that for me?" (skipped when the person asked her to repeat) |
+
+Media state comes from Sofa's now-playing report, relayed by `modules/now-playing-relay.js` on
+speech start and on any session event once 5 s old; a missing or stale (90 s+) report counts as nothing playing. While media plays,
+only her name stops her mid-reply. Dropped speech is never sent to the model and never saved
+(`modules/streaming-transcript.js` saves user speech only once she starts answering, and discards it on a gated or silent
+`nodie.turn` event); its words are also kept out of speaker attribution (`recent_words`, `nodie.attributed_words`), which
+records a word only once it joins an accepted user turn. Each turn emits a text-free `nodie.turn` event (outcome, reason,
+interrupted, tool, latency, words, duration) that Nod.ie writes to its local `nodie.jsonl` log as `voice.turn`.
+Push-to-talk is a session flag (`nodie_push_to_talk`) in Unmute mode and `voice.converse(audio, { pushToTalk: true })` in
+local mode; the Sofa remote mic (#118) is its intended source, and there is no keyboard shortcut.
+Why deterministic rules: on the deployed 9b model the prompt's `<silent>` was chosen for only **1 of 36** overheard
+TV/family cases in the toolbench (0 false silences on 150 real requests), so the model path is safe but nearly inert. Do
+not rely on the model for silence; the media, monologue and idle-unaddressed rules do the dropping, and their rates
+(`voice.turn` `code`) are what to tune. Speaker-recognition audio for a turn is still sent for analysis while it is
+being spoken, before the gate decides (unchanged from master); only its words are kept out of attribution.
+Local mode applies the same rules (addressing, follow-up chaining, idle-unaddressed, `<silent>` with the name override, the single
+clarification, the repeat fallback) via `lib/audio-gate.js`. Thresholds are constants at the top of `audio_gate.py`
+(and `lib/audio-gate.js`); name variants that are also ordinary words ("naughty", "nerdy", "node e", "no d") count only
+at the start of an utterance or as a vocative at its end.
+
+#### TV live-test checklist (audio gate test plan)
+Run on the TV with Unmute mode, Sofa reporting, and `nodie.jsonl` open (`voice.turn` lines carry no text). Repeat the
+media-off items in local mode.
+1. **Addressed, media off**: "Nodie, what's the weather?" is answered (`addressed`); "what's the time?" is answered (`open`).
+2. **Addressed, media on**: play a programme with dialogue. "Nodie, what's this?" is answered; ten minutes of programme
+   dialogue produce no replies (`gated` / `media-unaddressed`, or `silent`), and nothing from it appears in the transcript.
+3. **Follow-up windows**: with media on, "Nodie, what's the weather?" then, within 5 s of her finishing, "and tomorrow?" is
+   answered (`follow-up`); a second un-named follow-up after that reply is gated. After she asks a question, a reply up to
+   10 s later is answered. After "Was that for me?", un-named speech is gated.
+4. **Interruptions**: media off, "stop", "no no" or two words over her reply stop her; "okay" or "mm" do not. Media on, only
+   her name stops her; programme dialogue (including "stop!") does not. While she runs a tool (weather), only her name stops her.
+5. **Merge**: "What's the weather like?" … (pause) … "tomorrow?" within 2 s of the turn ending is answered as one question
+   (`merged`, then `replied` / `merged`); a third fragment is not merged again.
+6. **`<silent>` and gate rates**: with media on and off, count `voice.turn` lines by `status` / `code` over an evening
+   (`gated` with `media-unaddressed`, `unaddressed-idle` or `monologue`; `silent`; `replied`). Expect `silent` to be rare:
+   the benchmark had the 9b model choose `<silent>` for 1 of 36 overheard cases, so the deterministic codes carry the
+   load. Check no `silent` follows an addressed turn, that longer family statements with the TV off are
+   `unaddressed-idle`, and that real requests without her name ("what's the time?", "lights off", "I need the weather")
+   are `open`.
+7. **"Was that for me?"**: a short ambiguous fragment ("what about that one?") with nothing playing gets it once; a second
+   such fragment gets silence; using her name resets this.
+8. **Sofa report cadence**: confirm the relayed report is refreshed about every 5 s during a session and that pausing or
+   stopping media is reflected within a few seconds (an un-named question is then answered).
+9. **Name mis-transcriptions**: say her name naturally several times at TV volume; note how Kyutai STT spells it and check
+   it counts as addressed. Check "nobody", "you're so naughty" and "a nerdy joke" do not.
+10. **Push-to-talk** (once #118 lands): pressing the Sofa remote mic and asking "what's this?" while media plays is
+    answered (`push-to-talk`) and never silenced.
+11. **Privacy**: grep `nodie.jsonl` for words spoken during the test; none appear.
 
 ### External Services
 - **n8n webhooks**: Automation and notifications

@@ -1,7 +1,9 @@
+/** Her name and how speech-to-text hears it: shared with lib/sofa-screen.js (modules/name-variants.js). */
+const NodieNames = (typeof window !== 'undefined' && window.NodieName) || require('./name-variants');
 /** Reversible local controls require direct address in the microphone transcript. */
 function addressedIntent(text) {
     if(typeof text!=='string' || text.length>1000 || /["“”]/.test(text))return null;
-    const address=text.trim().match(/^(?:hey[ ,]+|hi[ ,]+|okay[ ,]+)?(?:nod\.?ie|nody|noddy|no dee)\b[ ,:!-]*(.+)$/i);
+    const address=text.trim().match(NodieNames.ADDRESS);
     if(!address)return null;
     let request=address[1].toLowerCase().replace(/[.!?,]+$/g,'').trim();
     if(/\b(if|when|unless|whether|said|says|say|means|meaning|phrase|command|explain|discuss|imagine)\b/.test(request))return null;
@@ -27,6 +29,7 @@ function addressedIntent(text) {
 class SpokenControls {
     constructor(renderer){this.renderer=renderer;this.text='';this.pendingControl=false;}
     async event(data){
+        if(data.type==='nodie.turn'&&['gated','silent'].includes(data.outcome)){this.text='';this.pendingControl=false;return false;}
         if(data.type==='conversation.item.input_audio_transcription.delta')this.text=(this.text+' '+(data.delta||'')).trim().slice(-1000);
         if(data.type==='conversation.item.input_audio_transcription.completed'){const text=data.transcript||this.text;this.text='';this.pendingControl=await this.accept(text);return this.pendingControl;}
         if(data.type==='response.created'){const text=this.text;this.text='';const handled=this.pendingControl;this.pendingControl=false;return handled || this.accept(text);}
@@ -53,6 +56,8 @@ class SpokenControls {
         return true;
     }
     /** Unmute mode: main parses, gates and runs addressed Sofa screen commands from the real transcript. */
+    // Unmute never sends input_audio_transcription.completed, so this runs on response.created: only after
+    // #121's audio gate has accepted the turn. With media playing, a name with no pause after it may be gated first.
     async sofa(text){
         const r=this.renderer;
         if(r.localVoice||typeof window==='undefined'||!window.nodie?.sofaVoiceCommand||typeof text!=='string'||!text.trim())return false;
@@ -70,5 +75,7 @@ class SpokenControls {
         return Promise.resolve(player.play()).catch(error=>{release();throw error;});
     }
 }
-if(typeof window!=='undefined')window.SpokenControls=SpokenControls;
-if(typeof module!=='undefined')module.exports={addressedIntent,SpokenControls};
+/** Unmute-mode prompt note when Sofa's screen can be controlled: the app, not the model, makes screen changes. */
+const SOFA_SCREEN_NOTE="TV screen in this session: you have no sofa_screen tool, but screen control is available. When someone addresses you by name and asks to change what the TV shows (open an app or camera, search, picture-in-picture, home), the app makes the change for you from their words and speaks the result itself. If a request to change the screen reaches you, it was not made: say briefly that you couldn't change the screen that time and, only if they did not use your name, suggest \"Nodie, open YouTube\" or Sofa's mic button. Never claim the screen changed.";
+if(typeof window!=='undefined'){window.SpokenControls=SpokenControls;window.SofaScreenNote=SOFA_SCREEN_NOTE;}
+if(typeof module!=='undefined')module.exports={addressedIntent,SpokenControls,SOFA_SCREEN_NOTE};

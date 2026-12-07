@@ -14,13 +14,19 @@
 |Linux fullscreen dock is restored by KWin |For a TV PC, start Nod.ie with `--fullscreen` (standalone) or `--tv` (from a TV launcher) to use a normal window. Starting without a flag retains the existing compact dock behaviour.
 |Sofa screen-in-screen snaps back to full screen |Launch Nod.ie with `--tv`, not `--fullscreen`. `--fullscreen` deliberately re-enters full screen, which ends Sofa's screen-in-screen.
 |TV backdrop does not match Sofa |Only `--tv` follows Sofa, and only while full screen. Check `[ui] background` and `theme` in `$XDG_CONFIG_HOME/sofa-launcher/config.toml`; unknown ids fall back to Nod.ie's look. A background added to Sofa after this release needs the id, CSS and picture ported (see Installation).
-|Controls missing |Reload the browser or restart the desktop after updating. Microphone and speaker are functional; the camera button stays off until vision is connected.
+|Controls missing |Reload the browser or restart the desktop after updating.
 |Dragging starts a conversation |Reload the desktop after updating. A movement of at least five desktop-independent pixels is treated as a drag; a short click remains a voice control.
 |No sound |Check the browser audio permission, selected output device and system volume.
 |Memory unavailable |Check the configured MCP entry and Neo4j access. Do not paste credentials into an issue.
 |Unmute STT/TTS restart repeatedly |Check startup tooling compatibility. The old Hugging Face CLI entry point is retired. Avoid shell tracing that logs tokens.
 |Update status unknown |Check Docker permissions, registry connectivity and GitHub rate limits. Unknown is not patched.
 |Update plan changed or expired |Scan and review a new plan. Do not reuse an old approval.
+|Microphone or camera will not turn on on the TV |Nod.ie may be off screen (presence `away`): Sofa said away, or her window is hidden or minimised. Only `here` with her window visible reopens them; switching them while away only changes what `here` turns back on. Bring her on screen from Sofa Launcher.
+|"Nodie is off screen" when starting face and voice learning |The guide does not open while she is away. Open Nod.ie from the launcher first, then try again.
+|No window after start-up |Expected with `--background`: only the Sofa voice service runs. A launch without `--background`, the tray or Ctrl+Shift+A shows her.
+|Sofa's Home-screen mic says Nod.ie is not available |Check that `$XDG_RUNTIME_DIR/nodie/voice.sock` exists (Nod.ie running) and that `LOCAL_STT_URL` is reachable; every request returns `unavailable` without transcription. See the Sofa voice service chapter.
+|Unmute backend change has no effect |Re-run the `prepare-*` script, then recreate `unmute-backend` with `--force-recreate`; a plain `up -d` keeps the old container.
+|Memory shows "Can't reach" in Settings |Check the memory connection (desktop Settings → Advanced → Memory connection, or the setup file named by `REVERIE_CONFIG_PATH`) and that Neo4j is running. If the keyring was reset, enter the password again.
 |===
 
 === Settings changes and silent recordings
@@ -29,8 +35,9 @@ For Sofa/TV launches use `--tv` (see the window modes in Installation). Nodie th
 keeps a full-window layout when Sofa resizes it for screen-in-screen, hides its
 floating/tray mode controls and does not restore the old compact geometry on an
 external fullscreen exit.
-Settings uses a fullscreen window with directional form navigation; Back closes
-Settings without saving. Device captions show the microphone and voice-mute
+Settings opens as a side panel driven by the remote: Back goes up one level and closes
+Settings from the first list, and a text field is saved only with OK (see the TV settings
+screen in Installation). Device captions show the microphone and voice-mute
 actions. The camera-on icon is included locally, avoiding a broken image when
 focus temporarily replaces the live preview. SIGTERM uses normal quit cleanup.
 

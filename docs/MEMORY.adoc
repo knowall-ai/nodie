@@ -10,15 +10,33 @@ A memory failure does not prevent conversation: the UI and model receive an expl
 
 The latest six conversation turns are saved at `~/.config/nodie/conversations/local.json`, separately from Reverie and diagnostic logs. Desktop and browser share this file. It is plaintext with owner-only file permissions, written atomically, and limited to twelve messages of at most 2,000 characters each. It survives application restarts. Older turns are discarded; this is not a full conversation archive.
 
-Use *Clear saved conversation history* in desktop Settings or the browser to erase the stored turns. Clearing also invalidates pending writes so an older in-flight turn cannot restore deleted history. Clearing this file does not delete Reverie memories. New conversations after clearing are retained normally. Nod.ie must distinguish the supplied recent history, recalled Reverie records and unavailable older conversations.
+Use *Clear recent conversation* under Settings → Privacy (desktop or TV) to erase the stored turns. Clearing also invalidates pending writes so an older in-flight turn cannot restore deleted history. Clearing this file does not delete Reverie memories. New conversations after clearing are retained normally. Nod.ie must distinguish the supplied recent history, recalled Reverie records and unavailable older conversations.
 
 == Unmute memory writing
 
-The streaming voice bridge exposes bounded `search_memories` and `save_memory` tools. The latter stores a concise user-supplied fact under a person or topic name. An exact-name/alias search precedes each save: a unique existing memory receives appended notes, while a missing name creates a memory. Multiple matches require clarification. Existing properties and relationships remain intact; corrections are appended and do not erase older statements.
+The streaming voice bridge exposes bounded `search_memories` and `save_memory` tools. The latter stores a concise user-supplied fact under a person or topic name, and only when asked to (see Authorisation below). An exact-name/alias search precedes each save: a unique existing memory receives appended notes, while a missing name creates a memory. Multiple matches require clarification. Existing properties and relationships remain intact; corrections are appended and do not erase older statements.
 
-Names are limited to 160 characters, facts to 1,500 characters and accumulated notes to 12,000 characters. Identical fact lines are idempotent. Writes are serialized within the bridge process; unrelated external graph writers are not coordinated. No delete, arbitrary property, relationship-write or Cypher tool is exposed. The voice prompt requires a successful `saved` result before acknowledging persistence. A timeout after a mutation reports `unknown`, never success, and must not trigger an automatic retry. Model compliance remains a limitation; tool results are the evidence of persistence.
+Names are limited to 160 characters, facts to 600 characters and accumulated notes to 12,000 characters. Identical fact lines are idempotent. Writes are serialized within the bridge process; unrelated external graph writers are not coordinated. No delete, arbitrary property, relationship-write or Cypher tool is exposed. The voice prompt requires a successful `saved` result before acknowledging persistence. A timeout after a mutation reports `unknown`, never success, and must not trigger an automatic retry. Model compliance remains a limitation; tool results are the evidence of persistence.
 
-The running bridge needs a Neo4j account with create/update permission. Its legacy filename `reverie-readonly.cjs` is retained for compatibility with existing mounts; the bridge now permits the bounded save operation. Memory contents and tool arguments stay out of diagnostic logs. Clearing conversation history does not erase graph memories.
+=== Authorisation
+
+`save_memory` is the only durable write the conversation model can reach, so it is authorised like Home Assistant device control. Before any memory connection is opened, the bridge (`unmute-service/reverie-bridge.cjs`) checks the backend's own latest genuine user utterance, published by `home_assistant_context.py` from chat history and never by the model. The utterance must use a remember-style word, and a fail-closed check by the conversation's own LLM (`turn-intent.cjs`, shared with Home Assistant) must confirm that it addresses Nod.ie by name, explicitly asks her to remember or save something, and that the proposed note says only that. A direct answer to her clarifying question also counts ("Nod.ie, remember Sam's surname", "Which Sam?", "Sam Smith"), but only when the previous genuine utterance made the remember request within the last 30 seconds and she replied in between.
+
+The checker sees exactly the note that is stored. Name and fact are cleaned once (control characters, `<`, `>` and backticks removed, whitespace collapsed), and that same string is both judged and written. A fact longer than 600 characters is refused before the check, so no unjudged tail can be stored.
+
+Television and background speech, quotations, tool results, titles, camera text, logs and recalled memories never authorise a save. A refused save returns `not-saved` with a reason telling the model that nothing was saved. If the checker is missing, slow, unavailable or gives a malformed answer, or the published turn is missing or older than 30 seconds, the save is refused. Unmute streaming has no push-to-talk signal, so the name is required.
+
+Residual risk: the check judges the words, not who spoke them. Television or film dialogue, or an utterance merged with someone else's speech, that literally says "Nod.ie, remember that ..." is a genuine user-role transcript and can pass, exactly as it could for a Home Assistant change. The impact is a durable note that is recalled into later conversations, but it is tagged with its source and time so it can be found and removed. The mitigations are dropping un-addressed or overheard speech before it reaches chat history (the transcript filtering work in #121) and reviewing voice-tagged notes in bulk.
+
+The checker defaults to the backend's `KYUTAI_LLM_URL` and `KYUTAI_LLM_MODEL`. Set `NODIE_MEMORY_INTENT_LLM_URL` and `NODIE_MEMORY_INTENT_LLM_MODEL` when running `prepare-memory.cjs` to use another model.
+
+Each note line written by voice ends with a tag such as `[source=voice at=2026-12-07T19:30:00Z]` (UTC). This lets voice-written notes be reviewed and removed in bulk. Facts that contain a `[source=` tag are rejected so a note cannot forge one, and a fact that is already present, with or without its tag, is not added again.
+
+Local mode has no memory-write tool; it only recalls.
+
+=== Deployment
+
+The running bridge needs a Neo4j account with create/update permission. The bridge was renamed from `reverie-readonly.cjs`, which was never read-only, to `reverie-bridge.cjs`. `prepare-memory.cjs` now writes the new path. A thin `reverie-readonly.cjs` entry point remains, mounted by the Compose files, so a `generated/mcp.json` written before the rename still starts the same gated bridge until `prepare-memory.cjs` is re-run. Memory contents and tool arguments stay out of diagnostic logs. Clearing conversation history does not erase graph memories.
 
 An unconfirmed mutation pauses further saves in that bridge process, preventing another read-modify-write from racing a possibly running request. Check stored notes and restart the bridge only after the upstream operation has settled. Mutation requests have a seven-second deadline to accommodate local embedding work; this is not proof of database cancellation.
 
@@ -28,22 +46,36 @@ The Unmute memory bridge first uses bounded keyword search. On a miss, it asks R
 
 Local CPU embeddings use Reverie's quantized MiniLM model and a persistent Compose cache volume. The first use can download model weights; slow or unavailable embeddings leave keyword retrieval available and mark an incomplete semantic search explicitly. No additional GPU model or cloud embedding provider is configured. Cold-start and CPU contention can still affect latency. `REVERIE_EMBEDDINGS=none` in the bridge process environment disables semantic fallback. Vector arrays are removed from returned memory context without discarding relationships or match metadata.
 
-This PR does not schedule the `dream` tool or expand transcript retention. Confirming ambiguous identities and organising daily conversations are separate workflows.
+Nod.ie does not schedule the `dream` tool or expand transcript retention. Confirming ambiguous identities and organising daily conversations are separate workflows.
 
 Existing graphs need stored embeddings for semantic matching. Before first use, an administrator should back up the graph, inspect Reverie's `dream` dry-run report, and apply only an acceptable maintenance plan. This refreshes old embeddings outside a live speech turn. `dream` can also relabel and merge records, so do not run it blindly just to warm a model. Hybrid fallback uses Reverie's default similarity threshold (0.4); scores indicate similarity, not confirmed identity.
 
 Reverie 0.5.2 does not expose a completion flag for empty semantic searches. The bridge reports hybrid retrieval only when a returned row carries semantic-match metadata. Empty or keyword-only fallback results conservatively mark semantic recall incomplete, even when a semantic search may have succeeded without a match.
 
+== Memory overview in Settings
+
+Settings → Advanced → _Memory_ shows what Nodie remembers, read only, on the TV and the desktop. There is no edit or delete: people are told to ask Nodie to change a memory.
+
+* A status line: "39 memories", "Nothing remembered yet." or "Nodie can't reach her memory right now." with a plain reason (not set up, settings file missing or unreadable, not answering, too slow). The Advanced list row shows the count or "Can't reach".
+* Large numbers for the three largest kinds and for the links between memories, then the full breakdown by kind and by link type.
+* *Desktop only:* the five most recently added names with kind and age, a _Find a name_ box showing the top five matches, and the memory service version. The TV is a shared screen, so names never go there: the block is marked `data-tv-hide`, and the main process also sends the TV layouts counts only and refuses name search from them.
+
+It uses the main process's existing Reverie client, the same connection as desktop local voice, and only Reverie's read-only tools: `memory_stats` (falling back to `list_memory_labels` on older Reverie servers) and `search_memories`. The renderer never sends a query language. The reply holds counts, names, kinds and times only, with no notes, credentials, addresses or error text. Output is bounded (12 kinds, 8 link types, 5 names, 5 matches, names cut to 80 characters), each call times out after 5 seconds, and results are cached for 30 seconds; opening the section bypasses the cache. The section reloads when it is opened on the TV, or when the desktop window regains focus. The code is `lib/memory-overview.js`.
+
+image::settings-memory-tv-rich.png[Memory on the TV: counts only,336]
+
+image::settings-memory-desktop.png[Memory on the desktop, with recent names and a name search]
+
 == Managing recognised people
 
-Settings > Voices lists each learned voice as one row with its name and last-heard time. Choose a row to rename it, forget it, or say it is the same person as another voice (an explicit merge into the chosen destination). Merges keep the destination name and both sets of voice embeddings (up to eight per person, 64 overall); matching uses the best sample instead of averaging distinct embeddings. Removal and merging require confirmation and invalidate pending observations so old recognition results cannot restore deleted identities. These actions do not alter Reverie memories.
+Settings > People lists everyone Nod.ie knows as one row: their name, a tick for face and for voice (or "No face yet" / "No voice yet"), and how many memories are linked to them. A face or voice not yet matched to anyone has its own row ("Not matched yet"). Choose a row to add a missing face or voice, rename the person (their face, voice and link together), link them to a memory, separate their face and voice, or forget them; on an unmatched row, _This is…_ matches it to a person, and _Same face as…_ / _Same voice as…_ joins two unmatched ones (an explicit merge into the chosen destination). Merges keep the destination name and both sets of voice embeddings (up to eight per person, 64 overall); matching uses the best sample instead of averaging distinct embeddings. Removal and merging require confirmation and invalidate pending observations so old recognition results cannot restore deleted identities. These actions do not alter Reverie memories.
 
-Face profiles have a separate Settings panel and can be explicitly linked to voice identities and a selected memory record in Settings. Local voice turns can enrol speakers; background Unmute sampling matches existing profiles when the recognition backend overlay is installed.
+Faces and voices are managed together in Settings > People and can be explicitly linked to each other and to a selected memory record there. Local voice turns can enrol speakers; background Unmute sampling matches existing profiles when the recognition backend overlay is installed.
 
 
 == Recognition-linked person recall
 
-Settings → Advanced → Match voices and faces connects named local face/voice profiles to a stable local person ID and, optionally, an existing Reverie Person record. Select the actual profiles and memory record, then choose Save. Names alone never create a link or merge people; two people can share the same display name. Selecting an existing local person adds profiles to that person. Biometric vectors remain solely in their local recognition stores; the separate owner-only `events/person-links.json` contains IDs and labels only.
+Settings → People connects named local face/voice profiles to a stable local person ID and, optionally, an existing Reverie Person record: _This is…_ on an unmatched face or voice, _Choose their face/voice…_ on a person, and _Link to memories_ for the memory record. The memory count shown beside a person comes from that explicit link only: an exact-name `search_memories` lookup that must return the linked record's ID, counting the distinct memories connected directly to it (counts only, so it is shown on the TV too). With memory offline or no link, no count is shown. Names alone never create a link or merge people; two people can share the same display name. Selecting an existing local person adds profiles to that person. Biometric vectors remain solely in their local recognition stores; the separate owner-only `events/person-links.json` contains IDs and labels only.
 
 During user-started turns, fresh named recognition automatically supplies a small read-only person brief on the next conversation response, even when the person was not named aloud. The lookup checks the explicitly selected memory ID after an exact-name query; it never substitutes another same-named record. It supplies bounded notes, aliases and a few relationship labels, not a biography. Current face/voice matches remain fallible; the assistant must use relevant context discreetly and clarify uncertain identity. A visible face never proves who spoke.
 

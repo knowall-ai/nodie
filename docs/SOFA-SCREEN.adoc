@@ -1,0 +1,75 @@
+== TV screen control (Sofa Launcher)
+
+On a TV run by Sofa Launcher, Nod.ie can change what the screen shows: open an app or camera, put one in a corner as picture-in-picture, close it, go to the home screen, search YouTube, Netflix or Prime, and answer "what was I watching?" from Sofa's shared watch history. She does this only through Sofa's private control socket, `$XDG_RUNTIME_DIR/sofa-launcher/control.sock` (directory `0700`, socket `0600`, same user). The socket is opened only by Nod.ie's Electron main process and is never mounted into the Unmute backend. Without the socket the skill is off and such requests go to the model as ordinary conversation.
+
+The code is `lib/sofa-screen.js` (commands, guards and spoken lines) and `lib/watch-history.js` (the watch-history protocol and title cleaning). Tests: `tests/unit/sofa-screen.test.js`, against a fake Sofa socket.
+
+=== What she understands
+
+[cols="1,2",options="header"]
+|===
+|Request |Example
+|Open an app or camera full screen |"Nodie, open Netflix", "Nodie, show the front door camera"
+|Picture-in-picture |"Nodie, put the garden camera in the corner", "Nodie, close the picture-in-picture"
+|Home screen |"Nodie, go home", "Nodie, take me to the Sofa Launcher home screen", "Nodie, back to the launcher"
+|Search (YouTube, Netflix, Prime) |"Nodie, search YouTube for bluey", "Nodie, find bluey on Netflix", "Nodie, look up how to draw a cat on YouTube"
+|Watch history (read only) |"Nodie, what was I watching on YouTube?", "Nodie, what did we watch on Netflix last night?"
+|Put something back on |"Nodie, put it back on", "Nodie, resume the second one", "Nodie, carry on watching <title>", "Nodie, open the one about cats"
+|===
+
+"Sofa Launcher" and its common mishearings ("safe launcher", "so far launcher", "sofa lounger") are read as "the launcher", so "Sofa home" and "open the launcher" go home.
+
+=== Guards
+
+* *Direct address.* A screen change needs her name in the current words. TV audio, programme titles, camera images and background talk never count. The exception is a short answer to her own question ("Which one: Garden or Front door?" is held for 20 seconds; "Want it full screen instead?" for 8 seconds). From Sofa's push-to-talk mic the button press stands in for the name; see the Sofa voice service chapter.
+* *Wording.* Quotations, negation ("don't open Netflix"), conditional, hypothetical and reported speech, and explanatory questions are ignored.
+* *Unmute mode.* The desktop parses the real microphone transcript in the main process and runs the command there; the model is not involved.
+* *Local voice mode.* The model calls the `sofa_screen` tool, and a separate fail-closed model check confirms direct address against the real transcript before anything is sent. A search query must use only words the user actually said.
+* Sofa allows at most ten requests a minute and validates every app id.
+
+=== Search
+
+Search needs Sofa 0.9.12 or later; an older Sofa gets "That needs a newer Sofa." Only YouTube, Netflix and Prime are searched. Jellyfin has its own skill, so a Jellyfin search is never sent to Sofa. Queries are 1 to 200 printable characters with trailing filler ("please", "for me") removed; a query over 40 characters is not read back ("Searching YouTube."). If Sofa reports that something is playing, Nod.ie asks first ("Search YouTube for bluey?"), because the words might have come from the TV; only a clear yes within 15 seconds sends it. A search can take up to 12 seconds, because Sofa may restart an app that is already open.
+
+Set `SOFA_SEARCH_ENABLED=false` in `.env` to turn search off in both voice modes. Restart Nod.ie after changing it.
+
+=== Watch history
+
+Watch history needs Sofa 0.9.13 or later, with watch history switched on in Sofa ("Watch history is turned off in Sofa." otherwise).
+
+* *Questions* are filtered by app and rough period (today, last night, yesterday, this week). She reads at most three short titles with the app and a rough time, for example "Earlier today on YouTube: X, Y and Z." Reading the household's history aloud always needs her name (or Sofa's mic button), even when nothing is playing.
+* *Putting one back on.* Broad words such as "play it", "open this" or "the second one" pick only from a list she read out in the last two minutes. History wording ("put it back on", "resume …", "carry on watching …") means the newest item when there is no list. "The one about X" uses a strict title match; if several fit she asks "Which one: X or Y?". If something else is playing she asks "Put X back on?" first, and only a whole-utterance yes within 15 seconds puts it on. "Please" or "thanks" on its own is not a yes.
+* *Spoken outcome.* "Putting X back on." when Sofa can reopen the exact item, or "Searching YouTube for X." / "Finding X on Netflix." when Sofa reopens it by search.
+* *Titles are untrusted.* Control, zero-width and bidirectional characters, links, markup, `?` and `!` are removed, and each title is cut to about 60 characters. Real titles such as "AC/DC", "50/50" or "E.T." are kept.
+* *Titles stay out of the model and of history.* She speaks the list herself. Conversation history, in memory and on disk, keeps only a title-free note, so titles never reach later model turns, the screen-intent check or Home Assistant authorisation. In local voice mode the model picks an item by reference (`which`: "last", "that", "1" to "3", or the user's own words); an item id supplied by the model is refused.
+* *Privacy.* Logs record codes, stages and counts only, never titles or ids. The list and any pending confirmation live in memory only.
+
+=== Pop-up banners for announcements
+
+While Nod.ie is off screen (presence `away`), a `--say` announcement is shown as a silent pop-up banner on the TV rather than spoken over whatever is playing. This needs the next Sofa release (the `notify` command). Settings → Advanced → Announcements → _When I'm off screen_ chooses between *Show a pop-up* (the default) and *Wait until I'm back*, which holds the announcement and speaks it on return, as before. While she is on screen, announcements are spoken and no banner is sent. When she goes off screen, announcements already waiting to be spoken are offered as banners too.
+
+Banners go one at a time, oldest first, and each announcement is tried once. Nod.ie keeps within Sofa's budget herself (4 a minute, with a burst of 2: two straight away, then one every 15 seconds). An announcement that has to wait for the budget is sent when it allows, if she is still away; otherwise it is spoken when she is back.
+
+Request, one line on the same control socket, with the same directory and socket owner checks:
+
+[source,json]
+----
+{"v":1,"cmd":"notify","text":"Someone is at the front door","source":"nodie","icon":"nodie"}
+----
+
+* `text`: 1 to 140 characters. Nod.ie removes control, zero-width and bidirectional characters, collapses whitespace, and shortens longer text at a word boundary with "…". The "While you were away:" lead-in is never sent.
+* `source`: always `"nodie"`. `icon` is optional and is always `"nodie"`. Sofa's schema is strict, so no other fields are sent.
+
+[cols="1,2",options="header"]
+|===
+|Reply |What Nod.ie does
+|`{"ok":true}` |Delivered. She does not also speak it later.
+|`locked` |Sofa never shows banners on the lock screen. The announcement is held.
+|`rate_limited` |Sofa allows 4 a minute, with a burst of 2. The announcement is held.
+|`invalid` |The text, source or icon was refused. The announcement is held.
+|`{"ok":false,"error":"invalid","message":"Unknown command"}` |An older Sofa without `notify` (logged `needs-update`). The announcement is held.
+|No socket or an untrusted socket |The announcement is held.
+|No reply in time (5 seconds) |The announcement is held. Sofa may still have shown the banner, so she may also say it when she is back. A duplicate is preferred to losing the announcement.
+|===
+
+A held announcement is spoken when she is back on screen, within the usual hold (`ANNOUNCEMENTS_HOLD_MINUTES`, default 15). The outcome is logged as `announcement.banner` with a code only (`shown`, `locked`, `rate_limited`, `invalid`, `needs-update`, `unavailable`, ...), never the text. The code is in `SofaScreen.notify` and `notifyText` (`lib/sofa-screen.js`), and in `Announcements.drainBanners` and `showBanner` (`lib/announcements.js`). Tests: `tests/unit/announcement-banner.test.js`, which runs against a fake Sofa socket for each reply.

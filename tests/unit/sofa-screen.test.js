@@ -281,13 +281,16 @@ test('Sofa refusals in Unmute mode are spoken honestly', async () => {
 const values = { LOCAL_STT_URL: 'http://stt', LOCAL_TTS_URL: 'http://tts', OLLAMA_URL: 'http://llm', LOCAL_LLM_MODEL: 'test-model' };
 const config = (key, fallback) => values[key] || fallback;
 const wav = () => { const b = Buffer.alloc(44); b.write('RIFF'); return new Response(b); };
-function localTurn({ transcript, call, sofaScreen, sofaIntent, finalReply = 'Which screen change did you mean?', ...options }) {
+// `answering`: the turn answers her question just asked (a fresh LocalVoice per turn has no lastReply).
+function localTurn({ transcript, call, sofaScreen, sofaIntent, finalReply = 'Which screen change did you mean?', answering = false, ...options }) {
     const chats = [];
-    return { chats, voice: new LocalVoice({ ...options, config, sofaScreen, sofaIntent, fetchImpl: async (url, options) => {
+    const turn = { chats, voice: new LocalVoice({ ...options, config, sofaScreen, sofaIntent, fetchImpl: async (url, options) => {
         if (url.includes('transcriptions')) return Response.json({ text: transcript });
         if (url.includes('/api/chat')) { const body = JSON.parse(options.body); chats.push(body); return Response.json(chats.length === 1 ? { message: { tool_calls: [{ function: { name: 'sofa_screen', arguments: call } }] } } : { message: { content: finalReply } }); }
         return wav();
     } }) };
+    if (answering) turn.voice.lastReply = { at: Date.now(), asked: true, opens: true, clarifying: false };
+    return turn;
 }
 const fakeScreen = (available = true) => { const executed = []; return { executed, available: async () => available, execute: async args => { executed.push(args); return args.action === 'list' ? { status: 'ok', tiles: [{ name: 'Netflix', type: 'app', running: false }] } : { status: 'done', say: 'Opening Netflix.' }; } }; };
 
@@ -310,7 +313,7 @@ test('local mode: sofa_screen is offered only with a Sofa client and speaks the 
 test('local mode: intent refusal or intent-check failure changes nothing (fail closed)', async () => {
     for (const sofaIntent of [async () => false, async () => { throw new Error('model down'); }, async () => 'yes']) {
         const screen = fakeScreen();
-        const { voice, chats } = localTurn({ transcript: 'They were saying open Netflix on the telly', call: { action: 'open', target: 'Netflix' }, sofaScreen: screen, sofaIntent });
+        const { voice, chats } = localTurn({ transcript: 'Can you open Netflix on the telly', call: { action: 'open', target: 'Netflix' }, sofaScreen: screen, sofaIntent });
         const result = await voice.converse(new Uint8Array(200));
         assert.equal(screen.executed.length, 0);
         assert.equal(result.reply, 'Which screen change did you mean?');
@@ -538,7 +541,7 @@ test('search while the TV is playing asks first; only a yes within 15 s sends it
         const call = { action: 'search', target: 'YouTube', query: 'peppa pig' };
         const first = localTurn({ transcript: 'Nodie, search YouTube for peppa pig', call, sofaScreen: local, sofaIntent: async () => true });
         assert.equal((await first.voice.converse(new Uint8Array(200))).reply, 'Search YouTube for peppa pig?');
-        const second = localTurn({ transcript: 'Yes', call, sofaScreen: local, sofaIntent: async () => true });
+        const second = localTurn({ transcript: 'Yes', call, sofaScreen: local, sofaIntent: async () => true, answering: true });
         assert.equal((await second.voice.converse(new Uint8Array(200))).reply, 'Searching YouTube for peppa pig.');
         assert.deepEqual(sent().at(-1), { v: 1, cmd: 'search', appId: 'youtube', query: 'peppa pig' });
     } finally { await sofa.close(); }
@@ -552,7 +555,7 @@ test('search confirmation in local mode needs a real yes: no, no don\'t, unrelat
         const sent = () => sofa.requests.filter(r => r.cmd === 'search');
         const screen = new SofaScreen({ file: sofa.file, now: () => now, nowPlaying: async () => playing });
         const call = { action: 'search', target: 'YouTube', query: 'peppa pig' };
-        const turn = async transcript => (await localTurn({ transcript, call, sofaScreen: screen, sofaIntent: async () => true }).voice.converse(new Uint8Array(200))).reply;
+        const turn = async transcript => (await localTurn({ transcript, call, sofaScreen: screen, sofaIntent: async () => true, answering: !/^Nodie/.test(transcript) }).voice.converse(new Uint8Array(200))).reply;
         for (const answer of ['No', "No, don't", 'What time is it in Tokyo?']) {
             assert.equal(await turn('Nodie, search YouTube for peppa pig'), 'Search YouTube for peppa pig?');
             assert.equal(await turn(answer), "Okay, I won't search.", answer);
@@ -733,11 +736,11 @@ test('watch history: while something is playing, ask "Put X back on?"; only a ye
         const local = new SofaScreen({ file: sofa.file, now: () => now, nowPlaying: async () => playing });
         const ask = localTurn({ transcript: 'Nodie, put the last one back on', call: { action: 'resume', which: 'last' }, sofaScreen: local, sofaIntent: async () => true });
         assert.equal((await ask.voice.converse(new Uint8Array(200))).reply, 'Put Volcanoes of Iceland explained back on?');
-        const no = localTurn({ transcript: 'No', call: { action: 'resume', which: 'last' }, sofaScreen: local, sofaIntent: async () => true });
+        const no = localTurn({ transcript: 'No', call: { action: 'resume', which: 'last' }, sofaScreen: local, sofaIntent: async () => true, answering: true });
         assert.equal((await no.voice.converse(new Uint8Array(200))).reply, "Okay, I'll leave it.");
         const again = localTurn({ transcript: 'Nodie, put the last one back on', call: { action: 'resume', which: 'last' }, sofaScreen: local, sofaIntent: async () => true });
         assert.equal((await again.voice.converse(new Uint8Array(200))).reply, 'Put Volcanoes of Iceland explained back on?');
-        const yes = localTurn({ transcript: 'Yes', call: { action: 'resume', which: 'that' }, sofaScreen: local, sofaIntent: async () => true });
+        const yes = localTurn({ transcript: 'Yes', call: { action: 'resume', which: 'that' }, sofaScreen: local, sofaIntent: async () => true, answering: true });
         assert.equal((await yes.voice.converse(new Uint8Array(200))).reply, 'Putting Volcanoes of Iceland explained back on.');
         assert.equal(sentOf(sofa, 'resume').length, 2);
     } finally { await sofa.close(); }
@@ -878,15 +881,18 @@ test('watch history in local mode: "what was I watching?" needs her name, playin
         const playing = async () => ({ state: 'reported', media: [{ state: 'playing', title: 'x' }] });
         let checked = 0;
         const quiet = async () => ({ state: 'unavailable' });
-        for (const nowPlaying of [playing, quiet]) {
-            const refused = localTurn({ transcript: 'what was I watching', call: { action: 'recent' }, sofaScreen: screen, sofaIntent: async () => { checked++; return false; }, nowPlaying, finalReply: 'Did you want me to check?' });
-            assert.equal((await refused.voice.converse(new Uint8Array(200))).reply, 'Did you want me to check?');
-            assert.match(refused.chats[1].messages.at(-1).content, /Nothing was read out/);
-        }
+        // While something plays, the audio gate drops the un-named question before any model call.
+        const gated = localTurn({ transcript: 'what was I watching', call: { action: 'recent' }, sofaScreen: screen, sofaIntent: async () => { checked++; return false; }, nowPlaying: playing, finalReply: 'Did you want me to check?' });
+        const gatedResult = await gated.voice.converse(new Uint8Array(200));
+        assert.equal(gatedResult.reply, ''); assert.equal(gatedResult.gated, 'media-unaddressed'); assert.equal(gated.chats.length, 0);
+        // Nothing playing: it reaches the model, but the intent check still refuses to read it out.
+        const refused = localTurn({ transcript: 'what was I watching', call: { action: 'recent' }, sofaScreen: screen, sofaIntent: async () => { checked++; return false; }, nowPlaying: quiet, finalReply: 'Did you want me to check?' });
+        assert.equal((await refused.voice.converse(new Uint8Array(200))).reply, 'Did you want me to check?');
+        assert.match(refused.chats[1].messages.at(-1).content, /Nothing was read out/);
         assert.equal(sentOf(sofa, 'recent').length, 0);
         const allowed = localTurn({ transcript: 'Nodie, what was I watching', call: { action: 'recent' }, sofaScreen: screen, sofaIntent: async () => { checked++; return true; }, nowPlaying: playing });
         assert.match((await allowed.voice.converse(new Uint8Array(200))).reply, /Volcanoes/);
-        assert.equal(checked, 3);
+        assert.equal(checked, 2);
     } finally { await sofa.close(); }
 });
 
@@ -932,4 +938,95 @@ test('"home" understands Sofa Launcher phrasings and common mishearings', () => 
         assert.deepEqual(parseCommand(said, { tiles }), { action: 'home' }, said);
     for (const said of ["Nodie, don't go home", 'Nodie, the sofa is comfy', 'Nodie, what is the home screen', 'Nodie, go back to the sofa', 'Sofa home'])
         assert.equal(parseCommand(said, { tiles }), null, said);
+});
+
+// ---- Name variants (modules/name-variants.js): how Kyutai/Whisper hear "Nod.ie" ---------------------
+test('name variants: Kyutai spellings address her; real-word soundalikes never do', async () => {
+    const names = require('../../modules/name-variants');
+    for (const [text, command] of [
+        ['Nodey, open YouTube', { action: 'open', target: 'youtube' }],
+        ['Notey put Netflix on', { action: 'open', target: 'netflix', weak: true }],
+        ['noty, open Netflix', { action: 'open', target: 'netflix' }],
+        ['Hey notie, go home', { action: 'home' }],
+        ['Nodia open YouTube', { action: 'open', target: 'youtube' }],
+        ['Knowdy open the garden camera', { action: 'open', target: 'garden camera' }],
+        ['Nordie, open YouTube', { action: 'open', target: 'youtube' }],
+        ['nordy open netflix', { action: 'open', target: 'netflix' }],
+        ['Noddie, go home', { action: 'home' }],
+        ['Nod ie, open YouTube', { action: 'open', target: 'youtube' }],
+        ['Nod-ie open Netflix', { action: 'open', target: 'netflix' }],
+        ['Nodee, open YouTube', { action: 'open', target: 'youtube' }],
+        ['Node E, open YouTube', { action: 'open', target: 'youtube' }]
+    ]) assert.deepEqual(parseCommand(text), command, text);
+    // Fable's review of #136: real-word soundalikes from TV dialogue or a telling-off must change nothing.
+    for (const text of ['Naughty dog', 'Naughty, go home', 'Naughty, take me home', 'No D, go home', 'Naughty, open the door', 'No d-, open the door',
+        'Nerdy, show me the garden', 'Naughty, go to the garden', 'Nerdy watch the kids', 'nerdy show on netflix', 'Naughty, play music',
+        'naughty play the game', 'Naughty, start the game', 'Naughty, put the news on', 'naughty watch the news', 'naughty, turn off the camera',
+        'Naughty, open YouTube', 'nerdy put netflix on', 'no d open youtube', 'Nod, open the front door', 'No doubt, open Netflix', 'notice how it opens', 'nobody open netflix', 'the notey one', 'open Netflix'])
+        assert.equal(parseCommand(text), null, text);
+    assert.equal(names.isAddressed('Naughty, what is the weather'), false);
+    // The window's spoken controls and enrolment use the same list; soundalikes never touch her mic or speaker.
+    const { addressedIntent } = require('../../modules/spoken-controls');
+    assert.equal(addressedIntent('Notey, stop listening'), 'mic-off');
+    assert.equal(addressedIntent('Nordie, mute yourself'), 'speaker-off');
+    for (const text of ['Naughty, stop talking', 'naughty stop listening', 'naughty, hide', 'Nerdy, mute yourself']) assert.equal(addressedIntent(text), null, text);
+    const flow = require('../../modules/enrolment-flow');
+    assert.equal(flow.nameFromSpeech('Notey'), null, 'her name is never a person\'s name');
+    assert.equal(flow.nameFromSpeech('Nordie, call me Ben'), 'Ben');
+    // The renderer loads the shared list before every module that uses it.
+    const index = fs.readFileSync('index.html', 'utf8');
+    assert.ok(index.indexOf('modules/name-variants.js') < index.indexOf('modules/spoken-controls.js'));
+    assert.ok(index.indexOf('modules/name-variants.js') < index.indexOf('modules/enrolment-flow.js'));
+    // "Put the kettle on" parses only as a weak open, so with no such tile it falls through to the model.
+    assert.equal(parseCommand('Nodie put the kettle on').weak, true);
+});
+
+test('name list parity: the audio gate (JS and Python) uses exactly the shared name list', () => {
+    const names = require('../../modules/name-variants');
+    const gate = require('../../lib/audio-gate');
+    assert.equal(gate.NAME.source, `\\b${names.NAME_SOURCE}\\b`);
+    const py = fs.readFileSync('unmute-service/audio_gate.py', 'utf8').match(/^NAME = re\.compile\(((?:\s*r"[^"]*")+), re\.I\)/m);
+    assert.ok(py, 'audio_gate.py NAME found');
+    const pySource = [...py[1].matchAll(/r"([^"]*)"/g)].map(m => m[1]).join('');
+    assert.equal(pySource, `\\b${names.NAME_SOURCE}\\b`);
+    // Every name the gate accepts as a strong name also addresses a screen command, and the reverse.
+    for (const spoken of ['Nodie', 'Nod.ie', 'Nod ie', 'Nod-ie', 'Nod_ie', 'Nodey', 'Nodee', 'Nody', 'Noddy', 'Noddie', 'Nodi', 'No dee', 'No-dee', 'Nordie', 'Nordy', 'Notey', 'Noty', 'Notie', 'Nodia', 'Knowdy']) {
+        assert.ok(gate.NAME.test(`${spoken}, open YouTube`), spoken);
+        assert.ok(names.isAddressed(`${spoken}, open YouTube`), spoken);
+    }
+});
+
+test('voiceCommand reports why a transcript was not handled, as codes only', async () => {
+    const sofa = await fakeSofa(sofaWith());
+    try {
+        const screen = new SofaScreen({ file: sofa.file });
+        const reports = [];
+        const report = (...args) => reports.push(args);
+        assert.deepEqual(await screen.voiceCommand('Naughty dog', { report }), { handled: false });
+        assert.deepEqual(await screen.voiceCommand('Nodie, how are you', { report }), { handled: false });
+        assert.deepEqual(await screen.voiceCommand('Nodie, open Prime Video', { report }), { handled: false });
+        assert.deepEqual(reports, [['not-addressed'], ['not-command'], ['fell-through', 'not-found']]);
+        assert.equal((await screen.voiceCommand('Notey, open Netflix', { report })).status, 'done');
+        assert.equal(reports.length, 3);
+    } finally { await sofa.close(); }
+    const missing = new SofaScreen({ file: path.join(os.tmpdir(), 'no-such-sofa', 'control.sock') });
+    const reports = [];
+    await missing.voiceCommand('Nodey, open Netflix', { report: (...args) => reports.push(args) });
+    assert.deepEqual(reports, [['fell-through', 'unavailable']]);
+    // main logs them as sofa.voice {status, code}; the logger's allowlist keeps the text out.
+    const main = fs.readFileSync('main.js', 'utf8');
+    assert.match(main, /sofaScreen\.voiceCommand\(text, \{ report: \(status, code\) => logger\.write\('info', 'sofa\.voice', \{ status, \.\.\.\(code \? \{ code: String\(code\) \} : \{\}\) \}\) \}\)/);
+});
+
+test('Unmute prompt: with Sofa available she is told screen changes are made for her, and a request that reaches her was not made', () => {
+    const { SOFA_SCREEN_NOTE } = require('../../modules/spoken-controls');
+    assert.match(SOFA_SCREEN_NOTE, /it was not made: say briefly that you couldn't change the screen that time/);
+    assert.match(SOFA_SCREEN_NOTE, /only if they did not use your name, suggest "Nodie, open YouTube"/);
+    assert.match(SOFA_SCREEN_NOTE, /Never claim the screen changed/);
+    assert.doesNotMatch(SOFA_SCREEN_NOTE, /usually because your name was not heard/, 'a named request can also fail (no tile, Sofa gone)');
+    assert.match(fs.readFileSync('main.js', 'utf8'), /handle\('sofa-screen-available', \(\) => sofaScreen\.available\(\)\);/, 'same trust check as requests');
+    const renderer = fs.readFileSync('renderer.js', 'utf8');
+    assert.match(renderer, /if \(window\.nodie\?\.sofaScreenAvailable && await window\.nodie\.sofaScreenAvailable\(\)\.catch\(\(\) => false\)\) config\.SYSTEM_PROMPT \+= `\n\$\{window\.SofaScreenNote\}`;/);
+    assert.match(fs.readFileSync('SYSTEM-PROMPT.md', 'utf8'), /no note below says screen changes are made for you/);
+    assert.match(fs.readFileSync('preload.js', 'utf8'), /sofaScreenAvailable: \(\) => ipcRenderer\.invoke\('sofa-screen-available'\)/);
 });

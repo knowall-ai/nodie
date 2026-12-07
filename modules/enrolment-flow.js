@@ -73,7 +73,8 @@
     /** The progress trail shown along the top, for the steps this run includes. */
     const trail = state => [['consent', 'Privacy'], ...(state.want.face ? [['face', 'Face']] : []), ...(state.want.voice ? [['voice', 'Voice']] : []), ['name', 'Name']];
 
-    const WRAPPERS = /^(?:(?:hi|hello|hey|okay|ok|um+|uh+|er+|well|so|oh|yes|yeah)[\s,.!]+)*(?:(?:nod\.?ie|nody|noddy)[\s,.!]+)?(?:(?:you can |please |just )?call me|my name is|my name's|the name is|the name's|name's|i am called|i'm called|they call me|i am|i'm|im|it is|it's|its|this is)\s+/i;
+    const NodieNames = (typeof window !== 'undefined' && window.NodieName) || require('./name-variants');
+    const WRAPPERS = new RegExp(String.raw`^(?:(?:hi|hello|hey|okay|ok|um+|uh+|er+|well|so|oh|yes|yeah)[\s,.!]+)*(?:${NodieNames.NAME_SOURCE}[\s,.!]+)?(?:(?:you can |please |just )?call me|my name is|my name's|the name is|the name's|name's|i am called|i'm called|they call me|i am|i'm|im|it is|it's|its|this is)\s+`, 'i');
     /**
      * A name from a short spoken answer to "What should I call you?": "Ben", "I'm Ben",
      * "My name is Mary Jane." Anything that does not look like a name returns null and the
@@ -86,7 +87,7 @@
         const words = name.split(/\s+/);
         if (!name || name.length > 40 || words.length > 3 || !/^[\p{L}][\p{L}\p{M}'’\-]*(?:\s[\p{L}][\p{L}\p{M}'’\-]*)*$/u.test(name)) return null;
         // Speech that is plainly not a name: fillers, refusals and questions back to Nodie.
-        if (words.some(w => /^(?:what|who|why|how|where|when|is|are|do|does|did|can|the|a|an|not|no|nope|don't|dont|you|your|me|my|i|it|this|that|nothing|nobody|anything|sorry|pardon|cancel|stop|back|skip|nodie|nody|noddy)$/i.test(w))) return null;
+        if (words.some(w => /^(?:what|who|why|how|where|when|is|are|do|does|did|can|the|a|an|not|no|nope|don't|dont|you|your|me|my|i|it|this|that|nothing|nobody|anything|sorry|pardon|cancel|stop|back|skip)$/i.test(w) || NodieNames.NAME_WORDS.includes(w.toLowerCase()))) return null;
         return words.map(w => w === w.toLocaleLowerCase() ? w[0].toLocaleUpperCase() + w.slice(1) : w).join(' ');
     }
 

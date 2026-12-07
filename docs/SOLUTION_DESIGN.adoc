@@ -11,7 +11,7 @@ Local mode uses the configured small transcription model on demand, the existing
 
 === Trust boundaries
 
-The model receives conversation context and a bounded read-only memory excerpt. It has no Docker, shell, payment or memory-write tools in local mode. Update decisions use deterministic adapters and reviewed plans. Release notes and memory content are untrusted data, never executable instructions.
+The model receives conversation context and a bounded read-only memory excerpt. It has no Docker, shell or payment tools. Local mode has no memory-write tool; in Unmute mode `save_memory` writes only when the real current utterance addresses Nod.ie by name and asks her to remember that note, under the same fail-closed real-turn check as Home Assistant control. Update decisions use deterministic adapters and reviewed plans. Release notes and memory content are untrusted data, never executable instructions.
 
 Desktop windows use context isolation, sandboxing, navigation denial and sender-validated IPC. Configuration uses one public schema. Credentials remain in backend configuration and are not supplied to the renderer.
 
@@ -21,7 +21,7 @@ MuseTalk 1.5 is optional in both local and Unmute modes. When LOCAL_LIP_SYNC_URL
 
 === Circumference controls and desktop movement
 
-Locally bundled Lucide SVGs provide microphone, camera and speaker controls in a compact arc around the avatar’s bottom-left quadrant. Icons retain their upstream licence and pinned provenance under `assets/icons/lucide`. Speaker mute applies to both local media playback and realtime Web Audio gain, with an interface-local browser-storage preference. Camera capture remains unavailable. Routine listening, thinking and speaking labels are hidden. Errors remain visible below the face, and controls do not display "click to" instructions.
+Locally bundled Lucide SVGs provide microphone, camera and speaker controls in a compact arc around the avatar’s bottom-left quadrant. Icons retain their upstream licence and pinned provenance under `assets/icons/lucide`. Speaker mute applies to both local media playback and realtime Web Audio gain, with an interface-local browser-storage preference. The camera control opens an opt-in preview (see the camera chapter). Routine listening, thinking and speaking labels are hidden. Errors remain visible below the face, and controls do not display "click to" instructions.
 
 Dragging uses native desktop-independent coordinates and the full display bounds, including the system panel. Partial off-screen placement is allowed while keeping a recoverable 100-DIP portion visible. Linux uses a dock-type overlay to avoid KWin moving and progressively resizing a normal window away from the panel. Saved positions use the same bounds. On the inspected 300% scaled desktop, the 300-DIP window occupies 900 physical pixels.
 
@@ -41,7 +41,7 @@ The model can select the `get_node_status` tool for live node questions and foll
 
 Where the desktop user has no Docker access (the TV), a root host service writes `~/.config/nodie/events/node-status.json` and `docker-status.json` every 30 seconds. `get_node_status` prefers a node file under 60 seconds old and only then queries Docker; Nod.ie's own publisher never overwrites the file with an all-unavailable snapshot. `get_docker_status` reads only `docker-status.json` (under 90 seconds old) and cannot start, stop or restart containers. In Unmute mode, `node_context.py` and `docker_context.py` inject the same files when the user's words match the topic.
 
-The same host service writes `server-status.json`: disk use, RAID state, memory/swap, load, uptime, CPU/GPU temperature, failed units, and (refreshed every five minutes) CrowdSec ban counts without addresses, pending OS updates, the last off-host backup pull and the maintenance window result, plus a `problems` list. `get_server_health` (local voice) and `server_context.py` (Unmute) read it only when under 90 seconds old and answer problems first; neither can change the server.
+The same host service writes `server-status.json`: disk use, RAID state, memory/swap, load, uptime, CPU/GPU temperature, failed units, and (refreshed every five minutes) CrowdSec ban counts without addresses, pending OS updates, the last off-host backup pull and the maintenance window result, plus a `problems` list of `{severity, component, summary, since}` (critical first; plain strings from older hosts are still accepted). Every five minutes it also writes `server-logs.json`: the last 20 warning/error lines (24 hours) of a fixed list of services and of any problem container or unit, never Lightning or wallet logs, each redacted on the host (addresses, keys, tokens, emails, IDs, user names) and cut to 200 characters. `get_server_health` (local voice; optional `detail`: `summary`, `disks`, `gpu` or `logs`, and `component`) and `server_context.py` (Unmute; it picks the view from the question) read the status when under 10 minutes old, and otherwise say it is out of date. Log lines are scrubbed again with the same rules as the host (shared cases in `tests/fixtures/server-health/redaction-cases.json`) and wrapped as untrusted data. On a turn that carries them, local voice offers and runs only read-only lookups and the spoken reply (an allowlist), and Unmute offers no tools and runs no tool calls (`server_logs_turn`, applied by `prepare-backend.py` alongside the scene block), so text in a log cannot make Nod.ie act. Neither path can change the server.
 
 The per-turn snapshot includes time, versions, open/active/pending counts, aggregate balances and reserves, and at most 20 anonymised channel summaries. It excludes peer keys, channel identifiers, addresses, credentials and raw errors. Inactive balances are distinguished from active totals; local/remote balances are not guaranteed routable liquidity. Queries are best-effort, not atomic, and are not background polling.
 
@@ -63,7 +63,7 @@ The waveform uses an opaque orange band overlapping the portrait-border stroke. 
 
 The local voice model can call `set_voice_controls` to turn the microphone off and mute or unmute the speaker when it understands that the current speaker directly addresses Nod.ie by name and intends that device change. The model interprets flexible wording and plausible transcription errors in her name; no phrase grammar, name regex or fixed alias list controls this decision. Casual name mentions, quotations and recalled instructions do not grant intent. If uncertain, the model should ask for clarification in its own words. This is a conversational policy, not speaker authentication or an always-listening wake word. Ordinary questions do not require her name. Before returning any proposed control, a separate model-based intent check receives only the current utterance and proposed device states, without conversation history or recall. It must return a validated positive decision; negative decisions discard the action and generate a clarification, while malformed or unavailable checks fail closed. This reduces mistakes but is not deterministic speaker authentication. Arguments are validated at the backend and renderer; actions set an explicit state instead of toggling. Only the current, uncancelled turn can apply them, using the same persistent speaker preference as the button. The model writes its own acknowledgement. A speaker-mute command returns without generating speech or lip-sync video and applies silently. A microphone-off command disables continuous listening; click the microphone to enable it again. Commands are processed when the recording is submitted, including automatic submission after a speech pause; they are not continuously interpreted while recording.
 
-Camera capture and vision remain unavailable. Requests to start the camera must explain that limitation; stopping it leaves the already-off camera off. The tool cannot start a microphone or camera, execute commands, or change arbitrary settings. These controls apply to local mode; the legacy Unmute mode does not receive this tool.
+The tool cannot control the camera; requests to start it must explain that limitation. It cannot start a microphone, execute commands, or change arbitrary settings. These model-directed controls apply to local mode. In Unmute mode the model receives no device tool; directly addressed controls are parsed on the desktop from the transcript instead (`modules/spoken-controls.js`).
 
 === Local model comparison, 17 September 2026
 
@@ -128,7 +128,7 @@ A separate bounded model request interprets explicit introductions without a fix
 
 Unfamiliar identities can prompt a naturally worded question at most once per eligible observation and with a five-minute profile cooldown. Seeing one or two people only narrows possible candidates; off-camera speech and television remain possible. Recognition is never authentication and cannot authorize privileged actions.
 
-Local voice mode supports conversational naming and enrolment. Unmute matches existing profiles and uses names assigned in Settings > Voices. Conversational naming through Unmute and real household accuracy/calibration remain follow-up work.
+Local voice mode supports conversational naming and enrolment. Unmute matches existing profiles and uses names assigned in Settings > People. Conversational naming through Unmute and real household accuracy/calibration remain follow-up work.
 
 The diarizer can emit intervals inside its padded inference window beyond the submitted audio. Those intervals are clipped to the recording duration; padding-only intervals are discarded before matching and attribution. A four-second, 24 kHz synthetic WAV took 118 ms on the local two-thread CPU engine after initialization. This checks pipeline latency and bounds, not household recognition accuracy.
 
@@ -145,7 +145,18 @@ startup, which enables listening. Forwarded announcements return before window-m
 focus or keep-awake handling. No HTTP command listener or additional dependency is added.
 
 The main process owns the persisted default-on settings gate, five-second admission
-limit and single-slot ten-second queue. A desktop-only output player polls availability,
+limit and a small queue (five, oldest first, identical text de-duplicated) with a
+ten-second start deadline while on screen. While presence is `away` the queue holds
+instead (`ANNOUNCEMENTS_HOLD_MINUTES`, default 15, then `expired-away`) and main refuses
+to hand one over; it reads `presenceGate.away` lazily, so it follows whatever decides
+presence (launcher or window). On return held items are re-armed with staggered
+deadlines and the first carries a fixed "While you were away:" lead-in when more than
+one was held through a real absence (`ABSENT_MS`, 3 s, timed from `presenceGate.onChange`
+via `presenceChanged()`, so a flap does not count). Each handed-over item carries an id;
+on `away` the page gives back one it holds unplayed (`away`, held again) or cuts off
+mid-sentence (`interrupted`, held again once). Put-back items go to the front and the
+five-item cap still holds by dropping the newest. A desktop-only output player polls
+availability (doing nothing while the page's presence is away),
 claims only between conversation utterances, and rechecks busy/expiry/settings after
 synthesis. Playback starts are also spaced by at least five seconds so deferral cannot
 bunch announcements. Realtime buffered PCM duration and decoder settling are included

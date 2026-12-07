@@ -174,10 +174,11 @@ test('background or unclear requests never reach Home Assistant services', async
 
 test('intent check uses the real turn, fails closed and treats content as data', async () => {
     let seen;
-    const llm = allowed => async (url, options) => { seen = { url, body: JSON.parse(options.body) }; return Response.json({ message: { content: JSON.stringify({ allowed }) } }); };
+    const llm = allowed => async (url, options) => { seen = { url, redirect: options.redirect, body: JSON.parse(options.body) }; return Response.json({ message: { content: JSON.stringify({ allowed }) } }); };
     const turn = { utterance: 'Nodie, turn off the kitchen light', previousUser: '', previousAssistant: '' };
     assert.equal(await ha.checkControlIntent({ fetchImpl: llm(true), url: 'http://ollama:11434/', model: 'qwen3.5:9b', turn, proposal: { action: 'turn_off', devices: ['Ceiling light (Kitchen)'] } }), true);
     assert.equal(seen.url, 'http://ollama:11434/api/chat'); assert.equal(seen.body.think, false);
+    assert.equal(seen.redirect, 'error', 'an allowed local model service cannot forward the utterance elsewhere');
     assert.match(seen.body.messages[0].content, /background speech/); assert.equal(JSON.parse(seen.body.messages[1].content).currentUtterance, turn.utterance);
     assert.equal(await ha.checkControlIntent({ fetchImpl: llm(false), url: 'http://o', model: 'm', turn, proposal: {} }), false);
     let called = false;

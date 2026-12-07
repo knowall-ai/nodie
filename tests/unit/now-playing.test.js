@@ -75,13 +75,13 @@ test('recognised now-playing questions read Sofa before the model answers', asyn
     assert.equal((await voice.converse(new Uint8Array(200))).reply, "Sofa isn't reporting what's on.");
     voice.fetch = async url => url.includes('transcriptions') ? Response.json({ text: 'Hello there' }) : Response.json({ message: { tool_calls: [{ function: { name: 'get_now_playing', arguments: { title: 'x' } } }] } });
     await assert.rejects(voice.converse(new Uint8Array(200)));
-    assert.equal(reads, 1);
+    assert.equal(reads, 2, 'the audio gate reads once per turn; the invalid tool call itself never reads Sofa');
 });
-test('a bare "what\'s this?" reads Sofa but injects it only while something else plays', async () => {
+test('an addressed "what\'s this?" reads Sofa but injects it only while something else plays', async () => {
     const wav = Buffer.alloc(44); wav.write('RIFF'); let summary, lastBody;
     const config = key => ({ LOCAL_STT_URL: 'http://stt', LOCAL_TTS_URL: 'http://tts', OLLAMA_URL: 'http://llm', LOCAL_LLM_MODEL: 'test-model' })[key];
     const voice = new LocalVoice({ config, nowPlaying: async () => summary, fetchImpl: async (url, options) => {
-        if (url.includes('transcriptions')) return Response.json({ text: "What's this?" });
+        if (url.includes('transcriptions')) return Response.json({ text: "Nodie, what's this?" });
         if (url.includes('/api/chat')) { lastBody = JSON.parse(options.body); return Response.json({ message: { tool_calls: [{ function: { name: 'respond_to_user', arguments: { reply: 'Okay.' } } }] } }); }
         return new Response(wav);
     } });

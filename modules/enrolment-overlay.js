@@ -111,7 +111,7 @@ class EnrolmentOverlay {
         const finished = this.saved;
         ++this.generation; this.leaveStep(); clearTimeout(this.closeTimer); clearTimeout(this.idleTimer);
         this.stopExpiry?.(); this.stopExpiry = null;
-        this.stopPrivateCamera();
+        this.stopPrivateCamera(); this.privateStarting = null;
         this.state = null; this.session = null;
         document.removeEventListener('keydown', this.onKey, true);
         this.stopWindowWatch?.(); this.stopWindowWatch = null;
@@ -236,18 +236,26 @@ class EnrolmentOverlay {
             this.actions(this.button('Turn the camera on', () => this.privateStart(), true), this.flow.canSkip(this.state) ? this.button('Skip my face', () => this.skip('face')) : null, this.button('Stop', () => this.go('back'))));
         this.focusFirst();
     }
-    /** A camera stream for this step only: it never feeds scene description or live recognition. */
+    /**
+     * A camera stream for this step only: it never feeds scene description or live recognition.
+     * One start at a time (a double press or a held OK on the remote starts it once), and any
+     * earlier stream and frame timer are stopped before a new one is kept, so close() stops all.
+     */
     async privateStart() {
+        if (this.privateStarting) return;
         const generation = this.generation;
         if (!this.mayCapture('camera')) { this.close(); return; }
+        const starting = this.privateStarting = {};
         try {
             const stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 15, max: 30 } } });
             if (generation !== this.generation || this.state?.step !== 'face' || !this.mayCapture('camera')) { stream.getTracks().forEach(track => track.stop()); return; }
+            clearInterval(this.frameTimer); this.frameTimer = null;
+            this.stopPrivateCamera();
             this.privateCamera = stream;
             this.stage.replaceChildren(); this.showFaceLive(stream); this.focusFirst();
         } catch {
             if (generation === this.generation) this.problem('The camera could not be opened. Check it is plugged in and not in use by something else.', [this.button('Try again', () => { this.stage.replaceChildren(); this.cameraOff(); }, true)]);
-        }
+        } finally { if (this.privateStarting === starting) this.privateStarting = null; }
     }
     showFaceLive(stream) {
         const target = this.session.faceTarget;
@@ -271,6 +279,7 @@ class EnrolmentOverlay {
         this.video.srcObject = stream;
         this.video.play().catch(() => {});
         this.canvas ||= document.createElement('canvas');
+        clearInterval(this.frameTimer);
         this.frameTimer = setInterval(() => { void this.frame(); }, 350);
     }
     async frame() {
@@ -343,7 +352,10 @@ class EnrolmentOverlay {
             // The same capture settings as conversation, so the learned voice matches what is heard later.
             const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: false, autoGainControl: true, channelCount: 1 }, video: false });
             if (generation !== this.generation || this.state?.step !== 'voice' || !this.mayCapture('mic')) { stream.getTracks().forEach(track => track.stop()); return; }
+            // Never two: an earlier stream (a second start) is stopped before this one is kept.
+            this.micStream?.getTracks().forEach(track => track.stop());
             this.micStream = stream;
+            this.audioContext?.close().catch(() => {});
             this.audioContext = new (window.AudioContext || window.webkitAudioContext)();
             const analyser = this.audioContext.createAnalyser(); analyser.fftSize = 1024;
             this.audioContext.createMediaStreamSource(stream).connect(analyser);
@@ -509,7 +521,7 @@ class EnrolmentOverlay {
     async linkMemory(button) {
         button.disabled = true;
         try { await this.api.enrolLinkMemory(this.session.token); this.memoryNote.textContent = 'Linked. I’ll use those memories when I think it’s you.'; }
-        catch { this.memoryNote.textContent = 'That link could not be made. You can do it in Settings, under Linked people.'; }
+        catch { this.memoryNote.textContent = 'That link could not be made. You can do it in Settings, under People.'; }
         button.remove(); this.focusFirst();
     }
 }

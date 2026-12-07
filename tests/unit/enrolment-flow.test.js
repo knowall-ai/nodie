@@ -156,10 +156,12 @@ test('the guide is wired into the avatar window, Settings and the web allow-list
     assert.ok(index.indexOf('modules/enrolment-flow.js') < index.indexOf('modules/enrolment-overlay.js'));
     assert.ok(index.indexOf('modules/enrolment-overlay.js') < index.indexOf('src="renderer.js"'));
     assert.match(index, /href="enrolment\.css"/);
-    assert.match(fs.readFileSync('settings.html', 'utf8'), /<button id="enrol-person" type="button">/);
+    assert.match(fs.readFileSync('settings.html', 'utf8'), /<button id="enrol-person" type="button"[^>]*>Set up face and voice<\/button>/);
+    // One entry point, the whole guide (consent, face, voice, name) unchanged.
     assert.match(fs.readFileSync('settings.js', 'utf8'), /el\('enrol-person'\)\.onclick = \(\) => api\.openEnrolment\('both'\)/);
-    assert.match(fs.readFileSync('settings.js', 'utf8'), /el\('enrol-face'\)\.onclick = \(\) => api\.openEnrolment\('face'\)/);
-    assert.match(fs.readFileSync('settings.html', 'utf8'), /data-enrol-slot="faces"><button id="enrol-face" type="button">/);
+    // Adding the missing half for someone uses the same guide, for just that half.
+    assert.match(fs.readFileSync('settings.js', 'utf8'), /\['Add their face', \(\) => api\.openEnrolment\('face'\)/);
+    assert.match(fs.readFileSync('settings.js', 'utf8'), /\['Add their voice', \(\) => api\.openEnrolment\('voice'\)/);
     const css = fs.readFileSync('enrolment.css', 'utf8');
     assert.match(css, /@media \(prefers-reduced-motion: reduce\)/);
     for (const file of ['modules/enrolment-flow.js', 'modules/enrolment-overlay.js', 'enrolment.css']) assert.ok(fs.readFileSync('lib/web-server.js', 'utf8').includes(`'${file}'`), file);
@@ -207,7 +209,8 @@ test('the guide is hard to trip over: focus, timers, microphone, playback and co
     // Main: reload or crash of the avatar window drops the session; local speech is only transcribed.
     assert.match(main, /for \(const gone of \['did-navigate', 'render-process-gone', 'destroyed'\]\) win\.webContents\.on\(gone, \(\) => enrolment\.cancel\(\)\);/);
     assert.match(main, /voice\.converse\(audio, \{ transcribeOnly: Boolean\(enrolment\.session\) \}\)/);
-    assert.match(fs.readFileSync('lib/local-voice.js', 'utf8'), /if \(transcribeOnly\) return \{ transcript: text, silent: true \};\n\s+const \[speakerObservation, memory\]/, 'no speaker analysis, memory, model turn, reply or history');
+    const localVoiceSource = fs.readFileSync('lib/local-voice.js', 'utf8'), transcribeOnlyAt = localVoiceSource.indexOf('if (transcribeOnly) return { transcript: text, silent: true };');
+    assert.ok(transcribeOnlyAt > 0 && ['this.speakerRecognition?.analyse(', 'this.recall(text)', 'localTurnGate('].every(step => localVoiceSource.indexOf(step) > transcribeOnlyAt), 'no speaker analysis, memory, audio gate, model turn, reply or history');
 });
 
 test('the walk-away timer closes the guide; a key press restarts it', async () => {
