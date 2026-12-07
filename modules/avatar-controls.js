@@ -29,6 +29,7 @@ class AvatarControls {
             this.cameraSource = new window.VisionCamera({
                 preview: this.preview,
                 canAnalyse: () => renderer.visionContext.canAnalyse(),
+                wantsFaces: () => typeof window.nodie?.analyseFaces === 'function',
                 mayStart: () => renderer.mayCapture?.('camera', 'camera') ?? true,
                 onFrame: async frame => {
                     const analysis = renderer.visionContext.analyse(frame);
@@ -37,7 +38,7 @@ class AvatarControls {
                     }
                     if (typeof window.nodie?.analyseFaces !== 'function') return analysis;
                     void (async () => {
-                    const image = new Uint8Array(await frame.image.arrayBuffer());
+                    const image = new Uint8Array(await (frame.faceImage || frame.image).arrayBuffer());
                     if (frame.signal.aborted) return;
                     const cancel = () => window.nodie.cancelFaces().catch(() => {});
                     frame.signal.addEventListener('abort', cancel, { once: true });
