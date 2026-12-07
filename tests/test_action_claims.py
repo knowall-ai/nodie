@@ -120,6 +120,18 @@ class CorpusTests(unittest.TestCase):
                         self.assertEqual(await spoken(chunks, tools), whole, f'{name}: {reply!r}')
         asyncio.run(check_all())
 
+    def test_a_claim_needs_an_actionable_target(self):
+        for text in CORPUS['conversational']:
+            for request in ('', 'Can you show me an example of a metaphor?', 'Nodie, open YouTube'):
+                self.assertFalse(claims.claims_action(text, request), (request, text))
+                self.assertEqual(said([text], tools=TOOLS, request=request), text)
+        self.assertTrue(claims.claims_action('Opening it now.', 'Nodie, open YouTube'))
+        self.assertFalse(claims.claims_action('Opening it now.', 'Can you open up about your day?'))
+        self.assertTrue(claims.claims_action("I've paused it."))
+        self.assertTrue(claims.claims_action("I'll play Bluey for you.", names=['Bluey']))
+        self.assertFalse(claims.claims_action("I'll play Bluey for you."))
+        self.assertEqual(said(['Opening it', ' now.'], tools=TOOLS, request='Nodie, open YouTube'), claims.NOT_DONE)
+
     def test_every_claim_verb_is_a_request_verb_and_pairs_are_caught(self):
         for verb in claims.VERBS + claims.PARTICLE_VERBS + claims.SETTING_VERBS:
             self.assertTrue(claims.looks_like_request('Nodie, ' + verb[0] + ' it'), verb[0])
@@ -138,6 +150,9 @@ class CorpusTests(unittest.TestCase):
         tables = json.loads(subprocess.run(['node', '-e', "const a=require('./lib/action-claims');process.stdout.write(JSON.stringify([a.VERBS,a.PARTICLE_VERBS,a.SETTING_VERBS]))"],
                                            cwd=ROOT, check=True, capture_output=True, text=True).stdout)
         self.assertEqual(tables, [[list(v) for v in t] for t in (claims.VERBS, claims.PARTICLE_VERBS, claims.SETTING_VERBS)])
+        targets = json.loads(subprocess.run(['node', '-e', "const a=require('./lib/action-claims');process.stdout.write(JSON.stringify([a.TARGET_WORDS,a.INHERENT]))"],
+                                            cwd=ROOT, check=True, capture_output=True, text=True).stdout)
+        self.assertEqual(targets, [claims.TARGET_WORDS, claims.INHERENT])
 
 
 class StreamTests(unittest.TestCase):

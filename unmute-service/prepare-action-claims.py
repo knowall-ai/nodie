@@ -16,8 +16,9 @@ def chat_completion(self, messages, *args, **kwargs):
     from unmute.action_claims import honest_stream, looks_like_request, request_of
     from unmute.thinking import after_tool
     inner = self._nodie_action_inner(messages, *args, **kwargs)
+    request = request_of(messages)
     return honest_stream(inner, follow_up=after_tool(messages, getattr(self, 'nodie_after_tool', None)),
-                         tools=getattr(self, 'tools', None), requested=looks_like_request(request_of(messages)))
+                         tools=getattr(self, 'tools', None), requested=looks_like_request(request), request=request)
 '''
 
 

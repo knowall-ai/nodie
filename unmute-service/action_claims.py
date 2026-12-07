@@ -70,10 +70,36 @@ REQUEST_VERBS = '(?:' + '|'.join([v[0] for v in VERBS + PARTICLE_VERBS + SETTING
 REQUEST = r"^\W*(?:[\w']+\W+){0,2}?" + REQUEST_VERBS + r"\b|\b(?:can|could|would|will) you\b|\bplease\b|\b(?:i want|i'd like|i would like|let's)\b"
 # Where a clause can start inside a sentence: after a comma, semicolon or colon, or before but / and / so / then.
 CLAUSE = r"[,;:]\s*|\s(?=(?:but|and|so|then)\s)"
+# What an action acts on (see lib/action-claims.js TARGET_WORDS): a claim counts only when the action's object, in
+# its own clause, is one of these, a known name, or just "it/that/this" with a device-only verb (INHERENT) or a
+# request that named such a target. "Let me show you an example" and "sending you a hug" are never claims.
+TARGET_WORDS = [
+    'tv', 'telly', 'television', 'screen', 'youtube', 'netflix', 'iplayer', 'disney', 'prime video', 'spotify', 'plex',
+    'film', 'movie', 'show', 'episode', 'series', 'programme', 'program', 'video', 'cartoon', 'song', 'track', 'music',
+    'playlist', 'album', 'radio', 'podcast', 'channel', 'match', 'football',
+    'light', 'lamp', 'heating', 'thermostat', 'temperature', 'volume', 'sound', 'speaker', 'subtitle', 'caption',
+    'background', 'theme', 'setting', 'brightness', 'camera', 'timer', 'alarm', 'reminder', 'list',
+    'message', 'email', 'text', 'phone', 'booking', 'table', 'recording',
+]
+TARGET = r"\b(?:" + '|'.join(TARGET_WORDS) + r")s?\b"
+INHERENT = ['pause', 'resume', 'mute', 'unmute', 'skip', 'turn', 'switch', 'switch to']
+PRONOUN_ONLY = r"^(?:\W*(?:it|that|this|them|now|just|right away|for you|again|back|please|then|up|down|on|off)\b)*\W*$"
+
+
+def _forms(table):
+    """Every form of the given verbs, longest first (a stable sort, as in the JS twin)."""
+    return sorted((form for verb in table for form in verb), key=lambda form: -len(form))
+
+
+_ALL_VERBS = VERBS + PARTICLE_VERBS + SETTING_VERBS
+VERB_WORD = r"\b(?:" + '|'.join(_forms(_ALL_VERBS)) + r")\b"
+INHERENT_WORD = r"^(?:" + '|'.join(_forms([v for v in _ALL_VERBS if v[0] in INHERENT])) + r")$"
 PATTERNS = {'LEAD': LEAD, 'DOING_I': DOING_I, 'DOING': DOING, 'DONE': DONE, 'WILL': WILL, 'FINISHED': FINISHED,
-            'FINITE': FINITE, 'HERE': HERE, 'NEGATED': NEGATED, 'REQUEST': REQUEST, 'CLAUSE': CLAUSE}
+            'FINITE': FINITE, 'HERE': HERE, 'NEGATED': NEGATED, 'REQUEST': REQUEST, 'CLAUSE': CLAUSE,
+            'TARGET': TARGET, 'PRONOUN_ONLY': PRONOUN_ONLY, 'VERB_WORD': VERB_WORD, 'INHERENT_WORD': INHERENT_WORD}
 _F = re.I | re.ASCII  # JavaScript's \w and \b without the u flag are ASCII
-_CLAIMS = [re.compile(p, _F) for p in (DOING_I, DONE, WILL, FINISHED)]
+_CLAIMS = [re.compile(p, _F) for p in (DOING_I, DONE, WILL)]
+_FINISHED, _TARGET, _PRONOUN_ONLY, _VERB_WORD, _INHERENT_WORD = (re.compile(p, _F) for p in (FINISHED, TARGET, PRONOUN_ONLY, VERB_WORD, INHERENT_WORD))
 _DOING, _FINITE, _HERE, _LEAD, _NEGATED, _REQUEST, _CLAUSE = (re.compile(p, _F) for p in (DOING, FINITE, HERE, LEAD, NEGATED, REQUEST, CLAUSE))
 _SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
 
@@ -92,33 +118,62 @@ def straight(text):
     return re.sub(r"\s+", ' ', re.sub(r"[‘’ʼ]", "'", str(text or ''))).strip()
 
 
-def _rest_claims(rest):
-    """From one clause start to the end of the sentence: a claim made there, not negated in itself."""
+def names_target(text, names=()):
+    """The text names something an action can act on: a target word, or one of the known tile or app names."""
+    if _TARGET.search(text):
+        return True
+    lower = text.lower()
+    return any(isinstance(name, str) and len(name.strip()) > 1
+               and re.search(r"(?:^|\W)" + re.escape(name.strip().lower()) + r"(?:\W|$)", lower) for name in names or ())
+
+
+def _acts_on_target(clause, request='', names=()):
+    """The claim in this clause acts on an actionable target (see TARGET_WORDS)."""
+    verb = _VERB_WORD.search(clause)
+    if not verb:
+        return False
+    obj = clause[verb.end():]
+    if names_target(obj, names):
+        return True
+    if not _PRONOUN_ONLY.search(obj):
+        return False
+    return bool(_INHERENT_WORD.search(verb.group(0))) or bool(request and names_target(straight(request), names))
+
+
+def _rest_claims(rest, request='', names=()):
+    """From one clause start to the end of the sentence: a claim made there, not negated in itself, on a target."""
     rest = _LEAD.sub('', re.sub(r"^\s*(?:(?:but|and|so|then)\s+)?", '', rest, count=1, flags=_F), count=1)
+    # The clause alone, for the action's object: "Opening YouTube" in "Opening YouTube, so you can watch".
+    boundary = next((m for m in _CLAUSE.finditer(rest) if m.start() > 0), None)
+    clause = rest[:boundary.start()] if boundary else rest
+    finished = _FINISHED.search(rest)
+    if finished:
+        return not _NEGATED.search(finished.group(0))
     claimed = next((m for m in (p.search(rest) for p in _CLAIMS) if m), None)
     if claimed:
-        return not _NEGATED.search(claimed.group(0))
+        return not _NEGATED.search(claimed.group(0)) and _acts_on_target(clause, request, names)
     doing = _DOING.search(rest)
     if not doing or _NEGATED.search(doing.group(0)):
         return False
     after = rest[doing.end():]
     verb = _FINITE.search(after)
     # No verb after it, or "now" / "for you" / "on the TV" before the first one: her action, not a subject.
-    return not verb or bool(_HERE.search(after[:verb.start()]))
+    return (not verb or bool(_HERE.search(after[:verb.start()]))) and _acts_on_target(clause, request, names)
 
 
-def sentence_claims(sentence):
+def sentence_claims(sentence, request='', names=()):
     """One sentence claims an action in any of its clauses (questions never do). A negation counts only inside
     the claim itself ("I haven't opened"), not elsewhere ("I'm opening Don't Look Up", "..., but I can't...")."""
     s = straight(sentence)
     if not s or re.search(r"\?\s*[\"')]*$", s):
         return False
-    return any(_rest_claims(s[start:]) for start in [0] + [m.end() for m in _CLAUSE.finditer(s)])
+    return any(_rest_claims(s[start:], request, names) for start in [0] + [m.end() for m in _CLAUSE.finditer(s)])
 
 
-def claims_action(text):
-    """A reply that says an action is happening or done (any sentence)."""
-    return any(sentence_claims(s) for s in _SENTENCE_END.split(straight(text)))
+def claims_action(text, request='', names=()):
+    """A reply that says an action is happening or done (any sentence). request and names (known tile or app
+    names) let "Opening it" count when the request named a target."""
+    return any(sentence_claims(s, request, names) for s in _SENTENCE_END.split(straight(text)))
 
 
 def looks_like_request(text):
@@ -156,8 +211,8 @@ class _Judge:
     """The sentence-by-sentence check behind honest_stream(), fed one character at a time so its decisions depend
     only on the text, never on how the model chunked it."""
 
-    def __init__(self):
-        self.pending, self.checked, self.claimed = '', 0, False
+    def __init__(self, request=''):
+        self.pending, self.checked, self.claimed, self.request = '', 0, False, request
 
     def feed(self, text):
         """Add text; return what is now safe to say (possibly '')."""
@@ -180,7 +235,7 @@ class _Judge:
         # acknowledgement, which waits for the sentence after it.
         for end in _SENTENCE_END.finditer(pending, self.checked):
             sentence = pending[self.checked:end.start()]
-            if sentence_claims(sentence):
+            if sentence_claims(sentence, self.request):
                 self.claimed = True
                 return 0
             self.checked = end.end()
@@ -192,7 +247,7 @@ class _Judge:
             cut = max((m.end() for m in _CLAUSE.finditer(pending, self.checked) if m.end() < len(pending)), default=0)
             if cut > self.checked:
                 part = pending[self.checked:cut]
-                if sentence_claims(part):
+                if sentence_claims(part, self.request):
                     self.claimed = True
                     return 0
                 self.checked = cut
@@ -203,13 +258,14 @@ class _Judge:
     def finish(self):
         """The stream ended: judge an unfinished last sentence."""
         rest = self.pending[self.checked:]
-        if not self.claimed and rest.strip() and sentence_claims(rest):
+        if not self.claimed and rest.strip() and sentence_claims(rest, self.request):
             self.claimed = True
 
 
-async def honest_stream(stream, follow_up=False, tools=None, requested=True):
+async def honest_stream(stream, follow_up=False, tools=None, requested=True, request=''):
     """The reply stream with an action claim made without a tool replaced by an honest line (see module doc).
     requested: the user's turn looked like a request (looks_like_request); otherwise nothing is checked.
+    request: the user's words, so "Opening it" counts when they named a target ("open YouTube").
     Every sentence is checked: each one that ends without a claim is released at once (an acknowledgement waits
     for the sentence after it), so "Great question. Opening YouTube now." is caught at its second sentence.
     What is said never depends on how the reply was chunked (_Judge reads it one character at a time)."""
@@ -217,7 +273,7 @@ async def honest_stream(stream, follow_up=False, tools=None, requested=True):
         async for item in stream:
             yield item
         return
-    judge, chunks, spoken = _Judge(), 0, ''
+    judge, chunks, spoken = _Judge(request), 0, ''
     async for item in stream:
         if not isinstance(item, str):
             # A tool call: whatever was held (a lead-in, even a claim) goes with it.

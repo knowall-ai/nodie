@@ -165,6 +165,29 @@ test('set_volume: a confirmed change is acting, a read is the verified line, a r
     assert.deepEqual(applied, ['up', 'get'], 'the refused change never ran');
 });
 
+test('a claim needs an actionable target: explanatory and chatty replies with action verbs are never claims', () => {
+    for (const text of corpus.conversational) {
+        for (const request of [undefined, 'Can you show me an example of a metaphor?', 'Nodie, open YouTube']) assert.equal(claimsAction(text, { request }), false, `${request} | ${text}`);
+    }
+    // "it/that/this" counts when the request named a target, or the verb only ever acts on a device.
+    assert.equal(claimsAction('Opening it now.', { request: 'Nodie, open YouTube' }), true);
+    assert.equal(claimsAction('Opening it now.', { request: 'Can you open up about your day?' }), false);
+    assert.equal(claimsAction("I've paused it."), true);
+    // A known tile or app name from Sofa's list is a target too.
+    assert.equal(claimsAction("I'll play Bluey for you.", { names: ['Bluey'] }), true);
+    assert.equal(claimsAction("I'll play Bluey for you."), false);
+});
+
+test('"Can you show me an example of a metaphor?" keeps the whole answer; a known Sofa tile name still counts', async () => {
+    const reply = "Sure, let me show you an example: 'Time is a thief.'";
+    const { voice, runs } = voiceWith([said(reply)]);
+    assert.equal((await turn(voice, 'Can you show me an example of a metaphor?')).reply, reply);
+    assert.deepEqual(runs, []);
+    const warm = voiceWith([said("I'll open Cot Watch for you.")]);
+    warm.voice.sofaScreen.cache = { at: Date.now(), state: { tiles: [{ name: 'Cot Watch' }] } };
+    assert.equal((await turn(warm.voice, 'Nodie, open Cot Watch')).reply, NOT_DONE);
+});
+
 test('a claim-like reply to a question that asked for nothing is left alone (general advice, descriptions)', async () => {
     for (const [ask, reply] of [['What helps concentration?', 'Playing chess improves concentration.'], ['How can we save energy?', 'Turning off unused lights saves energy.'], ["What's on?", 'Bluey is now playing on the TV.'], ['How was the match?', 'Done and dusted, a great win.']]) {
         const { voice, runs } = voiceWith([said(reply)]);
