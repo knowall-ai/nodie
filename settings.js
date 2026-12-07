@@ -161,3 +161,55 @@ el('person-existing').onchange=()=>{const p=personChoices?.people.find(p=>p.id==
 el('people-refresh').onclick=()=>loadPeople().catch(error);
 el('person-save').onclick=async()=>{const button=el('person-save');button.disabled=true;try{await api.savePerson({id:el('person-existing').value||null,name:el('person-name').value,faceId:el('person-face').value||null,voiceId:el('person-voice').value||null,memoryId:el('person-memory').value===''?null:Number(el('person-memory').value)});await loadPeople();}catch(e){error(e);}finally{button.disabled=false;}};
 loadPeople().catch(error);
+
+// Memory (read-only Reverie overview): counts, latest names, names-only search.
+const memoryItem = (text, detail) => { const li = document.createElement('li'); li.append(text); if (detail) { const small = document.createElement('span'); small.className = 'memory-detail'; small.textContent = detail; li.append(small); } return li; };
+function memoryStat(value, label) {
+    const tile = document.createElement('div'); tile.className = 'memory-stat';
+    const number = document.createElement('strong'); number.textContent = value.toLocaleString();
+    const caption = document.createElement('span'); caption.textContent = label;
+    tile.append(number, caption);
+    return tile;
+}
+async function loadMemory(refresh = false) {
+    const button = el('memory-refresh'); button.disabled = true;
+    el('memory-status').dataset.state = 'checking'; el('memory-status').textContent = 'Checking memory…';
+    try {
+        const data = await api.memoryOverview(refresh);
+        const connected = data.status === 'connected';
+        el('memory-status').dataset.state = connected ? 'ok' : 'off';
+        el('memory-status').textContent = connected ? `Reverie connected${data.version ? ` · v${data.version}` : ''}` : 'Reverie not connected';
+        el('memory-reason').textContent = connected ? '' : data.reason || ''; el('memory-reason').hidden = connected || !data.reason;
+        el('memory-search-box').hidden = !connected;
+        // Big numbers first: total, the three largest kinds, then links between memories.
+        const tiles = connected ? [memoryStat(data.total, data.total === 1 ? 'memory' : 'memories'), ...data.labels.slice(0, 3).map(l => memoryStat(l.count, l.text.replace(/^\d+ /, '')))] : [];
+        if (connected && data.total && data.relationships !== null) tiles.push(memoryStat(data.relationships, data.relationships === 1 ? 'link' : 'links'));
+        el('memory-stats').replaceChildren(...tiles);
+        const lines = [];
+        if (data.labels.length > 3) lines.push(['By kind', data.labels.map(l => l.text).join(' · ')]);
+        if (data.relationshipTypes.length) lines.push(['Links', data.relationshipTypes.map(r => r.text).join(' · ')]);
+        el('memory-breakdown').replaceChildren(...lines.map(([title, text]) => { const p = document.createElement('p'); const b = document.createElement('b'); b.textContent = `${title}: `; p.append(b, text); return p; }));
+        el('memory-recent-title').hidden = !data.recent.length;
+        el('memory-recent').replaceChildren(...data.recent.map(m => memoryItem(m.name, [m.label, m.ago].filter(Boolean).join(' · '))));
+        if (connected && !data.total) el('memory-breakdown').replaceChildren(Object.assign(document.createElement('p'), { textContent: 'No memories saved yet.' }));
+    } catch {
+        el('memory-status').dataset.state = 'off'; el('memory-status').textContent = 'Memory status is unavailable right now.'; el('memory-reason').hidden = true; el('memory-search-box').hidden = true;
+        el('memory-stats').replaceChildren(); el('memory-breakdown').replaceChildren(); el('memory-recent').replaceChildren(); el('memory-recent-title').hidden = true;
+    } finally { button.disabled = false; }
+}
+async function searchMemory() {
+    const query = el('memory-search').value.trim();
+    if (!query) { el('memory-search-status').textContent = ''; el('memory-results').replaceChildren(); return; }
+    el('memory-search-status').textContent = 'Searching…';
+    try {
+        const result = await api.memorySearch(query);
+        el('memory-search-status').textContent = result.status !== 'ok' ? result.reason || 'Memory search is unavailable.' : result.matches.length ? `Top ${result.matches.length} match${result.matches.length === 1 ? '' : 'es'}` : 'No matching memories.';
+        el('memory-results').replaceChildren(...result.matches.map(m => memoryItem(m.name, m.label)));
+        // On the TV the results list holds no focus, so bring it on screen.
+        (result.matches.length ? el('memory-results') : el('memory-search-status')).scrollIntoView({ block: 'nearest' });
+    } catch { el('memory-search-status').textContent = 'Memory search is unavailable right now.'; el('memory-results').replaceChildren(); }
+}
+el('memory-refresh').onclick = () => loadMemory(true);
+el('memory-search-go').onclick = () => searchMemory();
+el('memory-search').addEventListener('keydown', event => { if (event.key === 'Enter') { event.preventDefault(); searchMemory(); } });
+loadMemory();

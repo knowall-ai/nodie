@@ -21,7 +21,7 @@
     const HINTS = { list: 'OK opens · Back closes settings', pane: 'Back returns to the list · Changes apply immediately' };
 
     const make = (tag, props = {}, ...children) => { const node = Object.assign(document.createElement(tag), props); node.append(...children); return node; };
-    const NAMES = { 'Avatar Settings': 'Avatar', 'Connection Settings': 'Connection', 'Keyboard Shortcuts': 'Shortcuts', 'Security and container updates': 'Updates', 'Health and unusual activity': 'Health', 'People': 'Voices and history', 'People — faces': 'Faces', 'Visual curiosity': 'Curiosity', 'Linked people and memory': 'Linked people', 'Event journal': 'Event journal' };
+    const NAMES = { 'Avatar Settings': 'Avatar', 'Connection Settings': 'Connection', 'Keyboard Shortcuts': 'Shortcuts', 'Security and container updates': 'Updates', 'Health and unusual activity': 'Health', 'People': 'Voices and history', 'People — faces': 'Faces', 'Visual curiosity': 'Curiosity', 'Linked people and memory': 'Linked people', 'Memory': 'Memory', 'Event journal': 'Event journal' };
     // Settings saved one key at a time (the main process validates a partial patch).
     const CONFIG = { announcementsEnabled: 'ANNOUNCEMENTS_ENABLED', avatarEnabled: 'AVATAR_ENABLED', avatarIdleEnabled: 'AVATAR_IDLE_ENABLED', curiosityLevel: 'CURIOSITY_LEVEL', assistantName: 'ASSISTANT_NAME', unmuteBackendUrl: 'UNMUTE_BACKEND_URL', voiceModel: 'VOICE_MODEL', globalHotkey: 'GLOBAL_HOTKEY' };
     // Destructive buttons that settings.js runs without its own confirm().
@@ -206,7 +206,8 @@
             else if (current.id === 'person-name') {
                 const button = document.getElementById('person-save');
                 if (button && !button.disabled) { button.click(); keepFocus(button); }
-            } else current.parentElement?.querySelector('button')?.focus();
+            } else if (current.id === 'memory-search') document.getElementById('memory-search-go')?.click();
+            else current.parentElement?.querySelector('button')?.focus();
             break;
         }
         case 'revert-text': current.value = current.dataset.tvSaved; toast('Change discarded'); break;

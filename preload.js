@@ -9,6 +9,8 @@ contextBridge.exposeInMainWorld('nodie', {
     personOptions:()=>ipcRenderer.invoke('person-options'),
     savePerson:choice=>ipcRenderer.invoke('person-save',choice),
     removePerson:id=>ipcRenderer.invoke('person-remove',id),
+    memoryOverview:refresh=>ipcRenderer.invoke('memory-overview',refresh===true),
+    memorySearch:query=>ipcRenderer.invoke('memory-search',query),
     proposeRecognitionName:turn=>ipcRenderer.invoke('recognition-propose',turn),
     onRecognitionProposal:callback=>{const listener=(_event,value)=>callback(value);ipcRenderer.on('recognition-proposal',listener);return ()=>ipcRenderer.removeListener('recognition-proposal',listener);},
     cancelRecognition:()=>ipcRenderer.invoke('recognition-cancel'),

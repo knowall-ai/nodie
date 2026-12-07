@@ -1,0 +1,147 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { createMemoryOverview, summarise, reasonFor, labelText, relationshipText, relativeTime, REASONS } = require('../../lib/memory-overview');
+
+const NOW = Date.parse('2026-12-07T12:00:00Z');
+const SECRET = 'hunter2-neo4j-password';
+const result = value => ({ content: [{ type: 'text', text: JSON.stringify(value) }] });
+const row = (name, created, label = 'Person', extra = {}) => ({ memory: { _id: Math.floor(Math.random() * 1e6), _labels: [label], name, created_at: created, notes: 'private notes', ...extra }, connections: [] });
+const STATS = { nodes: 39, relationships: 12, labels: { Person: 22, Animal: 3, Place: 5, Project: 4, Fact: 5 }, relationship_types: { PARENT_OF: 5, KNOWS: 6, WORKS_AT: 1 }, embedded: 0, embedder: null, orphans: 2 };
+const RECENT = [row('Alice', '2026-12-07T11:58:00Z'), row('Rex', '2026-12-06T12:00:00Z', 'Animal'), row('Old note', '2025-01-01T00:00:00Z', 'Fact'), row('Bob', '2026-12-07T09:00:00Z')];
+
+function fakeClient({ stats = STATS, recent = RECENT, failStats = false, missingStats = false, version = '0.5.2', search } = {}) {
+    const calls = [];
+    return {
+        calls,
+        getServerVersion: () => ({ name: 'reverie', version }),
+        async callTool(call, _schema, options) {
+            calls.push({ ...call, timeout: options?.timeout });
+            if (call.name === 'memory_stats') {
+                if (failStats) throw new Error(`connect ECONNREFUSED bolt://user:${SECRET}@db:7687`);
+                if (missingStats) return { isError: true, content: [{ type: 'text', text: 'Unknown tool' }] };
+                return result(stats);
+            }
+            if (call.name === 'list_memory_labels') return result([{ labels: [{ label: 'Person', count: 2 }], totalMemories: 2 }]);
+            if (call.name === 'search_memories') return result(call.arguments.query ? (search || []) : recent);
+            throw new Error('unexpected tool');
+        }
+    };
+}
+
+test('summarises totals, kinds and relationships with plain-language text', () => {
+    const s = summarise({ stats: STATS, recent: RECENT, version: '0.5.2', now: NOW });
+    assert.equal(s.status, 'connected');
+    assert.equal(s.total, 39);
+    assert.equal(s.relationships, 12);
+    assert.equal(s.version, '0.5.2');
+    assert.deepEqual(s.labels.map(l => l.text), ['22 people', '5 facts', '5 places', '4 projects', '3 animals']);
+    assert.deepEqual(s.relationshipTypes.map(r => r.text), ['6 knows links', '5 parent links', '1 works at link']);
+});
+
+test('recent memories are newest first with relative times, names only', () => {
+    const s = summarise({ stats: STATS, recent: RECENT, now: NOW });
+    assert.deepEqual(s.recent.map(m => m.name), ['Alice', 'Bob', 'Rex', 'Old note']);
+    assert.deepEqual(s.recent.map(m => m.ago), ['2 minutes ago', '3 hours ago', '1 day ago', '1 year ago']);
+    assert.equal(s.recent[2].label, 'Animal');
+    assert.ok(s.recent.every(m => Object.keys(m).sort().join() === 'ago,at,label,name'));
+    assert.doesNotMatch(JSON.stringify(s), /private notes/);
+});
+
+test('output is bounded and names are cleaned', () => {
+    const labels = Object.fromEntries(Array.from({ length: 30 }, (_, i) => [`Kind${i}`, i + 1]));
+    const recent = Array.from({ length: 20 }, (_, i) => row(`N${i}\u0007${'x'.repeat(200)}`, new Date(NOW - i * 1000).toISOString()));
+    const s = summarise({ stats: { nodes: 1, labels, relationship_types: labels }, recent, now: NOW });
+    assert.equal(s.labels.length, 12);
+    assert.equal(s.relationshipTypes.length, 8);
+    assert.equal(s.recent.length, 5);
+    assert.ok(s.recent.every(m => m.name.length <= 80 && !/\u0007/.test(m.name)));
+});
+
+test('ignores malformed counts, labels and versions', () => {
+    const s = summarise({ stats: { nodes: -4, labels: { Person: 'many', 'bad label; MATCH': 3, Place: 2 } }, recent: [{ memory: { name: '' } }, null], version: 'x'.repeat(50), now: NOW });
+    assert.equal(s.total, 0);
+    assert.equal(s.relationships, null);
+    assert.deepEqual(s.labels.map(l => l.label), ['Place']);
+    assert.deepEqual(s.recent, []);
+    assert.equal(s.version, null);
+});
+
+test('label and relationship wording', () => {
+    assert.equal(labelText('Person', 1), '1 person');
+    assert.equal(labelText('Activity', 2), '2 activities');
+    assert.equal(labelText('ProjectNote', 3), '3 project notes');
+    assert.equal(relationshipText('PARENT_OF', 1), '1 parent link');
+    assert.equal(relativeTime('not a date', NOW), null);
+    assert.equal(relativeTime(new Date(NOW + 5000).toISOString(), NOW), 'just now');
+});
+
+test('overview uses read-only tools with timeouts and caches briefly', async () => {
+    const client = fakeClient();
+    let clock = NOW;
+    const overview = createMemoryOverview(async () => client, { clock: () => clock, timeout: 1234 });
+    const first = await overview.overview();
+    assert.equal(first.total, 39);
+    assert.deepEqual(client.calls.map(c => c.name), ['memory_stats', 'search_memories']);
+    assert.ok(client.calls.every(c => c.timeout === 1234));
+    assert.deepEqual(client.calls[1].arguments, { limit: 5, depth: 0, search_mode: 'keyword' });
+    await overview.overview();
+    assert.equal(client.calls.length, 2, 'cached');
+    await overview.overview(true);
+    assert.equal(client.calls.length, 4, 'refresh asks again');
+    clock += 60000; await overview.overview();
+    assert.equal(client.calls.length, 6, 'cache expires');
+});
+
+test('falls back to list_memory_labels on servers without memory_stats', async () => {
+    const overview = createMemoryOverview(async () => fakeClient({ missingStats: true }));
+    const s = await overview.overview();
+    assert.equal(s.status, 'connected');
+    assert.equal(s.total, 2);
+    assert.equal(s.relationships, null);
+    assert.deepEqual(s.labels.map(l => l.text), ['2 people']);
+});
+
+test('not configured and unavailable states carry friendly, secret-free reasons', async () => {
+    const none = await createMemoryOverview(async () => null).overview();
+    assert.equal(none.status, 'not-configured');
+    assert.equal(none.reason, REASONS['not-configured']);
+    assert.equal(none.total, null);
+
+    const down = await createMemoryOverview(async () => { throw new Error('Reverie is unavailable'); }).overview();
+    assert.equal(down.status, 'unavailable');
+    assert.equal(down.reason, REASONS.unreachable);
+
+    const leaky = await createMemoryOverview(async () => fakeClient({ failStats: true })).overview();
+    assert.equal(leaky.status, 'unavailable');
+    assert.doesNotMatch(JSON.stringify(leaky), new RegExp(SECRET));
+    assert.doesNotMatch(JSON.stringify(leaky), /bolt|ECONNREFUSED/);
+
+    assert.equal(reasonFor(Object.assign(new Error(`ENOENT /home/x/${SECRET}`), { code: 'ENOENT' })), 'no-file');
+    assert.equal(reasonFor(new SyntaxError('Unexpected token')), 'bad-file');
+    assert.equal(reasonFor(new Error('Reverie credentials are not configured')), 'no-credentials');
+    assert.equal(reasonFor(Object.assign(new Error('Request timed out'), { code: -32001 })), 'timeout');
+});
+
+test('IPC payloads hold only counts, names and times', async () => {
+    const client = fakeClient({ stats: { ...STATS, NEO4J_PASSWORD: SECRET, uri: 'bolt://db' }, search: [row('Alice Smith', '2026-12-01T00:00:00Z', 'Person', { email: 'alice@example.com', password: SECRET })] });
+    const overview = createMemoryOverview(async () => client);
+    const payload = JSON.stringify([await overview.overview(), await overview.search('alice')]);
+    for (const banned of [SECRET, 'NEO4J', 'bolt://', 'alice@example.com', 'private notes']) assert.ok(!payload.includes(banned), banned);
+    assert.deepEqual(Object.keys(await overview.overview()).sort(), ['checkedAt', 'labels', 'reason', 'recent', 'relationshipTypes', 'relationships', 'status', 'total', 'version']);
+});
+
+test('search returns names only, bounded, and validates input', async () => {
+    const many = Array.from({ length: 9 }, (_, i) => row(`Match ${i}`, '2026-12-01T00:00:00Z', 'Place'));
+    const client = fakeClient({ search: many });
+    const overview = createMemoryOverview(async () => client);
+    const found = await overview.search(`  ${'q'.repeat(300)}  `);
+    assert.equal(found.matches.length, 5);
+    assert.deepEqual(found.matches[0], { name: 'Match 0', label: 'Place' });
+    const call = client.calls.at(-1);
+    assert.equal(call.arguments.query.length, 100);
+    assert.equal(call.arguments.search_mode, 'keyword');
+    assert.deepEqual(await overview.search('   '), { status: 'ok', matches: [] });
+    await assert.rejects(overview.search({ cypher: 'MATCH (n) DETACH DELETE n' }));
+    const off = await createMemoryOverview(async () => null).search('x');
+    assert.equal(off.status, 'unavailable');
+});
