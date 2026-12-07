@@ -155,6 +155,37 @@
         </div>
     </div>
 
+    <!-- Google account: device-flow sign-in (modules/google-settings.js, lib/google-account.js).
+         Self-contained so it can move into a Connections list later. -->
+    <div class="section google-account" id="sec-google" data-tv-name="Google account">
+        <h2>Google account</h2>
+        <p>Sign in with Google and Nodie can tell you when channels you subscribe to on YouTube post new videos.</p>
+        <p class="google-privacy">Nodie only reads your list of YouTube subscriptions. She can't see your history, post, or change anything.</p>
+        <p id="google-status" class="google-status" role="status" aria-live="polite" data-state="checking">Checking…</p>
+        <p id="google-message" class="note" role="alert" hidden></p>
+        <div id="google-device" class="google-device" hidden>
+            <p class="google-step">On your phone or computer, go to</p>
+            <p id="google-url" class="google-url"></p>
+            <p class="google-step">and enter this code</p>
+            <p id="google-code" class="google-code" aria-live="polite"></p>
+            <p id="google-expiry" class="google-expiry"></p>
+        </div>
+        <div class="google-actions">
+            <button id="google-sign-in" type="button" class="btn-primary" hidden>Sign in</button>
+            <button id="google-cancel" type="button" hidden>Cancel</button>
+            <button id="google-fetch" type="button" hidden>Choose channels</button>
+            <button id="google-sign-out" type="button" hidden>Sign out</button>
+        </div>
+        <div id="google-channels" class="google-channels" hidden>
+            <h3>Channels Nodie tells you about</h3>
+            <p id="google-channels-status" role="status"></p>
+            <label class="google-channel google-all"><input type="checkbox" id="google-all"><span>All channels</span></label>
+            <div id="google-channel-list" class="google-channel-list"></div>
+            <button id="google-save" type="button" class="btn-primary">Save channels</button>
+        </div>
+        <p id="google-followed" class="google-followed" hidden></p>
+    </div>
+
     <p class="group-heading">Advanced</p>
 
     <div class="section" id="sec-name" data-tv-name="Name" data-tv-group="advanced">
@@ -340,6 +371,7 @@
     <script src="lib/themes.js"></script>
     <script src="modules/settings-copy.js"></script>
     <script src="settings.js"></script>
+    <script src="modules/google-settings.js"></script>
     <script src="modules/settings-remote.js"></script>
     <script src="modules/spatial-nav.js"></script>
     <script src="modules/tv-settings-nav.js"></script>
