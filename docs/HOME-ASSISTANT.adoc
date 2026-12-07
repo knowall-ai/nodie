@@ -99,7 +99,7 @@ Limitations: searching needs Music Assistant. Browsing a provider through Home A
 
 === Room lights while learning a face
 
-Guided enrolment (see VISION.adoc, _Lighting and the room setting_) is the one place Nod.ie changes a device without being asked in that moment. Choosing a room under *Settings > Faces > Which room is Nodie in?* is the permission. If a face is too dark to learn, the lights of that one Home Assistant area are turned up for the face step and then returned to exactly the state they were in. Only `light` entities in that area are used, the `exclude` list and the essential and security name checks above still apply, and the same private configuration and client are used; the token stays in the main process. Leave the setting at *Not set* to keep Nod.ie from touching the lights.
+Guided enrolment (see VISION.adoc, _Lighting and the room setting_) is the one place Nod.ie changes a device without being asked in that moment. Choosing a room under *Settings > People > Which room is Nodie in?* is the permission. If a face is too dark to learn, the lights of that one Home Assistant area are turned up for the face step and then returned to exactly the state they were in. Only `light` entities in that area are used, the `exclude` list and the essential and security name checks above still apply, and the same private configuration and client are used; the token stays in the main process. Leave the setting at *Not set* to keep Nod.ie from touching the lights.
 
 === Limitations
 
