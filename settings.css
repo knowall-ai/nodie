@@ -62,9 +62,7 @@ button:hover { background: #f5d99f; }
     gap: 10px; padding: 16px 0; margin-top: 20px; border-top: 1px solid var(--line); background: var(--paper);
 }
 .button-row button { min-width: 90px; }
-#updates > div { border-top: 1px solid var(--line); margin-top: 16px; padding-top: 16px; }
-#updates button { margin: 4px 8px 0 0; }
-#updates p, pre { overflow-wrap: anywhere; }
+pre { overflow-wrap: anywhere; }
 pre { max-height: 260px; overflow: auto; white-space: pre-wrap; font-size: 12px; background: #f6ecd9; padding: 14px; border-radius: 10px; }
 pre:empty { display: none; }
 #settings-error { color: #9f291b; font-weight: 600; }
@@ -76,15 +74,24 @@ pre:empty { display: none; }
     input[type='text'], input[type='url'], select { width: 100%; }
 }
 
-.person-link-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 16px; margin: 16px 0; }
-.person-link-fields label { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
-.person-link-fields input, .person-link-fields select { width: 100%; min-width: 0; height: 40px; }
-@media (max-width: 560px) { .person-link-fields { grid-template-columns: 1fr; } }
-
-/* One row per person (voices, faces, matched people): choosing a row offers what can be done. */
+/* People: the set-up button first and biggest, then one row per person; choosing a row offers what can be done. */
+.enrol-main { width: 100%; min-height: 48px; margin: 0 0 14px; font-size: 16px; font-weight: 700; }
+.people-intro { color: var(--ink); }
+.people-privacy { margin-top: 0; }
+.people-heading { margin-top: 18px; }
+.person-name { flex: 0 1 auto; min-width: 0; font-weight: 650; overflow-wrap: anywhere; }
+.person-details { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; margin: 0 10px 0 auto; font-weight: 500; }
+.person-details > span { padding: 1px 8px; border-radius: 99px; font-size: 12px; background: #f6ecd9; color: var(--muted); white-space: nowrap; }
+.person-details > .yes { background: #e2efd6; color: #2f5d14; }
+.person-details > .no { background: #f2ebe0; color: var(--muted); }
+.person-row.unmatched { border-style: dashed; }
+.people-note:empty { display: none; }
+.people-split { display: block; margin: 6px 0 12px; background: transparent; border-style: dashed; font-weight: 500; }
+.people-advanced { margin: 4px 0 14px; padding-left: 12px; border-left: 3px solid var(--line); }
+.people-advanced[hidden] { display: none; }
 .people { margin: 12px 0; }
 .people > p { margin: 0; }
-.person-row { display: flex; justify-content: space-between; align-items: center; width: 100%; margin: 0 0 8px; text-align: left; background: var(--card); }
+.person-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; width: 100%; margin: 0 0 8px; text-align: left; background: var(--card); }
 .person-row::after { content: '›'; font-size: 18px; line-height: 1; color: var(--muted); }
 .rename { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 12px; }
 .enrol-slot:empty { display: none; }
@@ -108,7 +115,6 @@ dialog.choice h2 { margin: 0 0 10px; line-height: 1.35; }
 #toast { position: fixed; right: 24px; bottom: 84px; z-index: 60; max-width: calc(100vw - 48px); padding: 10px 16px; border-radius: 10px; font-weight: 700; background: var(--ink); color: var(--paper); }
 #toast[data-kind='error'] { background: #9f291b; color: #fff; }
 #toast[hidden] { display: none; }
-#updates > div:first-child { border-top: 0; margin-top: 0; padding-top: 0; }
 
 /* Memory connection (desktop only). */
 .brain-actions { display: flex; flex-wrap: wrap; gap: 10px; }
@@ -136,3 +142,35 @@ dialog.choice h2 { margin: 0 0 10px; line-height: 1.35; }
 .memory-search label { display: block; font-weight: 650; margin-bottom: 6px; }
 .memory-search-row { display: flex; gap: 8px; flex-wrap: wrap; }
 #memory-search-status:empty { display: none; }
+
+/* Updates: a status line with a dot, then one card per update; the plan opens inside its card. */
+.update-status { display: flex; align-items: center; gap: 8px; margin: 0 0 2px; font-size: 15px; }
+.update-status::before { content: ''; width: 9px; height: 9px; border-radius: 50%; background: #bda17b; flex-shrink: 0; }
+.update-status[data-tone='ok']::before { background: #4f8a2b; }
+.update-status[data-tone='warn']::before, .update-status[data-tone='busy']::before { background: var(--amber); }
+.update-status[data-tone='off']::before { background: #c0412c; }
+.update-result { margin: 0 0 16px; padding: 10px 14px; border-radius: 10px; background: #f6ecd9; color: var(--ink); font-weight: 600; }
+.update-result[data-tone='ok'] { background: #e4efd8; }
+.update-result[data-tone='off'] { background: #f8e1dc; color: #9f291b; }
+.update-result[hidden] { display: none; }
+#updates { display: flex; flex-direction: column; gap: 12px; }
+#updates:empty { display: none; }
+.update-card { padding: 14px 16px; border: 1px solid var(--line); border-radius: 12px; background: #fff; overflow-wrap: anywhere; }
+.update-card[data-kind='security'] { border-left: 4px solid #c0412c; }
+.update-card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.update-card h3 { margin: 0; font-size: 15px; }
+.update-badge { flex-shrink: 0; padding: 2px 9px; border-radius: 999px; font-size: 11px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; background: #f6ecd9; color: var(--muted); }
+.update-card[data-kind='security'] .update-badge { background: #f8e1dc; color: #9f291b; }
+.update-card p { margin: 4px 0 0; }
+.update-card .update-change { margin-top: 6px; font-size: 17px; font-weight: 700; color: var(--ink); font-variant-numeric: tabular-nums; }
+.update-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.update-actions[hidden] { display: none; }
+.update-plan { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); }
+.update-plan[hidden] { display: none; }
+.update-plan h4 { margin: 0 0 6px; font-size: 14px; }
+.update-plan ol { margin: 8px 0; padding-left: 22px; color: var(--ink); }
+.update-plan li { margin: 3px 0; }
+.update-card .update-progress { font-weight: 600; color: var(--ink); }
+#update-others { margin-top: 14px; }
+#update-others:empty { display: none; }
+#update-others p { margin: 4px 0; font-size: 12px; }

@@ -219,6 +219,14 @@ test('the Christmas scene outranks Sofa\'s backdrop only while it is chosen', ()
     assert.match(scene.body, /assets\/christmas\/evening\.jpg/);
 });
 
+test('the ambient aurora does not draw over the Christmas scene, and is loaded before it', () => {
+    for (const pseudo of ['before', 'after'])
+        assert.ok(rules().some(r => r.selectors.includes(`body.fullscreen.christmas.christmas-scene::${pseudo}`) && /display:\s*none/.test(r.body)), pseudo);
+    assert.ok(html.indexOf('ambient-backdrop.css') < html.indexOf('christmas.css'));
+    const ambient = fs.readFileSync('ambient-backdrop.css', 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+    assert.doesNotMatch(ambient, /::(before|after)[^{]*\{[^}]*display:\s*(block|flex|inline)/, 'nothing re-shows the aurora with higher specificity');
+});
+
 test('Settings → Appearance offers Off, On and Automatic, saved one change at a time on the TV', () => {
     const options = select => [...settings.match(new RegExp(`<select id="${select}"[\\s\\S]*?</select>`))[0].matchAll(/value="([a-z]+)"/g)].map(m => m[1]);
     const appearance = settings.slice(settings.indexOf('id="sec-appearance"'), settings.indexOf('id="sec-voices"'));

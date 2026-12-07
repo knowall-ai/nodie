@@ -9,6 +9,9 @@ contextBridge.exposeInMainWorld('nodie', {
     personOptions:()=>ipcRenderer.invoke('person-options'),
     savePerson:choice=>ipcRenderer.invoke('person-save',choice),
     removePerson:id=>ipcRenderer.invoke('person-remove',id),
+    renamePerson:(id,name)=>ipcRenderer.invoke('person-rename',id,name),
+    forgetPerson:id=>ipcRenderer.invoke('person-forget',id),
+    memoryPersonCounts:()=>ipcRenderer.invoke('memory-person-counts'),
     memoryOverview:refresh=>ipcRenderer.invoke('memory-overview',refresh===true),
     memorySearch:query=>ipcRenderer.invoke('memory-search',query),
     // Guided enrolment: guidance comes back, never pictures, audio or the stored numbers.
@@ -69,10 +72,15 @@ contextBridge.exposeInMainWorld('nodie', {
     cancelVision: () => ipcRenderer.invoke('vision-cancel'),
     announcementPending: () => ipcRenderer.invoke('announcement-pending'),
     takeAnnouncement: busy => ipcRenderer.invoke('announcement-take', busy),
+    // She went off screen holding one: 'away' (not played yet) or 'interrupted' (cut off). Main holds it again.
+    giveBackAnnouncement: (id, reason) => ipcRenderer.invoke('announcement-give-back', id, reason),
+    // Played (or dropped) here: main forgets it, so a later give-back with its id is refused.
+    announcementPlayed: id => ipcRenderer.invoke('announcement-played', id),
     // Settings only: how many announcements are waiting for her to be on screen (a count, never the text).
     announcementWaiting: () => ipcRenderer.invoke('announcement-waiting'),
     voiceHealth: () => ipcRenderer.invoke('voice-health'),
     sofaVoiceCommand: text => ipcRenderer.invoke('sofa-voice-command', text),
+    sofaScreenAvailable: () => ipcRenderer.invoke('sofa-screen-available'),
     // Tells main whether this window is in a voice conversation, so the Sofa voice service stays out of it.
     reportConversation: active => ipcRenderer.send('conversation-state', active === true),
     // Her speaker button, so replies spoken for Sofa (from main) honour a mute.

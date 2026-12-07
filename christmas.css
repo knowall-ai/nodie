@@ -62,3 +62,6 @@ body.fullscreen #christmas-hat {
 :root body.fullscreen.christmas.christmas-scene {
     background: linear-gradient(rgba(7, 8, 11, 0.35), rgba(7, 8, 11, 0.15)), url('assets/christmas/evening.jpg') center / cover no-repeat #07080b;
 }
+/* The scene is a still room: the ambient aurora (ambient-backdrop.css) must not draw over it. */
+body.fullscreen.christmas.christmas-scene::before,
+body.fullscreen.christmas.christmas-scene::after { display: none; }

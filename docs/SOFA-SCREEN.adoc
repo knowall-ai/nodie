@@ -43,3 +43,33 @@ Watch history needs Sofa 0.9.13 or later, with watch history switched on in Sofa
 * *Titles are untrusted.* Control, zero-width and bidirectional characters, links, markup, `?` and `!` are removed, and each title is cut to about 60 characters. Real titles such as "AC/DC", "50/50" or "E.T." are kept.
 * *Titles stay out of the model and of history.* She speaks the list herself. Conversation history, in memory and on disk, keeps only a title-free note, so titles never reach later model turns, the screen-intent check or Home Assistant authorisation. In local voice mode the model picks an item by reference (`which`: "last", "that", "1" to "3", or the user's own words); an item id supplied by the model is refused.
 * *Privacy.* Logs record codes, stages and counts only, never titles or ids. The list and any pending confirmation live in memory only.
+
+=== Pop-up banners for announcements
+
+While Nod.ie is off screen (presence `away`), a `--say` announcement is shown as a silent pop-up banner on the TV rather than spoken over whatever is playing. This needs the next Sofa release (the `notify` command). Settings → Advanced → Announcements → _When I'm off screen_ chooses between *Show a pop-up* (the default) and *Wait until I'm back*, which holds the announcement and speaks it on return, as before. While she is on screen, announcements are spoken and no banner is sent. When she goes off screen, announcements already waiting to be spoken are offered as banners too.
+
+Banners go one at a time, oldest first, and each announcement is tried once. Nod.ie keeps within Sofa's budget herself (4 a minute, with a burst of 2: two straight away, then one every 15 seconds). An announcement that has to wait for the budget is sent when it allows, if she is still away; otherwise it is spoken when she is back.
+
+Request, one line on the same control socket, with the same directory and socket owner checks:
+
+[source,json]
+----
+{"v":1,"cmd":"notify","text":"Someone is at the front door","source":"nodie","icon":"nodie"}
+----
+
+* `text`: 1 to 140 characters. Nod.ie removes control, zero-width and bidirectional characters, collapses whitespace, and shortens longer text at a word boundary with "…". The "While you were away:" lead-in is never sent.
+* `source`: always `"nodie"`. `icon` is optional and is always `"nodie"`. Sofa's schema is strict, so no other fields are sent.
+
+[cols="1,2",options="header"]
+|===
+|Reply |What Nod.ie does
+|`{"ok":true}` |Delivered. She does not also speak it later.
+|`locked` |Sofa never shows banners on the lock screen. The announcement is held.
+|`rate_limited` |Sofa allows 4 a minute, with a burst of 2. The announcement is held.
+|`invalid` |The text, source or icon was refused. The announcement is held.
+|`{"ok":false,"error":"invalid","message":"Unknown command"}` |An older Sofa without `notify` (logged `needs-update`). The announcement is held.
+|No socket or an untrusted socket |The announcement is held.
+|No reply in time (5 seconds) |The announcement is held. Sofa may still have shown the banner, so she may also say it when she is back. A duplicate is preferred to losing the announcement.
+|===
+
+A held announcement is spoken when she is back on screen, within the usual hold (`ANNOUNCEMENTS_HOLD_MINUTES`, default 15). The outcome is logged as `announcement.banner` with a code only (`shown`, `locked`, `rate_limited`, `invalid`, `needs-update`, `unavailable`, ...), never the text. The code is in `SofaScreen.notify` and `notifyText` (`lib/sofa-screen.js`), and in `Announcements.drainBanners` and `showBanner` (`lib/announcements.js`). Tests: `tests/unit/announcement-banner.test.js`, which runs against a fake Sofa socket for each reply.

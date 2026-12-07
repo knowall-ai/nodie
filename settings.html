@@ -24,6 +24,55 @@
         The id (sec-<key>) names its status in the list (modules/settings-copy.js listStatus).
         Rename freely: nothing matches on the visible text.
     -->
+    <div class="section" id="sec-people" data-tv-name="People" data-tv-key="people">
+        <h2>People</h2>
+        <!-- Slot for the guided enrolment entry point: the first thing the remote lands on when the
+             section opens. It runs the whole guide (face, then voice), unchanged. -->
+        <div class="enrol-slot" data-enrol-slot="people"><button id="enrol-person" type="button" class="btn-primary enrol-main">Set up face and voice</button></div>
+        <p class="people-intro">Nodie learns your face and your voice so she knows who she's talking to and can use your name. You can also say: "Nodie, learn my face and voice" or "Nodie, get to know me".</p>
+        <p class="people-privacy">She keeps a few numbers that describe each face and voice: no photos and no recordings, only on this computer. Setting someone up turns recognition on. Forget anyone here at any time. She can get it wrong.</p>
+        <div class="setting-row">
+            <div class="setting-label">
+                <h3><label for="people-enabled">Recognise people</label></h3>
+                <p id="people-status" role="status"></p>
+            </div>
+            <input type="checkbox" id="people-enabled">
+        </div>
+        <h3 class="people-heading">Who Nodie knows</h3>
+        <div id="people-rows" class="people"></div>
+        <p id="people-note" class="people-note" role="status"></p>
+        <div class="setting-row">
+            <div class="setting-label">
+                <h3><label for="room">Which room is Nodie in?</label></h3>
+                <p>If your face is too dark while Nodie learns it, she turns this room's lights up, then puts them back exactly as they were.</p>
+                <p id="room-note" class="note" role="status" hidden></p>
+            </div>
+            <select id="room" data-title="Which room is Nodie in?">
+                <option value="">Not set (Nodie asks you to turn a light on)</option>
+            </select>
+        </div>
+        <!-- Faces and voices are separate underneath; most people never need to split them.
+             A button, not <details>, so the remote can reach it on the TV. -->
+        <button id="people-split" type="button" class="people-split" aria-expanded="false" aria-controls="people-split-box">Only faces or only voices</button>
+        <div id="people-split-box" class="people-advanced" hidden>
+            <div class="setting-row">
+                <div class="setting-label">
+                    <h3><label for="face-enabled">Recognise faces</label></h3>
+                    <p id="face-status" role="status"></p>
+                </div>
+                <input type="checkbox" id="face-enabled">
+            </div>
+            <div class="setting-row">
+                <div class="setting-label">
+                    <h3><label for="speaker-enabled">Recognise voices</label></h3>
+                    <p id="speaker-status" role="status"></p>
+                </div>
+                <input type="checkbox" id="speaker-enabled">
+            </div>
+        </div>
+        <button id="people-forget" type="button">Forget everyone</button>
+    </div>
+
     <div class="section" id="sec-appearance" data-tv-name="Appearance">
         <h2>Appearance</h2>
         <p id="avatarStatus" role="status">Checking…</p>
@@ -62,49 +111,6 @@
                 <option value="scene">Snowy evening by the tree</option>
             </select>
         </div>
-    </div>
-
-    <div class="section" id="sec-voices" data-tv-name="Voices" data-tv-key="voices">
-        <h2>Voices</h2>
-        <!-- Slot for the guided enrolment entry point ("Learn my face and voice"): a button placed
-             here is the first thing the remote lands on when the section opens. -->
-        <div class="enrol-slot" data-enrol-slot="voices"><button id="enrol-person" type="button">Learn my face and voice</button></div>
-        <p>Nodie learns who is speaking, so she can use your name. She can get it wrong in a noisy room. Learned voices are kept on this computer.</p>
-        <div class="setting-row">
-            <div class="setting-label">
-                <h3><label for="speaker-enabled">Recognise voices</label></h3>
-                <p id="speaker-status" role="status"></p>
-            </div>
-            <input type="checkbox" id="speaker-enabled">
-        </div>
-        <div id="speaker-profiles" class="people"></div>
-        <button id="speaker-forget">Forget all voices</button>
-    </div>
-
-    <div class="section" id="sec-faces" data-tv-name="Faces" data-tv-key="faces">
-        <h2>Faces</h2>
-        <!-- Slot for the guided enrolment entry point ("Learn my face and voice"), as in Voices. -->
-        <div class="enrol-slot" data-enrol-slot="faces"><button id="enrol-face" type="button">Learn my face</button></div>
-        <p>Nodie learns faces she sees while the camera is on. Only people you name are saved, and only on this computer. She can get it wrong.</p>
-        <div class="setting-row">
-            <div class="setting-label">
-                <h3><label for="face-enabled">Recognise faces</label></h3>
-                <p id="face-status" role="status"></p>
-            </div>
-            <input type="checkbox" id="face-enabled">
-        </div>
-        <div class="setting-row">
-            <div class="setting-label">
-                <h3><label for="room">Which room is Nodie in?</label></h3>
-                <p>If your face is too dark while Nodie learns it, she turns this room's lights up, then puts them back exactly as they were.</p>
-                <p id="room-note" class="note" role="status" hidden></p>
-            </div>
-            <select id="room" data-title="Which room is Nodie in?">
-                <option value="">Not set (Nodie asks you to turn a light on)</option>
-            </select>
-        </div>
-        <div id="face-profiles" class="people"></div>
-        <button id="face-forget">Forget all faces</button>
     </div>
 
     <div class="section" id="sec-questions" data-tv-name="Questions">
@@ -177,13 +183,28 @@
     <div class="section" id="sec-updates" data-tv-name="Updates" data-tv-group="advanced">
         <h2>Updates</h2>
         <p>Nodie checks for updates by herself. Nothing is installed until you say so.</p>
-        <div class="setting-row">
-            <div class="setting-label"><p id="scan-status" role="status"></p></div>
+        <div class="setting-row update-summary">
+            <div class="setting-label">
+                <h3 id="scan-status" class="update-status" role="status"></h3>
+                <p id="scan-detail"></p>
+            </div>
             <button id="scan">Check now</button>
         </div>
+        <p id="update-result" class="update-result" role="status" hidden></p>
         <div id="updates"></div>
-        <pre id="update-plan"></pre>
-        <button id="apply" hidden>Install update</button>
+        <!-- Moved into the card of the update being looked at (settings.js). -->
+        <div id="update-plan" class="update-plan" hidden>
+            <h4 id="update-plan-title"></h4>
+            <p id="update-plan-intro"></p>
+            <ol id="update-plan-steps"></ol>
+            <p id="update-plan-note"></p>
+            <p id="update-progress" class="update-progress" role="status" hidden></p>
+            <div class="update-actions">
+                <button id="apply">Install update</button>
+                <button id="update-close">Not now</button>
+            </div>
+        </div>
+        <div id="update-others"></div>
     </div>
 
     <div class="section" id="sec-health" data-tv-name="System health" data-tv-group="advanced">
@@ -201,21 +222,6 @@
             <summary>Technical details</summary>
             <pre id="diagnostics-status"></pre>
         </details>
-    </div>
-
-    <div class="section" id="sec-match" data-tv-name="Match voices and faces" data-tv-group="advanced">
-        <h2>Match voices and faces</h2>
-        <p>Tell Nodie which voice and which face belong to the same person, so she remembers them as one.</p>
-        <div id="people-list" class="people"></div>
-        <p id="people-status" role="status"></p>
-        <div class="person-link-fields">
-            <label>Who <select id="person-existing" data-title="Who"><option value="">Someone new</option></select></label>
-            <label>Name <input type="text" id="person-name" maxlength="160" data-tv-submit="person-save"></label>
-            <label>Face <select id="person-face" data-title="Face"></select></label>
-            <label>Voice <select id="person-voice" data-title="Voice"></select></label>
-            <label>Memories <select id="person-memory" data-title="Memories"></select></label>
-        </div>
-        <button id="person-save">Save</button>
     </div>
 
     <div class="section memory-overview" id="sec-memory" data-tv-name="Memory" data-tv-group="advanced">
@@ -253,6 +259,16 @@
             </div>
             <input type="checkbox" id="announcementsEnabled">
         </div>
+        <div class="setting-row">
+            <div class="setting-label">
+                <h3><label for="announcementsAway">When I'm off screen</label></h3>
+                <p>Show it as a silent pop-up on the TV, or wait and say it when Nodie is back on screen.</p>
+            </div>
+            <select id="announcementsAway" data-title="When I'm off screen">
+                <option value="popup">Show a pop-up</option>
+                <option value="wait">Wait until I'm back</option>
+            </select>
+        </div>
         <p id="announcements-waiting" role="status" hidden></p>
     </div>
 
@@ -284,7 +300,7 @@
         <p id="brain-warning" class="note" role="alert" hidden></p>
         <div class="brain-actions"><button id="brain-test" type="button">Test</button><button id="brain-save" type="button" class="btn-primary">Save</button><button id="brain-reset" type="button">Go back to the setup file</button></div>
         <p id="brain-status" role="status" aria-live="polite"></p>
-        <p>Changes take effect when Nodie restarts. This is for her own voice on this computer; the separate voice service keeps its own setup. Conversation history, the activity log and learned voices and faces stay on each computer. Matched people may need matching again after a change.</p>
+        <p>Changes take effect when Nodie restarts. This is for her own voice on this computer; the separate voice service keeps its own setup. Conversation history, the activity log and learned voices and faces stay on each computer. People linked to memories may need linking again after a change.</p>
     </div>
 
     <div class="section" id="sec-shortcut" data-tv-name="Keyboard shortcut" data-tv-group="advanced" data-tv-hide>
