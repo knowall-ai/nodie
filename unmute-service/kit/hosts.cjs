@@ -39,12 +39,25 @@ function privateIp(ip) {
     return /^fd[0-9a-f]{2}:/.test(address);
 }
 const inOverlayV4 = address => { const [a, b] = address.split('.').map(Number); return a === 100 && b >= 64 && b <= 127; };
-/** Whether this computer is itself on a 100.64.0.0/10 overlay (has an interface address in it). */
-function onOverlay() {
+/** Whether this computer has an interface address in 100.64.0.0/10 (it is on the tailnet). */
+function overlayInterface() {
     let interfaces;
     try { interfaces = seamState.enabled && seamState.interfaces ? seamState.interfaces() : os.networkInterfaces(); } catch { return false; }
     return Object.values(interfaces || {}).some(list => Array.isArray(list) && list.some(i => i && net.isIPv4(i.address) && inOverlayV4(i.address)));
 }
+/*
+ * A bridge runs in the voice service's container, which does not see the host's tailscale0. The
+ * prepare step (on the Docker host) passes OVERLAY_MARKER=1 in the bridge's env when the host is on
+ * the tailnet; the marker counts only in a bridge (kit serveStdio calls enterBridge()), never in
+ * the app, where the interface check is the only test. Read when the kit loads, before a bridge
+ * clears its configuration from the environment.
+ */
+const OVERLAY_MARKER = 'NODIE_ON_OVERLAY';
+const bridge = { active: false, marked: process.env[OVERLAY_MARKER] === '1' };
+function enterBridge() { bridge.active = true; }
+const onOverlay = () => (bridge.active && bridge.marked) || overlayInterface();
+/** The marker for a bridge's env, set when this (Docker host) computer is on the tailnet. */
+const overlayEnv = () => (overlayInterface() ? { [OVERLAY_MARKER]: '1' } : {});
 /**
  * A WireGuard-encrypted overlay address (Tailscale's ranges: 100.64.0.0/10, and fd7a:115c:a1e0::/48,
  * which fd00::/8 already counts as private). The traffic is encrypted on the wire, so under the
@@ -216,4 +229,4 @@ async function checkedEndpoint(value, { allowRemote = false, lookup, httpsForRem
     return approve(host, addresses);
 }
 
-module.exports = { checkedEndpoint, DOCKER_HOST, privateIp, overlayIp, endpointRefusal, allowRemoteAi, allowRemoteConnections, allowRemoteFromEnv, staticRefusal, checkHost, approvalOf, pinnedLookup };
+module.exports = { checkedEndpoint, DOCKER_HOST, privateIp, overlayIp, overlayEnv, enterBridge, OVERLAY_MARKER, endpointRefusal, allowRemoteAi, allowRemoteConnections, allowRemoteFromEnv, staticRefusal, checkHost, approvalOf, pinnedLookup };

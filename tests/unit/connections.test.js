@@ -294,6 +294,12 @@ test('Home Assistant row: a model server the intent check would refuse (outside,
         let row = byId(await local({ OLLAMA_URL: 'http://llm.example.com:11434', NODIE_ALLOW_REMOTE_AI: '1' }).status())['home-assistant'];
         assert.deepEqual([row.state, row.detail], ['needs-fixing', 'intent-insecure-remote']);
         assert.match(words(row).line, /plain http, so every change is refused/);
+        // Refused whatever the AI switch says: plain http outside, or any outside server with the switch off.
+        row = byId(await local({ OLLAMA_URL: 'http://llm.example.com:11434' }).status())['home-assistant'];
+        assert.deepEqual([row.state, row.detail], ['needs-fixing', 'intent-insecure-remote']);
+        row = byId(await local({ OLLAMA_URL: 'https://llm.example.com:11434' }).status())['home-assistant'];
+        assert.deepEqual([row.state, row.detail], ['needs-fixing', 'intent-remote-host']);
+        assert.match(words(row).line, /remote AI is off/);
         // https, or a home-network model server: set up as before.
         assert.equal(byId(await local({ OLLAMA_URL: 'https://llm.example.com:11434', NODIE_ALLOW_REMOTE_AI: '1' }).status())['home-assistant'].state, 'set-up');
         assert.equal(byId(await local({ OLLAMA_URL: 'http://192.168.1.30:11434' }).status())['home-assistant'].state, 'set-up');
@@ -305,5 +311,9 @@ test('Home Assistant row: a model server the intent check would refuse (outside,
         // A value the voice service fills in later cannot be checked from here.
         servers({ HA_INTENT_LLM_URL: '${KYUTAI_LLM_URL}', HA_INTENT_ALLOW_REMOTE: '1' });
         assert.equal(byId(await setup(dir, { lookup: publicLookup }).status())['home-assistant'].state, 'set-up');
+        // Jellyseerr's request goes through the same check, so its row says so too.
+        writeFile(path.join(dir, 'jellyseerr.json'), { url: 'http://192.168.1.21:5055', apiKey: 'b'.repeat(32), userId: 7 });
+        const jellyseerr = byId(await local({ OLLAMA_URL: 'http://llm.example.com:11434', NODIE_ALLOW_REMOTE_AI: '1' }).status()).jellyseerr;
+        assert.deepEqual([jellyseerr.state, jellyseerr.detail], ['needs-fixing', 'intent-insecure-remote']);
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });

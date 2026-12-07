@@ -299,6 +299,8 @@ function createMcpServer(host, { name = `nodie-${host.id}`, version = '1.0.0', t
 
 /** Connect a server to stdio and exit cleanly when Unmute closes the pipe or stops the process. */
 async function serveStdio(server, { label = 'Nodie bridge' } = {}) {
+    // This process is a bridge: the prepare step's overlay marker now counts (kit/hosts.cjs).
+    require('./hosts.cjs').enterBridge();
     const { StdioServerTransport } = require('@modelcontextprotocol/sdk/server/stdio.js');
     const close = () => process.exit(0);
     process.on('SIGTERM', close); process.on('SIGINT', close); process.stdin.on('end', close);

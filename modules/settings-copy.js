@@ -77,7 +77,8 @@
         'local-partial': "Some of the voice parts on this computer aren't answering.",
         'cant-listen': "It can't start listening on this computer. Nodie tries again every minute.",
         'insecure-remote': 'Its address is outside your home network, so Nodie only connects to it over https. Use an https:// address, or its home-network IP address.',
-        'intent-insecure-remote': "Nodie checks each change with the language model first, and that model server is outside your home network on plain http, so every change is refused. Give the model server an https:// address, or its home-network IP address."
+        'intent-insecure-remote': "Nodie checks each change with the language model first, and that model server is outside your home network on plain http, so every change is refused. Give the model server an https:// address, or its home-network IP address.",
+        'intent-remote-host': "Nodie checks each change with the language model first, and that model server is outside your home network while remote AI is off, so every change is refused. Use a model server on your home network, or turn on remote AI."
     };
     const duration = minutes => minutes < 60 ? plural(minutes, 'minute') : minutes < 2880 ? plural(Math.round(minutes / 60), 'hour') : plural(Math.round(minutes / 1440), 'day');
     /**

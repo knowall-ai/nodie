@@ -632,3 +632,47 @@ test('the host deadline alone answers a tool that ignores its own timeout and si
     assert.match(settled.reason, /too long/);
     assert.ok(kit.DEFAULT_DEADLINE_MS >= 6000 && kit.DEFAULT_DEADLINE_MS <= 9000, 'inside Unmute\'s 10 s tool timeout, with room for process start');
 });
+
+test('a bridge (in the container, no tailscale0) trusts the overlay only through the marker the Docker host gave it', async () => {
+    const { execFileSync } = require('node:child_process');
+    const root = path.join(__dirname, '../..');
+    // A child process with no overlay interface: as the voice service's container sees it.
+    const script = asBridge => `
+        const { fakeInterfaces } = require(${JSON.stringify(path.join(root, 'unmute-service/kit/testing.cjs'))});
+        fakeInterfaces(() => ({ eth0: [{ address: '172.18.0.5', family: 'IPv4' }] }));
+        const kit = require(${JSON.stringify(path.join(root, 'unmute-service/kit/index.cjs'))});
+        (async () => {
+            if (${asBridge}) await kit.serveStdio({ connect: async () => {} });
+            const checked = await kit.checkHost('http://100.100.1.2:8096/', { allowRemote: true });
+            process.stdout.write(String(checked.refusal));
+            process.exit(0);
+        })();`;
+    const run = (asBridge, env) => execFileSync(process.execPath, ['-e', script(asBridge)], { env: { PATH: process.env.PATH, ...env }, encoding: 'utf8', input: '' });
+    assert.equal(run(true, { NODIE_ON_OVERLAY: '1' }), 'null', 'bridge with the marker: allowed');
+    assert.equal(run(true, {}), 'insecure-remote', 'bridge without it: public');
+    assert.equal(run(false, { NODIE_ON_OVERLAY: '1' }), 'insecure-remote', 'the app ignores the marker; only its interfaces count');
+});
+
+test('the Docker host adds the overlay marker to every bridge entry only when it is on the tailnet', async t => {
+    const { fakeInterfaces } = require('../../unmute-service/kit/testing.cjs');
+    t.after(() => fakeInterfaces(null));
+    const registry = require('../../unmute-service/connections/index.cjs');
+    const entry = { command: 'node', args: ['/app/nodie/x.cjs'], env: { A: '1' } };
+    fakeInterfaces(() => ({ eth0: [{ address: '192.168.1.5', family: 'IPv4' }] }));
+    assert.deepEqual(registry.withOverlayMarker(entry), entry);
+    fakeInterfaces(() => ({ eth0: [{ address: '192.168.1.5', family: 'IPv4' }], tailscale0: [{ address: '100.101.102.103', family: 'IPv4' }] }));
+    assert.deepEqual(registry.withOverlayMarker(entry).env, { A: '1', NODIE_ON_OVERLAY: '1' });
+    assert.deepEqual(entry.env, { A: '1' }, 'the entry given is not changed');
+    // A generated bridge entry goes through it (a Jellyfin setup file here).
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nodie-overlay-'));
+    try {
+        const file = path.join(dir, 'jellyfin.json');
+        fs.writeFileSync(file, JSON.stringify({ url: 'http://192.168.1.20:8096', apiKey: 'a'.repeat(32) }), { mode: 0o600 });
+        const config = (key, fallback = null) => (key === 'JELLYFIN_CONFIG_PATH' ? file : fallback);
+        const servers = registry.mcpServers(config);
+        assert.ok(servers.jellyfin, 'the Jellyfin entry was generated');
+        assert.equal(servers.jellyfin.env.NODIE_ON_OVERLAY, '1');
+        fakeInterfaces(() => ({ eth0: [{ address: '192.168.1.5', family: 'IPv4' }] }));
+        assert.equal(registry.mcpServers(config).jellyfin.env.NODIE_ON_OVERLAY, undefined);
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});

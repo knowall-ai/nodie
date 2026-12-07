@@ -9,7 +9,7 @@ module.exports = defineConnection({
         { key: 'apiKey', kind: 'secret', label: 'API key', help: 'In Jellyseerr: Settings → General → API Key.', required: true },
         { key: 'userId', kind: 'integer', label: 'Request as user number', help: 'A Jellyseerr user with only the Request permission (no Admin, Manage Requests or Auto-Approve).', min: 1, max: 1e9, required: true }
     ],
-    status: { probe: 'tool', localFile: ctx => ctx.getConfig('JELLYSEERR_CONFIG_PATH') || path.join(ctx.configDir, 'jellyseerr.json'), // The key may live in JELLYSEERR_API_KEY instead of the file, so a file without one still counts as set up.
+    status: { probe: 'tool', intentModel: true, localFile: ctx => ctx.getConfig('JELLYSEERR_CONFIG_PATH') || path.join(ctx.configDir, 'jellyseerr.json'), // The key may live in JELLYSEERR_API_KEY instead of the file, so a file without one still counts as set up.
         validate: data => require('../jellyseerr-core.cjs').fromRaw({ apiKey: 'k'.repeat(16), ...data }).state === 'ok' },
     copy: {
         results: {
