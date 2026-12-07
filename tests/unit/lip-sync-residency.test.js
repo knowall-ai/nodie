@@ -588,3 +588,17 @@ test('a turn starting (or lip sync switched off) during the fit check stops the 
         h.residency.stop();
     }
 });
+
+test('a MuseTalk restart (preloaded) during a yielded visit is unloaded again', async () => {
+    const h = rig();
+    h.svc.placement = () => ({ sizeMiB: 3321, vramMiB: 2514 }); // the chat model spills onto the CPU: give way
+    h.residency.start(); await h.timers.advance(20000);
+    assert.equal(h.residency.yielded, true); assert.equal(h.svc.loaded, false);
+    h.svc.placement = null; h.steps.length = 0;
+    h.svc.loaded = true; // the service restarted and preloaded its models
+    await h.timers.advance(30000 + 2000);
+    assert.ok(h.steps.includes('musetalk.unload'), 'given way again');
+    assert.equal(h.svc.loaded, false); assert.equal(h.residency.available, false);
+    assert.ok(h.logs.some(l => l.event === 'lipsync.yielded' && l.code === 'reloaded'));
+    h.residency.stop();
+});
