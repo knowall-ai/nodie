@@ -223,7 +223,7 @@ test('ollamaResidency: unloads only the configured models, waits until /api/ps d
     assert.deepEqual(await unloading, { count: 1, status: 'unloaded' });
     assert.deepEqual(calls.filter(([path]) => path === '/api/generate'), [['/api/generate', { model: 'nodie-qwen3.5:9b', keep_alive: 0 }]], 'other models are left alone');
     await llm.warm();
-    assert.deepEqual(calls.at(-1), ['/api/generate', { model: 'nodie-qwen3.5:9b', keep_alive: '30m', stream: false }]);
+    assert.deepEqual(calls.at(-1), ['/api/generate', { model: 'nodie-qwen3.5:9b', keep_alive: '30m', stream: false, options: { num_ctx: 8192 } }], 'warmed at the context size turns use, so the first turn does not reload it');
     // An untagged model name matches Ollama's ':latest'.
     const bare = ollamaResidency({ url: 'http://127.0.0.1:11434', models: () => ['llama3'], fetchImpl: async () => ({ ok: true, json: async () => ({ models: [{ name: 'llama3:latest' }] }) }) });
     assert.deepEqual(await bare.loaded(), ['llama3:latest']);
@@ -272,7 +272,7 @@ test('chatModels: every effective model is unloaded; only the active voice mode\
     const llm = ollamaResidency({ url: 'http://127.0.0.1:11434', models: () => models.all, warmModel: () => models.warm, fetchImpl });
     assert.deepEqual(await llm.unload(), { count: 2, status: 'unloaded' });
     await llm.warm();
-    assert.deepEqual(posts, [{ model: 'qwen:9b', keep_alive: 0 }, { model: 'llama3:latest', keep_alive: 0 }, { model: 'llama3:latest', keep_alive: '30m', stream: false }]);
+    assert.deepEqual(posts, [{ model: 'qwen:9b', keep_alive: 0 }, { model: 'llama3:latest', keep_alive: 0 }, { model: 'llama3:latest', keep_alive: '30m', stream: false, options: { num_ctx: 8192 } }]);
 });
 
 test('MuseTalk loads only once the chat model is confirmed gone; pending or failed unloads retry with backoff', async () => {
