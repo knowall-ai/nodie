@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const { EventEmitter } = require('node:events');
-const { validateSay, parseSay, launch, Announcements, MAX_QUEUE, ABSENT_MS, holdMinutes } = require('../../lib/announcements');
+const { validateSay, parseSay, launch, Announcements, MAX_QUEUE, MAX_URGENT, ABSENT_MS, holdMinutes } = require('../../lib/announcements');
 const { parsePresence, PresenceGate } = require('../../lib/presence');
 const { synthesize, packText, unpack } = require('../../lib/announcement-tts');
 const schema = require('../../lib/config-schema');
@@ -351,6 +351,43 @@ test('the queue holds at most five, keeping the oldest', async () => {
     assert.deepEqual(h.spoken, ['While you were away: message 0', 'message 1', 'message 2', 'message 3', 'message 4']);
 });
 
+test('a doorbell behind five media lines is accepted, evicts the oldest ordinary one and is spoken first', async () => {
+    const h = queue(); h.presence('away');
+    for (let i = 0; i < MAX_QUEUE; i++) { h.at(i * 5000); assert.equal(h.q.offer(`media ${i}`), true); }
+    h.at(21000); assert.equal(h.q.offer('Someone is at the front door', { urgent: true }), true);
+    assert.equal(h.q.waiting(), MAX_QUEUE); assert.deepEqual(h.logs, ['evicted']);
+    h.presence('here');
+    for (let i = 0; i < MAX_QUEUE; i++) await h.q.take(false);
+    assert.deepEqual(h.spoken, ['While you were away: Someone is at the front door', 'media 1', 'media 2', 'media 3', 'media 4']);
+});
+
+test('urgent ones keep their order, never evict each other and are capped at three waiting', async () => {
+    const h = queue(); h.presence('away');
+    h.q.offer('media 0'); h.at(5000); h.q.offer('media 1');
+    for (let i = 0; i < MAX_URGENT; i++) assert.equal(h.q.offer(`door ${i}`, { urgent: true }), true);
+    assert.equal(MAX_URGENT, 3); assert.equal(h.q.waiting(), 5);
+    assert.equal(h.q.offer('door 3', { urgent: true }), false, 'a fourth urgent one is refused, not swapped for an urgent one');
+    assert.equal(h.q.offer('door 0', { urgent: true }), false, 'duplicates still apply');
+    assert.deepEqual(h.logs, ['queue-full', 'duplicate']);
+    h.at(10000); assert.equal(h.q.offer('media 2'), false, 'an ordinary one is still refused when full');
+    h.presence('here');
+    for (let i = 0; i < 5; i++) await h.q.take(false);
+    assert.deepEqual(h.spoken, ['While you were away: door 0', 'door 1', 'door 2', 'media 0', 'media 1']);
+});
+
+test('an ordinary one given back never goes ahead of a waiting doorbell, and the cap never drops urgent', async () => {
+    const h = queue();
+    h.q.offer('media 0'); const first = await h.q.take(false);
+    for (let i = 1; i <= 2; i++) { h.at(i * 5000); h.q.offer(`media ${i}`); }
+    for (let i = 0; i < MAX_URGENT; i++) h.q.offer(`door ${i}`, { urgent: true });
+    h.presence('away');
+    assert.equal(h.q.giveBack(first.id, 'away'), true);
+    assert.equal(h.q.waiting(), MAX_QUEUE); assert.deepEqual(h.logs, ['queue-full']);
+    h.presence('here'); h.spoken.length = 0;
+    for (let i = 0; i < 5; i++) await h.q.take(false);
+    assert.deepEqual(h.spoken.map(text => text.replace('While you were away: ', '')), ['door 0', 'door 1', 'door 2', 'media 0', 'media 1']);
+});
+
 test('the five-second rate limit still applies while away', () => {
     const h = queue(); h.presence('away');
     assert.equal(h.q.offer('one'), true); h.at(4999); assert.equal(h.q.offer('two'), false);
@@ -572,13 +609,17 @@ test('give-back and played are accepted only from her own window, not Settings',
     const source = fs.readFileSync('main.js', 'utf8');
     const wrapper = source.slice(source.indexOf('    const handle = (channel, callback, only = false)'), source.indexOf("    handle('settings-presentation'"));
     const handlers = new Map(), avatar = {}, settings = {};
-    const context = { ipcMain: { handle: (channel, fn) => handlers.set(channel, fn) }, trusted: () => true, mainWindow: { webContents: avatar }, settingsWindow: { webContents: settings } };
+    const context = { ipcMain: { handle: (channel, fn) => handlers.set(channel, fn) }, trusted: () => true, mainWindow: { webContents: avatar }, settingsWindow: { webContents: settings },
+        // Like main's isLocalFrame: the top frame showing that file.
+        isLocalFrame: (event, file) => event.frame === `top:${file}` };
     vm.runInNewContext(wrapper.slice(0, wrapper.indexOf('    });\n') + 8) + `
         handle('announcement-give-back', (id, reason) => ['gave', id, reason], 'avatar');
         handle('announcement-waiting', () => 2, true);`, context);
     assert.match(source, /handle\('announcement-played', id => announcements\.played\(id\), 'avatar'\)/);
-    assert.deepEqual([...handlers.get('announcement-give-back')({ sender: avatar }, 7, 'away')], ['gave', 7, 'away']);
-    assert.throws(() => handlers.get('announcement-give-back')({ sender: settings }, 7, 'away'), /Untrusted/);
-    assert.equal(handlers.get('announcement-waiting')({ sender: settings }), 2);
-    assert.throws(() => handlers.get('announcement-waiting')({ sender: avatar }), /Untrusted/);
+    assert.deepEqual([...handlers.get('announcement-give-back')({ sender: avatar, frame: 'top:index.html' }, 7, 'away')], ['gave', 7, 'away']);
+    assert.throws(() => handlers.get('announcement-give-back')({ sender: settings, frame: 'top:settings.html' }, 7, 'away'), /Untrusted/);
+    // Her window, but not her page's top frame (a subframe, or another page loaded in it): refused.
+    for (const frame of ['sub:index.html', 'top:settings.html']) assert.throws(() => handlers.get('announcement-give-back')({ sender: avatar, frame }, 7, 'away'), /Untrusted/);
+    assert.equal(handlers.get('announcement-waiting')({ sender: settings, frame: 'top:settings.html' }), 2);
+    assert.throws(() => handlers.get('announcement-waiting')({ sender: avatar, frame: 'top:index.html' }), /Untrusted/);
 });

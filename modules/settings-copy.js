@@ -36,19 +36,22 @@
     /**
      * The value shown beside each row of the section list, keyed by section (`sec-<key>` in
      * settings.html) or group. Missing data gives an empty string, never a guess.
-     * @param {{faceOn?:boolean, people?:{enabled:boolean,count:number},
+     * @param {{faceOn?:boolean, theme?:string, people?:{enabled:boolean,count:number},
      *   curiosity?:string, thinking?:string, journal?:{enabled:boolean,retentionDays:number}, updates?:number, alerts?:number}} data
      */
+    // Settings → Google account (modules/google-settings.js), by sign-in state.
+    const GOOGLE = { 'signed-in': 'Signed in', 'signed-out': 'Not signed in', waiting: 'Waiting for the code', unconfigured: 'Not set up' };
     function listStatus(data = {}) {
         const updates = data.updates ? `${plural(data.updates, 'update')}` : '';
         const health = data.alerts ? `${plural(data.alerts, 'thing')} to look at` : '';
         return {
-            appearance: data.faceOn === undefined ? '' : data.faceOn ? 'Face on' : 'Hidden',
+            appearance: data.faceOn === undefined ? '' : !data.faceOn ? 'Hidden' : data.theme ? `Face on · ${data.theme}` : 'Face on',
             people: recognition(data.people),
             questions: CURIOSITY[data.curiosity] || '',
             thinking: THINKING[data.thinking] || '',
             privacy: !data.journal ? '' : data.journal.enabled ? `Log on · ${RETENTION[data.journal.retentionDays] || plural(data.journal.retentionDays, 'day')}` : 'Log off',
             memory: data.memory === undefined ? '' : data.memory === null ? "Can't reach" : `${data.memory.toLocaleString()} ${data.memory === 1 ? 'memory' : 'memories'}`,
+            google: GOOGLE[data.google] || '',
             updates, health,
             advanced: updates || health
         };
@@ -292,5 +295,24 @@
     /** "Today at 17:00 — Ben: came into view (not sure)" */
     const journalLine = (event, now = Date.now()) => `${capital(when(event.at, now))} — ${event.subject}: ${EVENTS[event.kind] || event.kind}${event.uncertain ? ' (not sure)' : ''}`;
 
-    return { when, ago, plural, capital, listStatus, updatesWaiting, updates, partName, updateCard, updatePlan, updateResult, updateFailure, health, avatarStatus, personName, personLine, linkedLine, peopleRows, memoryCount, personSummary, peopleStatus, journalLine };
+    /**
+     * The Sonarr/Radarr listener in one line: "Listening on 127.0.0.1:8798. Last heard from Sonarr today at 17:00."
+     * Never titles: only the source and what was done with it.
+     */
+    const MEDIA_SOURCES = { sonarr: 'Sonarr', radarr: 'Radarr' };
+    const MEDIA_OUTCOMES = { test: ' (a test)', 'test-announced': ' (a test)', upgrade: ' (an upgrade, not announced)', 'event-type': ' (not a new download, not announced)', duplicate: ' (already announced)', invalid: ' (not understood)', disabled: ' (switched off)' };
+    const MEDIA_ERRORS = { EADDRNOTAVAIL: 'that address is not on this computer yet', EADDRINUSE: 'the port is in use', EACCES: 'not allowed' };
+    function mediaStatus(status, now = Date.now()) {
+        if (!status) return '';
+        const last = status.last && MEDIA_SOURCES[status.last.source] ? ` Last heard from ${MEDIA_SOURCES[status.last.source]} ${when(status.last.at, now)}${MEDIA_OUTCOMES[status.last.outcome] || ''}.` : '';
+        switch (status.state) {
+            case 'listening': return `Listening on ${status.host}:${status.port}.${last || ' Nothing received yet.'}`;
+            case 'needs-secret': return 'Not set up: add MEDIA_WEBHOOK_SECRET (at least 16 characters) to .env and restart Nodie.';
+            case 'invalid-address': return 'Not listening: MEDIA_WEBHOOK_HOST or MEDIA_WEBHOOK_PORT in .env is not allowed.';
+            case 'error': return `Can't listen on ${status.host}:${status.port} (${MEDIA_ERRORS[status.code] || 'failed'}). Trying again every minute.`;
+            default: return 'Off.';
+        }
+    }
+
+    return { when, ago, plural, capital, listStatus, mediaStatus, updatesWaiting, updates, partName, updateCard, updatePlan, updateResult, updateFailure, health, avatarStatus, personName, personLine, linkedLine, peopleRows, memoryCount, personSummary, peopleStatus, journalLine };
 });

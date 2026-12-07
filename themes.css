@@ -1,0 +1,57 @@
+/*
+ * Layers every theme can use (lib/themes.js; modules/theme-manager.js fills them in). Each theme's
+ * own look is in themes/<id>.css, loaded only while it shows and scoped by body[data-theme].
+ *
+ * Headwear (#theme-headwear) is its own layer, placed like #circle (250px, centred, scaled with it
+ * on the full screen). On the full screen it may break out above the face circle and over the
+ * orange rim; in the small floating window, which has no room above the circle, the circle crops
+ * it, like the hair, beneath the rim. Its contact shadow sits inside #avatar-container so it only
+ * falls on her hair. Both are decorative: no pointer input, and the face, idle clips and lip sync
+ * beneath are unchanged. The theme manager sizes the pictures from the theme's box.
+ *
+ * Particles (#theme-particles) fall and sway using transform animations only. They show only
+ * while full screen; not while away (body.away), not in Sofa's screen-in-screen corner
+ * (body.tv-corner), and only when the system does not ask for reduced motion. A hidden container
+ * (display: none) runs no animations. The theme's stylesheet draws each .particle.
+ */
+#theme-headwear {
+    position: absolute; top: 50%; left: 50%; width: 250px; height: 250px;
+    transform: translate(-50%, -50%);
+    z-index: 9; pointer-events: none; user-select: none;
+    clip-path: circle(50% at 50% 50%);
+}
+body.fullscreen #theme-headwear {
+    z-index: 11; clip-path: none;
+    transform: translate(-50%, -50%) scale(var(--avatar-scale, 1));
+}
+#circle:not(.avatar-active) ~ #theme-headwear { display: none; }
+#theme-headwear[hidden], .theme-headwear-motion[hidden] { display: none; }
+
+/* Turns with the head about the top of the head, where the head track is measured. */
+.theme-headwear-motion { position: absolute; inset: 0; transform-origin: 52% 15%; pointer-events: none; }
+#theme-headwear-shadow { z-index: 15; }
+.theme-headwear-motion img { position: absolute; pointer-events: none; user-select: none; }
+
+#theme-particles { display: none; position: fixed; inset: 0; overflow: hidden; pointer-events: none; z-index: 1; }
+@media (prefers-reduced-motion: no-preference) {
+    body.fullscreen #theme-particles { display: block; }
+}
+body.away #theme-particles, body.tv-corner #theme-particles { display: none; }
+#theme-particles .particle-fall {
+    position: absolute; top: calc(var(--size) * -3); width: var(--size); height: var(--size);
+    animation-name: theme-fall; animation-timing-function: linear; animation-iteration-count: infinite;
+    will-change: transform;
+}
+#theme-particles .particle {
+    display: block; width: 100%; height: 100%;
+    animation-name: theme-sway; animation-timing-function: ease-in-out; animation-iteration-count: infinite; animation-direction: alternate;
+    will-change: transform;
+}
+@keyframes theme-fall {
+    from { transform: translate3d(0, 0, 0); }
+    to { transform: translate3d(0, 106vh, 0); }
+}
+@keyframes theme-sway {
+    from { transform: translate3d(calc(var(--sway) * -0.5), 0, 0); }
+    to { transform: translate3d(calc(var(--sway) * 0.5), 0, 0); }
+}

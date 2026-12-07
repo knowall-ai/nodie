@@ -36,6 +36,8 @@ include::HOME-ASSISTANT.adoc[]
 
 include::WEATHER.adoc[]
 
+include::GOOGLE.adoc[]
+
 include::SOFA-SCREEN.adoc[]
 
 include::SOFA-VOICE.adoc[]
@@ -43,6 +45,8 @@ include::SOFA-VOICE.adoc[]
 include::VISION.adoc[]
 
 include::TESTING.adoc[]
+
+include::TOOL-BENCHMARK.adoc[]
 
 include::DIAGNOSTICS.adoc[]
 

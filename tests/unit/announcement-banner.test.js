@@ -7,7 +7,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { SofaScreen, notifyText, NOTIFY_MAX } = require('../../lib/sofa-screen');
-const { Announcements, BANNER_BURST, BANNER_REFILL_MS } = require('../../lib/announcements');
+const { Announcements, BANNER_LIMITS, BANNER_MARGIN_MS, ABSENT_MS } = require('../../lib/announcements');
 const schema = require('../../lib/config-schema');
 // Never touch a real Sofa socket from the developer's session.
 process.env.XDG_RUNTIME_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'sofa-runtime-'));
@@ -155,13 +155,13 @@ test('the off-screen setting defaults to a pop-up and accepts only popup or wait
 /** A queue with fake time and timers; the banner records what it was asked to show. */
 function budgeted({ reply = () => Promise.resolve({ ok: true }), mode = 'popup' } = {}) {
     let presence = 'here', time = 0;
-    const sent = [], banners = [], timers = [], spoken = [];
+    const sent = [], sentAt = [], banners = [], timers = [], spoken = [];
     const q = new Announcements({
         enabled: () => true, now: () => time, away: () => presence === 'away',
         synthesize: async text => { spoken.push(text); return new Uint8Array(44); },
-        banner: text => { if (mode !== 'popup') return null; sent.push(text); return reply(text); },
+        banner: text => { if (mode !== 'popup') return null; sent.push(text); sentAt.push(time); return reply(text); },
         onBanner: code => banners.push(code),
-        timers: { setTimeout: (fn, ms) => { const timer = { fn, at: time + ms }; timers.push(timer); return timer; }, clearTimeout() {} }
+        timers: { setTimeout: (fn, ms) => { const timer = { fn, at: time + ms }; timers.push(timer); return timer; }, clearTimeout: timer => { const index = timers.indexOf(timer); if (index !== -1) timers.splice(index, 1); } }
     });
     const flush = async () => { for (let i = 0; i < 10; i++) await new Promise(resolve => setImmediate(resolve)); };
     const tick = async ms => {
@@ -169,7 +169,16 @@ function budgeted({ reply = () => Promise.resolve({ ok: true }), mode = 'popup' 
         for (const timer of timers.splice(0).filter(t => { if (t.at <= time) return true; timers.push(t); return false; })) timer.fn();
         await flush();
     };
-    return { q, sent, banners, spoken, timers, flush, tick, at: value => time = value, away: () => { presence = 'away'; q.presenceChanged('away'); }, here: () => { presence = 'here'; q.presenceChanged('here'); } };
+    /** Advance to `target`, firing each timer at its own time, in order. */
+    const runTo = async target => {
+        for (;;) {
+            const due = timers.filter(t => t.at <= target).sort((a, b) => a.at - b.at)[0];
+            if (!due) break;
+            timers.splice(timers.indexOf(due), 1); time = Math.max(time, due.at); due.fn(); await flush();
+        }
+        time = target;
+    };
+    return { q, sent, sentAt, runTo, banners, spoken, timers, flush, tick, at: value => time = value, away: () => { presence = 'away'; q.presenceChanged('away'); }, here: () => { presence = 'here'; q.presenceChanged('here'); } };
 }
 
 test('going away offers what is already waiting as pop-ups, oldest first, within Sofa\'s budget', async () => {
@@ -178,28 +187,70 @@ test('going away offers what is already waiting as pop-ups, oldest first, within
     h.q.offer('one'); h.at(5000); h.q.offer('two');
     await h.flush(); assert.deepEqual(h.sent, [], 'on screen: no pop-ups');
     h.at(6000); h.away(); await h.flush();
-    assert.equal(BANNER_BURST, 2); assert.equal(BANNER_REFILL_MS, 15000);
-    assert.deepEqual(h.sent, ['one', 'two'], 'oldest first, a burst of two');
-    // A third while away: the budget is spent, so it waits for a token instead of being refused by Sofa.
+    assert.deepEqual(h.sent, [], 'not until the absence is real (three seconds)');
+    assert.equal(ABSENT_MS, 3000); assert.equal(h.timers[0].at, 9000);
+    await h.tick(2999); assert.deepEqual(h.sent, []);
+    await h.tick(1);
+    assert.deepEqual(BANNER_LIMITS, [{ count: 2, windowMs: 10000 }, { count: 4, windowMs: 60000 }]); assert.equal(BANNER_MARGIN_MS, 250);
+    assert.deepEqual(h.sent, ['one', 'two'], 'oldest first, two at once');
+    // A third while away: two in the last ten seconds, so it waits for the earliest allowed time instead of being refused by Sofa.
     h.at(10000); h.q.offer('three'); await h.flush();
     assert.deepEqual(h.sent, ['one', 'two']); assert.equal(h.timers.length, 1);
-    assert.equal(h.timers[0].at, 21000, 'when the next token is back');
-    await h.tick(10999); assert.deepEqual(h.sent, ['one', 'two']);
+    assert.equal(h.timers[0].at, 19250, 'ten seconds (plus the margin) after the older of the two');
+    await h.tick(9249); assert.deepEqual(h.sent, ['one', 'two']);
     await h.tick(1);
     assert.deepEqual(h.sent, ['one', 'two', 'three']);
     assert.equal(h.q.waiting(), 0); assert.deepEqual(h.banners, ['shown', 'shown', 'shown']);
 });
 
-test('no more than four pop-ups a minute, and the rest are held and spoken on return', async () => {
+test('away, a doorbell is the next pop-up, ahead of ordinary ones waiting for Sofa\'s budget', async () => {
+    const h = budgeted(); h.away();
+    h.q.offer('media 0'); await h.flush(); h.at(5000); h.q.offer('media 1'); await h.flush();
+    h.at(10000); h.q.offer('media 2'); await h.flush();
+    assert.deepEqual(h.sent, ['media 0', 'media 1'], 'budget used: media 2 waits');
+    h.at(10100); h.q.offer('Someone is at the front door', { urgent: true }); await h.flush();
+    assert.deepEqual(h.sent, ['media 0', 'media 1'], 'the doorbell waits for the budget too');
+    await h.runTo(30000);
+    assert.deepEqual(h.sent, ['media 0', 'media 1', 'Someone is at the front door', 'media 2']);
+    assert.deepEqual(h.sentAt, [0, 5000, 10250, 15250]);
+});
+
+/** At most `count` sends in any window of `windowMs`, for every Sofa limit. */
+function withinSofaLimits(times) {
+    for (const { count, windowMs } of BANNER_LIMITS) {
+        for (const start of times) assert.ok(times.filter(at => at >= start && at < start + windowMs).length <= count, `more than ${count} in ${windowMs} ms: ${times}`);
+    }
+}
+
+test('Sofa\'s sliding limits hold: offers at 0, 5, 16, 31 and 46 s give at most four in any minute', async () => {
+    const h = budgeted(); h.away();
+    for (const [i, at] of [0, 5000, 16000, 31000, 46000].entries()) { await h.runTo(at); h.q.offer(`message ${i}`); await h.flush(); }
+    assert.deepEqual(h.sentAt, [0, 5000, 16000, 31000], 'the fifth would be the fifth in a minute: it waits');
+    await h.runTo(60249); assert.equal(h.sent.length, 4);
+    await h.runTo(60250);
+    assert.deepEqual(h.sentAt, [0, 5000, 16000, 31000, 60250], 'sent at the earliest allowed time');
+    withinSofaLimits(h.sentAt);
+    assert.deepEqual(h.banners, ['shown', 'shown', 'shown', 'shown', 'shown']);
+});
+
+test('a steady stream of offers never exceeds two in ten seconds or four in a minute', async () => {
+    const h = budgeted(); h.away();
+    // An offer every five seconds for two minutes (the queue keeps up to five waiting).
+    for (let i = 0; i < 24; i++) { await h.runTo(i * 5000); h.q.offer(`message ${i}`); await h.flush(); }
+    await h.runTo(200000);
+    assert.ok(h.sent.length >= 8); withinSofaLimits(h.sentAt);
+});
+
+test('what the limits hold back is spoken on return, and nothing more is sent once she is back', async () => {
     const h = budgeted(); h.away();
     for (let i = 0; i < 5; i++) { h.at(i * 5000); h.q.offer(`message ${i}`); await h.flush(); }
-    // 0 s, 5 s, then a token every 15 s: by 20 s three have gone, the rest wait for tokens.
-    assert.deepEqual(h.sent, ['message 0', 'message 1', 'message 2']);
+    // 0, 5, 15 (ten seconds after 5 s is too soon at 10 s), 20 s: four sent, the fifth waits.
+    assert.deepEqual(h.sentAt, [0, 5000, 15000, 20000]);
     h.here();
-    for (let i = 0; i < 2; i++) await h.q.take(false);
-    assert.deepEqual(h.spoken, ['While you were away: message 3', 'message 4']);
-    await h.tick(60000);
-    assert.deepEqual(h.sent, ['message 0', 'message 1', 'message 2'], 'back on screen: no more pop-ups');
+    await h.q.take(false);
+    assert.deepEqual(h.spoken, ['message 4']);
+    await h.runTo(200000);
+    assert.equal(h.sent.length, 4, 'back on screen: no more pop-ups');
 });
 
 test('each waiting one is tried as a pop-up once; a refused one is held, not retried', async () => {
@@ -212,5 +263,40 @@ test('each waiting one is tried as a pop-up once; a refused one is held, not ret
 test('"Wait until I\'m back" sends nothing when she goes away and keeps the budget', async () => {
     const h = budgeted({ mode: 'wait' });
     h.q.offer('one'); h.at(5000); h.q.offer('two'); h.away(); await h.flush();
-    assert.deepEqual(h.sent, []); assert.equal(h.q.waiting(), 2); assert.equal(h.q.tokens, BANNER_BURST);
+    assert.deepEqual(h.sent, []); assert.equal(h.q.waiting(), 2); assert.deepEqual(h.q.bannerTimes, [], 'nothing counted against the limits');
+});
+
+test('a presence flap never puts up a pop-up for what was already waiting', async () => {
+    const h = budgeted();
+    h.q.offer('one'); h.at(5000); h.q.offer('two');
+    h.at(6000); h.away(); await h.flush();
+    h.at(6001); h.here(); await h.flush();
+    assert.equal(h.timers.length, 0, 'the timer is cleared on return');
+    await h.tick(60000); assert.deepEqual(h.sent, []);
+    // A one-millisecond flap, then her return: still spoken normally (no lead-in after a flap).
+    const again = budgeted();
+    again.q.offer('one'); again.at(5000); again.q.offer('two');
+    again.at(6000); again.away(); again.at(6001); again.here(); await again.flush();
+    await again.q.take(false); again.at(7000); await again.q.take(false);
+    assert.deepEqual(again.spoken, ['one', 'two']); assert.deepEqual(again.sent, []);
+});
+
+test('one that arrives while she is away still goes at once', async () => {
+    const h = budgeted(); h.away();
+    h.at(1); h.q.offer('Someone is at the door'); await h.flush();
+    assert.deepEqual(h.sent, ['Someone is at the door']);
+});
+
+test('the refill timer is cleared on return and by dispose()', async () => {
+    const h = budgeted(); h.away();
+    for (let i = 0; i < 3; i++) { h.at(i * 5000); h.q.offer(`message ${i}`); await h.flush(); }
+    assert.equal(h.timers.length, 1, 'waiting for the limits');
+    h.here(); assert.equal(h.timers.length, 0);
+    const d = budgeted(); d.away();
+    for (let i = 0; i < 3; i++) { d.at(i * 5000); d.q.offer(`message ${i}`); await d.flush(); }
+    assert.equal(d.timers.length, 1);
+    d.q.dispose(); assert.equal(d.timers.length, 0);
+    await d.q.drainBanners(); await d.tick(60000);
+    assert.deepEqual(d.sent, ['message 0', 'message 1'], 'nothing more after dispose');
+    assert.match(fs.readFileSync('main.js', 'utf8'), /app\.on\('before-quit', \(\) => announcements\.dispose\(\)\)/);
 });

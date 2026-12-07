@@ -90,6 +90,15 @@
             </div>
             <input type="checkbox" id="avatarIdleEnabled">
         </div>
+        <div class="setting-row">
+            <div class="setting-label">
+                <h3><label for="theme">Theme</label></h3>
+                <p>How Nodie looks. Christmas gives her a Santa hat and a wintry background when she fills the screen. Automatic chooses a seasonal theme while it is in season (Christmas in December), and Standard otherwise.</p>
+            </div>
+            <!-- Filled from lib/themes.js by settings.js, as are the rows for each theme's own options below. -->
+            <select id="theme" data-title="Theme"></select>
+        </div>
+        <div id="theme-options"></div>
     </div>
 
     <div class="section" id="sec-questions" data-tv-name="Questions">
@@ -144,6 +153,37 @@
             </div>
             <button id="journal-clear">Clear the log</button>
         </div>
+    </div>
+
+    <!-- Google account: device-flow sign-in (modules/google-settings.js, lib/google-account.js).
+         Self-contained so it can move into a Connections list later. -->
+    <div class="section google-account" id="sec-google" data-tv-name="Google account">
+        <h2>Google account</h2>
+        <p>Sign in with Google and Nodie can tell you when channels you subscribe to on YouTube post new videos.</p>
+        <p class="google-privacy">Nodie only reads your list of YouTube subscriptions. She can't see your history, post, or change anything.</p>
+        <p id="google-status" class="google-status" role="status" aria-live="polite" data-state="checking">Checking…</p>
+        <p id="google-message" class="note" role="alert" hidden></p>
+        <div id="google-device" class="google-device" hidden>
+            <p class="google-step">On your phone or computer, go to</p>
+            <p id="google-url" class="google-url"></p>
+            <p class="google-step">and enter this code</p>
+            <p id="google-code" class="google-code" aria-live="polite"></p>
+            <p id="google-expiry" class="google-expiry"></p>
+        </div>
+        <div class="google-actions">
+            <button id="google-sign-in" type="button" class="btn-primary" hidden>Sign in</button>
+            <button id="google-cancel" type="button" hidden>Cancel</button>
+            <button id="google-fetch" type="button" hidden>Choose channels</button>
+            <button id="google-sign-out" type="button" hidden>Sign out</button>
+        </div>
+        <div id="google-channels" class="google-channels" hidden>
+            <h3>Channels Nodie tells you about</h3>
+            <p id="google-channels-status" role="status"></p>
+            <label class="google-channel google-all"><input type="checkbox" id="google-all"><span>All channels</span></label>
+            <div id="google-channel-list" class="google-channel-list"></div>
+            <button id="google-save" type="button" class="btn-primary">Save channels</button>
+        </div>
+        <p id="google-followed" class="google-followed" hidden></p>
     </div>
 
     <p class="group-heading">Advanced</p>
@@ -264,6 +304,35 @@
             </select>
         </div>
         <p id="announcements-waiting" role="status" hidden></p>
+        <div class="setting-row">
+            <div class="setting-label">
+                <h3><label for="mediaAnnouncementsEnabled">New episodes and films</label></h3>
+                <p>Say when Sonarr or Radarr has a new episode or film ready. Needs setting up first: see the Announcements section of the installation guide.</p>
+            </div>
+            <input type="checkbox" id="mediaAnnouncementsEnabled">
+        </div>
+        <p id="media-announcements-status" role="status"></p>
+        <div class="setting-row">
+            <div class="setting-label">
+                <h3><label for="youtubeAnnouncementsEnabled">New YouTube videos</label></h3>
+                <p>Say when a channel below posts a new video. Nodie checks each channel about every half hour.</p>
+            </div>
+            <input type="checkbox" id="youtubeAnnouncementsEnabled">
+        </div>
+        <div class="setting-row">
+            <div class="setting-label">
+                <h3><label for="youtubeSkipShorts">Skip Shorts</label></h3>
+                <p>Don't mention YouTube Shorts.</p>
+            </div>
+            <input type="checkbox" id="youtubeSkipShorts">
+        </div>
+        <h3>YouTube channels</h3>
+        <ul id="youtube-channels" class="youtube-channels"></ul>
+        <div class="memory-search">
+            <label for="youtube-add-input">Add a channel</label>
+            <div class="memory-search-row"><input type="text" id="youtube-add-input" maxlength="200" placeholder="Channel link or channel ID (UC…)"><button id="youtube-add">Add</button></div>
+        </div>
+        <p id="youtube-status" role="status"></p>
     </div>
 
     <div class="section" id="sec-connection" data-tv-name="Connection" data-tv-group="advanced" data-tv-hide>
@@ -314,8 +383,10 @@
         <button class="btn-primary" id="save">Save</button>
     </div>
 
+    <script src="lib/themes.js"></script>
     <script src="modules/settings-copy.js"></script>
     <script src="settings.js"></script>
+    <script src="modules/google-settings.js"></script>
     <script src="modules/settings-remote.js"></script>
     <script src="modules/spatial-nav.js"></script>
     <script src="modules/tv-settings-nav.js"></script>
