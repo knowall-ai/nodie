@@ -49,8 +49,8 @@ class SpokenControls {
         const result=await window.nodie.sofaVoiceCommand(text);
         if(!result?.handled)return false;
         // The backend's own reply is suppressed (it never saw the result); speak the verified outcome instead.
-        if(result.audio?.byteLength)void this.play(result.audio).catch(()=>r.showNotification?.(result.say,result.status==='done'?'info':'error'));
-        else if(result.say)r.showNotification?.(result.say,result.status==='done'?'info':'error');
+        if(result.audio?.byteLength)void this.play(result.audio).catch(()=>r.showNotification?.(result.say,['done','ok'].includes(result.status)?'info':'error'));
+        else if(result.say)r.showNotification?.(result.say,['done','ok'].includes(result.status)?'info':'error');
         return true;
     }
     play(audio){
