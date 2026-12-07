@@ -260,7 +260,7 @@ test('the room is a setting: stored, validated, offered in Settings and wired to
     assert.match(main, /handle\('room-options', async \(\) => \(\{ \.\.\.\(await roomLights\.rooms\(\)\), room: config\(\)\.NODIE_ROOM \|\| '' \}\), true\);/, 'Settings only');
     assert.match(main, /void roomLights\.recover\(\);/);
     assert.match(main, /roomLights\.pending \? Promise\.race\(\[roomLights\.restore\(\), new Promise\(resolve => setTimeout\(resolve, 6000\)\)\]\)/, 'quitting waits, briefly, for the lights');
-    assert.match(main, /client: \(\) => voice\.homeAssistant\.client\(\)/, 'the Home Assistant skill\'s own client and private config');
+    assert.match(main, /client: \(\) => voice\.homeAssistant\?\.client\(\)/, 'the Home Assistant skill\'s own client and private config');
     const worker = fsSync.readFileSync('recognition/face_frame.py', 'utf8');
     assert.match(worker, /light = \{'brightness': round\(float\(gray\.mean\(\)\), 1\), 'contrast': round\(float\(gray\.std\(\)\), 1\)\}/);
 });

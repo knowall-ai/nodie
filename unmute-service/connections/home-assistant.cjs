@@ -8,15 +8,24 @@ module.exports = defineConnection({
         { key: 'url', kind: 'address', label: 'Address', placeholder: 'http://homeassistant.local:8123', required: true },
         { key: 'token', kind: 'secret', label: 'Long-lived access token', help: 'In Home Assistant: your profile → Security → Long-lived access tokens.', required: true }
     ],
-    status: { probe: 'tool', localFile: ctx => ctx.homeAssistantFile, validate: data => require('../home-assistant.cjs').validateConfig(data) },
+    status: { probe: 'tool', localFile: ctx => path.join(ctx.configDir, 'home-assistant.json'), validate: data => require('../home-assistant.cjs').validateConfig(data) },
     bridge: {
         server: 'homeassistant', entry: 'home-assistant-mcp.cjs', compose: 'compose.home-assistant.yml',
         tools: () => require('../home-assistant.cjs').definitions.map(tool => tool.name),
-        prepare: () => { const entry = require('../prepare-home-assistant.cjs').homeAssistantMcpServer(); return entry ? { homeassistant: entry } : {}; },
+        prepare: getConfig => require('../prepare-home-assistant.cjs').homeAssistantMcpServer({ getConfig }) || null,
         serverEntry: (config, host, options) => require('../prepare-home-assistant.cjs').homeAssistantServerEntry(config, host, options)
     },
-    // Offered on every turn: the skill lists no tools until it is set up.
-    local: { option: 'homeAssistant', create: ({ logger }) => new (require('../../lib/home-assistant-skill').HomeAssistantSkill)({ logger }) },
+    local: {
+        option: 'homeAssistant',
+        // Offered on every turn: the skill lists no tools until it is set up. A connection saved in
+        // Settings is used before the private setup file; the intent model follows the AI switch.
+        create: ctx => new (require('../../lib/home-assistant-skill').HomeAssistantSkill)({
+            logger: ctx.logger, allowRemote: ctx.allowRemote, allowRemoteModel: ctx.allowRemoteAi,
+            load: file => ctx.saved('home-assistant') || require('../home-assistant.cjs').loadHomeAssistantConfig(file)
+        }),
+        // Settings changed it: read the setup again on the next turn.
+        refresh: skill => { skill.ha = null; skill.warned = false; }
+    },
     settings: {
         setupFile: path.join(CONFIG_DIR, 'home-assistant.json'),
         // Settings with no field in the form (exclude list, music players) come from the setup file.

@@ -2,7 +2,6 @@
  * Met Office weather. Local voice fetches it itself (lib/weather.js: a clear weather question is
  * answered up front), so there is no `local` entry here.
  */
-const os = require('node:os');
 const path = require('node:path');
 const { defineConnection, probe, defaultFetch, fail, pick, statusCode, CONFIG_DIR } = require('./helpers.cjs');
 
@@ -14,17 +13,17 @@ module.exports = defineConnection({
         { key: 'longitude', kind: 'text', label: 'Longitude', placeholder: '-0.12', required: true },
         { key: 'placeName', kind: 'text', label: 'Place name (optional)', help: 'What Nodie calls it, e.g. "home".' }
     ],
-    status: { probe: 'tool', localFile: ctx => ctx.weatherFile, validate: data => require('../weather.cjs').normalizeConfig(data) },
+    status: { probe: 'tool', localFile: ctx => path.join(ctx.configDir, 'weather.json'), validate: data => require('../weather.cjs').normalizeConfig(data) },
     bridge: {
         server: 'weather', entry: 'weather-mcp.cjs',
         tools: () => [require('../weather.cjs').weatherTool.name],
         // Optional; the key stays in the private generated file and the server's environment only.
         prepare() {
             const weather = require('../weather.cjs');
-            const read = weather.readConfigFile(path.join(os.homedir(), '.config/nodie/weather.json'));
-            if (read.state === 'ok') return { weather: weather.weatherServerEntry(read.config) };
+            const read = weather.readConfigFile(path.join(CONFIG_DIR, 'weather.json'));
+            if (read.state === 'ok') return weather.weatherServerEntry(read.config);
             if (read.state !== 'missing') console.log(`Weather skill skipped: ~/.config/nodie/weather.json is ${read.state === 'insecure' ? 'readable by other users (chmod 600 it)' : 'invalid'}.`);
-            return {};
+            return null;
         },
         serverEntry: config => require('../weather.cjs').weatherServerEntry(config)
     },

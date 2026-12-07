@@ -5,6 +5,9 @@ const os = require('node:os');
 const path = require('node:path');
 const { CONNECTION_TYPES, STATES, DETAILS, createConnections, publicStatus, healthUrl } = require('../../lib/connections');
 const copy = require('../../modules/settings-copy');
+// A row's words: the shared lines plus its manifest's own copy, as Settings shows them.
+const { FIELD_KINDS } = require('../../unmute-service/kit/config.cjs');
+const words = item => copy.connectionStatus(item, require('../../unmute-service/connections/index.cjs').byId(item.id)?.copy);
 
 const SECRET_TOKEN = 'secretTOKENabcdefghij0123456789xyz';
 const SECRET_KEY = 'JellyKey0123456789abcdef';
@@ -24,8 +27,8 @@ function setup(dir, overrides = {}) {
         mode: () => 'unmute', backendUrl: () => `ws://${BACKEND_HOST}:8000`,
         fetch: async () => json({ ok: true }), memory: async () => ({ status: 'connected' }),
         sofaAvailable: async () => true, voiceServiceRunning: () => true,
-        jellyfinFile: () => path.join(dir, 'jellyfin.json'), mcpFile: () => path.join(dir, 'generated/mcp.json'),
-        homeAssistantFile: path.join(dir, 'home-assistant.json'), weatherFile: path.join(dir, 'weather.json'),
+        getConfig: key => key === 'JELLYFIN_CONFIG_PATH' ? path.join(dir, 'jellyfin.json') : null, mcpFile: () => path.join(dir, 'generated/mcp.json'),
+        configDir: dir,
         serverStatusFile: path.join(dir, 'events/server-status.json'), nodeStatusFile: path.join(dir, 'events/node-status.json'),
         now: () => Date.parse('2026-12-07T12:00:00Z'), timeoutMs: 200, ...overrides
     });
@@ -38,13 +41,15 @@ test('registry: every type has an id, name, description, fields and a probe; set
     for (const type of CONNECTION_TYPES) {
         assert.match(type.id, /^[a-z-]+$/);
         assert.ok(type.name && type.description && Array.isArray(type.fields) && typeof type.probe === 'function', type.id);
-        for (const field of type.fields) assert.ok(['address', 'text', 'secret', 'certificate'].includes(field.kind), `${type.id}.${field.key}`);
+        for (const field of type.fields) assert.ok(FIELD_KINDS.includes(field.kind), `${type.id}.${field.key}`);
         if (type.doc) assert.ok(fs.existsSync(type.doc), `${type.id} points at a doc that exists: ${type.doc}`);
     }
+    // Rows with a form of their own are in the page, first; settings.js builds the rest from the manifests, in order.
     const html = fs.readFileSync('settings.html', 'utf8');
     const rows = [...html.matchAll(/data-connection="([a-z-]+)"/g)].map(m => m[1]);
-    assert.deepEqual(rows, ids, 'rows in the page, in registry order');
-    for (const type of CONNECTION_TYPES) if (type.doc) assert.ok(html.includes(`<code>${type.doc}</code>`), `${type.id} row names its doc`);
+    assert.deepEqual(rows, ['voice', 'memory']);
+    assert.deepEqual(ids.slice(0, rows.length), rows);
+    for (const type of CONNECTION_TYPES.filter(type => rows.includes(type.id))) assert.ok(html.includes(`<code>${type.doc}</code>`), `${type.id} row names its doc`);
     assert.ok(ids.includes('media-announcements') && ids.includes('youtube'), 'the announcement sources have rows');
 });
 
@@ -125,7 +130,7 @@ test('tools in local voice: valid private file → Set up here; missing → Not 
 
 test('jellyfin in local voice: no JELLYFIN_CONFIG_PATH → Not set up', async () => {
     const dir = workdir();
-    assert.deepEqual(byId(await setup(dir, { mode: () => 'local', jellyfinFile: () => null }).status()).jellyfin, { id: 'jellyfin', state: 'not-set-up', place: 'here' });
+    assert.deepEqual(byId(await setup(dir, { mode: () => 'local', getConfig: () => null }).status()).jellyfin, { id: 'jellyfin', state: 'not-set-up', place: 'here' });
 });
 
 test('tools in Unmute: the generated server list decides; without it Nodie says she can\'t check from here', async () => {
@@ -178,10 +183,10 @@ test('New episodes and films: the listener state maps to fixed codes; its addres
     assert.deepEqual(await media(null)(), row('unknown'));
     const out = JSON.stringify(await media({ state: 'listening', host: '192.168.1.9', port: 8798, last: { source: 'sonarr', outcome: 'announced', at: 1, title: 'Secret Show' } })());
     assert.doesNotMatch(out, /192\.168|8798|Secret Show/);
-    assert.equal(copy.connectionStatus(row('not-set-up', 'off')).label, 'Switched off');
-    assert.match(copy.connectionStatus(row('not-set-up', 'needs-secret')).line, /MEDIA_WEBHOOK_SECRET/);
-    assert.match(copy.connectionStatus(row('connected', 'heard')).line, /Sonarr or Radarr has been in touch/);
-    assert.match(copy.connectionStatus(row('needs-fixing', 'bad-address')).line, /MEDIA_WEBHOOK_HOST/);
+    assert.equal(words(row('not-set-up', 'off')).label, 'Switched off');
+    assert.match(words(row('not-set-up', 'needs-secret')).line, /MEDIA_WEBHOOK_SECRET/);
+    assert.match(words(row('connected', 'heard')).line, /Sonarr or Radarr has been in touch/);
+    assert.match(words(row('needs-fixing', 'bad-address')).line, /MEDIA_WEBHOOK_HOST/);
 });
 
 test('New YouTube videos: switched on, following and the last check decide; no channel names or ids leave', async () => {
@@ -194,8 +199,8 @@ test('New YouTube videos: switched on, following and the last check decide; no c
     assert.deepEqual(await yt({ enabled: true, following: true, lastCheck: 1, checked: 2, failed: 1 })(), row('connected', 'some-failed'));
     assert.deepEqual(await yt({ enabled: true, following: true, lastCheck: 1, checked: 2, failed: 2 })(), row('unreachable'));
     assert.deepEqual(await yt(null)(), row('unknown'));
-    assert.match(copy.connectionStatus(row('unreachable')).line, /YouTube didn't answer/);
-    assert.match(copy.connectionStatus(row('not-set-up', 'no-channels')).line, /aren't following any channels/);
+    assert.match(words(row('unreachable')).line, /YouTube didn't answer/);
+    assert.match(words(row('not-set-up', 'no-channels')).line, /aren't following any channels/);
 });
 
 test('YouTubeAnnouncer.health(): counts only, from the last check', async () => {
@@ -252,19 +257,19 @@ test('wording: every state and detail has plain words; "Connected" only for a li
         for (const state of [...STATES, 'checking']) {
             for (const detail of [undefined, ...DETAILS]) {
                 for (const place of [undefined, 'here', 'server']) {
-                    const words = copy.connectionStatus({ id: type.id, state, detail, place, minutes: 42 });
-                    assert.ok(words.label && typeof words.line === 'string', `${type.id}/${state}/${detail}`);
-                    assert.doesNotMatch(`${words.label} ${words.line}`, /undefined|null|NaN/);
-                    assert.ok(['ok', 'warn', 'off', 'unknown'].includes(words.tone));
+                    const said = words({ id: type.id, state, detail, place, minutes: 42 });
+                    assert.ok(said.label && typeof said.line === 'string', `${type.id}/${state}/${detail}`);
+                    assert.doesNotMatch(`${said.label} ${said.line}`, /undefined|null|NaN/);
+                    assert.ok(['ok', 'warn', 'off', 'unknown'].includes(said.tone));
                 }
             }
         }
     }
-    assert.equal(copy.connectionStatus({ id: 'home-assistant', state: 'set-up', place: 'server' }).label, 'Set up');
-    assert.equal(copy.connectionStatus({ id: 'weather', state: 'unknown', detail: 'no-server-config' }).label, "Can't check from here");
-    assert.equal(copy.connectionStatus({ id: 'server-health', state: 'connected' }).label, 'Up to date');
-    assert.equal(copy.connectionStatus({ id: 'sofa', state: 'not-set-up', detail: 'no-socket' }).label, 'Not found');
-    assert.match(copy.connectionStatus({ id: 'bitcoin', state: 'stale', minutes: 130 }).line, /2 hours ago/);
+    assert.equal(words({ id: 'home-assistant', state: 'set-up', place: 'server' }).label, 'Set up');
+    assert.equal(words({ id: 'weather', state: 'unknown', detail: 'no-server-config' }).label, "Can't check from here");
+    assert.equal(words({ id: 'server-health', state: 'connected' }).label, 'Up to date');
+    assert.equal(words({ id: 'sofa', state: 'not-set-up', detail: 'no-socket' }).label, 'Not found');
+    assert.match(words({ id: 'bitcoin', state: 'stale', minutes: 130 }).line, /2 hours ago/);
 });
 
 test('the TV list value: what needs looking at first, else how many are set up', () => {

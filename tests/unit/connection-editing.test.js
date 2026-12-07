@@ -192,7 +192,7 @@ test('status: a connection saved but not yet sent reads Needs fixing; a saved no
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nodie-status-'));
     fs.mkdirSync(path.join(dir, 'generated'));
     fs.writeFileSync(path.join(dir, 'generated/mcp.json'), JSON.stringify({ mcpServers: { homeassistant: {} } }));
-    const base = { mcpFile: () => path.join(dir, 'generated/mcp.json'), homeAssistantFile: path.join(dir, 'none.json'), nodeStatusFile: path.join(dir, 'none.json'), timeoutMs: 200 };
+    const base = { mcpFile: () => path.join(dir, 'generated/mcp.json'), configDir: path.join(dir, 'none'), nodeStatusFile: path.join(dir, 'none.json'), timeoutMs: 200 };
     let status = await createConnections({ ...base, saved: id => id === 'home-assistant', pendingApply: () => true }).status();
     assert.deepEqual(status.items.find(i => i.id === 'home-assistant'), { id: 'home-assistant', state: 'needs-fixing', place: 'server', detail: 'not-applied' });
     status = await createConnections({ ...base, saved: id => id === 'home-assistant', pendingApply: () => false }).status();
@@ -200,7 +200,7 @@ test('status: a connection saved but not yet sent reads Needs fixing; a saved no
     status = await createConnections({ ...base, saved: id => id === 'bitcoin' || id === 'lnd', check: async id => { if (id === 'lnd') { const e = new Error('x'); e.code = 'not-read-only'; throw e; } } }).status();
     assert.deepEqual(status.items.find(i => i.id === 'bitcoin'), { id: 'bitcoin', state: 'connected', detail: 'live' });
     assert.deepEqual(status.items.find(i => i.id === 'lnd'), { id: 'lnd', state: 'needs-fixing', detail: 'not-read-only' });
-    assert.equal(copy.connectionStatus({ id: 'bitcoin', state: 'connected', detail: 'live' }).label, 'Connected');
+    assert.equal(copy.connectionStatus({ id: 'bitcoin', state: 'connected', detail: 'live' }, require('../../unmute-service/connections/bitcoin.cjs').copy).label, 'Connected');
 });
 
 test('node snapshot uses saved read-only clients instead of docker', async () => {

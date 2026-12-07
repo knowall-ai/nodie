@@ -11,6 +11,7 @@ module.exports = defineConnection({
     ],
     // Saved: one read-only call now. Otherwise the status feed written on this computer.
     status: { probe: 'node', timeoutState: 'unreachable', file: 'nodeStatusFile', freshMs: 5 * 60 * 1000, checked: data => data?.bitcoin?.state === 'checked' },
+    copy: { feed: true, notSetUp: "Nodie hasn't seen a node on this computer." },
     settings: {
         // Saving runs the test, which must prove bitcoind restricts this user.
         testBeforeSave: true,

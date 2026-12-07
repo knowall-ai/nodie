@@ -30,47 +30,128 @@ async function probe(fetchImpl, url, options = {}) {
 const defaultFetch = (options = {}) => require('../kit/safe-fetch.cjs').fetchLike({ timeoutMs: TIMEOUT_MS, maxBytes: 1024 * 1024, ...options });
 const statusCode = response => response.status === 401 || response.status === 403 ? 'refused-credentials' : response.status === 429 ? 'quota' : 'bad-reply';
 
-const FIELD_KINDS = Object.freeze(['address', 'text', 'secret', 'certificate']);
+const { FIELD_KINDS, validateFields } = require('../kit/config.cjs');
 const PROBES = Object.freeze(['voice', 'memory', 'tool', 'feed', 'node', 'sofa', 'media', 'youtube']);
+// What the shared Settings form can show. Lists, groups and several instances live in the setup file (settings.extras).
+const FORM_KINDS = Object.freeze(['address', 'url', 'text', 'secret', 'certificate', 'number', 'integer', 'boolean', 'enum', 'time', 'time-range']);
 const isFn = value => typeof value === 'function';
 
+// Every key a manifest may use, per section. Anything else is a mistake, refused when the file loads.
+const KEYS = {
+    top: ['id', 'name', 'description', 'doc', 'docSection', 'fields', 'editor', 'status', 'copy', 'bridge', 'local', 'settings'],
+    field: ['key', 'kind', 'label', 'placeholder', 'help', 'required', 'default', 'pattern', 'min', 'max', 'maxLength', 'values', 'protocols', 'query', 'fields'],
+    status: {
+        tool: ['probe', 'timeoutState', 'localFile', 'validate'],
+        feed: ['probe', 'timeoutState', 'file', 'freshMs', 'checked'],
+        node: ['probe', 'timeoutState', 'file', 'freshMs', 'checked'],
+        other: ['probe', 'timeoutState']
+    },
+    copy: ['feed', 'connected', 'notSetUp', 'unreachable', 'details', 'labels'],
+    bridge: ['server', 'entry', 'compose', 'tools', 'prepare', 'serverEntry'],
+    local: ['option', 'create', 'topic', 'refresh'],
+    settings: ['normalise', 'test', 'setupFile', 'extras', 'remote', 'allowHosts', 'testBeforeSave']
+};
+
+function checkFields(fields, problem, where = 'fields') {
+    if (!Array.isArray(fields)) problem(`${where} must be a list`);
+    const keys = new Set();
+    for (const field of fields) {
+        if (!field || typeof field !== 'object') problem(`${where}: each field must be an object`);
+        const unknown = Object.keys(field).filter(key => !KEYS.field.includes(key));
+        if (unknown.length) problem(`${where}.${field.key || '?'}: unknown ${unknown.join(', ')}`);
+        if (!/^[a-zA-Z]\w*$/.test(field.key || '') || !FIELD_KINDS.includes(field.kind)) problem(`${where}: each field needs a key and a known kind (${FIELD_KINDS.join(', ')})`);
+        if (keys.has(field.key)) problem(`${where}: ${field.key} appears twice`);
+        keys.add(field.key);
+        if (field.kind === 'enum' && !(Array.isArray(field.values) && field.values.length)) problem(`${where}.${field.key}: an enum needs values`);
+        if (['group', 'objects'].includes(field.kind)) checkFields(field.fields, problem, `${where}.${field.key}`);
+        else if (field.fields !== undefined) problem(`${where}.${field.key}: only group and objects have sub-fields`);
+    }
+}
+const onlyKeys = (value, allowed, where, problem) => {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) problem(`${where} must be an object`);
+    const unknown = Object.keys(value).filter(key => !allowed.includes(key));
+    if (unknown.length) problem(`unknown ${where === 'manifest' ? '' : `${where} `}key${unknown.length > 1 ? 's' : ''} ${unknown.join(', ')}`);
+};
+
 /**
- * Checks a manifest and freezes it. Every key but `id` is optional, so a connection can start as
- * a status row only and gain a bridge, a local skill or a Settings form later:
- *   id, name, description, doc        what it is (Settings → Connections shows these)
- *   fields [{key, kind, label...}]     the setup it needs; kind 'secret' is kept in the keyring
+ * Checks a manifest strictly (unknown keys are refused) and freezes it. Every key but `id` is
+ * optional, so a connection can start as a status row only and gain a bridge, a local skill or a
+ * Settings form later:
+ *   id, name, description, doc, docSection   what it is (Settings → Connections shows these)
+ *   fields [{key, kind, label...}]     the setup it needs, in the kit's field vocabulary
+ *                                      (kit/config.cjs); kind 'secret' is kept in the keyring
  *   editor                             a form of its own (memory) instead of the shared editor
- *   status { probe, timeoutState }     how lib/connections.js checks it (PROBES; extra keys per probe)
+ *   status { probe, timeoutState, ... } how lib/connections.js checks it (PROBES; keys per probe).
+ *                                      A 'tool' probe needs a bridge, validate(data) and localFile(ctx).
+ *   copy { feed, connected, notSetUp, unreachable, details, labels }
+ *                                      this row's own words in Settings (modules/settings-copy.js)
  *   bridge { server, entry, compose, tools(), prepare(getConfig), serverEntry(config, host, options) }
- *                                      the MCP server inside the voice service
- *   local { option, create(options), topic(text, history) }
- *                                      the same tools in local voice (topic: when they are offered)
- *   settings { normalise, test, setupFile, extras, remote, testBeforeSave }
- *                                      add, change and remove it in Settings (lib/connection-store.js)
+ *                                      the MCP server inside the voice service. prepare returns its
+ *                                      one entry or null; the registry files it under `server`.
+ *   local { option, create(context), topic(text, history), refresh(skill) }
+ *                                      the same tools in local voice (topic: when they are offered;
+ *                                      refresh: after its Settings connection changes)
+ *   settings { normalise, test, setupFile, extras, remote, allowHosts, testBeforeSave }
+ *                                      add, change and remove it in Settings (lib/connection-store.js).
+ *                                      normalise defaults to the kit's validateFields over `fields`.
  */
 function defineConnection(manifest) {
     const problem = message => { throw new Error(`Connection manifest ${manifest?.id || '?'}: ${message}`); };
-    if (!/^[a-z][a-z0-9-]{1,40}$/.test(manifest?.id || '')) problem('id must be kebab-case');
-    for (const key of ['name', 'description', 'doc']) if (manifest[key] !== undefined && typeof manifest[key] !== 'string') problem(`${key} must be text`);
+    onlyKeys(manifest, KEYS.top, 'manifest', problem);
+    if (!/^[a-z][a-z0-9-]{1,40}$/.test(manifest.id || '')) problem('id must be kebab-case');
+    for (const key of ['name', 'description', 'doc', 'docSection', 'editor']) if (manifest[key] !== undefined && typeof manifest[key] !== 'string') problem(`${key} must be text`);
     const fields = manifest.fields || [];
-    if (!Array.isArray(fields)) problem('fields must be a list');
-    for (const field of fields) if (!/^[a-zA-Z]\w*$/.test(field?.key || '') || !FIELD_KINDS.includes(field.kind)) problem('each field needs a key and a known kind');
-    if (manifest.status) {
+    checkFields(fields, problem);
+    const { status, copy, bridge, local, settings } = manifest;
+    if (status) {
         if (!manifest.name || !manifest.description) problem('a status row needs a name and description');
-        if (!PROBES.includes(manifest.status.probe)) problem(`unknown probe ${manifest.status.probe}`);
+        if (!PROBES.includes(status.probe)) problem(`unknown probe ${status.probe}`);
+        onlyKeys(status, KEYS.status[status.probe] || KEYS.status.other, 'status', problem);
+        if (status.probe === 'tool' && (!bridge || !isFn(status.validate) || !isFn(status.localFile))) problem('a tool probe needs a bridge, status.validate(data) and status.localFile(ctx)');
+        if (['feed', 'node'].includes(status.probe) && (typeof status.file !== 'string' || !isFn(status.checked) || !Number.isInteger(status.freshMs))) problem('a feed needs status.file, freshMs and checked(data)');
     }
-    const { bridge, local, settings } = manifest;
+    if (copy !== undefined) {
+        if (!status) problem('copy needs a status row');
+        onlyKeys(copy, KEYS.copy, 'copy', problem);
+        for (const key of ['details', 'labels']) if (copy[key] !== undefined) {
+            onlyKeys(copy[key], Object.keys(copy[key]), key, problem);
+            if (Object.values(copy[key]).some(text => typeof text !== 'string')) problem(`copy.${key} must map codes to text`);
+        }
+    }
     if (bridge) {
+        onlyKeys(bridge, KEYS.bridge, 'bridge', problem);
         if (!/^[a-z][a-z0-9]*$/.test(bridge.server || '')) problem('bridge.server must be a short lower-case name (it prefixes the tool names)');
         if (!/^[\w.-]+\.cjs$/.test(bridge.entry || '')) problem('bridge.entry must be a .cjs file in unmute-service');
+        if (bridge.compose !== undefined && !/^compose\.[\w.-]+\.yml$/.test(bridge.compose)) problem('bridge.compose must be a compose.*.yml file in unmute-service');
         if (!isFn(bridge.prepare) || !isFn(bridge.tools)) problem('bridge needs prepare(getConfig) and tools()');
     }
-    if (local && (!/^[a-zA-Z]\w*$/.test(local.option || '') || !isFn(local.create))) problem('local needs an option name and create()');
-    if (settings) {
-        if (!isFn(settings.normalise) || !isFn(settings.test)) problem('settings needs normalise() and test()');
-        if (!fields.length) problem('settings needs fields');
+    if (local) {
+        onlyKeys(local, KEYS.local, 'local', problem);
+        if (!/^[a-zA-Z]\w*$/.test(local.option || '') || !isFn(local.create)) problem('local needs an option name and create(context)');
     }
-    return Object.freeze({ ...manifest, fields: Object.freeze(fields.map(field => Object.freeze({ ...field }))) });
+    let shaped = settings;
+    if (settings) {
+        onlyKeys(settings, KEYS.settings, 'settings', problem);
+        if (!isFn(settings.test)) problem('settings needs test()');
+        if (!fields.length) problem('settings needs fields');
+        const unshown = fields.filter(field => !FORM_KINDS.includes(field.kind));
+        if (unshown.length) problem(`Settings cannot show ${unshown.map(f => `${f.key} (${f.kind})`).join(', ')}: keep it in the setup file (settings.extras)`);
+        if (settings.normalise !== undefined && !isFn(settings.normalise)) problem('settings.normalise must be a function');
+        // By default the form is checked against the same fields, with the setup file's extras kept.
+        shaped = Object.freeze({ ...settings, normalise: settings.normalise || ((input, extras = {}) => {
+            const result = validateFields(fields, input);
+            return result.ok ? { ...extras, ...result.value } : fail('invalid');
+        }) });
+    }
+    const freezeFields = list => Object.freeze(list.map(field => Object.freeze({ ...field, ...(field.fields ? { fields: freezeFields(field.fields) } : {}) })));
+    return Object.freeze({ ...manifest, fields: freezeFields(fields), ...(settings ? { settings: shaped } : {}) });
 }
 
-module.exports = { defineConnection, ConnectionError, fail, pick, passes, httpAddress, probe, defaultFetch, statusCode, CONFIG_DIR, TIMEOUT_MS, FIELD_KINDS, PROBES };
+/** A prepare() result: one MCP server entry ({ command, args, env }) or null when it is not set up. */
+function checkEntry(id, entry) {
+    if (entry === null || entry === undefined) return null;
+    if (!entry || typeof entry !== 'object' || typeof entry.command !== 'string' || !Array.isArray(entry.args)) throw new Error(`Connection ${id}: prepare() must return one MCP server entry or null`);
+    return entry;
+}
+
+module.exports = { defineConnection, checkEntry, ConnectionError, fail, pick, passes, httpAddress, probe, defaultFetch, statusCode, CONFIG_DIR, TIMEOUT_MS, FIELD_KINDS, FORM_KINDS, PROBES };

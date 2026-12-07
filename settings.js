@@ -253,10 +253,36 @@ async function loadDiagnostics() {
 }
 el('diagnostics-refresh').onclick = () => loadDiagnostics().then(() => ui.toast('Checked')).catch(error);
 
-/* Connections: one row per integration in settings.html (data-connection = its id in lib/connections.js).
-   The main process sends fixed codes only; the words come from settings-copy.js. */
+/* Connections: one row per connection manifest (unmute-service/connections), data-connection = its id.
+   Rows with a form of their own (voice, memory) are in settings.html; every other row is built here
+   from its manifest. The main process sends fixed codes only; the words come from settings-copy.js
+   and the row's own `copy`. */
+const connectionTypes = new Map();
+function connectionRow(type) {
+    const how = make('p', { className: 'connection-how' });
+    how.append(type.docSection ? `How to set up: see “${type.docSection}” in ` : 'How to set up: see ', make('code', { textContent: type.doc || 'README.md' }), " in Nodie's folder.");
+    const line = make('p', { className: 'connection-line' }); line.setAttribute('role', 'status');
+    const row = make('li', { className: 'connection' },
+        make('div', { className: 'connection-head' }, make('h3', { textContent: type.name }), make('span', { className: 'connection-pill', textContent: 'Checking…' })),
+        make('p', { className: 'connection-desc', textContent: type.description }), line, how);
+    row.dataset.connection = type.id;
+    row.querySelector('.connection-pill').dataset.tone = 'unknown';
+    return row;
+}
+let typesLoaded = null;
+function loadTypes() {
+    typesLoaded ||= (async () => {
+        if (!api.connectionTypes) return;
+        const list = el('connections-list');
+        for (const type of await api.connectionTypes()) {
+            connectionTypes.set(type.id, type);
+            if (!list.querySelector(`[data-connection="${type.id}"]`)) list.append(connectionRow(type));
+        }
+    })().catch(() => { typesLoaded = null; });
+    return typesLoaded;
+}
 function showConnection(row, item) {
-    const status = copy.connectionStatus(item);
+    const status = copy.connectionStatus(item, connectionTypes.get(row.dataset.connection)?.copy);
     const pill = row.querySelector('.connection-pill');
     pill.textContent = status.label; pill.dataset.tone = status.tone;
     row.querySelector('.connection-line').textContent = status.line;
@@ -268,9 +294,11 @@ function showConnectionResult(node, result) {
     const words = copy.connectionResult(result);
     node.textContent = words.text; node.dataset.tone = words.tone; node.hidden = false;
 }
+// Form controls for the manifest field kinds the shared form shows (helpers.cjs FORM_KINDS). Values go to the main process as text.
+const INPUT_TYPES = { secret: 'password', address: 'url', url: 'url', number: 'number', integer: 'number', boolean: 'checkbox', time: 'time' };
 function editorInput(id) {
     const input = {};
-    for (const field of editors[id].type.fields) input[field.key] = el(`conn-${id}-${field.key}`).value;
+    for (const field of editors[id].type.fields) { const node = el(`conn-${id}-${field.key}`); input[field.key] = field.kind === 'boolean' ? String(node.checked) : node.value; }
     return input;
 }
 async function fillEditor(id) {
@@ -281,7 +309,8 @@ async function fillEditor(id) {
         if (field.kind === 'secret' || field.kind === 'certificate') {
             input.value = '';
             input.placeholder = settings.secrets[field.key] ? 'Saved. Leave blank to keep it' : (field.placeholder || '');
-        } else input.value = settings.values[field.key] || '';
+        } else if (field.kind === 'boolean') input.checked = settings.values[field.key] === 'true';
+        else input.value = settings.values[field.key] ?? '';
     }
     editor.edit.textContent = settings.saved ? 'Change' : 'Set up';
     editor.edit.hidden = !editor.form.hidden;
@@ -318,7 +347,11 @@ function buildEditor(type) {
     editor.keyring = make('p', { className: 'note', hidden: true, textContent: "This computer has no keyring Nodie can use, so keys and passwords can't be saved here." });
     const fields = type.fields.map(field => {
         const id = `conn-${type.id}-${field.key}`;
-        const input = field.kind === 'certificate' ? make('textarea', { id, rows: 4, spellcheck: false }) : make('input', { id, type: field.kind === 'secret' ? 'password' : field.kind === 'address' ? 'url' : 'text', spellcheck: false, autocomplete: field.kind === 'secret' ? 'new-password' : 'off' });
+        const input = field.kind === 'certificate' ? make('textarea', { id, rows: 4, spellcheck: false })
+            : field.kind === 'enum' ? make('select', { id }, ...(field.required ? [] : [make('option', { value: '', textContent: '' })]), ...field.values.map(value => make('option', { value, textContent: value })))
+            : make('input', { id, type: INPUT_TYPES[field.kind] || 'text', spellcheck: false, autocomplete: field.kind === 'secret' ? 'new-password' : 'off' });
+        if (field.min !== undefined) input.min = field.min;
+        if (field.max !== undefined) input.max = field.max;
         if (field.placeholder) input.placeholder = field.placeholder;
         input.dataset.tvSubmit = editor.save.id;
         const label = make('div', { className: 'setting-label' }, make('h3', {}, make('label', { htmlFor: id, textContent: field.label })));
@@ -335,8 +368,8 @@ function buildEditor(type) {
     fillEditor(type.id).catch(() => {});
 }
 async function loadEditors() {
-    if (!api.connectionTypes) return;
-    for (const type of await api.connectionTypes()) buildEditor(type);
+    await loadTypes();
+    for (const type of connectionTypes.values()) if (type.editable) buildEditor(type);
 }
 el('connections-apply').onclick = async () => {
     const button = el('connections-apply'), note = el('connections-apply-result');
@@ -350,6 +383,7 @@ el('connections-apply').onclick = async () => {
 
 async function loadConnections() {
     if (!api.connectionsStatus) return;
+    await loadTypes();
     const rows = [...document.querySelectorAll('#connections-list [data-connection]')];
     try {
         const status = await api.connectionsStatus();

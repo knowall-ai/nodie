@@ -60,7 +60,6 @@
        show an address, a key or a host name: the codes carry none. */
     const CONNECTION_LABELS = { connected: 'Connected', 'set-up': 'Set up', 'not-set-up': 'Not set up', unreachable: "Can't reach", 'needs-fixing': 'Needs fixing', stale: 'Out of date', unknown: "Can't check from here", coming: 'Coming soon', checking: 'Checking…' };
     const CONNECTION_TONES = { connected: 'ok', 'set-up': 'ok', 'not-set-up': 'off', unreachable: 'warn', 'needs-fixing': 'warn', stale: 'warn', unknown: 'unknown', coming: 'off', checking: 'unknown' };
-    const FEEDS = ['server-health', 'bitcoin', 'lnd'];
     const DETAIL_LINES = {
         timeout: "It didn't answer in time.",
         'not-ready': "It answered, but says it isn't ready yet.",
@@ -73,46 +72,28 @@
         'not-read-only': 'It is not limited to reading, so Nodie will not use it. Set it up again with read-only access.',
         locked: "The saved key can't be unlocked on this computer. Enter it again.",
         'no-server-config': "The voice service keeps this setup itself, and Nodie can't see it from here.",
-        'voice-off': "Sofa Launcher is here, but the service for its microphone button isn't running. Restart Nodie.",
         'local-partial': "Some of the voice parts on this computer aren't answering.",
-        'bad-address-media': 'The address it should listen on (MEDIA_WEBHOOK_HOST or MEDIA_WEBHOOK_PORT in .env) is not allowed.',
         'cant-listen': "It can't start listening on this computer. Nodie tries again every minute."
     };
-    /** Lines for the announcement rows (New episodes and films, New YouTube videos). */
-    const ANNOUNCE_LINES = {
-        'media-announcements': {
-            heard: 'Listening, and Sonarr or Radarr has been in touch.',
-            waiting: 'Listening. Nothing has arrived from Sonarr or Radarr yet.',
-            off: 'Switched off in Settings → Announcements.',
-            'needs-secret': 'Add MEDIA_WEBHOOK_SECRET (at least 16 characters) to .env, then restart Nodie.'
-        },
-        youtube: {
-            heard: 'YouTube answered the last check.',
-            'some-failed': "YouTube answered the last check, but some channels didn't.",
-            waiting: "Following channels. Nodie hasn't checked them yet.",
-            off: 'Switched off in Settings → Announcements.',
-            'no-channels': "Switched on, but you aren't following any channels yet."
-        }
-    };
     const duration = minutes => minutes < 60 ? plural(minutes, 'minute') : minutes < 2880 ? plural(Math.round(minutes / 60), 'hour') : plural(Math.round(minutes / 1440), 'day');
-    /** { label, tone: ok|warn|off|unknown, line } for one connection's status. */
-    function connectionStatus(item = {}) {
-        const state = CONNECTION_LABELS[item.state] ? item.state : 'unknown', id = item.id, feed = FEEDS.includes(id);
-        let label = CONNECTION_LABELS[state], line;
-        const announce = ANNOUNCE_LINES[id]?.[item.detail];
-        if (item.detail === 'off') label = 'Switched off';
-        if (announce) line = announce;
-        else if (id === 'media-announcements' && item.detail === 'bad-address') line = DETAIL_LINES['bad-address-media'];
-        else if (id === 'youtube' && state === 'unreachable') line = "YouTube didn't answer the last check. Nodie tries again later.";
+    /**
+     * { label, tone: ok|warn|off|unknown, line } for one connection's status. `row` is the
+     * connection's own words from its manifest (`copy`: feed, connected, notSetUp, unreachable,
+     * details, labels), sent with the connection types; these lines are the shared rest.
+     */
+    function connectionStatus(item = {}, row = {}) {
+        const state = CONNECTION_LABELS[item.state] ? item.state : 'unknown', feed = row.feed === true;
+        const own = (row.details || {})[item.detail];
+        let label = (row.labels || {})[item.detail] || CONNECTION_LABELS[state], line;
+        if (typeof own === 'string') line = own;
+        else if (state === 'unreachable' && row.unreachable) line = row.unreachable;
         else if (state === 'connected') {
             const live = !feed || item.detail === 'live';
             if (!live) label = 'Up to date';
-            line = !live ? 'Updated in the last few minutes.' : id === 'sofa' ? 'Nodie can change what is on the TV and hears its microphone button.' : item.place === 'here' ? 'Running on this computer.' : 'Answering now.';
+            line = !live ? 'Updated in the last few minutes.' : row.connected || (item.place === 'here' ? 'Running on this computer.' : 'Answering now.');
         } else if (state === 'set-up') line = item.place === 'here' ? 'Its setup is on this computer. This shows it is set up, not that it answers.' : 'Set up on this server. This shows it is set up, not that it answers.';
-        else if (state === 'not-set-up') {
-            if (item.detail === 'no-socket') label = 'Not found';
-            line = item.detail === 'no-socket' ? "Sofa Launcher isn't running on this computer." : ['bitcoin', 'lnd'].includes(id) ? "Nodie hasn't seen a node on this computer." : id === 'server-health' ? 'Nothing has sent a server status yet.' : 'Not set up yet.';
-        } else if (state === 'stale') line = Number.isInteger(item.minutes) ? `Last updated ${duration(item.minutes)} ago, so the job that sends it may have stopped.` : 'Not updated recently.';
+        else if (state === 'not-set-up') line = row.notSetUp || 'Not set up yet.';
+        else if (state === 'stale') line = Number.isInteger(item.minutes) ? `Last updated ${duration(item.minutes)} ago, so the job that sends it may have stopped.` : 'Not updated recently.';
         else if (state === 'unreachable') line = DETAIL_LINES[item.detail] || "It isn't answering. It may be switched off.";
         else if (state === 'coming') line = 'Not available yet.';
         else if (state === 'checking') line = '';

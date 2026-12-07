@@ -9,9 +9,9 @@ const registry = require('../../unmute-service/connections/index.cjs');
 const { defineConnection } = require('../../unmute-service/connections/helpers.cjs');
 const { CONNECTIONS } = registry;
 
-test('connections.json is generated from the manifests and up to date', () => {
-    execFileSync(process.execPath, [path.join(ROOT, 'unmute-service/connections/build.cjs'), '--check']);
-    const listing = JSON.parse(fs.readFileSync(path.join(ROOT, 'unmute-service/connections/connections.json'), 'utf8'));
+test('the connection list is generated when it is needed, never committed', () => {
+    assert.ok(!fs.existsSync(path.join(ROOT, 'unmute-service/connections/connections.json')), 'nothing to keep in step by hand');
+    const listing = JSON.parse(execFileSync(process.execPath, [path.join(ROOT, 'unmute-service/connections/build.cjs')], { encoding: 'utf8' }));
     assert.deepEqual(listing.connections.map(c => c.id), CONNECTIONS.map(c => c.id));
     // Data only: field definitions say which values are secret, and no value is ever written.
     for (const c of listing.connections) for (const field of c.fields) assert.deepEqual(Object.keys(field), ['key', 'kind', 'secret', 'required']);
@@ -19,6 +19,7 @@ test('connections.json is generated from the manifests and up to date', () => {
 
 test('every registry file is a manifest in the registry, and every manifest is a file of its own', () => {
     const files = fs.readdirSync(path.join(ROOT, 'unmute-service/connections')).filter(f => f.endsWith('.cjs') && !['index.cjs', 'helpers.cjs', 'build.cjs'].includes(f));
+    // Each manifest file is named after its id.
     assert.deepEqual(files.map(f => f.replace(/\.cjs$/, '')).sort(), CONNECTIONS.map(c => c.id).sort());
 });
 
@@ -35,7 +36,7 @@ test('Settings, Settings → Connections and the store are views of the manifest
 
 test('each bridge exists, is mounted, lists the tools its server serves, and keeps its results whole', () => {
     const backend = fs.readFileSync(path.join(ROOT, 'unmute-service/prepare-backend.py'), 'utf8');
-    assert.match(backend, /connections\.json/);
+    assert.match(backend, /connections'\) \/ 'build\.cjs'/, 'prepare-backend.py lists the bridges from the manifests');
     const override = fs.readFileSync(path.join(ROOT, 'unmute-service/compose.override.yml'), 'utf8');
     for (const c of CONNECTIONS.filter(c => c.bridge)) {
         assert.ok(fs.existsSync(path.join(ROOT, 'unmute-service', c.bridge.entry)), `${c.id} entry`);
@@ -58,12 +59,103 @@ test('local voice offers the skills of manifests with a local section, and an op
 });
 
 test('a malformed manifest is refused when it is defined, not when it is first used', () => {
-    const ok = { id: 'printer', name: 'Printer', description: 'Ink levels.', doc: 'docs/PRINTER.adoc', status: { probe: 'tool' } };
+    const bridge = { server: 'printer', entry: 'printer.cjs', tools: () => ['printer_ink'], prepare: () => null };
+    const ok = { id: 'printer', name: 'Printer', description: 'Ink levels.', doc: 'docs/PRINTER.adoc', status: { probe: 'tool', localFile: () => null, validate: () => true }, bridge };
     assert.ok(defineConnection(ok));
     assert.throws(() => defineConnection({ ...ok, id: 'Printer!' }), /kebab-case/);
     assert.throws(() => defineConnection({ ...ok, fields: [{ key: 'pin', kind: 'password' }] }), /known kind/);
     assert.throws(() => defineConnection({ ...ok, status: { probe: 'ping' } }), /unknown probe/);
     assert.throws(() => defineConnection({ ...ok, bridge: { server: 'printer', entry: 'printer.cjs' } }), /prepare/);
-    assert.throws(() => defineConnection({ ...ok, bridge: { server: 'Printer-1', entry: 'printer.cjs', prepare() {}, tools() {} } }), /lower-case/);
-    assert.throws(() => defineConnection({ ...ok, settings: { normalise() {}, test() {} } }), /needs fields/);
+    assert.throws(() => defineConnection({ ...ok, bridge: { ...bridge, server: 'Printer-1' } }), /lower-case/);
+    assert.throws(() => defineConnection({ ...ok, settings: { test() {} } }), /needs fields/);
+    // Strict: a misspelt or misplaced key is refused, not silently ignored.
+    assert.throws(() => defineConnection({ ...ok, decription: 'x' }), /unknown key decription/);
+    assert.throws(() => defineConnection({ ...ok, bridge: { ...bridge, prefix: 'printer.' } }), /unknown bridge key prefix/);
+    assert.throws(() => defineConnection({ ...ok, local: { option: 'printer', create() {}, topics() {} } }), /unknown local key topics/);
+    assert.throws(() => defineConnection({ ...ok, settings: { test() {}, normalize() {} }, fields: [{ key: 'url', kind: 'address' }] }), /unknown settings key normalize/);
+    assert.throws(() => defineConnection({ ...ok, status: { ...ok.status, file: 'x' } }), /unknown status key file/);
+    assert.throws(() => defineConnection({ ...ok, fields: [{ key: 'url', kind: 'address', lable: 'Address' }] }), /unknown lable/);
+    // A tool probe reads the bridge's setup: it needs the bridge and a validator.
+    assert.throws(() => defineConnection({ ...ok, bridge: undefined }), /tool probe needs a bridge/);
+    assert.throws(() => defineConnection({ ...ok, status: { probe: 'tool', localFile: () => null } }), /tool probe needs/);
+    // The shared form shows only what it can render; the rest belongs in the setup file.
+    assert.throws(() => defineConnection({ ...ok, fields: [{ key: 'players', kind: 'objects', fields: [{ key: 'entity', kind: 'text' }] }], settings: { test() {} } }), /Settings cannot show players \(objects\)/);
+    assert.throws(() => defineConnection({ ...ok, fields: [{ key: 'mode', kind: 'enum' }] }), /enum needs values/);
+});
+
+test('prepare() returns one entry; the registry files it under the manifest\'s server name', () => {
+    const { mcpServers } = registry;
+    const entries = mcpServers(() => null);
+    assert.deepEqual(Object.keys(entries).filter(key => !CONNECTIONS.some(c => c.bridge?.server === key)), [], 'only manifest server names');
+    const { checkEntry } = require('../../unmute-service/connections/helpers.cjs');
+    assert.equal(checkEntry('x', null), null);
+    assert.throws(() => checkEntry('x', { jellyfin: { command: 'node', args: [] } }), /one MCP server entry/);
+    assert.deepEqual(checkEntry('x', { command: 'node', args: ['/app/nodie/x.cjs'], env: {} }).args, ['/app/nodie/x.cjs']);
+});
+
+test('one field vocabulary: manifests and the kit share kinds and validation, and Settings defaults to it', () => {
+    const { validateFields } = require('../../unmute-service/kit/config.cjs');
+    const fields = [
+        { key: 'url', kind: 'url', query: true, required: true },
+        { key: 'port', kind: 'integer', min: 1, max: 65535, default: 8080 },
+        { key: 'enabled', kind: 'boolean' },
+        { key: 'quiet', kind: 'time-range' },
+        { key: 'at', kind: 'time' },
+        { key: 'mode', kind: 'enum', values: ['fast', 'slow'] },
+        { key: 'tags', kind: 'list', max: 3 },
+        { key: 'owner', kind: 'group', fields: [{ key: 'name', kind: 'text', required: true }] },
+        { key: 'players', kind: 'objects', max: 4, fields: [{ key: 'entity', kind: 'text', pattern: /^media_player\.\w+$/, required: true }, { key: 'name', kind: 'text' }] }
+    ];
+    const good = validateFields(fields, { url: 'https://feeds.example/rss?channel=abc', enabled: 'true', quiet: '22:00-07:00', at: '07:30', mode: 'slow', tags: ['a'], owner: { name: 'Owner' }, players: [{ entity: 'media_player.kitchen' }, { entity: 'media_player.lounge', name: 'Lounge' }] });
+    assert.equal(good.ok, true, JSON.stringify(good.errors));
+    assert.deepEqual(good.value.quiet, { from: '22:00', to: '07:00' });
+    assert.equal(good.value.port, 8080);
+    assert.equal(good.value.enabled, true);
+    assert.equal(good.value.url, 'https://feeds.example/rss?channel=abc');
+    const bad = validateFields(fields, { url: 'https://a.example/?q=1#x', at: '25:00', quiet: '22:00', mode: 'medium', tags: ['a', 'b', 'c', 'd'], owner: {}, players: [{ entity: 'light.kitchen' }] });
+    assert.deepEqual(bad.errors, { url: 'url', at: 'pattern', quiet: 'pattern', mode: 'type', tags: 'range', 'owner.name': 'required', 'players.0.entity': 'pattern' });
+    assert.equal(validateFields([{ key: 'url', kind: 'address' }], { url: 'http://h.local/?q=1' }).errors.url, 'url', 'an address never carries a query');
+    // A Settings form with no normalise of its own is checked against its fields, and keeps the setup file's extras.
+    const printer = defineConnection({ id: 'printer', fields: [{ key: 'url', kind: 'address', required: true }, { key: 'copies', kind: 'integer', min: 1, max: 9 }], settings: { test() {} } });
+    assert.deepEqual(printer.settings.normalise({ url: 'http://printer.lan/', copies: '2' }, { tray: 'A' }), { tray: 'A', url: 'http://printer.lan', copies: 2 });
+    assert.throws(() => printer.settings.normalise({ url: 'http://printer.lan', copies: '12' }), error => error.code === 'invalid');
+    for (const c of CONNECTIONS) for (const field of c.fields) assert.ok(require('../../unmute-service/kit/config.cjs').FIELD_KINDS.includes(field.kind), `${c.id}.${field.key}`);
+});
+
+test('the registry loads without lib/: manifests require Electron-side code only inside functions', () => {
+    // prepare-memory.cjs and build.cjs run where lib/ may not be (the container, a copied service folder).
+    const work = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'nodie-registry-'));
+    try {
+        fs.cpSync(path.join(ROOT, 'unmute-service'), path.join(work, 'unmute-service'), { recursive: true, filter: source => !/[\\/](generated|node_modules)$/.test(source) });
+        assert.ok(!fs.existsSync(path.join(work, 'lib')));
+        const out = execFileSync(process.execPath, ['-e', `
+            const registry = require(${JSON.stringify(path.join(work, 'unmute-service/connections/index.cjs'))});
+            const listing = registry.describe();
+            const servers = registry.mcpServers(() => null);
+            process.stdout.write(JSON.stringify({ ids: listing.connections.map(c => c.id), servers: Object.keys(servers) }));
+        `], { encoding: 'utf8', env: { PATH: process.env.PATH, HOME: work } });
+        const result = JSON.parse(out);
+        assert.deepEqual(result.ids, CONNECTIONS.map(c => c.id));
+        assert.deepEqual(result.servers, [], 'nothing is set up in an empty home');
+    } finally { fs.rmSync(work, { recursive: true, force: true }); }
+    // And no manifest has a top-level require of lib/ that the copy above could miss.
+    for (const file of fs.readdirSync(path.join(ROOT, 'unmute-service/connections')).filter(f => f.endsWith('.cjs'))) {
+        const top = fs.readFileSync(path.join(ROOT, 'unmute-service/connections', file), 'utf8').split('\n').filter(line => /^(const|let|var|module\.exports)\b.*require\(['"]\.\.\/\.\.\/lib/.test(line) && !/=>/.test(line));
+        assert.deepEqual(top, [], file);
+    }
+});
+
+test('local skills are built from a context, and an explicit undefined turns a skill off', async () => {
+    const { LocalVoice } = require('../../lib/local-voice');
+    const off = new LocalVoice({ jellyfin: undefined, downloads: null, homeAssistant: undefined });
+    assert.equal(off.jellyfin, null);
+    assert.equal(off.homeAssistant, null);
+    // The default context allows nothing remote and has no saved connections.
+    let seen;
+    const created = new LocalVoice({ connections: { config: () => null, saved: id => (seen = id, null) } });
+    assert.ok(created.homeAssistant);
+    assert.equal(created.jellyfin, null, 'no setup, no skill');
+    created.homeAssistant.client();
+    assert.equal(seen, 'home-assistant', 'the skill reads the saved connection through the context');
+    // The turn itself reaching a skill is checked in jellyfin.test.js (local voice on a media turn).
 });

@@ -65,16 +65,17 @@ def load_repo(repo, sofa=False):
 
 
 def condense_rules(repo):
-    """Tool results Unmute passes through uncondensed: Reverie names from prepare-backend.py, bridge prefixes from connections.json."""
+    """Tool results Unmute passes through uncondensed: Reverie names from prepare-backend.py, bridge prefixes from the connection manifests."""
     src = (Path(repo) / "unmute-service" / "prepare-backend.py").read_text()
     lines = [l for l in src.splitlines() if "condensed_result = tool_result if" in l]
     if not lines:
         raise SystemExit("Could not find the tool-result condensing patch in prepare-backend.py")
     line = lines[-1]
     names = set(re.findall(r'"([\w.]+)"', line.split("{", 1)[1].split("}", 1)[0])) if "{" in line else set()
-    # The bridge prefixes come from the connection manifests (generated connections.json).
-    listing = Path(repo) / "unmute-service" / "connections" / "connections.json"
-    prefixes = tuple(c["bridge"]["prefix"] for c in json.loads(listing.read_text())["connections"] if c.get("bridge")) if "startswith" in line else ()
+    # The bridge prefixes come from the connection manifests, listed by build.cjs.
+    build = Path(repo) / "unmute-service" / "connections" / "build.cjs"
+    listing = json.loads(subprocess.run(["node", str(build)], check=True, capture_output=True, text=True).stdout) if "startswith" in line else {"connections": []}
+    prefixes = tuple(c["bridge"]["prefix"] for c in listing["connections"] if c.get("bridge"))
     return names, prefixes
 
 

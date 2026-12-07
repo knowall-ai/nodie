@@ -10,6 +10,7 @@ module.exports = defineConnection({
         { key: 'certificate', kind: 'certificate', label: 'TLS certificate', help: "The node's tls.cert (it starts with -----BEGIN CERTIFICATE-----).", required: true }
     ],
     status: { probe: 'node', timeoutState: 'unreachable', file: 'nodeStatusFile', freshMs: 5 * 60 * 1000, checked: data => data?.lightning?.state === 'checked' },
+    copy: { feed: true, notSetUp: "Nodie hasn't seen a node on this computer." },
     settings: {
         testBeforeSave: true,
         normalise(input) {

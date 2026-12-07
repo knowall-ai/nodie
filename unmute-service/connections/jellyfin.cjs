@@ -8,16 +8,17 @@ module.exports = defineConnection({
         { key: 'apiKey', kind: 'secret', label: 'API key', help: 'In Jellyfin: Dashboard → API Keys.', required: true },
         { key: 'userId', kind: 'text', label: 'User ID (optional)', help: 'Whose watch history to use. Leave blank for the whole library.' }
     ],
-    status: { probe: 'tool', localFile: ctx => ctx.jellyfinFile(), validate: data => require('../jellyfin-core.cjs').validConfig(data) },
+    status: { probe: 'tool', localFile: ctx => ctx.getConfig('JELLYFIN_CONFIG_PATH'), validate: data => require('../jellyfin-core.cjs').validConfig(data) },
     bridge: {
         server: 'jellyfin', entry: 'jellyfin-readonly.cjs', compose: 'compose.jellyfin.yml',
         tools: () => require('../jellyfin-core.cjs').DEFINITIONS.map(tool => tool.name),
-        prepare: getConfig => require('../prepare-jellyfin.cjs').jellyfinMcpServers(getConfig),
+        prepare: getConfig => require('../prepare-jellyfin.cjs').jellyfinMcpServers(getConfig).jellyfin || null,
         serverEntry: (config, host, options) => require('../prepare-jellyfin.cjs').jellyfinServerEntry(config, host, options)
     },
     local: {
         option: 'jellyfin',
-        create: options => require('../../lib/jellyfin').createJellyfinSkill(options),
+        // A connection saved in Settings is used before the private setup file.
+        create: ctx => require('../../lib/jellyfin').createJellyfinSkill({ config: ctx.config, saved: () => ctx.saved('jellyfin') }),
         topic: (text, history) => require('../../lib/jellyfin').requiresMedia(text, history)
     },
     settings: {

@@ -134,17 +134,19 @@ Local voice uses the same host in-process: `host.localTools` is the Ollama tool 
 
 ==== Wiring it in
 
-Until the connection manifests land (a stacked change that turns these lists into one manifest per connection), a new bridge also needs:
-
-. *Its file mounted* in the backend container: a `compose.printer.yml` with `- ${NODIE_UNMUTE_DIR:?}/printer-mcp.cjs:/app/nodie/printer-mcp.cjs:ro` and `printer-core.cjs` beside it (the kit is already mounted).
-. *Its `mcp.json` entry*: add `...require('./prepare-printer.cjs').printerMcpServers(getConfig)` to `mcpServers` in `prepare-memory.cjs`, then run it.
-. *Its results kept whole*: add `"printer."` to the `startswith((...))` list in `prepare-backend.py`. Unmute otherwise cuts tool results to about 100 characters. Kit results are already bounded and framed as untrusted.
-. *Local voice*: construct the skill in `lib/local-voice.js` next to Jellyfin and downloads, with the topic test that decides when its tools are offered.
-. A paragraph in `SYSTEM-PROMPT.md`, then recreate the backend container.
+The bridge needs its file mounted in the backend container: a `compose.printer.yml` beside it with `- ${NODIE_UNMUTE_DIR:?}/printer-mcp.cjs:/app/nodie/printer-mcp.cjs:ro` (and `printer-core.cjs`; the kit is already mounted). Everything else, from the `mcp.json` entry to keeping its results whole and local voice, comes from its manifest (below). Add a paragraph to `SYSTEM-PROMPT.md`, run the prepare steps, then recreate the backend container.
 
 === Registering it: one manifest, one line
 
-Each connection is described once, in `unmute-service/connections/<id>.cjs`, and listed with one line in `unmute-service/connections/index.cjs`. Nothing else keeps a list of integrations: Settings → Connections (`CONNECTION_TYPES`), the Settings editor (`KINDS`), the connection store's server names, `prepare-memory.cjs`'s `mcpServers`, local voice's skills, and the voice service's "keep tool results whole" list are all read from the manifests.
+Each connection is described once, in `unmute-service/connections/<id>.cjs`, and listed with one line in `unmute-service/connections/index.cjs`. A new connection is that file, that line, and the files it names (its bridge, compose file and doc). Nothing else keeps a list of integrations. These are all read from the manifests:
+
+* Settings → Connections: its row, words and form;
+* the Settings editor (`KINDS`) and the connection store's server names;
+* `prepare-memory.cjs`'s `mcpServers`;
+* local voice's skills, built from the same context as Settings (`main.js` passes configuration, saved connections and the remote switches);
+* the voice service's "keep tool results whole" list.
+
+Manifests are checked strictly when they load. An unknown or misspelt key is refused, and a `tool` status needs a bridge, `validate` and `localFile`. A manifest requires code from `lib/` only inside functions, so the registry also loads where `lib/` is absent; a test checks this.
 
 [source,js]
 ----
@@ -158,19 +160,36 @@ module.exports = defineConnection({
         { key: 'token', kind: 'secret', label: 'Access token', required: true }  // kept in the keyring
     ],
     // Settings → Connections: "Set up" when the voice service has the bridge, or the private file is valid.
-    status: { probe: 'tool', localFile: () => require('node:path').join(require('node:os').homedir(), '.config/nodie/printer.json') },
+    status: { probe: 'tool', localFile: ctx => require('node:path').join(ctx.configDir, 'printer.json'), validate: data => Boolean(data?.url) },
+    // Words of its own for Settings, only where the shared ones do not fit.
+    copy: { notSetUp: 'Not set up yet.' },
     bridge: {
         server: 'printer', entry: 'printer-mcp.cjs', compose: 'compose.printer.yml',
         tools: () => require('../printer-core.cjs').DEFINITIONS.map(tool => tool.name),
-        prepare: getConfig => require('../prepare-printer.cjs').printerMcpServers(getConfig)   // {} when not set up
+        // One MCP entry, or null when it is not set up. The registry files it under `server`.
+        prepare: getConfig => require('../prepare-printer.cjs').printerMcpServers(getConfig).printer || null
     },
-    local: { option: 'printer', create: ({ config }) => require('../../lib/printer').createPrinterSkill({ config }), topic: text => /\b(printer|ink|toner)\b/i.test(text) }
+    // ctx: { config, getConfig, logger, saved(id), allowRemote(), allowRemoteAi() }. Calls receive { turn, signal, ... }.
+    local: { option: 'printer', create: ctx => require('../../lib/printer').createPrinterSkill({ config: ctx.config, saved: () => ctx.saved('printer') }), topic: text => /\b(printer|ink|toner)\b/i.test(text) },
+    // A Settings form. With no normalise of its own, the form is checked against `fields`.
+    settings: { test: async (config, { fetchImpl }) => { /* one read-only request */ } }
 });
 ----
 
-Then run `node unmute-service/connections/build.cjs`, which rewrites `connections.json`: the data-only copy `prepare-backend.py` and the tool benchmark read. `tests/unit/connection-manifests.test.js` fails if it is out of date, if a bridge file is missing or not mounted, or if a manifest file is not in the registry.
+Nothing generated is committed. `prepare-backend.py` and the tool benchmark run `node unmute-service/connections/build.cjs` for the data-only list they need. `tests/unit/connection-manifests.test.js` fails if a bridge file is missing or not mounted, or if a manifest file is not in the registry.
 
-Every section but `id` is optional. A connection can start as a status row only, and gain a bridge, a local skill or a Settings form later. A Settings form is a `settings` section (`normalise`, a read-only `test`, and optionally `setupFile`, `extras`, `remote`, `testBeforeSave`) plus `bridge.serverEntry(config, host, { allowRemote })` if Settings should write the bridge entry itself. Settings rows still need their `data-connection` row in `settings.html` and their wording in `modules/settings-copy.js`.
+Every section but `id` is optional. A connection can start as a status row only, and gain a bridge, a local skill or a Settings form later. A Settings form is a `settings` section: a read-only `test`, and optionally `normalise`, `setupFile`, `extras`, `remote`, `allowHosts` and `testBeforeSave`. Add `bridge.serverEntry(config, host, { allowRemote })` if Settings should write the bridge entry itself.
+
+*Fields* use the kit's one vocabulary (`kit/config.cjs`), shared with `validateFields`:
+
+* `address`, and `url` (with `query: true` for a URL with a query string);
+* `text`, `secret` and `certificate`;
+* `number` and `integer` (`min`, `max`), `boolean`, and `enum` (`values`);
+* `time` (HH:MM) and `time-range` (HH:MM-HH:MM);
+* `list`;
+* `group` (sub-fields) and `objects` (several instances of a group).
+
+The Settings form shows every kind except `list`, `group` and `objects`; those live in the setup file and reach the connection through `settings.extras`.
 
 === Tools that change something
 
