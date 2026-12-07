@@ -181,7 +181,7 @@ test('actual second-instance handler routes say without showing a window or appl
     const sent = [], window = { isDestroyed: () => false, webContents: { send: (...args) => sent.push(args) }, show: () => assert.fail('presence showed the window'), focus: () => assert.fail('presence focused the window') };
     const presenceGate = new PresenceGate({ visible: true }); // her window is on screen
     const applyPresence = source.slice(source.indexOf('    /**\n     * The TV launcher says whether Nod.ie is on screen'), source.indexOf("    const voiceService = new"));
-    vm.runInNewContext(applyPresence + handler, { app, parseSay, parsePresence, presenceGate, mainWindow: window, announcements: { offer: text => offered.push(text), presenceChanged() {} }, logger: { write: (...args) => logs.push(args) } });
+    vm.runInNewContext(applyPresence + handler, { app, parseSay, parsePresence, presenceGate, mainWindow: window, announcements: { offer: text => offered.push(text), presenceChanged() {} }, frigate: { presenceChanged() {} }, logger: { write: (...args) => logs.push(args) } });
     app.emit('second-instance', {}, ['nodie', '--say', 'fallback', '--tv', '--keep-awake'], '.', { say: 'doorbell' });
     app.emit('second-instance', {}, ['nodie', '--say=argv'], '.', {});
     app.emit('second-instance', {}, ['nodie', '--say'], '.', {});

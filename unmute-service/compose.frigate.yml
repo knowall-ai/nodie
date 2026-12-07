@@ -1,0 +1,11 @@
+# Optional Frigate door skill ("was anyone at the door?"). Apply after compose.override.yml, and
+# create ~/.config/nodie/frigate.json before running prepare-memory.cjs so generated/mcp.json includes it.
+# Announcements and snapshots run in Nod.ie's Electron app, not in this container.
+services:
+  unmute-backend:
+    extra_hosts:
+      # Reach Frigate's published port on the Docker host (http://host.docker.internal:5000).
+      - host.docker.internal:host-gateway
+    volumes:
+      - ${NODIE_UNMUTE_DIR:?}/frigate-core.cjs:/app/nodie/frigate-core.cjs:ro
+      - ${NODIE_UNMUTE_DIR:?}/frigate-readonly.cjs:/app/nodie/frigate-readonly.cjs:ro
