@@ -58,8 +58,11 @@ class EnrolmentOverlay {
     }
 
     // ---- lifecycle ----------------------------------------------------------------------
+    /** The presence gate (renderer.js): false while Nodie is off screen. */
+    mayCapture(kind) { return this.renderer?.mayCapture?.(kind, 'enrolment') !== false; }
     async open(mode = 'both') {
         if (this.active || !this.available) return false;
+        if (!this.mayCapture('camera') || !this.mayCapture('mic')) return false;
         const generation = ++this.generation;
         this.state = this.flow.create(mode); this.session = null; this.saved = false;
         this.returnFocus = document.activeElement;
@@ -236,9 +239,10 @@ class EnrolmentOverlay {
     /** A camera stream for this step only: it never feeds scene description or live recognition. */
     async privateStart() {
         const generation = this.generation;
+        if (!this.mayCapture('camera')) { this.close(); return; }
         try {
             const stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 15, max: 30 } } });
-            if (generation !== this.generation || this.state?.step !== 'face') { stream.getTracks().forEach(track => track.stop()); return; }
+            if (generation !== this.generation || this.state?.step !== 'face' || !this.mayCapture('camera')) { stream.getTracks().forEach(track => track.stop()); return; }
             this.privateCamera = stream;
             this.stage.replaceChildren(); this.showFaceLive(stream); this.focusFirst();
         } catch {
@@ -334,10 +338,11 @@ class EnrolmentOverlay {
     setPhrase(index) { [...this.phrases.children].forEach((li, i) => { li.classList.toggle('current', i === index); li.classList.toggle('read', i < index); }); }
     async startVoice() {
         const generation = this.generation;
+        if (!this.mayCapture('mic')) { this.close(); return; }
         try {
             // The same capture settings as conversation, so the learned voice matches what is heard later.
             const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: false, autoGainControl: true, channelCount: 1 }, video: false });
-            if (generation !== this.generation || this.state?.step !== 'voice') { stream.getTracks().forEach(track => track.stop()); return; }
+            if (generation !== this.generation || this.state?.step !== 'voice' || !this.mayCapture('mic')) { stream.getTracks().forEach(track => track.stop()); return; }
             this.micStream = stream;
             this.audioContext = new (window.AudioContext || window.webkitAudioContext)();
             const analyser = this.audioContext.createAnalyser(); analyser.fftSize = 1024;
