@@ -69,6 +69,8 @@ contextBridge.exposeInMainWorld('nodie', {
     cancelVision: () => ipcRenderer.invoke('vision-cancel'),
     announcementPending: () => ipcRenderer.invoke('announcement-pending'),
     takeAnnouncement: busy => ipcRenderer.invoke('announcement-take', busy),
+    // Settings only: how many announcements are waiting for her to be on screen (a count, never the text).
+    announcementWaiting: () => ipcRenderer.invoke('announcement-waiting'),
     voiceHealth: () => ipcRenderer.invoke('voice-health'),
     sofaVoiceCommand: text => ipcRenderer.invoke('sofa-voice-command', text),
     // Tells main whether this window is in a voice conversation, so the Sofa voice service stays out of it.

@@ -44,9 +44,19 @@ const error = err => {
     el('settings-error').textContent = text; ui.toast(text, 'error');
 };
 
+/** Announcements held while Nodie is off screen: "2 waiting for you". Hidden when none. */
+async function loadAnnouncementsWaiting() {
+    const count = await api.announcementWaiting?.();
+    const note = el('announcements-waiting');
+    if (!note) return;
+    note.hidden = !(count > 0);
+    note.textContent = count > 0 ? `${count} waiting for you.` : '';
+}
+
 async function load() {
     const config = await api.getConfig();
     el('announcementsEnabled').checked = config.ANNOUNCEMENTS_ENABLED;
+    loadAnnouncementsWaiting().catch(() => {});
     el('curiosityLevel').value = config.CURIOSITY_LEVEL;
     el('avatarEnabled').checked = config.AVATAR_ENABLED;
     el('avatarIdleEnabled').checked = config.AVATAR_IDLE_ENABLED;
