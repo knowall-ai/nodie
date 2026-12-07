@@ -89,6 +89,15 @@ test('Up from the controls row reaches Debug, Down returns to the control it cam
     debug.focus(); press('ArrowDown'); assert.equal(document.activeElement, mic);
 });
 
+test('entering the debug log from the bottom row, Up at its top still reaches Clear', () => {
+    const { document, press, panel, clear, mic } = setup({ debugOn: true });
+    mic.focus();
+    for (let i = 0; i < 5 && document.activeElement !== panel; i++) press('ArrowUp');
+    assert.equal(document.activeElement, panel, 'Up from the bottom row reaches the log');
+    panel.scrollTop = 0; press('ArrowUp');
+    assert.equal(document.activeElement, clear, 'Clear inside the tall log stays reachable');
+});
+
 test('the debug log scrolls with Up/Down, then focus moves on; Back switches Debug off', () => {
     const { document, press, debug, panel, clear, mic } = setup({ debugOn: true });
     debug.focus();

@@ -25,9 +25,12 @@
         for (const candidate of candidates) {
             const [cx, cy] = centre(candidate.rect);
             const along = (cx - fx) * direction[0] + (cy - fy) * direction[1];
-            // Only controls clearly past the focused one's edge count: a row neighbour a few
-            // pixels higher (focus scaling, mixed button sizes) must not win Up/Down.
-            if (along <= Math.max(4, (direction[0] ? from.width : from.height) / 2)) continue;
+            // A row neighbour a few pixels higher (focus scaling, mixed button sizes) must not win
+            // Up/Down: the centres must be at least half the smaller of the two controls apart along
+            // the axis. Using the smaller one keeps a control inside a tall region (Clear inside the
+            // debug log) reachable from that region.
+            const axis = r => direction[0] ? r.width : r.height;
+            if (along <= Math.max(4, Math.min(axis(from), axis(candidate.rect)) / 2)) continue;
             const cross = Math.abs(direction[0] ? cy - fy : cx - fx);
             const score = along + cross * 2;
             if (score < bestScore) { bestScore = score; best = candidate; }
