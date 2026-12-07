@@ -382,3 +382,132 @@ test('connection descriptor marks the address secret and details off by default'
     assert.equal(CONNECTION.fields.find(f => f.key === 'shareDetails').default, false);
     assert.equal(CONNECTION.docs, 'docs/CALENDAR.adoc');
 });
+
+// ---------- review follow-ups: hangs, cost, budgets, pinning ----------
+
+test('feeds that make ical.js loop forever are killed at the deadline and the next question still works', async () => {
+    const hostileZone = ['BEGIN:VTIMEZONE', 'TZID:Hostile Zone', 'BEGIN:STANDARD', 'DTSTART:16010101T020000', 'TZOFFSETFROM:+0100', 'TZOFFSETTO:+0000', 'RRULE:FREQ=SECONDLY', 'END:STANDARD', 'END:VTIMEZONE'].join('\r\n');
+    const feeds = {
+        never: ics(vevent({ UID: 'a', SUMMARY: 'S', DTSTART: '20200101T000000Z', RRULE: 'FREQ=DAILY;BYMONTH=2;BYMONTHDAY=30' })),
+        neverSecondly: ics(vevent({ UID: 'b', SUMMARY: 'S', DTSTART: '20200101T000000Z', RRULE: 'FREQ=SECONDLY;BYMONTH=2;BYMONTHDAY=30' })),
+        zone: ics(hostileZone, vevent({ UID: 'c', SUMMARY: 'S', DTSTART: ';TZID=Hostile Zone:20261208T090000', DTEND: ';TZID=Hostile Zone:20261208T100000' }))
+    };
+    for (const [name, body] of Object.entries(feeds)) {
+        let current = body;
+        const cal = createCalendar({ config: settings(), fetchImpl: async () => new Response(current), refusal: lan, now: () => NOW, workerDeadlineMs: 800, cacheMs: 0 });
+        const started = Date.now();
+        const result = await cal.call('calendar_events', { when: 'tomorrow' });
+        assert.ok(Date.now() - started < 3000, `${name} returned in time`);
+        assert.equal(result.status, 'unavailable', name);
+        assert.deepEqual(result.problems, [{ calendar: 'Family', code: 'timeout' }], name);
+        current = FAMILY; // a fresh worker answers the next question
+        assert.equal((await cal.call('calendar_events', { when: 'tomorrow' })).events.length, 4, name);
+        cal.close();
+    }
+});
+
+test('large ordinary feeds stay fast: exceptions are indexed once and parsed feeds are reused', async () => {
+    const events = [];
+    for (let i = 0; i < 3000; i++) events.push(vevent({ UID: `one-${i}`, SUMMARY: `Thing ${i}`, DTSTART: `2018${String(1 + (i % 12)).padStart(2, '0')}${String(1 + (i % 28)).padStart(2, '0')}T100000Z`, DURATION: 'PT1H' }));
+    for (let i = 0; i < 1500; i++) {
+        events.push(vevent({ UID: `series-${i}`, SUMMARY: `Weekly ${i}`, DTSTART: ';TZID=Europe/London:20250106T090000', DURATION: 'PT30M', RRULE: 'FREQ=WEEKLY' }));
+        events.push(vevent({ UID: `series-${i}`, SUMMARY: `Weekly ${i} moved`, 'RECURRENCE-ID': ';TZID=Europe/London:20261214T090000', DTSTART: ';TZID=Europe/London:20261215T090000', DURATION: 'PT30M' }));
+    }
+    // The old per-question cost was quadratic (over 40 s for this feed); generous limits keep CI stable.
+    const cal = createCalendar({ config: settings(), fetchImpl: async () => new Response(ics(...events)), refusal: lan, now: () => NOW, workerDeadlineMs: 10000 });
+    let started = Date.now();
+    const first = await cal.call('calendar_events', { when: 'today' });
+    const firstMs = Date.now() - started;
+    assert.equal(first.status, 'ok');
+    assert.ok(!first.incomplete);
+    assert.ok(firstMs < 6000, `first question took ${firstMs} ms`);
+    started = Date.now();
+    const again = await cal.call('calendar_events', { date: '2026-12-15' });
+    assert.ok(Date.now() - started < firstMs, 'the parsed feed is reused');
+    assert.equal(again.truncated, true);
+    cal.close();
+});
+
+test('a cut-short expansion is flagged, never spoken as "nothing on"; one malformed event is skipped', async () => {
+    const { cal } = calendar(ics(vevent({ UID: 'h', SUMMARY: 'Every hour', DTSTART: '19900101T000000Z', DURATION: 'PT5M', RRULE: 'FREQ=HOURLY;COUNT=400000' })));
+    const result = await cal.call('calendar_events', { when: 'tomorrow' });
+    assert.equal(result.incomplete, true);
+    assert.match(result.note, /may be incomplete/);
+    assert.deepEqual(result.problems, [{ calendar: 'Family', code: 'incomplete' }]);
+    const broken = FAMILY.replace('END:VCALENDAR', vevent({ UID: 'bad', SUMMARY: 'Bad', DTSTART: 'garbage' }) + '\r\nEND:VCALENDAR');
+    const partial = await calendar(broken).cal.call('calendar_events', { when: 'tomorrow' });
+    assert.equal(partial.status, 'ok');
+    assert.equal(partial.events.length, 4);
+    assert.equal(partial.incomplete, true);
+});
+
+test('home-network feeds are fetched from the addresses the check resolved (pinned), not resolved again', async t => {
+    const http = require('node:http');
+    const server = http.createServer((req, res) => { res.writeHead(req.url === `/${SECRET}.ics` ? 200 : 404, { 'content-type': 'text/calendar' }); res.end(FAMILY); });
+    await new Promise(r => server.listen(0, '127.0.0.1', r));
+    t.after(() => server.close());
+    const { port } = server.address();
+    let lookups = 0;
+    const lookup = async () => (++lookups === 1 ? [{ address: '127.0.0.1', family: 4 }] : [{ address: '203.0.113.9', family: 4 }]);
+    const cal = createCalendar({ config: validConfig({ calendars: [{ name: 'Home', url: `http://nas:${port}/${SECRET}.ics` }] }), fetchImpl: async () => { throw new Error('fetch must not be used for a pinned feed'); }, refusal: endpointRefusal, lookup, now: () => NOW });
+    const result = await cal.call('calendar_events', { when: 'tomorrow' });
+    assert.equal(result.status, 'ok');
+    assert.equal(result.events.length, 4);
+    assert.equal(lookups, 1, 'resolved once, by the check');
+    noLeak(result);
+    const redirect = http.createServer((req, res) => { res.writeHead(302, { location: 'http://203.0.113.9/' }); res.end(); });
+    await new Promise(r => redirect.listen(0, '127.0.0.1', r));
+    t.after(() => redirect.close());
+    const moved = createCalendar({ config: validConfig({ calendars: [{ name: 'Home', url: `http://nas:${redirect.address().port}/x.ics` }] }), refusal: endpointRefusal, lookup: async () => [{ address: '127.0.0.1', family: 4 }], now: () => NOW });
+    assert.deepEqual((await moved.call('calendar_events', { when: 'tomorrow' })).problems, [{ calendar: 'Home', code: 'unreachable' }]);
+    cal.close(); moved.close();
+});
+
+test('overnight events say when they started; duplicate-UID series, leap days and UTC RECURRENCE-IDs are right', async () => {
+    const feed = ics(
+        vevent({ UID: 'night', SUMMARY: 'Sleepover', DTSTART: ';TZID=Europe/London:20261207T220000', DTEND: ';TZID=Europe/London:20261208T100000' }),
+        vevent({ UID: 'dup', SUMMARY: 'Bins', DTSTART: ';TZID=Europe/London:20261208T070000', DURATION: 'PT15M' }),
+        vevent({ UID: 'dup', SUMMARY: 'Recycling', DTSTART: ';TZID=Europe/London:20261208T071500', DURATION: 'PT15M' }),
+        vevent({ UID: 'leap', SUMMARY: 'Leap birthday', 'DTSTART;VALUE=DATE': '20240229', RRULE: 'FREQ=YEARLY' }),
+        vevent({ UID: 'yoga', SUMMARY: 'Yoga', DTSTART: ';TZID=Europe/London:20261201T090000', DTEND: ';TZID=Europe/London:20261201T100000', RRULE: 'FREQ=WEEKLY' }),
+        vevent({ UID: 'yoga', SUMMARY: 'Yoga (late)', 'RECURRENCE-ID': ':20261208T090000Z', DTSTART: ';TZID=Europe/London:20261208T110000', DTEND: ';TZID=Europe/London:20261208T120000' })
+    );
+    const { cal } = calendar(feed);
+    const tue = (await cal.call('calendar_events', { when: 'tomorrow' })).events;
+    assert.deepEqual(tue.map(e => `${e.startDay || ''}|${e.start} ${e.title}`), ['Monday 7 December|10pm Sleepover', '|7am Bins', '|7:15am Recycling', '|11am Yoga (late)']);
+    assert.deepEqual((await cal.call('calendar_events', { date: '2027-03-01' })).events, [], 'no leap birthday on 1 March');
+    const later = createCalendar({ config: settings(), fetchImpl: async () => new Response(feed), refusal: lan, now: () => Date.parse('2027-12-01T12:00:00Z') });
+    assert.deepEqual((await later.call('calendar_events', { date: '2028-02-29' })).events.map(e => e.title), ['Leap birthday']);
+    later.close();
+});
+
+test('fast-forward never invents an occurrence for long events whose DTSTART does not match the rule', async () => {
+    // Starts on a Wednesday but repeats on Mondays, each lasting four days.
+    const feed = ics(vevent({ UID: 'trip', SUMMARY: 'Trip', DTSTART: '20200101T090000Z', DURATION: 'P4D', RRULE: 'FREQ=DAILY;BYDAY=MO' }));
+    const { cal } = calendar(feed);
+    for (const date of ['2026-12-05', '2026-12-06', '2026-12-12', '2026-12-13']) assert.deepEqual((await cal.call('calendar_events', { date })).events, [], date);
+    assert.deepEqual((await cal.call('calendar_events', { date: '2026-12-10' })).events.map(e => e.startDay), ['Monday 7 December']);
+});
+
+test('morning summary retries a refused or failed offer within the window', async () => {
+    let now = Date.parse('2026-12-08T07:31:00Z'), accept = false, down = true;
+    const offered = [];
+    const skill = { settings: () => validConfig({ calendars: [{ url: FEED }], morningSummary: '07:30' }), today: async () => down ? { ok: false, events: [] } : { ok: true, events: [], timeZone: 'Europe/London' } };
+    const summary = new MorningSummary({ skill, offer: text => { offered.push(text); return accept; }, now: () => now });
+    assert.equal(await summary.tick(), false, 'feed down');
+    now += 60000; down = false;
+    assert.equal(await summary.tick(), false, 'waits five minutes before retrying');
+    now += 5 * 60000;
+    assert.equal(await summary.tick(), false, 'offer refused (rate limit)');
+    now += 5 * 60000; accept = true;
+    assert.equal(await summary.tick(), true);
+    now += 5 * 60000;
+    assert.equal(await summary.tick(), false, 'once accepted, done for the day');
+    assert.equal(offered.length, 2);
+});
+
+test('clean() strips every invisible and direction-changing character, including tags', () => {
+    const { clean } = core;
+    assert.equal(clean('Den­tist؜ ᠎at⁠⁡⁤ ​nine\u{e0041}\u{e007f}', 80), 'Dentist at nine');
+    assert.equal(clean('a‮b⁦c⁩d﻿', 80), 'abcd');
+});

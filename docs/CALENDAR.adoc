@@ -74,16 +74,20 @@ Like the other services Nod.ie talks to, a calendar feed must be on this compute
 
 === Morning summary
 
-With `"morningSummary": "07:30"`, Nod.ie offers one short line at or after that time each day (up to two hours late, e.g. after a restart). For example: "Good morning. Today: Bin day, 9:30am Dentist, 4pm Football." The line goes through the normal announcements queue. It plays only while she is on screen, follows the Announcements setting (including the pop-up when away), and holds for the usual time. It carries titles and times only, never places or details.
+With `"morningSummary": "07:30"`, Nod.ie offers one short line at or after that time each day (up to two hours late, e.g. after a restart). If the calendar can't be read or the announcement is refused (for example rate limited), she tries again every five minutes within those two hours. For example: "Good morning. Today: Bin day, 9:30am Dentist, 4pm Football." The line goes through the normal announcements queue. It plays only while she is on screen, follows the Announcements setting (including the pop-up when away), and holds for the usual time. It carries titles and times only, never places or details.
 
 === Limits
 
 * Feeds are cached for 10 minutes. If a refresh fails, a copy up to two hours old is used and marked out of date.
-* Each feed must download within 6 seconds and be at most 5 MB, with at most 10,000 events. A rule that would expand without limit (for example every second) is cut short.
+* Each feed must download within 6 seconds and be at most 5 MB, with at most 10,000 events.
+* Feeds are read in a separate worker thread with a hard deadline of 3.5 seconds per question. Some feed content makes the iCal parser loop forever (for example a rule for 30 February). When that happens the thread is stopped and Nod.ie says the calendar can't be read; she does not freeze. An unchanged feed is parsed once and reused.
+* If reading is cut short (a deadline or step limit), or a malformed event is skipped, the answer is marked as possibly incomplete, so Nod.ie never says the day is free when it might not be.
+* A home-network feed is fetched from exactly the addresses the home-network check resolved, so the name cannot be re-pointed elsewhere between the check and the download.
+* A yearly event on 29 February appears only in leap years.
 * Up to 8 calendars. If one fails, the others are still answered, and the failing calendar is named with a code.
 
 === Settings → Connections and Google sign-in
 
 `calendar-core.cjs` exports a self-contained `CONNECTION` descriptor: id, name, description, fields (the address is marked `secret`, `shareDetails` defaults to off), the docs link, and a `probe()` on the calendar client that returns codes and counts only. When the Settings → Connections registry is on master, register that descriptor there. The registry keeps the address in the keyring, and passes `urlFor(id)` to `createCalendarSkill`, so a calendar entry in the file then needs only `id` and `name`.
 
-A direct Google Calendar connection (calendar.readonly as an optional extra scope on the Google sign-in) is planned. The hook is the `PROVIDERS` map in `calendar-core.cjs`. Until then, use Google's secret iCal address.
+Google sign-in (see the Google chapter) uses the device flow, and Google does not allow Calendar access (`calendar.readonly`) through that flow, so Nod.ie does not ask for it: adding it would make every Google sign-in fail. A Google calendar is added with its secret iCal address instead. The hook for a direct provider, should Google allow it, is the `PROVIDERS` map in `calendar-core.cjs`.

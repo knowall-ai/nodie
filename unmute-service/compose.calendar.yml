@@ -8,4 +8,6 @@ services:
     volumes:
       - ${NODIE_UNMUTE_DIR:?}/calendar-core.cjs:/app/nodie/calendar-core.cjs:ro
       - ${NODIE_UNMUTE_DIR:?}/calendar-mcp.cjs:/app/nodie/calendar-mcp.cjs:ro
+      - ${NODIE_UNMUTE_DIR:?}/calendar-expand.cjs:/app/nodie/calendar-expand.cjs:ro
+      - ${NODIE_UNMUTE_DIR:?}/calendar-worker.cjs:/app/nodie/calendar-worker.cjs:ro
       - ${NODIE_UNMUTE_DIR:?}/../lib/ai-endpoints.js:/app/nodie/ai-endpoints.js:ro

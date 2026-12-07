@@ -15,11 +15,13 @@ const { endpointRefusal, privateIp } = require(fs.existsSync(path.join(__dirname
  * It contains dots, so the shared guard would call it remote: accept it only when every address
  * it resolves to is private.
  */
-function containerRefusal({ lookup = host => dns.lookup(host, { all: true }) } = {}) {
-    return async (value, options) => {
+function containerRefusal({ lookup: fallback = host => dns.lookup(host, { all: true }) } = {}) {
+    return async (value, options = {}) => {
+        // The caller's lookup records the addresses it returns, so the request is pinned to them.
+        const lookup = options.lookup || fallback;
         let url;
         try { url = new URL(value); } catch { return 'bad-url'; }
-        if (url.hostname === 'host.docker.internal' && !options?.allowRemote) {
+        if (url.hostname === 'host.docker.internal' && !options.allowRemote) {
             try { const addresses = await lookup(url.hostname); return addresses.length && addresses.every(a => privateIp(a.address)) ? null : 'remote-host'; }
             catch { return 'dns-failed'; }
         }
