@@ -76,6 +76,7 @@ contextBridge.exposeInMainWorld('nodie', {
     // Her speaker button, so replies spoken for Sofa (from main) honour a mute.
     reportSpeakerMuted: muted => ipcRenderer.send('speaker-muted', muted === true),
     nowPlaying: () => ipcRenderer.invoke('now-playing'),
+    logTurn: metrics => ipcRenderer.invoke('turn-metrics', metrics),
     voiceTurn: async (audio) => {
         const result = await ipcRenderer.invoke('voice-turn', audio);
         if (result.failure) { const error = new Error(result.failure.error); error.code = result.failure.code; throw error; }

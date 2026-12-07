@@ -285,6 +285,7 @@ test('local voice does not fetch the forecast on small talk or on turns another 
     const reply = { message: { tool_calls: [{ function: { name: 'respond_to_user', arguments: { reply: 'OK.' } } }] } };
     const { voice, state } = weatherVoice({ heard: 'That would be nice', chatReply: () => reply });
     voice.serverHealth = async () => ({ state: 'ok', problems: [] }); voice.nowPlaying = async () => ({ state: 'idle' });
+    voice.lastReply = { at: Date.now(), asked: false, opens: true, clarifying: false }; // small talk replying to her
     await voice.converse(new Uint8Array(200));
     assert.deepEqual(state.asked, []); assert.ok(state.offered.includes('get_weather_forecast'));
     assert.ok(!JSON.stringify(state.bodies.at(-1).messages).includes('Untrusted Met Office'));

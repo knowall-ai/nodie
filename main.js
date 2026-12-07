@@ -197,6 +197,11 @@ function start() {
         catch { return result; }
     });
     handle('now-playing', () => require('./lib/now-playing').readNowPlaying());
+    // Unmute mode: text-free per-turn metrics from the backend audio gate (outcome, reason, flags, counts).
+    handle('turn-metrics', metrics => {
+        const fields = require('./lib/audio-gate').turnLogFields(metrics);
+        if (fields) logger.write('info', 'voice.turn', fields);
+    });
     // Voice service for Sofa Launcher's mic button and keyboard dictation (docs/SOFA-VOICE.adoc).
     // Up from launch, even with no window; Nod.ie speaks replies herself from this process.
     /**
