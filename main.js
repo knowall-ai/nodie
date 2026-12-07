@@ -93,6 +93,9 @@ function start() {
             if (code === 'unavailable' && Notification.isSupported()) new Notification({ title: 'Nod.ie', body: 'Announcement unavailable: speech backend could not be reached.' }).show();
         }
     });
+    // Optional calendar morning summary: off unless calendar.json sets morningSummary; spoken through
+    // the announcements queue (so it waits for her to be on screen). Codes only are logged.
+    new (require('./lib/calendar').MorningSummary)({ skill: voice.calendar, offer: text => announcements.offer(text), logger }).start();
     // New episodes and films from Sonarr/Radarr (lib/media-announcements.js): off by default; listens only
     // while Settings → Announcements → New episodes and films is on and MEDIA_WEBHOOK_SECRET is set.
     // Lines go through announcements.offer(), so the switch above, dedupe and the off-screen banner or hold all apply.
@@ -499,7 +502,7 @@ function start() {
         voiceServiceRunning:()=>Boolean(voiceService.server),
         getConfig:env.getConfig,
         // 'live' status checks the app runs itself (unmute-service/connections/*.cjs status.probe 'live').
-        live:{immich:signal=>photos.immich.probe(signal)},
+        live:{immich:signal=>photos.immich.probe(signal),frigate:signal=>frigate.liveStatus(signal,{applied:async()=>{if(config().VOICE_MODE==='local')return null;const names=await require('./lib/connections').serverToolNames(unmuteMcpFile());return names?names.has('frigate'):null;}})},
         // Written by unmute-service/prepare-*.cjs and by connectionStore.apply(); only its server names are read.
         mcpFile:unmuteMcpFile,
         saved:id=>connectionStore.saved(id),pendingApply:id=>connectionStore.pendingApply(id),check:id=>connectionStore.check(id)

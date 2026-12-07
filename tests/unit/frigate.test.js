@@ -354,3 +354,93 @@ test('local voice offers door_activity only on door turns, and a missing config 
     const result = await voice.converse(new Uint8Array(200));
     assert.ok(offered.includes('door_activity')); assert.equal(result.reply, 'Nobody came.'); assert.match(toolResult, /"source":"frigate"/);
 });
+
+test('Settings row: the watcher\'s real state through the live probe, in Frigate\'s own words', async t => {
+    const { createConnections, publicStatus } = require('../../lib/connections');
+    const manifest = registry.byId('frigate');
+    assert.equal(manifest.status.probe, 'live');
+    const copy = require('../../modules/settings-copy');
+    // Not running: why, from the setup file as it is now.
+    const idle = (load, extra = {}) => new FrigateWatcher({ load, announce: () => true, timers: { setTimeout: () => 0, clearTimeout: () => {} }, ...extra });
+    const failing = code => () => { throw Object.assign(new Error(code), { code }); };
+    assert.deepEqual(await idle(failing('not-configured')).liveStatus(), { state: 'not-set-up', place: 'here' });
+    assert.deepEqual(await idle(failing('invalid-config')).liveStatus(), { state: 'needs-fixing', detail: 'invalid', place: 'here' });
+    assert.deepEqual(await idle(failing('not-private')).liveStatus(), { state: 'needs-fixing', detail: 'not-private', place: 'here' });
+    assert.deepEqual(await idle(() => cfg).liveStatus(), { state: 'set-up', detail: 'not-started', place: 'here' }, 'set up after launch: restart to start');
+    // Running: the last poll, before the first poll one read-only probe.
+    // The first poll is still running (its events request held open), so the row tests Frigate itself.
+    const h = watcherHarness();
+    let releasePoll;
+    const held = new Promise(r => { releasePoll = r; });
+    h.watcher.fetchImpl = async url => { const u = new URL(url); h.calls.push({ url: u }); if (u.pathname === '/api/version') return new Response('0.14'); await held; return Response.json([]); };
+    h.watcher.start();
+    assert.deepEqual(await h.watcher.liveStatus(), { state: 'connected', detail: 'tested', place: 'here' }, 'first answer from a test');
+    assert.equal(h.calls.filter(c => c.url.pathname === '/api/version').length, 1);
+    // Settings refreshes reuse the test answer for a short while, then test again.
+    for (let i = 0; i < 3; i++) await h.watcher.liveStatus();
+    assert.equal(h.calls.filter(c => c.url.pathname === '/api/version').length, 1, 'cached: no request per refresh');
+    h.tick(16000); await h.watcher.liveStatus();
+    assert.equal(h.calls.filter(c => c.url.pathname === '/api/version').length, 2, 'tested again after the cache');
+    // After the first poll: the poller's own health, with no request of its own.
+    releasePoll(); await h.check();
+    const before = h.calls.length;
+    assert.deepEqual(await h.watcher.liveStatus(), { state: 'connected', place: 'here' });
+    assert.equal(h.calls.length, before, 'reads poller health, sends nothing');
+    // A TLS failure is told apart from not answering.
+    const tls = watcherHarness(); tls.watcher.start(); tls.watcher.poller.health = () => ({ state: 'failing', failures: 1, lastCode: 'tls' });
+    assert.deepEqual(await tls.watcher.liveStatus(), { state: 'unreachable', detail: 'tls', place: 'here' });
+    const states = [[async () => new Response('', { status: 401 }), { state: 'needs-fixing', detail: 'refused' }], [async () => { throw new TypeError('fetch failed'); }, { state: 'unreachable', detail: 'backing-off' }]];
+    for (const [fetchImpl, want] of states) {
+        const w = watcherHarness(); w.watcher.fetchImpl = fetchImpl; await w.begin();
+        assert.deepEqual(await w.watcher.liveStatus(), { ...want, place: 'here' });
+    }
+    const remote = new FrigateWatcher({ load: () => validConfig({ ...RAW, url: 'http://frigate.example:5000' }), lookup: async () => [{ address: '203.0.113.9', family: 4 }], fetchImpl: async () => Response.json([]), announce: () => true, timers: { setTimeout: () => 0, clearTimeout: () => {} } });
+    remote.start(); await remote.poller.poll();
+    assert.deepEqual(await remote.liveStatus(), { state: 'needs-fixing', detail: 'remote-host', place: 'here' });
+    const insecure = new FrigateWatcher({ load: () => validConfig({ ...RAW, url: 'http://203.0.113.9:5000' }), allowRemote: () => true, fetchImpl: async () => Response.json([]), announce: () => true, timers: { setTimeout: () => 0, clearTimeout: () => {} } });
+    insecure.start(); await insecure.poller.poll();
+    assert.deepEqual(await insecure.liveStatus(), { state: 'needs-fixing', detail: 'insecure-remote', place: 'here' });
+    // Through Settings: only fixed codes leave, and every detail has Frigate's own words.
+    const row = await createConnections({ live: { frigate: async () => ({ state: 'unreachable', detail: 'backing-off', place: 'here', address: 'http://secret.lan' }) } }).status();
+    assert.deepEqual(row.items.find(i => i.id === 'frigate'), { id: 'frigate', state: 'unreachable', detail: 'backing-off', place: 'here' });
+    for (const detail of ['not-started', 'tested', 'not-applied', 'tls', 'backing-off', 'remote-host', 'insecure-remote', 'refused', 'invalid', 'not-private']) {
+        assert.equal(publicStatus('frigate', { state: 'needs-fixing', detail }).detail, detail);
+        assert.equal(copy.connectionStatus({ id: 'frigate', state: 'needs-fixing', detail }, manifest.copy).line, manifest.copy.details[detail], detail);
+    }
+    // main.js hands Settings the watcher's own status.
+    const main = fs.readFileSync(path.join(__dirname, '../../main.js'), 'utf8');
+    assert.match(main, /frigate:signal=>frigate\.liveStatus\(signal,\{applied:/);
+    assert.match(main, /serverToolNames\(unmuteMcpFile\(\)\);return names\?names\.has\('frigate'\)/);
+});
+
+test('Settings row: the test uses Settings\' own signal, so a closed Settings stops it', async () => {
+    let seen;
+    const h = watcherHarness();
+    // Every request hangs until cancelled; only the test's own request (/api/version) is watched.
+    h.watcher.fetchImpl = (url, { signal }) => { if (new URL(url).pathname === '/api/version') seen = signal; return new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason))); };
+    h.watcher.start();
+    const controller = new AbortController();
+    const pending = h.watcher.liveStatus(controller.signal);
+    for (let i = 0; i < 20 && !seen; i++) await new Promise(r => setImmediate(r));
+    assert.ok(seen && !seen.aborted);
+    controller.abort();
+    assert.ok(seen.aborted, 'the request is cancelled with Settings');
+    assert.equal((await pending).state, 'unreachable');
+});
+
+test('Settings row in Unmute mode: a valid setup the voice service was not given reads Needs fixing (not applied)', async () => {
+    const h = watcherHarness();
+    await h.begin();
+    assert.deepEqual(await h.watcher.liveStatus(undefined, { applied: async () => false }), { state: 'needs-fixing', detail: 'not-applied', place: 'server' });
+    assert.deepEqual(await h.watcher.liveStatus(undefined, { applied: async () => true }), { state: 'connected', place: 'here' });
+    assert.deepEqual(await h.watcher.liveStatus(undefined, { applied: async () => null }), { state: 'connected', place: 'here' }, 'local voice or no mcp.json: unchanged');
+    assert.deepEqual(await h.watcher.liveStatus(undefined, { applied: async () => { throw new Error('unreadable'); } }), { state: 'connected', place: 'here' });
+    const idle = new FrigateWatcher({ load: () => cfg, announce: () => true });
+    assert.deepEqual(await idle.liveStatus(undefined, { applied: async () => false }), { state: 'needs-fixing', detail: 'not-applied', place: 'server' });
+    // A connection problem matters in both modes, so it comes first.
+    const failing = watcherHarness(); failing.watcher.fetchImpl = async () => new Response('', { status: 401 }); await failing.begin();
+    assert.deepEqual(await failing.watcher.liveStatus(undefined, { applied: async () => false }), { state: 'needs-fixing', detail: 'refused', place: 'here' });
+    // And through Settings the detail and place are kept.
+    const { publicStatus } = require('../../lib/connections');
+    assert.deepEqual(publicStatus('frigate', { state: 'needs-fixing', detail: 'not-applied', place: 'server' }), { id: 'frigate', state: 'needs-fixing', detail: 'not-applied', place: 'server' });
+});

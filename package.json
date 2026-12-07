@@ -34,6 +34,7 @@
     "electron-store": "^8.1.0",
     "eventsource": "^4.0.0",
     "form-data": "^4.0.3",
+    "ical.js": "2.2.1",
     "node-fetch": "^3.3.2",
     "opus-recorder": "^8.0.5",
     "ws": "8.21.3"

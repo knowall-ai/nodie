@@ -31,6 +31,7 @@ The optional CPU voice uses Kokoro and two inference threads. Run `bash scripts/
   - Docker container status, read only
   - Doorbell and parcel announcements ([doorbell](docs/DOORBELL.adoc))
   - Downloads progress, read only ([downloads](docs/DOWNLOADS.adoc))
+  - Family calendar: what's on today and tomorrow, read only ([calendar](docs/CALENDAR.adoc))
   - Family photo slideshows from Immich, read only ([Immich photos](docs/IMMICH.adoc))
   - Frigate door cameras: "Someone's at the front door" with a picture, and door history ([Frigate](docs/FRIGATE.adoc))
   - Home Assistant devices and music in any room ([Home Assistant](docs/HOME-ASSISTANT.adoc))
@@ -58,6 +59,7 @@ Controls need her name at the start of the sentence; ordinary questions do not. 
 | "Nodie, what was I watching on YouTube?" / "Nodie, put it back on" | Sofa watch history |
 | "Will it rain tomorrow?" / "Nodie, turn the lounge lights off" | Weather / Home Assistant, where configured |
 | "Nodie, play some jazz in the kitchen" / "pause the music" | Music through Home Assistant speakers, where allowed |
+| "What's on tomorrow?" / "When's Sam's dentist appointment?" | Calendar (read only), where configured |
 | "Nodie, show photos from last Christmas" / "Nodie, show me pictures of the beach" | Full-screen family photo slideshow from Immich, where configured (Left/Right browse, Back closes) |
 | "Was anyone at the door this afternoon?" / "Who is it?" | Frigate door cameras, where configured |
 | "Nodie, request Dune Part Two" / "What have we requested?" | Jellyseerr: she says the exact title back and requests it only after your yes |

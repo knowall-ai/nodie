@@ -6,7 +6,8 @@
 
 /**
  * Clean one external string: NFKC, control characters to spaces, format characters (bidi
- * overrides, zero-width), private-use and lone surrogates removed, markup characters (< > `)
+ * overrides, zero-width), every other invisible default-ignorable code point (the unassigned rest
+ * of the tag block, U+2065, fillers, variation selectors), private-use and lone surrogates removed, markup characters (< > `)
  * to spaces, whitespace collapsed, then capped. Returns '' for nothing.
  *   max: character cap (default 200); ellipsis: end a cut string with … (default true)
  */
@@ -15,7 +16,7 @@ function cleanText(value, { max = 200, ellipsis = true } = {}) {
     // NFKC, except for the … this function adds itself, so cleaning twice changes nothing.
     const text = String(value).split('…').map(part => part.normalize('NFKC')).join('…')
         .replace(/\p{Cc}/gu, ' ')
-        .replace(/[\p{Cf}\p{Co}\p{Cs}]/gu, '')
+        .replace(/[\p{Cf}\p{Co}\p{Cs}\p{Default_Ignorable_Code_Point}]/gu, '')
         .replace(/[<>`]/g, ' ')
         .replace(/\s+/g, ' ').trim();
     if (text.length <= max) return text;

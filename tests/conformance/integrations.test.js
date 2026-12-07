@@ -67,12 +67,16 @@ describe('integration conformance', { concurrency: true }, () => {
             await t.test('refuses public addresses without connecting', { skip: internet ? 'an internet API names its one host; nothing else is reachable' : false }, async () => {
                 fake.reset('normal');
                 // Each address is routed to the fake: a bridge that skipped the check would be answered,
-                // and the fake would see the request.
+                // and the fake would see the request. The https forms too: a rule that only refuses plain
+                // http off the home network must not stand in for the host check (any connection counts).
                 const dns = { 'media.example.com': [PUBLIC, PUBLIC], 'public-name': [PUBLIC, PUBLIC] };
-                for (const base of [`http://${PUBLIC}:${fake.port}`, `http://media.example.com:${fake.port}`, `http://public-name:${fake.port}`]) {
+                const hosts = [PUBLIC, 'media.example.com', 'public-name'];
+                for (const base of ['http', 'https'].flatMap(scheme => hosts.map(host => `${scheme}://${host}:${fake.port}`))) {
+                    fake.reset('normal');
                     const out = await bridge(readName, readArgs, { base, dns, routes: [PUBLIC] });
                     assert.ok(!fixture.ok(out.result), `${base} must be refused: ${out.text.slice(0, 200)}`);
                     assert.equal(fake.requests.length, 0, `${base} was contacted`);
+                    assert.equal(fake.connections, 0, `${base} was connected to`);
                 }
             });
 

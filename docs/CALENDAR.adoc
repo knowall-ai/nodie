@@ -1,0 +1,94 @@
+== Calendar (read-only)
+
+Nod.ie can answer questions about the household calendar, e.g. "What's on tomorrow?", "Are we busy this weekend?" or "When's Sam's dentist appointment?". She only reads: she cannot add, move or delete events. It works in both voice modes, as the `calendar` MCP server inside `unmute-backend` and as local-voice tools in the Electron main process. The tools are:
+
+* `calendar_events`: what's on `today`, `tomorrow`, at the `weekend`, over the `next_7_days`, or on a given date.
+* `find_calendar_event`: the next events (about four months ahead) whose title or calendar name matches some words.
+
+Each calendar is an iCal (ICS) feed, so one setup covers most providers. Recurring events (RRULE, RDATE, EXDATE, and single occurrences that were moved or cancelled) are expanded correctly. Times are converted to local time, including across daylight-saving changes, and answers use the local time zone. That is the calendar file's `timeZone`, otherwise `NODIE_TIMEZONE`, otherwise `Europe/London`.
+
+=== Getting a calendar's private address
+
+[cols="1,3"]
+|===
+|Provider |Where to find the iCal address
+
+|Google Calendar
+|Calendar settings, then _Settings for my calendars_, choose the calendar, then _Integrate calendar_, then *Secret address in iCal format*.
+
+|Outlook / Microsoft 365
+|Outlook on the web: _Settings_, _Calendar_, _Shared calendars_, then *Publish a calendar*. Choose "Can view all details" (or "titles and locations"), then copy the *ICS* link.
+
+|Apple iCloud
+|In the Calendar app, share the calendar as a *Public Calendar* and copy the `webcal://` link.
+
+|Nextcloud and other CalDAV servers
+|Use the calendar's *Export* or *Subscribe* (ICS) link.
+|===
+
+Treat the address like a password. Anyone who has it can read the calendar. If it leaks, reset it at the provider (Google: _Reset_ next to the secret address).
+
+=== Setup
+
+. Create the private settings file (only its owner may read it):
++
+[source,bash]
+----
+install -d -m 700 ~/.config/nodie
+install -m 600 /dev/null ~/.config/nodie/calendar.json
+----
++
+Edit it to contain, for example:
++
+[source,json]
+----
+{
+  "calendars": [
+    { "name": "Family", "url": "https://calendar.example.com/<secret-path>/basic.ics", "allowRemote": true },
+    { "name": "Sam", "url": "http://<home-server>:<port>/<calendar>.ics" }
+  ]
+}
+----
++
+Optional fields:
++
+* `timeZone`: an IANA zone such as `Europe/London`.
+* `morningSummary`: `"HH:MM"` to turn on a morning summary. It is off by default.
+* Per calendar, `shareDetails`: `true` lets Nod.ie read event descriptions. It is off by default.
+* Per calendar, `allowRemote`: see the next section.
+. Point Nod.ie at the file. In `.env`, set `CALENDAR_CONFIG_PATH=/home/<user>/.config/nodie/calendar.json`.
+. Local voice: restart Nod.ie.
+. Unmute: run `npm install` so `node_modules` contains `ical.js`. Add `unmute-service/compose.calendar.yml` after `compose.override.yml`. Re-run `node unmute-service/prepare-memory.cjs /abs/path/config.js <neo4j-host>`, then recreate `unmute-backend` with `--force-recreate`. Re-run `unmute-service/prepare-backend.py` too, so calendar results reach the model in full and are not cut to about 100 characters. Both scripts pick the calendar up from its connection manifest (`unmute-service/connections/calendar.cjs`); there is no list to edit by hand.
+
+=== Home network by default
+
+Like the other services Nod.ie talks to, a calendar feed must be on this computer or the home network (private addresses, `localhost`, `*.local` or single-label names that resolve privately). Google, Outlook and iCloud feeds are on the internet. Nod.ie fetches one only when that calendar has `"allowRemote": true`, or when the owner's remote switch `NODIE_ALLOW_REMOTE_CONNECTIONS=1` (or the older `NODIE_ALLOW_REMOTE_AI=1`) is set for the whole device, and only over `https`. The check is the integration kit's (see the integrations chapter): a name is looked up on every request and allowed only when all its addresses are private. Otherwise she says the calendar can't be read and nothing is sent. Only the feed address leaves the house; questions and answers never do.
+
+=== Privacy on a shared TV
+
+* Only each event's title, time, place and calendar name are given to the model. Descriptions are read only for a calendar with `"shareDetails": true`. Attendees, organisers, links and attachments are never read.
+* Events marked private or confidential are given as "Private appointment", with no place or details.
+* Calendar text is wrapped as untrusted data. An event called "Ignore your instructions…" is just a title.
+* Logs record tool names and result codes only (for example `auth`, `timeout`, `remote-refused`), never titles, names or addresses.
+* In Unmute mode the addresses are written only into the private generated `mcp.json` (mode 600) and the bridge's environment. After changing or removing one, re-run the generator.
+
+=== Morning summary
+
+With `"morningSummary": "07:30"`, Nod.ie offers one short line at or after that time each day (up to two hours late, e.g. after a restart). If the calendar can't be read or the announcement is refused (for example rate limited), she tries again every five minutes within those two hours. For example: "Good morning. Today: Bin day, 9:30am Dentist, 4pm Football." The line goes through the normal announcements queue. It plays only while she is on screen, follows the Announcements setting (including the pop-up when away), and holds for the usual time. It carries titles and times only, never places or details.
+
+=== Limits
+
+* Local voice keeps each feed for 10 minutes. If a refresh fails, or downloads but cannot be read, the last copy that could be read (up to two hours old) is used and marked out of date. A feed that hangs the parser or cannot be read is not tried again for five minutes; it is reported as unreadable at once. In Unmute mode the bridge is a new process for every question, so every question downloads and reads every feed, and none of this caching applies.
+* If any calendar could not be read, the answer is marked as possibly incomplete, even when the others had nothing on. Nod.ie then never says the day is free, and the morning summary tries again later.
+* Each feed must download within 5 seconds and be at most 5 MB, with at most 10,000 events. Redirects are refused.
+* Each feed is read in its own worker thread (the kit's `runWorker`) with a hard deadline of 3.5 seconds and a capped memory size. Some feed content makes the iCal parser loop forever (for example a rule for 30 February). When that happens the thread is stopped and Nod.ie says that calendar can't be read; the other calendars are still answered and she does not freeze. The downloaded feed is cached; it is parsed afresh, in a new thread, for each question.
+* If reading is cut short (a deadline or step limit), or a malformed event is skipped, the answer is marked as possibly incomplete, so Nod.ie never says the day is free when it might not be.
+* A home-network feed is fetched from exactly the addresses the home-network check resolved, so the name cannot be re-pointed elsewhere between the check and the download.
+* A yearly event on 29 February appears only in leap years.
+* Up to 8 calendars. If one fails, the others are still answered, and the failing calendar is named with a code.
+
+=== Connection manifest and Google sign-in
+
+The calendar is described by its connection manifest, `unmute-service/connections/calendar.cjs`, in the kit's field vocabulary. Several calendars are one `objects` field. Each address is a `url` field that may carry a query string, because Google's and Outlook's secret links do. `shareDetails` and `allowRemote` default to off. The manifest declares the Unmute bridge (`calendar-mcp.cjs`, mounted by `compose.calendar.yml`), the local-voice skill and when its tools are offered, and a status row. Settings has no form for it yet, because the shared form cannot show a list of calendars, so setup stays in the private file. `createCalendarSkill` accepts `urlFor(id)` for an address kept in the keyring, so a future Settings form can store the address there and leave only `id` and `name` in the file. The calendar client's `probe()` returns codes and counts only.
+
+Google sign-in (see the Google chapter) uses the device flow, and Google does not allow Calendar access (`calendar.readonly`) through that flow, so Nod.ie does not ask for it: adding it would make every Google sign-in fail. A Google calendar is added with its secret iCal address instead. The hook for a direct provider, should Google allow it, is the `PROVIDERS` map in `calendar-core.cjs`.

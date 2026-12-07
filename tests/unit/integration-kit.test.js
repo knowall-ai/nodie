@@ -207,6 +207,10 @@ test('cleanText strips controls, bidi, zero-width, private-use and markup, and c
     assert.equal(kit.cleanText('abcdef', { max: 4 }), 'abc…');
     assert.equal(kit.cleanText('abcdef', { max: 4, ellipsis: false }), 'abcd');
     assert.equal(kit.cleanText(null), '');
+    // Invisible code points outside Cf (unassigned, fillers, selectors) cannot hide text either.
+    for (const cp of [0xad, 0x34f, 0x61c, 0x115f, 0x180e, 0x200b, 0x2065, 0x3164, 0xfe0f, 0xfeff, 0xe0000, 0xe0001, 0xe0005, 0xe0041, 0xe007f, 0xe01ef]) {
+        assert.equal(kit.cleanText(`a${String.fromCodePoint(cp)}b`), 'ab', cp.toString(16));
+    }
 });
 
 test('envelope frames results as untrusted and keeps them within budget', () => {

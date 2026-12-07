@@ -203,7 +203,8 @@ function code(error) {
  */
 function createFrigate({ config, now = () => Date.now(), allowRemote = () => false, timeoutMs = TIMEOUT_MS, fetchImpl, lookup } = {}) {
     const settings = typeof config === 'function' ? config : () => config;
-    const net = (cfg, options) => ({ headers: cfg.token ? { Authorization: `Bearer ${cfg.token}` } : {}, timeoutMs, allowRemote: allowRemote() === true, ...options, ...kit.transportFor({ fetchImpl, lookup }) });
+    // httpsForRemote: an address outside the home network (only with the owner's switch) must use https, so the token never travels in the clear.
+    const net = (cfg, options) => ({ headers: cfg.token ? { Authorization: `Bearer ${cfg.token}` } : {}, timeoutMs, allowRemote: allowRemote() === true, httpsForRemote: true, ...options, ...kit.transportFor({ fetchImpl, lookup }) });
     const rethrow = error => { throw new FrigateError(code(error)); };
     const budget = ({ deadline, signal } = {}) => ({ ...(deadline ? { deadline } : {}), ...(signal ? { signal } : {}) });
 
@@ -231,9 +232,9 @@ function createFrigate({ config, now = () => Date.now(), allowRemote = () => fal
         return image;
     }
 
-    /** Connection probe for Settings → Connections: a status code only, never a body. */
-    async function probe() {
-        try { const cfg = settings(); await kit.safeFetch(cfg.url + '/api/version', net(cfg, { maxBytes: 1000, accept: 'text/plain' })); return { status: 'ok' }; }
+    /** Connection probe for Settings → Connections: a status code only, never a body. signal: Settings' own deadline. */
+    async function probe({ signal } = {}) {
+        try { const cfg = settings(); await kit.safeFetch(cfg.url + '/api/version', net(cfg, { maxBytes: 1000, accept: 'text/plain', ...budget({ signal }) })); return { status: 'ok' }; }
         catch (error) { return { status: code(error) }; }
     }
 

@@ -1,0 +1,13 @@
+# Optional read-only calendar skill. Apply after compose.override.yml (which mounts the integration
+# kit at /app/nodie/kit), and set CALENDAR_CONFIG_PATH before running prepare-memory.cjs so
+# generated/mcp.json includes it. ical.js comes from the mounted NODIE_NODE_MODULES (run npm install
+# after pulling).
+services:
+  unmute-backend:
+    extra_hosts:
+      - host.docker.internal:host-gateway
+    volumes:
+      - ${NODIE_UNMUTE_DIR:?}/calendar-core.cjs:/app/nodie/calendar-core.cjs:ro
+      - ${NODIE_UNMUTE_DIR:?}/calendar-mcp.cjs:/app/nodie/calendar-mcp.cjs:ro
+      - ${NODIE_UNMUTE_DIR:?}/calendar-expand.cjs:/app/nodie/calendar-expand.cjs:ro
+      - ${NODIE_UNMUTE_DIR:?}/calendar-worker.cjs:/app/nodie/calendar-worker.cjs:ro
