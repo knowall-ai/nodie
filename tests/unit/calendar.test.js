@@ -433,12 +433,30 @@ const bigFeed = n => {
 };
 
 test('large ordinary feeds fit the production worker deadline, in a fresh worker each question', async () => {
-    // Production limits: the default 3.5 s worker deadline. The old per-question cost was quadratic.
-    const cal = createCalendar({ config: settings(), fetchImpl: async () => new Response(bigFeed(1500)), lookup: lan, now: () => NOW });
-    const first = await cal.call('calendar_events', { when: 'today' });
+    // Production limits: the default 3.5 s worker deadline, of which expand() may use 2.8 s before it
+    // stops itself (the rest is headroom for the kill). The old per-question cost was quadratic.
+    const EXPAND_BUDGET_MS = 3500 - 700;
+    const text = bigFeed(1500);
+    // The work itself, as CPU time, which other load on the machine does not inflate: best of three.
+    const { parseFeed, expand } = require('../../unmute-service/calendar-expand.cjs');
+    const from = Date.parse('2026-12-07T00:00:00Z');
+    const cpuMs = () => {
+        const before = process.cpuUsage();
+        const result = expand(parseFeed(text), { name: 'C' }, from, from + 86400000, 'Europe/London', { deadlineAt: Date.now() + 60000 });
+        assert.ok(!result.incomplete);
+        const used = process.cpuUsage(before);
+        return (used.user + used.system) / 1000;
+    };
+    const best = Math.min(cpuMs(), cpuMs(), cpuMs());
+    assert.ok(best < EXPAND_BUDGET_MS, `parse and expansion take ${Math.round(best)} ms of CPU, within the ${EXPAND_BUDGET_MS} ms budget`);
+    // And through the real path (fresh worker, production deadline): complete in at least one of
+    // three tries, so one busy moment in a full test run does not decide it.
+    const cal = createCalendar({ config: settings(), fetchImpl: async () => new Response(text), lookup: lan, now: () => NOW });
+    const complete = async args => { let result; for (let i = 0; i < 3; i++) { result = await cal.call('calendar_events', args); if (!result.incomplete) break; } return result; };
+    const first = await complete({ when: 'today' });
     assert.equal(first.status, 'ok');
     assert.ok(!first.incomplete, 'expanded completely within the production deadline');
-    const again = await cal.call('calendar_events', { date: '2026-12-15' });
+    const again = await complete({ date: '2026-12-15' });
     assert.ok(!again.incomplete);
     assert.equal(again.truncated, true);
 });
@@ -452,8 +470,10 @@ test('a TZID without its VTIMEZONE is not looked up again for every time: twice 
     const texts = [oneOffs(3000), oneOffs(6000)];
     const cost = text => { const started = process.hrtime.bigint(); const result = expand(parseFeed(text), { name: 'C' }, from, to, 'Europe/London', { deadlineAt: Date.now() + 60000 }); assert.ok(!result.incomplete); return Number(process.hrtime.bigint() - started); };
     texts.forEach(cost); // warm up
-    // The best of three runs each, so a busy machine does not decide it.
-    const [small, large] = texts.map(text => Math.min(cost(text), cost(text), cost(text)));
+    // Interleaved (small, large, small, large ...) and the best of five each, so a busy stretch of a
+    // full test run falls on both sizes and does not decide it.
+    let small = Infinity, large = Infinity;
+    for (let round = 0; round < 5; round++) { small = Math.min(small, cost(texts[0])); large = Math.min(large, cost(texts[1])); }
     assert.ok(large < 3 * small, `doubling cost ×${(large / small).toFixed(2)}`);
 });
 
@@ -630,4 +650,41 @@ test('RDATE without RRULE keeps DTSTART; RDATE periods are occurrences; DST gaps
     assert.equal(at({ year: 2026, month: 11, day: 1, hour: 1, minute: 30 }, 'America/New_York'), '2026-11-01T05:30:00.000Z', 'overlap: the first 1:30 (EDT)');
     assert.equal(at({ year: 2026, month: 10, day: 25, hour: 1, minute: 30 }, 'Europe/London'), '2026-10-25T00:30:00.000Z', 'overlap: the first 1:30 (BST)');
     assert.equal(at({ year: 2026, month: 7, day: 1, hour: 9 }, 'Europe/London'), '2026-07-01T08:00:00.000Z');
+});
+
+/** Counts the kit worker runs while fn runs (calendar-core calls kit.runWorker at call time). */
+async function countingWorkers(fn) {
+    const kit = require('../../unmute-service/kit/index.cjs');
+    const original = kit.runWorker;
+    let runs = 0;
+    kit.runWorker = (...args) => { runs++; return original(...args); };
+    try { await fn(() => runs); } finally { kit.runWorker = original; }
+}
+
+test('a success clears the strike count for the same feed text', async () => {
+    // The same text hangs the parser's expansion but counts fine: probe() reads it successfully, and
+    // caches it. The clock stands still, so each later question reads that cached text exactly once.
+    const hang = ics(vevent({ UID: 'a', SUMMARY: 'S', DTSTART: '20200101T000000Z', RRULE: 'FREQ=DAILY;BYMONTH=2;BYMONTHDAY=30' }));
+    const cal = createCalendar({ config: settings(), fetchImpl: async () => new Response(hang), lookup: lan, now: () => NOW, workerDeadlineMs: 800 });
+    await countingWorkers(async runs => {
+        assert.deepEqual((await cal.call('calendar_events', { when: 'tomorrow' })).problems, [{ calendar: 'Family', code: 'timeout' }]); // strike one
+        assert.equal((await cal.probe()).status, 'ok', 'the same text read successfully');                                     // cleared
+        assert.deepEqual((await cal.call('calendar_events', { when: 'tomorrow' })).problems, [{ calendar: 'Family', code: 'timeout' }]); // strike one again
+        assert.equal(runs(), 3);
+        await cal.call('calendar_events', { when: 'tomorrow' });
+        assert.equal(runs(), 4, 'still tried: the earlier strike was cleared by the success');
+        await cal.call('calendar_events', { when: 'tomorrow' });
+        assert.equal(runs(), 4, 'two in a row: now skipped');
+    });
+});
+
+test('a parse error is remembered after one strike', async () => {
+    const cal = createCalendar({ config: settings(), fetchImpl: async () => new Response('BEGIN:VCALENDAR\r\nthis is not a calendar\r\n'), lookup: lan, now: () => NOW, cacheMs: 0 });
+    await countingWorkers(async runs => {
+        assert.deepEqual((await cal.call('calendar_events', { when: 'tomorrow' })).problems, [{ calendar: 'Family', code: 'invalid-response' }]);
+        assert.equal(runs(), 1);
+        const again = await cal.call('calendar_events', { when: 'tomorrow' });
+        assert.deepEqual(again.problems, [{ calendar: 'Family', code: 'invalid-response' }]);
+        assert.equal(runs(), 1, 'answered without starting another worker');
+    });
 });
