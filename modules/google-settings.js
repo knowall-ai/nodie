@@ -15,7 +15,9 @@
     const make = (tag, props = {}, ...children) => { const node = Object.assign(document.createElement(tag), props); node.append(...children); return node; };
     const clean = err => String(err?.message || err).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
     const visible = node => node && !node.disabled && !node.closest('[hidden]') && node.getClientRects().length > 0;
-    let status = null, followed = [], fetched = null;
+    // The YouTube announcer's limit (lib/youtube-channels.js MAX_FOLLOWED).
+    const MAX_FOLLOWED = 30;
+    let status = null, followed = [], fetched = null, channelsIntro = '';
 
     const STATUS_TEXT = {
         checking: 'Checking…',
@@ -37,6 +39,8 @@
         const before = document.activeElement, hadFocus = section.contains(before);
         const state = status?.state || 'checking';
         const signedIn = state === 'signed-in', waiting = state === 'waiting';
+        // Signed out or access removed: the previous account's subscriptions are not shown again.
+        if (!signedIn && fetched) { fetched = null; el('google-channel-list').replaceChildren(); }
         const line = el('google-status');
         line.dataset.state = signedIn ? 'ok' : state === 'unconfigured' ? 'off' : state;
         line.textContent = signedIn ? (status.name ? `Signed in as ${status.name}.` : 'Signed in.') : STATUS_TEXT[state] || STATUS_TEXT.checking;
@@ -54,9 +58,9 @@
         el('google-fetch').hidden = !signedIn;
         el('google-sign-out').hidden = !signedIn;
         el('google-channels').hidden = !(signedIn && fetched);
-        const note = el('google-followed');
-        note.hidden = followed.length === 0;
-        note.textContent = followed.length ? `Nodie tells you about new videos from ${plural(followed.length, 'channel')}.` : '';
+        const note = el('google-followed'), on = followed.filter(channel => channel.enabled).length;
+        note.hidden = on === 0;
+        note.textContent = on ? `Nodie tells you about new videos from ${plural(on, 'channel')}.` : '';
         // The button in use went away (signed in, cancelled): give the remote the next one.
         if (hadFocus && !visible(before)) (['google-cancel', 'google-fetch', 'google-sign-in', 'google-sign-out'].map(el).find(visible) || section).focus();
         publish();
@@ -77,7 +81,7 @@
 
     async function load() {
         const [next, saved] = await Promise.all([api.googleStatus(), api.googleFollowedChannels().catch(() => [])]);
-        followed = Array.isArray(saved) ? saved.filter(channel => channel.enabled) : [];
+        followed = Array.isArray(saved) ? saved : [];
         render(next);
     }
 
@@ -85,7 +89,12 @@
         const boxes = [...el('google-channel-list').querySelectorAll('input[type="checkbox"]')], ticked = boxes.filter(box => box.checked).length;
         el('google-all').checked = boxes.length > 0 && ticked === boxes.length;
         el('google-all').indeterminate = ticked > 0 && ticked < boxes.length;
-        el('google-save').disabled = !fetched;
+        // Nodie follows up to 30 channels, counting ones added some other way: say so before Save.
+        const others = fetched ? followed.filter(channel => !fetched.some(item => item.id === channel.id)).length : 0;
+        const over = ticked + others > MAX_FOLLOWED;
+        el('google-channels-status').textContent = !fetched ? '' : over ? `That's ${plural(ticked + others, 'channel')}. Nodie can follow up to ${MAX_FOLLOWED}: untick ${ticked + others - MAX_FOLLOWED} to save.` : channelsIntro;
+        el('google-channels-status').classList.toggle('note', over);
+        el('google-save').disabled = !fetched || over;
     }
     function showChannels(result) {
         fetched = result.channels;
@@ -98,7 +107,7 @@
             // The TV layout shows On/Off beside a switch (settings-tv.css); these rows arrive after it decorated the page.
             return make('label', { className: 'google-channel' }, box, ...(tv ? [make('span', { className: 'tv-state' })] : []), make('span', { textContent: channel.title }));
         }));
-        el('google-channels-status').textContent = !fetched.length ? "This account doesn't subscribe to any YouTube channels yet."
+        channelsIntro = !fetched.length ? "This account doesn't subscribe to any YouTube channels yet."
             : result.truncated ? `Showing the first ${plural(fetched.length, 'subscription')}. Tick up to 30 channels for Nodie to tell you about.`
                 : `${plural(fetched.length, 'subscription')}. Tick up to 30 channels for Nodie to tell you about.`;
         el('google-all').closest('label').hidden = !fetched.length;
@@ -129,7 +138,7 @@
         const ticked = [...el('google-channel-list').querySelectorAll('input:checked')].map(box => box.dataset.channel);
         // Channels followed some other way (not in this account's subscriptions) are left as they are.
         const saved = await api.googleFollowChannels(fetched, ticked);
-        followed = saved.filter(channel => channel.enabled);
+        followed = saved;
         render();
         ui?.toast('Saved');
     }));

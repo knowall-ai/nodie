@@ -11,8 +11,8 @@ Nodie uses Google's sign-in for TVs and limited-input devices (the OAuth 2.0 dev
 . With the remote, open Settings → Google account and choose *Sign in*.
 . Nodie shows `google.com/device` and a code such as `ABCD-EFGH`.
 . On a phone or computer, go to google.com/device, enter the code, choose the account and allow access.
-. Nodie notices within a few seconds and shows "Signed in". The code lasts about 30 minutes; *Cancel* stops waiting.
-. Choose *Choose channels*, tick up to 30 channels to hear about and choose *Save channels*. New-video announcements also need to be turned on in Settings.
+. Nodie notices within a few seconds and shows "Signed in". The code lasts about 30 minutes; *Cancel* stops waiting. Closing Settings doesn't stop it: Nodie keeps waiting until the code runs out, and reopening Settings shows the same code.
+. Choose *Choose channels*, tick up to 30 channels to hear about and choose *Save channels*.
 
 *Sign out* asks first, then revokes Nodie's access at Google and deletes it from this computer. If Google can't be reached, Nodie is still signed out on this computer. You can also remove access yourself at https://myaccount.google.com/permissions.
 
@@ -61,6 +61,7 @@ No token or client secret ever reaches the Settings page: it sees only the sign-
 === For developers
 
 * `lib/google-account.js`: device flow, refresh, revoke and `subscriptions.list` (paged, 50 a page, at most 500 channels). Each request uses `redirect: 'error'`, a 10-second timeout and a response size cap. Responses are validated strictly. The code to visit must be on `https://google.com` or `https://www.google.com`. When Google says `slow_down`, polling waits 5 seconds longer, as RFC 8628 asks. Scopes are in `SCOPES`. Adding one later (for example Calendar read-only, `https://www.googleapis.com/auth/calendar.readonly`, which the device flow doesn't currently allow) means signing in again.
+* If *Choose channels* says the YouTube Data API isn't turned on, enable *YouTube Data API v3* in the Cloud project (setup step 2).
 * `lib/youtube-channels.js`: applies a choice from the imported subscriptions to `youtubeChannels` (`[{ id, name, enabled, addedAt }]`, as the YouTube announcer stores it). New channels start at `addedAt` = now, so older videos are never announced. The announcer checks each channel's public feed (`https://www.youtube.com/feeds/videos.xml?channel_id=<id>`), which needs no Google token.
 * `modules/google-settings.js` and `#sec-google` in `settings.html`: the Settings section, for the desktop window and the TV panel.
 * Tests: `tests/unit/google-account.test.js` runs every flow against a fake Google.

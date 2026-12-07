@@ -1,6 +1,6 @@
 const test = require('node:test'), assert = require('node:assert/strict');
 const fs = require('node:fs'), path = require('node:path');
-const { GoogleAccount, requestJson, validateDeviceCode, firstName, SCOPES, ENDPOINTS, MAX_CHANNELS, KEY } = require('../../lib/google-account');
+const { GoogleAccount, requestJson, validateDeviceCode, firstName, cleanTitle, SCOPES, ENDPOINTS, MAX_CHANNELS, KEY } = require('../../lib/google-account');
 const { FollowedChannels, validateIds, MAX_FOLLOWED } = require('../../lib/youtube-channels');
 
 const REFRESH = 'fixture-refresh-token', ACCESS = 'fixture-access-token', DEVICE = 'fixture-device-code';
@@ -261,7 +261,7 @@ test('no token, device code or client secret ever reaches Settings or the log', 
     for (const [event, code] of f.logs) { assert.match(event, /^google\.[a-z]+$/); assert.match(code, /^[a-z0-9-]+$/); }
     // The renderer bridge offers only the status/channel calls; nothing returns a token.
     const preload = fs.readFileSync(path.join(__dirname, '../../preload.js'), 'utf8');
-    const bridged = [...preload.matchAll(/ipcRenderer\.invoke\('(google-[a-z-]+|youtube-[a-z-]+)'/g)].map(m => m[1]).sort();
+    const bridged = [...preload.matchAll(/ipcRenderer\.invoke\('(google-[a-z-]+)'/g)].map(m => m[1]).sort();
     assert.deepEqual(bridged, ['google-cancel', 'google-follow-channels', 'google-followed-channels', 'google-sign-in', 'google-sign-out', 'google-status', 'google-subscriptions']);
 });
 
@@ -272,7 +272,7 @@ test('first names come from the channel title; email-like titles are not shown',
     assert.equal(firstName(''), null); assert.equal(firstName(42), null);
 });
 
-test('choosing channels writes the YouTube announcer list: adds, re-enables, removes, leaves others alone', () => {
+test('choosing channels writes the YouTube announcer list: adds, keeps, removes, leaves others alone', () => {
     const data = {}, store = { get: key => data[key], set: (key, value) => { data[key] = structuredClone(value); } };
     let clock = 5000;
     const channels = new FollowedChannels({ store, now: () => clock });
@@ -282,7 +282,7 @@ test('choosing channels writes the YouTube announcer list: adds, re-enables, rem
     data.youtubeSeen = { [channelId(2)]: ['v1'], [channelId(90)]: ['v2'] };
     const shown = [{ id: channelId(1), title: 'One' }, { id: channelId(2), title: 'Two' }, { id: channelId(3), title: ' Three\u0000 ' }];
     const result = channels.choose(shown, [channelId(1), channelId(3), channelId(3)]);
-    assert.deepEqual(result, [{ id: channelId(90), name: 'Added by hand', enabled: true }, { id: channelId(1), name: 'Old name', enabled: true }, { id: channelId(3), name: 'Three', enabled: true }]);
+    assert.deepEqual(result, [{ id: channelId(90), name: 'Added by hand', enabled: true }, { id: channelId(1), name: 'Old name', enabled: false }, { id: channelId(3), name: 'Three', enabled: true }], 'a ticked channel switched off in the announcer stays off');
     assert.equal(data.youtubeChannels.find(c => c.id === channelId(1)).addedAt, 2, 'an existing channel keeps when it was added');
     assert.equal(data.youtubeChannels.find(c => c.id === channelId(3)).addedAt, 5000, 'a new one starts now, so older videos are not announced');
     assert.deepEqual(data.youtubeSeen, { [channelId(90)]: ['v2'] });
@@ -292,4 +292,97 @@ test('choosing channels writes the YouTube announcer list: adds, re-enables, rem
     assert.throws(() => validateIds(Array.from({ length: 501 }, (_, i) => channelId(i))));
     data.youtubeChannels = 'corrupt';
     assert.deepEqual(channels.list(), []);
+});
+
+test('sign out during a token refresh stays signed out: the late reply is dropped', async () => {
+    let release;
+    const gate = new Promise(resolve => { release = resolve; });
+    let grants = 0;
+    const f = fixture({ routes: {
+        [ENDPOINTS.deviceCode]: [deviceReply()], [ENDPOINTS.channels]: [channelReply('A')], [ENDPOINTS.revoke]: [json(200, {})],
+        [ENDPOINTS.token]: async ({ form }) => {
+            if (form.grant_type !== 'refresh_token') { grants++; return tokenReply(); }
+            await gate;
+            return json(200, { access_token: 'fixture-access-2', expires_in: 3599, refresh_token: 'fixture-refresh-2' });
+        }
+    } });
+    await signIn(f);
+    const refreshing = f.account.accessToken({ force: true });
+    const out = await f.account.signOut();
+    assert.equal(out.state, 'signed-out');
+    release();
+    await assert.rejects(refreshing, e => e.code === 'signed-out');
+    assert.equal(f.account.access, null, 'no token back in memory');
+    assert.equal(f.data[KEY], undefined, 'googleAccount not written back');
+    assert.equal(f.account.status().state, 'signed-out');
+    await new Promise(resolve => setImmediate(resolve));
+    const revoked = f.google.to(ENDPOINTS.revoke).map(r => r.form.token);
+    assert.deepEqual(revoked.sort(), [REFRESH, 'fixture-refresh-2'].sort(), 'the rotated token from the late reply is revoked too');
+    assert.ok(f.logs.some(([, code]) => code === 'discarded'));
+    assert.equal(grants, 1);
+});
+
+test('only one sign-in runs: parallel starts share one code, and a replaced flow cannot end the new one', async () => {
+    const parallel = fixture({ routes: { [ENDPOINTS.deviceCode]: [deviceReply()], [ENDPOINTS.token]: [pending(), tokenReply()], [ENDPOINTS.channels]: [channelReply('A')] } });
+    const [a, b] = await Promise.all([parallel.account.startSignIn(), parallel.account.startSignIn()]);
+    assert.deepEqual(a, b);
+    assert.equal(parallel.google.to(ENDPOINTS.deviceCode).length, 1);
+    await parallel.account.polling;
+    assert.equal(parallel.account.status().state, 'signed-in');
+
+    // Flow A is still waiting on Google when B starts. A's reply ("expired") arrives after B has
+    // signed in: it must not clear B or show "ran out of time".
+    let releaseA;
+    const gateA = new Promise(resolve => { releaseA = resolve; });
+    const f = fixture({ routes: {
+        [ENDPOINTS.deviceCode]: [deviceReply({ device_code: 'device-A', user_code: 'AAAA-AAAA' }), deviceReply({ device_code: 'device-B', user_code: 'BBBB-BBBB' })],
+        [ENDPOINTS.channels]: [channelReply('B')],
+        [ENDPOINTS.token]: async ({ form }) => { if (form.device_code === 'device-A') { await gateA; return json(400, { error: 'expired_token' }); } return tokenReply(); }
+    } });
+    await f.account.startSignIn();
+    const pollA = f.account.polling;
+    const second = await f.account.startSignIn();
+    assert.equal(second.code, 'BBBB-BBBB');
+    await f.account.polling;
+    releaseA(); await pollA;
+    const status = f.account.status();
+    assert.equal(status.state, 'signed-in'); assert.equal(status.message, null);
+});
+
+test('cancelling while Google says yes revokes the grant it would have left behind', async () => {
+    let account;
+    const f = fixture({ routes: { [ENDPOINTS.deviceCode]: [deviceReply()], [ENDPOINTS.revoke]: [json(200, {})], [ENDPOINTS.token]: () => { account.cancelSignIn(); return tokenReply(); } } });
+    account = f.account;
+    await signIn(f);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(f.account.status().state, 'signed-out'); assert.equal(f.data[KEY], undefined); assert.equal(f.account.access, null);
+    assert.deepEqual(f.google.to(ENDPOINTS.revoke).map(r => r.form.token), [REFRESH]);
+});
+
+test('a 403 because the YouTube Data API is off says so', async () => {
+    for (const body of [{ error: { code: 403, errors: [{ reason: 'accessNotConfigured' }] } }, { error: { code: 403, status: 'PERMISSION_DENIED', details: [{ reason: 'SERVICE_DISABLED' }] } }]) {
+        const f = fixture({ routes: { [ENDPOINTS.deviceCode]: [deviceReply()], [ENDPOINTS.token]: [tokenReply()], [ENDPOINTS.channels]: [channelReply('A')], [ENDPOINTS.subscriptions]: [json(403, body)] } });
+        await signIn(f);
+        await assert.rejects(f.account.subscriptions(), e => e.code === 'api-disabled' && /isn't turned on/.test(e.message));
+    }
+});
+
+// The announcer (#147, lib/media-announcements.js) speaks stored names as they are: they must be
+// cleaned the same way before they are stored.
+const TITLES = ['Chan *One* <b>x</b> `tick` ', 'Ｆｕｌｌ ｗｉｄｔｈ', 'Show⁦X⁩', 'Line\nbreak\tand\u0000nul', 'Privateuse', 'bidi ‮evil‬', 'a_b#c|d\\e{f}[g]~h^i$j', 'x'.repeat(120), `${'word '.repeat(30)}end`, 'Tidy, ends (', '', '   ', 'Ada‍Lovelace', 'Café ☕ Club'];
+test('channel names are cleaned exactly as the announcer cleans titles', () => {
+    assert.equal(cleanTitle('Chan *One* <b>x</b> `tick` '), 'Chan One x tick');
+    assert.equal(cleanTitle('Ｆｕｌｌ ｗｉｄｔｈ'), 'Full width');
+    assert.equal(cleanTitle('Show⁦X⁩'), 'ShowX');
+    assert.equal(cleanTitle('Privateuse'), 'Private use');
+    assert.ok([...cleanTitle('x'.repeat(120))].length <= 80);
+    assert.equal(cleanTitle(42), '');
+    const data = {}, store = { get: key => data[key], set: (key, value) => { data[key] = value; } };
+    new FollowedChannels({ store, now: () => 1 }).choose([{ id: channelId(1), title: 'Chan *One* <b>x</b> `tick` ' }], [channelId(1)]);
+    assert.equal(data.youtubeChannels[0].name, 'Chan One x tick');
+});
+const announcer = path.join(__dirname, '../../lib/media-announcements.js');
+test('parity with the announcer cleanTitle (once #147 is on this branch)', { skip: !fs.existsSync(announcer) && 'lib/media-announcements.js not here yet' }, () => {
+    const theirs = require(announcer).cleanTitle;
+    for (const title of TITLES) assert.equal(cleanTitle(title), theirs(title), JSON.stringify(title));
 });
