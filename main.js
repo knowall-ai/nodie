@@ -586,7 +586,8 @@ function start() {
     handle('speaker-forget', async () => identityChange(async()=>{await unlinkPeople('voices');return speakerRecognition.store.forget();}), true);
     handle('voice-cancel', () => {voice.cancel();recognitionNames.cancel();});
     handle('get-system-prompt', () => fs.readFileSync(path.join(__dirname, 'SYSTEM-PROMPT.md'), 'utf8'));
-    handle('save-settings', settings => {
+    // One save path for the Settings page and for her own look by voice ("Nodie, switch to your Christmas theme").
+    const saveSettings = settings => {
         let stage = 'validation';
         try {
             validateSettingsPatch(settings);
@@ -605,7 +606,15 @@ function start() {
             logger.write('error', 'settings.failed', { stage, code: stage === 'validation' ? 'invalid-settings' : 'save-failed' });
             throw error;
         }
-    }, true);
+    };
+    handle('save-settings', settings => saveSettings(settings), true);
+    // Her own theme and background by voice (lib/own-background.js): saved exactly as Settings saves them.
+    sofaScreen.own = new (require('./lib/own-background').OwnBackground)({
+        settings: () => config(),
+        save: patch => saveSettings(patch),
+        here: () => !presenceGate.away && Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible()),
+        logger
+    });
     // The microphone the avatar window is capturing from (modules/microphone.js), for Settings' "In use" line.
     let microphoneInUse = null;
     const microphoneValue = value => value && typeof value === 'object' && typeof value.deviceId === 'string' && value.deviceId.length <= 512 && typeof value.label === 'string' && value.label.length <= 256
