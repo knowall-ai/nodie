@@ -1513,3 +1513,44 @@ test('local mode: camera picture-in-picture is a fast path with no model call; o
         assert.match(sofaTool.function.description, /can I see the baby/);
     } finally { await sofa.close(); }
 });
+
+// ---- Near-miss camera names (speech-to-text adds or swaps a letter in a name) ----------------
+const NAMED = [
+    { appId: 'netflix', name: 'Netflix', type: 'app', running: false },
+    { appId: 'youtube', name: 'YouTube', type: 'app', running: true },
+    { appId: 'steam', name: 'Steam', type: 'app', running: false },
+    { appId: 'camera-3', name: 'Robyn’s Cot', type: 'camera', running: false },
+    { appId: 'front-door', name: 'Front door', type: 'camera', running: false },
+    { appId: 'nodie', name: 'Nod.ie', type: 'app', running: true }
+];
+test('near-miss camera names resolve, full screen and picture-in-picture, without loosening app names', async () => {
+    const sofa = await fakeSofa(sofaWith({ list: () => ({ ok: true, tiles: NAMED, screen: 'app', pip: null }) }));
+    try {
+        const screen = new SofaScreen({ file: sofa.file });
+        const last = () => sofa.requests.filter(r => r.cmd !== 'list').at(-1);
+        for (const text of ["Nodie, open Robin's cot", 'Nodie, open Robin’s cot camera', 'Nodie, open Robins cot', "Nodie, show Robin's camera", 'Nodie, open the cot camera',
+            'Nodie, show me Robyn', 'Nodie, show me Robin', "Nodie, show Robin's cot", 'Nodie, can I see the baby']) {
+            const result = await screen.voiceCommand(text);
+            assert.equal(result.say, 'Opening Robyn’s Cot.', text);
+            assert.deepEqual(last(), { v: 1, cmd: 'open', appId: 'camera-3' }, text);
+        }
+        for (const text of ["Nodie, show Robin's cot in the corner", "Nodie, picture in picture Robin's camera", 'Nodie, show me the baby small']) {
+            assert.equal((await screen.voiceCommand(text)).status, 'done', text);
+            assert.deepEqual(last(), { v: 1, cmd: 'pip', inset: 'camera-3' }, text);
+        }
+        // Too far from any name, or an app name with a broad verb: still the model's ("stream" is not Steam).
+        const before = sofa.requests.filter(r => r.cmd !== 'list').length;
+        for (const text of ['Nodie, show me Robert', 'Nodie, put on a stream', 'Nodie, can I see the menu']) assert.deepEqual(await screen.voiceCommand(text), { handled: false }, text);
+        assert.equal(sofa.requests.filter(r => r.cmd !== 'list').length, before);
+    } finally { await sofa.close(); }
+});
+
+test('a camera that is not found is answered with the real cameras, and a short answer opens one (Unmute has no screen tool)', async () => {
+    const sofa = await fakeSofa(sofaWith({ list: () => ({ ok: true, tiles: NAMED, screen: 'app', pip: null }) }));
+    try {
+        const screen = new SofaScreen({ file: sofa.file });
+        assert.deepEqual(await screen.voiceCommand('Nodie, show the kitchen camera'), { handled: true, action: 'open', status: 'not-found', say: "I can't find a camera called kitchen. There's Robyn’s Cot and Front door." });
+        assert.equal((await screen.voiceCommand('the cot one')).say, 'Opening Robyn’s Cot.');
+        assert.deepEqual(sofa.requests.filter(r => r.cmd !== 'list'), [{ v: 1, cmd: 'open', appId: 'camera-3' }]);
+    } finally { await sofa.close(); }
+});
