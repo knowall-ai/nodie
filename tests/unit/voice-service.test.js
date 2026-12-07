@@ -1671,16 +1671,47 @@ test('wakeOnly: only the wake phrase (or nothing) counts as no command', () => {
     for (const t of ['Hey Nodie, open YouTube', 'open YouTube', 'Hey nobody', 'pause']) assert.ok(!wakeOnly(t), t);
 });
 
-test('wake: a wake while another request is running is ignored and it stays armed', async () => {
+test('wake: while she cannot wake (busy), "armed" is never claimed, and a detection then ends the request (logged, woke:false) so Sofa re-arms', async () => {
     const wake = fakeWake({ wakeAt: { start: 0, end: 8000, after: 16000 } });
-    const s = await service({ service: { wake, isBusy: () => 'busy' } });
+    const s = await service({ service: { wake, isBusy: () => 'busy', timeouts: { heartbeatMs: 20 } } });
     try {
         const c = armedClient(s.file, audioFrames(tone(1)));
-        await c.until(() => s.calls.logs.some(l => l.event === 'wake-word.ignored'));
+        await c.closed;
+        assert.ok(s.calls.logs.some(l => l.event === 'wake-word.ignored' && l.code === 'busy'), 'not silently dropped');
+        assert.ok(!c.messages.some(m => m.state === 'armed'), 'no armed claim while every detection would be dropped');
         assert.ok(!c.messages.some(m => m.state === 'wake'));
-        assert.ok(s.svc.armedSession);
-        c.send(END); await c.closed;
         assert.deepEqual(c.messages.at(-1), { type: 'result', woke: false });
+        assert.equal(s.svc.armedSession, null); assert.equal(wake.state.closed, 1, 'detector stopped');
+    } finally { await s.svc.close(); }
+});
+
+test('wake: a push ask overlapping an armed wake ends it; Sofa re-arms during the ask, gets "armed" only once the ask is over, and "Hey Nodie" then wakes her', async () => {
+    const wake = fakeWake();
+    const s = await service({ service: { wake, timeouts: { heartbeatMs: 20 } } });
+    try {
+        const first = armedClient(s.file, audioFrames(tone(0.2)));
+        await first.until(m => m.some(x => x.state === 'armed'));
+        // The ask starts: the armed request is superseded and ends with woke:false.
+        let release; const held = new Promise(r => { release = r; });
+        const transcribe = s.svc.voice.transcribe; s.svc.voice.transcribe = async (...args) => { await held; return transcribe(...args); };
+        const ask = client(s.file, [header('ask'), ...audio(0.5), END]);
+        await first.closed;
+        assert.deepEqual(first.messages.at(-1), { type: 'result', woke: false });
+        assert.ok(s.calls.logs.some(l => l.event === 'wake-word.disarmed' && l.code === 'superseded'));
+        // Sofa re-arms while the ask is still running: armed, but no "armed" claim yet.
+        const again = armedClient(s.file, audioFrames(tone(0.2)));
+        await new Promise(r => setTimeout(r, 80));
+        assert.ok(s.svc.armedSession, 'armed request held');
+        assert.ok(!again.messages.some(m => m.state === 'armed'), JSON.stringify(again.messages));
+        release();
+        assert.equal((await ask).final.type, 'result');
+        await again.until(m => m.some(x => x.state === 'armed'));
+        assert.ok(again.messages.some(m => m.state === 'armed'), 'armed again once the ask is over');
+        // A detection now wakes her.
+        s.svc.woke(s.svc.armedSession, 0, 1600);
+        await again.until(m => m.some(x => x.state === 'wake'));
+        assert.ok(again.messages.some(m => m.state === 'wake'));
+        again.socket.destroy();
     } finally { await s.svc.close(); }
 });
 
