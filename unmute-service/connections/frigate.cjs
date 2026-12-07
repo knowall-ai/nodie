@@ -12,6 +12,9 @@ module.exports = defineConnection({
         connected: 'Watching your door cameras now; Frigate answered the last check.',
         details: {
             'not-started': 'Set up, but not watching yet. Restart Nodie to start door announcements.',
+            tested: 'Frigate answered a test just now; the first check of your cameras is on its way.',
+            'not-applied': "Door announcements work, but the voice service hasn't been given the door cameras, so it can't answer door questions yet. Run the prepare step again (see the guide).",
+            tls: "Nodie couldn't make a secure connection to Frigate: its https certificate isn't trusted. Check the certificate or use its local address.",
             'backing-off': "Frigate isn't answering, so Nodie is checking less often until it's back.",
             'remote-host': "Frigate's address isn't on your home network, so Nodie won't connect. Use its local address, or see the guide.",
             'insecure-remote': "Frigate is outside your home network without https, so Nodie won't send the token. Use https or its local address.",
