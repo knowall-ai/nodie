@@ -69,7 +69,7 @@ test('desktop readiness runs microphone capture; muted readiness never restarts 
   class Capture {async start(){starts++;}stop(){stops++;}getAnalyser(){return analyser;}}
   const context={window:{nodie:{platform},AudioCaptureWeb:Capture,addEventListener(){}},document:{readyState:'loading',addEventListener(){}},console:{log(){},debug(){}},module:{exports:{}}};
   vm.runInNewContext(fs.readFileSync('renderer.js','utf8'),context);const r=context.module.exports;
-  r.setStatus=()=>{};r.hideLoadingText=()=>{};
+  r.setStatus=()=>{};r.hideLoadingText=()=>{};r.mayCapture=()=>true; // on screen (presence is tested in presence.test.js)
   assert.equal(r.state.isMuted,platform!=='electron');r.state.isConnected=true;r.checkIfFullyLoaded();await new Promise(resolve=>setImmediate(resolve));
   assert.equal(starts,platform==='electron'?1:0);
   if(platform==='electron')assert.equal(r.state.analyser,analyser);
@@ -81,6 +81,6 @@ test('desktop microphone startup failure restores muted state and reports it',as
  class Capture {async start(){throw Error('permission denied');}stop(){stopped++;}}
  const context={window:{nodie:{platform:'electron'},AudioCaptureWeb:Capture,addEventListener(){}},document:{readyState:'loading',addEventListener(){}},console:{log(){},debug(){}},module:{exports:{}}};
  vm.runInNewContext(fs.readFileSync('renderer.js','utf8'),context);const r=context.module.exports;
- r.setStatus=()=>{};r.showNotification=message=>{notice=message;};r.state.isConnected=true;
+ r.setStatus=()=>{};r.showNotification=message=>{notice=message;};r.state.isConnected=true;r.mayCapture=()=>true; // on screen
  await r.startMicrophone();assert.equal(stopped,1);assert.equal(r.state.isMuted,true);assert.equal(r.state.audioCapture,null);assert.match(notice,/permission denied/);
 });

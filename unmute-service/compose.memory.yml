@@ -2,6 +2,8 @@
 services:
   unmute-backend:
     volumes:
+      - ${NODIE_MEMORY_DIR:?}/reverie-bridge.cjs:/app/nodie/reverie-bridge.cjs:ro
+      - ${NODIE_MEMORY_DIR:?}/turn-intent.cjs:/app/nodie/turn-intent.cjs:ro
       - ${NODIE_MEMORY_DIR:?}/reverie-readonly.cjs:/app/nodie/reverie-readonly.cjs:ro
       - ${NODIE_MEMORY_DIR:?}/generated/unmute_handler.py:/app/unmute/unmute_handler.py:ro
       - nodie-reverie-models:/tmp/nodie-reverie-models

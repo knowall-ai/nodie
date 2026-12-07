@@ -21,7 +21,7 @@
 |Unmute STT/TTS restart repeatedly |Check startup tooling compatibility. The old Hugging Face CLI entry point is retired. Avoid shell tracing that logs tokens.
 |Update status unknown |Check Docker permissions, registry connectivity and GitHub rate limits. Unknown is not patched.
 |Update plan changed or expired |Scan and review a new plan. Do not reuse an old approval.
-|Microphone or camera will not turn on on the TV |Nod.ie may be off screen (presence `away`). Only `here` reopens them; switching them while away only changes what `here` turns back on. Bring her on screen from Sofa Launcher.
+|Microphone or camera will not turn on on the TV |Nod.ie may be off screen (presence `away`): Sofa said away, or her window is hidden or minimised. Only `here` with her window visible reopens them; switching them while away only changes what `here` turns back on. Bring her on screen from Sofa Launcher.
 |"Nodie is off screen" when starting face and voice learning |The guide does not open while she is away. Open Nod.ie from the launcher first, then try again.
 |No window after start-up |Expected with `--background`: only the Sofa voice service runs. A launch without `--background`, the tray or Ctrl+Shift+A shows her.
 |Sofa's Home-screen mic says Nod.ie is not available |Check that `$XDG_RUNTIME_DIR/nodie/voice.sock` exists (Nod.ie running) and that `LOCAL_STT_URL` is reachable; every request returns `unavailable` without transcription. See the Sofa voice service chapter.

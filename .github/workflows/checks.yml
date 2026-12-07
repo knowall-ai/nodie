@@ -32,6 +32,7 @@ jobs:
           python tests/test_instruction_adapter.py
           python tests/test_curiosity_context.py
           python tests/test_interruption_context.py
+          python tests/test_audio_gate.py
           python tests/test_person_recall.py
           python tests/test_recognition_context.py
           python tests/test_speaker_intervals.py
