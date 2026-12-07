@@ -141,3 +141,20 @@ test('the budget skip is for Automatic only: Always still thinks, and a mode cha
     await push('turn the lounge lights on');
     assert.deepEqual(v.requests.map(r => r.think), [true, false, true, false]);
 });
+
+test('a turn under Never, or with another model, also starts the Automatic miss count again', async () => {
+    const values = { THINK_MODE: 'auto', LOCAL_LLM_MODEL: 'qwen3.5:9b' };
+    const v = localVoice({ thinkBudgetMs: 30, chat: (body, _n, options) => body.think
+        ? new Promise((_resolve, reject) => options.signal.addEventListener('abort', () => reject(options.signal.reason), { once: true }))
+        : say('Done.') });
+    v.voice.config = (k, d) => ({ LOCAL_STT_URL: 'http://stt', LOCAL_TTS_URL: 'http://tts', OLLAMA_URL: 'http://llm', ...values })[k] ?? d;
+    const push = text => v.voice.converse(null, { text, pushToTalk: true, persist: false, speak: false, controls: false, history: [] });
+    const armed = async () => { await push('turn the lounge lights on'); await push('turn the lounge lights off'); };
+    for (const change of [() => { values.THINK_MODE = 'never'; }, () => { values.LOCAL_LLM_MODEL = 'llama3.2:3b'; }]) {
+        await armed();
+        change(); await push('turn the lounge lights on');
+        values.THINK_MODE = 'auto'; values.LOCAL_LLM_MODEL = 'qwen3.5:9b'; v.requests.length = 0;
+        await push('turn the lounge lights on');
+        assert.equal(v.requests[0].think, true, 'Automatic starts fresh');
+    }
+});
