@@ -37,13 +37,16 @@
     "ical.js": "2.2.1",
     "node-fetch": "^3.3.2",
     "opus-recorder": "^8.0.5",
-    "ws": "8.21.3"
+    "ws": "8.23.1"
   },
   "engines": {
     "node": ">=22"
   },
   "overrides": {
     "sharp": "0.35.5",
-    "zod": "^4.6.6"
+    "zod": "^4.6.6",
+    "ws": "8.23.1",
+    "tar": "^8.1.5",
+    "cross-spawn": "^7.1.2"
   }
 }
