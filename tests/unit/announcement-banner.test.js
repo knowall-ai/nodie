@@ -203,6 +203,18 @@ test('going away offers what is already waiting as pop-ups, oldest first, within
     assert.equal(h.q.waiting(), 0); assert.deepEqual(h.banners, ['shown', 'shown', 'shown']);
 });
 
+test('away, a doorbell is the next pop-up, ahead of ordinary ones waiting for Sofa\'s budget', async () => {
+    const h = budgeted(); h.away();
+    h.q.offer('media 0'); await h.flush(); h.at(5000); h.q.offer('media 1'); await h.flush();
+    h.at(10000); h.q.offer('media 2'); await h.flush();
+    assert.deepEqual(h.sent, ['media 0', 'media 1'], 'budget used: media 2 waits');
+    h.at(10100); h.q.offer('Someone is at the front door', { urgent: true }); await h.flush();
+    assert.deepEqual(h.sent, ['media 0', 'media 1'], 'the doorbell waits for the budget too');
+    await h.runTo(30000);
+    assert.deepEqual(h.sent, ['media 0', 'media 1', 'Someone is at the front door', 'media 2']);
+    assert.deepEqual(h.sentAt, [0, 5000, 10250, 15250]);
+});
+
 /** At most `count` sends in any window of `windowMs`, for every Sofa limit. */
 function withinSofaLimits(times) {
     for (const { count, windowMs } of BANNER_LIMITS) {
