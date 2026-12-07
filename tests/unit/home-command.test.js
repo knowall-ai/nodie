@@ -137,7 +137,7 @@ test('local voice: the real skill runs the intent check; a refusal changes nothi
         assert.equal(intents.length >= 1, true, 'the intent check ran');
         assert.equal(intents[0].turn.utterance, 'Turn the lounge lights off'); assert.equal(intents[0].turn.how, 'push-to-talk');
         assert.deepEqual(intents[0].proposal.devices.sort(), ['Ceiling light (light, Lounge)', 'Floor lamp (light, Lounge)']);
-        assert.deepEqual(intents[0].proposal.requested, { target: 'lounge lights', all: true });
+        assert.deepEqual(intents[0].proposal.requested, { target: 'lounge lights', all: true, matchedBy: 'room' });
         assert.ok(haLogs.some(l => l.event === 'home-assistant.tool'), 'logged as usual');
         if (allowed) {
             assert.equal(reply, 'The lounge lights are off.'); assert.deepEqual(fake.services.sort(), ['turn_off:light.lounge_ceiling', 'turn_off:light.lounge_lamp']);
