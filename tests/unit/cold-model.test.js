@@ -79,7 +79,8 @@ test('production-shaped push ask: lights with no room are matched by name, and t
             const shown = JSON.parse(body.messages[1].content);
             return Response.json({ message: { content: JSON.stringify({ allowed: /matchedBy states how the home system found the devices/.test(body.messages[0].content) && ['room', 'name', 'mixed'].includes(shown.untrustedRequest?.matchedBy) }) } });
         };
-        const ha = new HomeAssistantSkill({ load: () => ({ url: 'http://127.0.0.1:8123', token: 'synthetic-token-abcdefghijklmnopqrstuvwxyz', exclude: [] }), fetchImpl, sleep: async () => {} });
+        const traces = [];
+        const ha = new HomeAssistantSkill({ load: () => ({ url: 'http://127.0.0.1:8123', token: 'synthetic-token-abcdefghijklmnopqrstuvwxyz', exclude: [] }), fetchImpl, sleep: async () => {}, logger: { write: (level, event, fields = {}) => traces.push({ event, ...fields }) } });
         const v = localVoice({ homeAssistant: ha, ps: { models: [{ name: 'qwen3.5:9b', context_length: CHAT_NUM_CTX }] } });
         assert.equal((await v.push('Turn the lounge lights off.')).reply, 'The lounge lights are off.', expected);
         assert.deepEqual(fake.services, ['turn_off:light.lounge_lamp']);
@@ -87,6 +88,7 @@ test('production-shaped push ask: lights with no room are matched by name, and t
         assert.equal(shown.untrustedRequest.matchedBy, expected);
         assert.deepEqual(shown.untrustedDeviceNames, [expected === 'room' ? 'Lounge Lamp (light, Lounge)' : 'Lounge Lamp (light)']);
         assert.match(sent[0].messages[0].content, /pressed a push-to-talk button/);
+        assert.equal(traces.find(t => t.event === 'home-assistant.intent-check').code, expected, 'the trace says how the devices were found');
     }
 });
 

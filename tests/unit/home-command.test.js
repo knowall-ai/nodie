@@ -191,6 +191,6 @@ test('production-shaped push ask: the real intent check sees each device\'s kind
     assert.equal(JSON.parse(sent[0].messages[1].content).currentUtterance, 'Turn the lounge lights off.');
     // The trace: codes and counts only, never the words, names or rooms.
     const trace = logs.find(l => l.event === 'home-assistant.intent-check');
-    assert.deepEqual({ ...trace, ms: undefined }, { event: 'home-assistant.intent-check', action: 'turn_off', source: 'push-to-talk', state: 'utt', count: 2, total: 1, outcome: 'request-all', status: 'allowed', ms: undefined });
+    assert.deepEqual({ ...trace, ms: undefined }, { event: 'home-assistant.intent-check', action: 'turn_off', source: 'push-to-talk', state: 'utt', count: 2, total: 1, outcome: 'request-all', code: 'room', status: 'allowed', ms: undefined });
     assert.doesNotMatch(JSON.stringify(logs), /lounge|sofa|corner|turn the/i);
 });
