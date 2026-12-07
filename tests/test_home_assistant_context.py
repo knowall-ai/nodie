@@ -68,4 +68,18 @@ class HomeAssistantContextTests(unittest.TestCase):
   for reply in ("No, it wasn't for you",'What time is it'):
    history=chat(('user','turn the lights on in the lounge'),('user',reply),('assistant',''))
    self.assertIs(m.home_assistant_messages(history,history,{},now=6.0,config_path=self.cfg),history,reply)
+ def test_turn_carries_its_own_audio_span_only_when_the_words_spell_it(self):
+  class Windows:pass
+  w=Windows();w.words=[{'text':'Hi','start':1.0,'end':1.3},{'text':'What','start':10.0,'end':10.3},{'text':"is",'start':10.4,'end':10.5},{'text':'my','start':10.6,'end':10.7},{'text':'balance?','start':10.8,'end':11.4}]
+  env={};history=chat(('user','Hi'),('assistant','Hello'),('user','What is my balance?'))
+  m.home_assistant_messages(history,history,env,now=100.0,config_path=self.cfg,windows=w)
+  self.assertEqual(json.loads(env['NODIE_HA_TURN'])['audio'],{'start':10.0,'end':11.4})
+  # A word not yet ended uses its start; a mismatch or no windows claims nothing.
+  del w.words[-1]['end']
+  self.assertEqual(m.audio_span(w,'What is my balance?'),{'start':10.0,'end':10.8})
+  self.assertIsNone(m.audio_span(w,'What is your balance?'))
+  self.assertIsNone(m.audio_span(None,'What is my balance?'))
+  env={};m._published.update(key=None,text=None,at=None,previous_text=None,previous_at=None)
+  m.home_assistant_messages(history,history,env,now=101.0,config_path=self.cfg)
+  self.assertNotIn('audio',json.loads(env['NODIE_HA_TURN']))
 if __name__=='__main__':unittest.main()

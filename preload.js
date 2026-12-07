@@ -62,6 +62,7 @@ contextBridge.exposeInMainWorld('nodie', {
 
 
     analyseSpeakers: (audio,interval) => ipcRenderer.invoke('speaker-analyse', audio,interval),
+    speakerGap: interval => ipcRenderer.invoke('speaker-gap', interval),
     cancelSpeakers: () => ipcRenderer.invoke('speaker-cancel'),
     liveSpeakerStatus: () => ipcRenderer.invoke('speaker-live-status'),
     speakerStatus: () => ipcRenderer.invoke('speaker-status'),

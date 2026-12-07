@@ -704,7 +704,9 @@ function start() {
         dir:env.getConfig('NODIE_LIGHTNING_DIR')||path.join(require('node:os').homedir(),'.config/nodie/lightning'),
         lightning:require('./lib/lightning').lightningFor(connectionContext),
         // Desktop: her own window on the desktop is in a voice conversation. Otherwise the turn's recognised voices.
-        context:turn=>({desktop:launchMode==='compact'&&conversationActive,...require('./lib/lightning').turnVoices(liveSpeakers.observations,turn.at)}),
+        // Voices: only the recognition of this question's own audio (turn.audio on the STT clock), waiting up to 1.5 s
+        // for its last chunk; a skipped chunk or too little coverage is unrecognised (lib/lightning.js turnAudioVoices).
+        context:async turn=>({desktop:launchMode==='compact'&&conversationActive,...await require('./lib/lightning').awaitTurnVoices(()=>({observations:liveSpeakers.observations,gaps:liveSpeakers.gaps}),turn.audio)}),
         onAnswer:()=>lightningTranscript.answered(),
         logger});
     reconcileLightning=async()=>{
@@ -718,6 +720,8 @@ function start() {
     handle('recognition-propose',turn=>recognitionNames.propose(turn));
     handle('recognition-confirm',(token,accepted,name)=>recognitionNames.confirm(token,accepted,name));
     handle('recognition-cancel',()=>recognitionNames.cancel());
+    // A chunk the page skipped (busy) is recorded as a gap (lib/live-speakers.js), so a question in it is never judged on someone else.
+    handle('speaker-gap',interval=>{liveSpeakers.gap(interval);});
     handle('speaker-analyse',presenceGate.guard('speaker-analyse',null,(audio,interval)=>recorder.capture(()=>liveSpeakers.analyse(audio,interval),result=>{if(!result)return [];debug('Voice recognition',result.speakers.map(s=>s.name&&!s.uncertain?`Possible match: ${s.name}`:'Unknown speaker').join('; '));return result.speakers.map(s=>({source:'voice',kind:s.name&&!s.uncertain?'recognised':'observed',subject:s.name&&!s.uncertain?s.name:'Unknown speaker',uncertain:true}));})));
     handle('speaker-cancel', () => liveSpeakers.cancel());
     handle('speaker-live-status', async () => ({ enabled: (await speakerRecognition.store.status()).enabled }));

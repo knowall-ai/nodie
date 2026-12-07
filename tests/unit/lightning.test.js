@@ -455,25 +455,97 @@ const { LightningEndpoint } = require('../../lib/lightning-endpoint');
 const { askNodie } = require('../../unmute-service/lightning-tool.cjs');
 const { createLightningBridgeHost } = require('../../unmute-service/lightning-readonly.cjs');
 
-test('turnVoices: the turn\'s speech must be confident, named matches only, and recent', () => {
-    const at = NOW / 1000;
-    const obs = (offsetMs, speakers) => ({ receivedAt: NOW + offsetMs, speakers });
+test('turnAudioVoices: only the question\'s own audio counts: covered, confident, named, and no gaps', () => {
     const sam = { id: OWNER.voices[0], name: 'Sam', uncertain: false }, alex = { id: GUEST.voices[0], name: 'Alex', uncertain: false };
-    assert.deepEqual(lightning.turnVoices([obs(-3000, [sam]), obs(-7000, [sam])], at), { recognised: true, voices: [OWNER.voices[0]] });
-    assert.deepEqual(lightning.turnVoices([obs(-3000, [sam]), obs(-9000, [alex])], at), { recognised: true, voices: [OWNER.voices[0], GUEST.voices[0]] }, 'both voices count');
-    for (const observations of [
-        [],                                                         // nothing heard
-        [obs(-12000, [sam])],                                       // only older than 8 s
-        [obs(-60000, [sam])],                                       // long ago
-        [obs(-2000, [sam]), obs(-4000, [{ speaker: 1, uncertain: true }])],   // an unknown voice in the turn
-        [obs(-2000, [{ ...sam, uncertain: true }])],                // an uncertain match
-        [obs(-2000, [{ id: OWNER.voices[0], name: null }])],        // a profile with no name
-        [obs(-2000, [])]
-    ]) assert.deepEqual(lightning.turnVoices(observations, at), { recognised: false, voices: [] }, JSON.stringify(observations));
-    assert.deepEqual(lightning.turnVoices([obs(-2000, [sam])], 'soon'), { recognised: false, voices: [] });
+    const obs = (start, end, speakers, age = 1000) => ({ receivedAt: NOW - age, interval: { start, end }, speakers });
+    const q = { start: 20, end: 23 };
+    const verdict = (observations, gaps = [], audio = q) => lightning.turnAudioVoices({ observations, gaps }, audio, NOW);
+    assert.deepEqual(verdict([obs(19, 23, [sam])]), { recognised: true, voices: [OWNER.voices[0]], reason: 'covered' });
+    assert.deepEqual(verdict([obs(18, 21, [sam]), obs(21, 24, [sam])]), { recognised: true, voices: [OWNER.voices[0]], reason: 'covered' }, 'two chunks');
+    assert.equal(verdict([obs(19, 22.1, [sam])]).recognised, true, '70% is enough');
+    assert.equal(verdict([obs(19, 22, [sam])]).reason, 'incomplete', 'two thirds is not');
+    assert.deepEqual(verdict([obs(16, 20.5, [sam])]), { recognised: false, voices: [], reason: 'incomplete' }, 'the previous speaker\'s chunk cannot stand in');
+    assert.deepEqual(verdict([obs(12, 16, [sam])]), { recognised: false, voices: [], reason: 'incomplete' }, 'nothing of the question analysed');
+    assert.equal(verdict([obs(19, 23, [sam])], [{ receivedAt: NOW - 500, interval: { start: 22, end: 24 } }]).reason, 'gap', 'a skipped chunk in the question');
+    assert.equal(verdict([obs(19, 23, [sam])], [{ receivedAt: NOW - 500, interval: { start: 10, end: 14 } }]).recognised, true, 'a gap elsewhere does not matter');
+    for (const speakers of [[sam, { speaker: 1, uncertain: true }], [{ ...sam, uncertain: true }], [{ id: OWNER.voices[0], name: null }], []])
+        assert.equal(verdict([obs(19, 23, speakers)]).reason, 'unrecognised', JSON.stringify(speakers));
+    assert.deepEqual(verdict([obs(19, 23, [sam, alex])]).voices, [OWNER.voices[0], GUEST.voices[0]], 'both voices count (the gate then needs both allowed)');
+    assert.equal(verdict([obs(19, 23, [sam], 120000)]).reason, 'incomplete', 'old observations are ignored');
+    for (const audio of [undefined, null, {}, { start: 5, end: 5 }, { start: -1, end: 2 }, { start: 0, end: 90 }]) assert.equal(lightning.turnAudioVoices({ observations: [obs(19, 23, [sam])], gaps: [] }, audio, NOW).reason, 'no-span', String(JSON.stringify(audio)));
 });
 
-/** A Nodie endpoint in a private temp folder, over the fake node, with a chosen speaker context. */
+/** Unmute, back to back: real LiveSpeakers fed chunks on the STT clock, and the verdict main.js asks for. */
+function liveRig() {
+    const { LiveSpeakers } = require('../../lib/live-speakers');
+    const queue = [];
+    const recognition = { analyse: (audio, signal) => { const next = queue.shift(); return typeof next === 'function' ? next(signal) : Promise.resolve(next); } };
+    const live = new LiveSpeakers(recognition, { timeoutMs: 400 });
+    const chunk = new Uint8Array(200);
+    const ready = speakers => ({ state: 'ready', speakers: speakers.map((p, i) => ({ speaker: i, ...p })), segments: [], transcriptAttribution: 'single-speaker' });
+    const context = audio => lightning.awaitTurnVoices(() => ({ observations: live.observations, gaps: live.gaps }), audio);
+    return { live, queue, chunk, ready, context };
+}
+const SAM_HEARD = { id: OWNER.voices[0], name: 'Sam', uncertain: false };
+const OWNER_Q = { start: 10, end: 12.5 }, GUEST_Q = { start: 13, end: 15.5 };
+
+test('Unmute back to back: the owner\'s own question, fully analysed, gets the figures', { skip }, async () => {
+    const lnd = await fakeLnd(), rig = liveRig();
+    rig.queue.push(rig.ready([SAM_HEARD]));
+    await rig.live.analyse(rig.chunk, { start: 9.5, end: 12.6 });
+    const ep = await endpoint(lnd, { context: turn => rig.context(turn.audio) });
+    try {
+        const out = await askNodie({ dir: ep.dir, args: { topic: 'balance' }, turn: { ...freshTurn('What is my balance?'), audio: OWNER_Q } });
+        assert.equal(out.status, 'ok');
+        assert.equal(out.onChain.confirmedSats, 1400000);
+    } finally { await ep.close(); lnd.close(); }
+});
+
+for (const [label, guestChunk] of [
+    ['still pending', async rig => { rig.queue.push(() => new Promise(() => {})); void rig.live.analyse(rig.chunk, { start: 12.6, end: 15.6 }); }],
+    ['skipped (busy)', async rig => { rig.queue.push(() => new Promise(() => {})); void rig.live.analyse(rig.chunk, { start: 12.6, end: 14 }); await rig.live.analyse(rig.chunk, { start: 14, end: 15.6 }); }],
+    ['skipped by the page', async rig => { rig.live.gap({ start: 12.6, end: 15.6 }); }],
+    ['failed', async rig => { rig.queue.push(Promise.reject(new Error('diarizer down'))); await rig.live.analyse(rig.chunk, { start: 12.6, end: 15.6 }).catch(() => {}); }],
+    ['timed out', async rig => { rig.queue.push(() => new Promise(() => {})); await rig.live.analyse(rig.chunk, { start: 12.6, end: 15.6 }); }],
+    ['never sent', async () => {}]
+]) {
+    test(`Unmute back to back: a guest asking right after the owner, their audio ${label}, is refused`, { skip }, async () => {
+        const lnd = await fakeLnd(), rig = liveRig();
+        rig.queue.push(rig.ready([SAM_HEARD]));
+        await rig.live.analyse(rig.chunk, { start: 9.5, end: 12.6 });        // the owner, recognised moments ago
+        await guestChunk(rig);
+        const ep = await endpoint(lnd, { context: turn => rig.context(turn.audio) });
+        try {
+            const started = Date.now();
+            const out = await askNodie({ dir: ep.dir, args: { topic: 'balance' }, turn: { ...freshTurn('And what is the balance now?'), audio: GUEST_Q } });
+            assert.equal(out.status, 'withheld', label);
+            assert.equal(out.say, 'I only share that with Sam.');
+            assert.doesNotMatch(JSON.stringify(out), /\d/);
+            assert.equal(lnd.requests.length, 0);
+            assert.ok(Date.now() - started < 4000, 'bounded wait');
+        } finally { await ep.close(); lnd.close(); rig.live.cancel(); }
+    });
+}
+
+test('Unmute: a turn with no audio span (an older backend) is never recognised', async () => {
+    const rig = liveRig();
+    rig.queue.push(rig.ready([SAM_HEARD]));
+    await rig.live.analyse(rig.chunk, { start: 9.5, end: 12.6 });
+    assert.deepEqual(await rig.context(undefined), { recognised: false, voices: [], reason: 'no-span' });
+});
+
+test('awaitTurnVoices waits for the question\'s last chunk, up to 1.5 s, and no longer', async () => {
+    let t = 0; const sleep = async ms => { t += ms; };
+    const sam = { id: OWNER.voices[0], name: 'Sam', uncertain: false };
+    let observations = [];
+    const read = () => ({ observations, gaps: [] });
+    const late = lightning.awaitTurnVoices(read, { start: 0, end: 2 }, { now: () => NOW + t, sleep: async ms => { await sleep(ms); if (t >= 600) observations = [{ receivedAt: NOW + t, interval: { start: 0, end: 2 }, speakers: [sam] }]; } });
+    assert.equal((await late).recognised, true, 'arrived after 0.6 s');
+    t = 0; observations = [];
+    const never = await lightning.awaitTurnVoices(read, { start: 0, end: 2 }, { now: () => NOW + t, sleep });
+    assert.equal(never.reason, 'incomplete'); assert.ok(t >= 1500 && t < 1700, String(t));
+});
+
 async function endpoint(lnd, { context = async () => ({}), logs = [], people = [OWNER, GUEST] } = {}) {
     const dir = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'nodie-lightning-')), 'run');
     const logger = { write: (level, event, fields) => logs.push({ level, event, fields }) };
@@ -548,10 +620,10 @@ test('Unmute bridge: forwards only the arguments and the genuine turn, wraps the
     const asked = [];
     const host = createLightningBridgeHost({ ask: async request => { asked.push(request); return { status: 'withheld', say: 'I only share that with Sam.' }; } });
     assert.deepEqual(host.tools.map(t => t.name), ['lightning_summary']);
-    const out = await host.call('lightning_summary', { topic: 'balance' }, { turn: { utterance: 'What is my balance?', at: 1781089200, previousUser: 'secret earlier turn' } });
+    const out = await host.call('lightning_summary', { topic: 'balance' }, { turn: { utterance: 'What is my balance?', at: 1781089200, previousUser: 'secret earlier turn', audio: { start: 3.5, end: 5, extra: 'x' } } });
     assert.match(JSON.stringify(out), /I only share that with Sam/);
     assert.deepEqual(asked[0].args, { topic: 'balance' });
-    assert.deepEqual(asked[0].turn, { utterance: 'What is my balance?', at: 1781089200 });
+    assert.deepEqual(asked[0].turn, { utterance: 'What is my balance?', at: 1781089200, audio: { start: 3.5, end: 5 } }, 'the question\'s audio span, numbers only');
     assert.match(JSON.stringify(await host.call('lightning_summary', { topic: 'balance' }, {})), /no current spoken question/);
     assert.equal(asked.length, 1);
 });

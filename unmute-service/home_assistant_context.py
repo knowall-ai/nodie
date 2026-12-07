@@ -43,7 +43,29 @@ def _confirms(text):
     except Exception:
         return False
 
-def home_assistant_messages(messages,history,environ=None,now=None,config_path=MCP_CONFIG):
+_WORD=re.compile(r'[^\w]+',re.U)
+def audio_span(windows,utterance):
+    """Where the current utterance sits on the STT audio clock: {'start','end'} of its words, or None.
+    The words are the latest ones the recognition windows saw (recognition_context.AudioWindows); they
+    must spell exactly the end of the utterance, or nothing is claimed. Nodie binds speaker recognition
+    to this interval (lib/lightning.js turnAudioVoices), so a gap here only ever means refusal."""
+    try:
+        target=_WORD.sub('',utterance or '').lower()
+        words=list(getattr(windows,'words',None) or [])
+        if not target or not words:return None
+        text=''
+        for i in range(len(words)-1,-1,-1):
+            text=_WORD.sub('',str(words[i].get('text',''))).lower()+text
+            if len(text)>=len(target):
+                if text!=target:return None
+                start=words[i].get('start');last=words[-1];end=last.get('end',last.get('start'))
+                if not all(isinstance(v,(int,float)) and v>=0 for v in (start,end)) or end<start:return None
+                return {'start':float(start),'end':float(max(end,start+.05))}
+        return None
+    except Exception:
+        return None
+
+def home_assistant_messages(messages,history,environ=None,now=None,config_path=MCP_CONFIG,windows=None):
     environ=os.environ if environ is None else environ
     turn=current_turn(history)
     if not turn:
@@ -55,7 +77,8 @@ def home_assistant_messages(messages,history,environ=None,now=None,config_path=M
     if _published['key'] is not last or _published.get('text')!=turn['utterance']:_published.update(key=last,text=turn['utterance'],at=now if now is not None else time.time(),previous_text=_published.get('text'),previous_at=_published.get('at'))
     # previousAt is the stamp of the previous genuine utterance, known only if it was published here.
     previous_at=_published.get('previous_at') if turn['previousUser'] and _published.get('previous_text')==turn['previousUser'] else None
-    environ['NODIE_HA_TURN']=json.dumps({**turn,'at':_published['at'],**({'previousAt':previous_at} if previous_at is not None else {})})
+    span=audio_span(windows,turn['utterance'])
+    environ['NODIE_HA_TURN']=json.dumps({**turn,'at':_published['at'],**({'previousAt':previous_at} if previous_at is not None else {}),**({'audio':span} if span else {})})
     # A confirmation ("It is for you") after a request she kept silent on (audio_gate.py confirmed): that request's topic counts.
     topic=turn['utterance']+(' '+turn['previousUser'] if _confirms(turn['utterance']) else '')
     if not re.search(TOPIC,topic,re.I) or not configured(config_path):return messages
