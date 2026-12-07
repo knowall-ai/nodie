@@ -82,7 +82,8 @@ class PhotoSlideshow {
         if (this.root) { this.root.hidden = true; this.img.removeAttribute('src'); this.caption.textContent = ''; this.counter.textContent = ''; }
         if (this.url) { this.urls.revokeObjectURL(this.url); this.url = null; }
         this.doc?.body.classList.remove('photos');
-        if (session && tellMain) void this.bridge?.photosStop?.().catch(() => {});
+        // Its own session only: a late close from an old slideshow cannot end a newer one.
+        if (session && tellMain) void this.bridge?.photosStop?.(session).catch(() => {});
     }
 }
 if (typeof window !== 'undefined') {

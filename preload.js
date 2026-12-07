@@ -92,7 +92,7 @@ contextBridge.exposeInMainWorld('nodie', {
     photoVoiceCommand: text => ipcRenderer.invoke('photo-voice-command', text),
     photosAvailable: () => ipcRenderer.invoke('photos-available'),
     photoSlide: (session, index) => ipcRenderer.invoke('photo-slide', session, index),
-    photosStop: () => ipcRenderer.invoke('photos-stop'),
+    photosStop: session => ipcRenderer.invoke('photos-stop', session),
     onPhotosShow: callback => subscribe('photos-show', callback),
     onPhotosStop: callback => subscribe('photos-stop', callback),
     // Tells main whether this window is in a voice conversation, so the Sofa voice service stays out of it.

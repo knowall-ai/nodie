@@ -223,7 +223,11 @@ test('remote Immich is refused before any request unless NODIE_ALLOW_REMOTE_CONN
     // A name that resolves to a public address is refused too (kit policy, pinned to the checked answer).
     assert.equal((await library({ fake, config: validConfig({ ...base, url: 'https://photos.example.com' }) }).photos.voiceCommand('Nodie, show photos')).say, LINES['remote-host']);
     assert.equal(fake.calls.length, 0);
-    assert.equal((await library({ fake: fakeImmich(), config, allowRemote: true }).photos.voiceCommand('Nodie, show photos')).status, 'done');
+    // Even then, the key and photos only travel to a public address over https.
+    const plain = fakeImmich();
+    assert.equal((await library({ fake: plain, config, allowRemote: true }).photos.voiceCommand('Nodie, show photos')).say, LINES['remote-host']);
+    assert.equal(plain.calls.length, 0, 'plain http to a public address: nothing sent');
+    assert.equal((await library({ fake: fakeImmich(), config: validConfig({ ...base, url: 'https://photos.example.com' }), allowRemote: true }).photos.voiceCommand('Nodie, show photos')).status, 'done');
     assert.equal((await library({ fake: fakeImmich(), config: validConfig({ ...base, url: 'http://192.168.1.20:2283' }) }).photos.voiceCommand('Nodie, show photos')).status, 'done');
 });
 
@@ -237,6 +241,10 @@ test('only addressed, plain requests; everything else reaches the model', async 
     assert.deepEqual(parsePhotoCommand('Nodie, photos of Gran', opts).people, ['Gran']);
     assert.equal(parsePhotoCommand('Nodie, show photos of us from last year', opts).query, undefined);
     assert.deepEqual(parsePhotoCommand('Nodie, show photos from next Christmas', opts), { action: 'show', future: true });
+    // Without a verb, the photo word must open the request and say which photos: chat is not a request.
+    for (const text of ['Nodie, the photos you showed were lovely', 'Nodie, pictures are nice', 'Nodie, photos make me happy']) assert.equal(parsePhotoCommand(text, opts), null, text);
+    assert.deepEqual(parsePhotoCommand('Nodie, photos', opts), { action: 'show' });
+    assert.equal(parsePhotoCommand('Nodie, photos from 2019', opts).label, '2019');
     // A not-configured TV leaves the request to the model.
     const { photos } = library({ config: null });
     assert.deepEqual(await photos.voiceCommand('Nodie, show photos'), { handled: false });
@@ -259,6 +267,43 @@ test('date phrases resolve against today', () => {
     assert.deepEqual(parseDates('this christmas', new Date(2026, 10, 1)), { rest: 'this christmas', future: true });
 });
 
+test('a year or "last year" after a phrase changes it; two dates or one she cannot read are asked about, never guessed', () => {
+    const july = new Date(2026, 6, 15);
+    const at = (text, now = july) => { const r = parseDates(text, now); return r.from ? [r.from.toDateString(), r.to.toDateString(), r.label, r.rest] : r; };
+    assert.deepEqual(at('the summer of 2019'), [new Date(2019, 5, 1).toDateString(), new Date(2019, 8, 1).toDateString(), 'summer 2019', '']);
+    assert.equal(at('summer last year')[2], 'summer 2025');
+    assert.deepEqual(at('june last year').slice(2), ['June 2025', '']);
+    assert.deepEqual(at('christmas last year', new Date(2026, 11, 26)).slice(2), ['Christmas 2025', ''], 'on Boxing Day "Christmas last year" is the one a year ago');
+    assert.deepEqual(at('2019 and 2020'), [new Date(2019, 0, 1).toDateString(), new Date(2021, 0, 1).toDateString(), '2019 to 2020', '']);
+    assert.equal(at('between 2018 and 2016')[2], '2016 to 2018');
+    assert.deepEqual(at('the 4th of july'), [new Date(2026, 6, 4).toDateString(), new Date(2026, 6, 5).toDateString(), '4 July 2026', '']);
+    assert.equal(at('july the fourth')[2], '4 July 2026');
+    assert.equal(at('the 20th of july')[2], '20 July 2025', 'a day not yet reached this year is last year\'s');
+    assert.equal(at('the 25th of december 2019')[2], '25 December 2019');
+    for (const text of ['christmas and summer', 'two years ago', 'june and july', 'the 31st of june', 'christmas 2019 and 2020']) assert.deepEqual(at(text), { rest: text, unclear: true }, text);
+});
+
+test('people and leftovers: joining words never reach smart search; leaving someone out or an unknown name is refused', async () => {
+    const opts = { peopleNames: ['Gran', 'Tom'], now: NOW };
+    assert.deepEqual(parsePhotoCommand('Nodie, show me photos of Gran and Tom', opts), { action: 'show', people: ['Gran', 'Tom'] }, 'no stray "and" search');
+    assert.deepEqual(parsePhotoCommand('Nodie, show me photos of Gran and Tom from the summer of 2019', opts).label, 'summer 2019');
+    assert.equal(parsePhotoCommand('Nodie, show me photos from the summer of 2019', opts).query, undefined, 'no "the of 2019" search');
+    assert.equal(parsePhotoCommand('Nodie, show me photos from June last year', opts).query, undefined);
+    assert.equal(parsePhotoCommand('Nodie, show me photos of Gran and the dog', opts).query, 'the dog');
+    for (const text of ['Nodie, show me photos of Gran and Bob', 'Nodie, show me photos of Bob and Gran']) assert.deepEqual(parsePhotoCommand(text, opts), { action: 'show', unknownPerson: true }, text);
+    for (const text of ['Nodie, show me photos but not of Gran', 'Nodie, show photos of everyone except Tom', 'Nodie, show photos without Gran']) assert.deepEqual(parsePhotoCommand(text, opts), { action: 'show', excluding: true }, text);
+    assert.deepEqual(parsePhotoCommand('Nodie, show me photos from two years ago', opts), { action: 'show', unclear: true });
+    // She answers these herself and searches nothing.
+    const lib = library({ config: validConfig({ ...base, people: ['Gran'] }) });
+    assert.equal((await lib.photos.voiceCommand('Nodie, show me photos but not of Gran')).say, LINES.excluding);
+    assert.equal((await lib.photos.voiceCommand('Nodie, show me photos of Gran and Bob')).say, LINES['person-unknown']);
+    assert.equal((await lib.photos.voiceCommand('Nodie, show me photos from Christmas and the summer')).say, LINES.unclear);
+    assert.equal(lib.fake.calls.length, 0);
+    assert.equal(lib.shown.length, 0);
+    const shown = await library({ config: validConfig({ ...base, people: ['Gran'], smartSearch: false }) }).photos.voiceCommand('Nodie, show me photos of Gran from the summer of 2019');
+    assert.notEqual(shown.say, LINES['smart-off'], 'a person and a date need no description search');
+});
+
 test('presence away refuses, and stop forgets the slideshow', async () => {
     let away = true;
     const lib = library({ away: () => away });
@@ -270,6 +315,25 @@ test('presence away refuses, and stop forgets the slideshow', async () => {
     assert.equal(lib.stopped.length, 1);
     assert.deepEqual(await lib.photos.slide(session, 0), { stopped: true });
     assert.equal((await lib.photos.voiceCommand('Nodie, stop the photos')).say, "There aren't any photos showing.");
+    // A close from an old slideshow cannot end a newer one.
+    await lib.photos.voiceCommand('Nodie, show photos');
+    const current = lib.shown.at(-1).session;
+    assert.equal(lib.photos.stop(session), false);
+    assert.equal(lib.photos.stop(current), true);
+    // Each slide checks presence again: a hidden window gets no bytes and the slideshow ends.
+    await lib.photos.voiceCommand('Nodie, show photos');
+    const before = lib.fake.calls.length;
+    away = true;
+    assert.deepEqual(await lib.photos.slide(lib.shown.at(-1).session, 0), { stopped: true });
+    assert.equal(lib.fake.calls.length, before);
+    assert.equal(lib.photos.session, null);
+});
+
+test('photo channels answer her own window only, and the stop carries the session', () => {
+    const main = fs.readFileSync(path.join(__dirname, '../../main.js'), 'utf8');
+    for (const channel of ['photo-voice-command', 'photos-available', 'photo-slide', 'photos-stop']) assert.match(main, new RegExp(`handleAvatar\\('${channel}'`), channel);
+    assert.match(main, /handleAvatar\('photos-stop', session => typeof session === 'string' && photos\.stop\(session\)\)/);
+    assert.match(fs.readFileSync(path.join(__dirname, '../../preload.js'), 'utf8'), /photosStop: session => ipcRenderer\.invoke\('photos-stop', session\)/);
 });
 
 test('Settings → Connections: one manifest, list fields editable, a live probe with fixed codes', async () => {
@@ -277,7 +341,7 @@ test('Settings → Connections: one manifest, list fields editable, a live probe
     assert.equal(manifest.doc, 'docs/IMMICH.adoc');
     assert.deepEqual(manifest.fields.map(f => [f.key, f.kind]), [['url', 'address'], ['apiKey', 'secret'], ['albums', 'list'], ['people', 'list']]);
     assert.equal(manifest.bridge, undefined, 'no bridge: the key never enters the voice container');
-    const config = manifest.settings.normalise({ url: 'http://immich.lan:2283/', apiKey: KEY, albums: 'Family\nHolidays', people: 'Gran, Grandad' }, { slideSeconds: 10, ignored: true });
+    const config = manifest.settings.normalise({ url: 'http://immich.lan:2283/', apiKey: KEY, albums: 'Family\nHolidays', people: 'Gran\nGrandad' }, { slideSeconds: 10, ignored: true });
     assert.deepEqual([config.url, config.albums, config.people, config.slideSeconds], ['http://immich.lan:2283', ['Family', 'Holidays'], ['Gran', 'Grandad'], 10]);
     assert.throws(() => manifest.settings.normalise({ url: 'http://immich.lan', apiKey: KEY, albums: '' }), e => e.code === 'invalid', 'family albums are required');
     const test = (permissions, status = 200) => manifest.settings.test(config, { fetchImpl: async () => status === 200 ? Response.json({ permissions }) : new Response('', { status }) });
@@ -285,6 +349,12 @@ test('Settings → Connections: one manifest, list fields editable, a live probe
     await assert.rejects(test(['all']), e => e.code === 'not-read-only');
     await assert.rejects(test(null, 404), e => e.code === 'not-read-only');
     await assert.rejects(test(null, 401), e => e.code === 'refused-credentials');
+    // Saved one album per line, and shown back the same way: a comma stays inside an album name.
+    const { ConnectionStore } = require('../../lib/connection-store');
+    const data = {}, store = new ConnectionStore({ store: { get: k => structuredClone(data[k]), set: (k, v) => { data[k] = structuredClone(v); }, delete: k => { delete data[k]; } }, safeStorage: { isEncryptionAvailable: () => true, getSelectedStorageBackend: () => 'gnome_libsecret', encryptString: t => Buffer.from(t), decryptString: b => b.toString() }, lookup, fetchImpl: async () => Response.json({ permissions: ['asset.read'] }) });
+    assert.equal((await store.save('immich', { url: 'http://immich.lan:2283', apiKey: KEY, albums: 'Family 2024\nCornwall, 2019', people: '' })).code, 'saved');
+    assert.equal(store.settings('immich').values.albums, 'Family 2024\nCornwall, 2019');
+    assert.deepEqual(store.config('immich').albums, ['Family 2024', 'Cornwall, 2019']);
     const { CONNECTION_TYPES, createConnections } = require('../../lib/connections');
     const type = CONNECTION_TYPES.find(t => t.id === 'immich');
     const row = async immich => (await createConnections({ types: [type], live: { immich: signal => immich.probe(signal) } }).status()).items[0];
@@ -304,9 +374,9 @@ function fakeDom() {
     return { body, createElement: el, addEventListener: (type, fn) => listeners.set(type, fn), removeEventListener: type => listeners.delete(type), key: key => { const event = { key, prevented: false, preventDefault() { this.prevented = true; }, stopImmediatePropagation() {} }; listeners.get('keydown')?.(event); return event; }, listening: () => listeners.has('keydown') };
 }
 test('slideshow: blob URLs only, left/right browse, Back ends it and tells main, ambient paused', async () => {
-    const doc = fakeDom(), made = [], revoked = [], requests = [];
+    const doc = fakeDom(), made = [], revoked = [], requests = [], stopped = [];
     let stops = 0;
-    const bridge = { photoSlide: async (session, index) => { requests.push(index); return index === 1 ? { skip: true } : { bytes: JPEG, type: 'image/jpeg', caption: `<b>${index}</b>` }; }, photosStop: async () => { stops++; } };
+    const bridge = { photoSlide: async (session, index) => { requests.push(index); return index === 1 ? { skip: true } : { bytes: JPEG, type: 'image/jpeg', caption: `<b>${index}</b>` }; }, photosStop: async session => { stops++; stopped.push(session); } };
     const urls = { createObjectURL: () => { made.push(`blob:${made.length}`); return made.at(-1); }, revokeObjectURL: u => revoked.push(u) };
     const show = new PhotoSlideshow({ bridge, doc, urls, timers: { set: () => 1, clear: () => {} } });
     assert.equal(show.start({ session: 's1', count: 3 }), true);
@@ -325,6 +395,7 @@ test('slideshow: blob URLs only, left/right browse, Back ends it and tells main,
     assert.equal(show.active, false);
     assert.equal(doc.body.classList.contains('photos'), false);
     assert.equal(stops, 1);
+    assert.deepEqual(stopped, ['s1'], 'the stop names its own session');
     assert.equal(doc.listening(), false);
     assert.equal(revoked.length, made.length);
     // Main ending it (presence away) does not echo a stop back.

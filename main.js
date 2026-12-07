@@ -339,16 +339,17 @@ function start() {
         if (typeof text !== 'string' || text.length > 1000) return { handled: false };
         return photos.voiceCommand(text, options);
     }
-    // Unmute mode: the renderer forwards each real transcript, as for Sofa commands; main parses and gates it.
-    handle('photo-voice-command', async text => {
+    // Unmute mode: her window forwards each real transcript, as for Sofa commands; main parses and gates it.
+    // Photo channels answer her own window only: photo-slide returns image bytes.
+    handleAvatar('photo-voice-command', async text => {
         const result = await photoCommand(text);
         if (!result.handled || !result.say) return result;
         try { return { ...result, audio: new Uint8Array(await require('./lib/announcement-tts').synthesize(result.say, 6000, { config: (key, fallback) => config()[key] ?? env.getConfig(key, fallback) })) }; }
         catch { return result; }
     });
-    handle('photos-available', () => photos.configured());
-    handle('photo-slide', (session, index) => photos.slide(session, index));
-    handle('photos-stop', () => { photos.stop(); return true; });
+    handleAvatar('photos-available', () => photos.configured());
+    handleAvatar('photo-slide', (session, index) => photos.slide(session, index));
+    handleAvatar('photos-stop', session => typeof session === 'string' && photos.stop(session));
     // Local voice: the same parser runs before the model (lib/local-voice.js).
     voice.photos = photoCommand;
     handle('now-playing', () => require('./lib/now-playing').readNowPlaying());
