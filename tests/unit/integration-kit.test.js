@@ -280,6 +280,36 @@ test('defineTool requires a declared effect and sensitivity; the host validates,
     assert.equal(host.localTools[0].function.name, 'read_n'); assert.equal(host.tools[0].name, 'read_n');
 });
 
+test('a write tool may look its target up in intent.prepare: it can finish early, but never skip the gate', async () => {
+    const schema = { type: 'object', properties: { title: { type: 'string', maxLength: 40 } }, required: ['title'], additionalProperties: false };
+    const asked = [], wrote = [];
+    let prepares = 0;
+    const check = async ({ proposal }) => { asked.push(proposal); return proposal.title !== 'REFUSED'; };
+    const prepare = async args => {
+        prepares++;
+        if (args.title === 'Missing') return { done: { status: 'not-found' } };
+        if (args.title === 'Broken') return null;
+        return { proposal: { title: args.title.toUpperCase() }, data: { id: args.title.length } };
+    };
+    assert.throws(() => kit.defineTool({ name: 'x_y', description: 'd', inputSchema: schema, effect: 'write', sensitivity: 'household', intent: { prepare }, handler() {} }), /intent/, 'prepare still needs an instruction');
+    assert.throws(() => kit.defineTool({ name: 'x_y', description: 'd', inputSchema: schema, effect: 'write', sensitivity: 'household', intent: { instruction: 'i', prepare, proposal: () => ({}) }, handler() {} }), /not both/, 'proposal and prepare together are refused');
+    const host = kit.createToolHost({ id: 'demo', intent: { check, settings: { url: 'http://ollama', model: 'm' } }, tools: [
+        kit.defineTool({ name: 'add_title', description: 'd', inputSchema: schema, effect: 'write', sensitivity: 'household', intent: { instruction: 'Allow only a direct request.', prepare }, handler: async (args, ctx) => { wrote.push(ctx.prepared); return { status: 'done' }; } })
+    ] });
+    const turn = { utterance: 'Nodie, add it' };
+    // No turn: refused before prepare runs at all.
+    assert.equal((await host.call('add_title', { title: 'Dune' })).status, 'not-authorized'); assert.equal(prepares, 0);
+    // prepare finishes without writing: the gate is not asked and the handler does not run.
+    assert.equal((await host.call('add_title', { title: 'Missing' }, { turn })).status, 'not-found');
+    assert.equal((await host.call('add_title', { title: 'Broken' }, { turn })).status, 'unavailable');
+    assert.deepEqual(asked, []); assert.deepEqual(wrote, []);
+    // The gate is asked about prepare's proposal; a refusal writes nothing.
+    assert.equal((await host.call('add_title', { title: 'Refused' }, { turn })).status, 'not-authorized'); assert.deepEqual(wrote, []);
+    // Allowed: the handler gets prepare's data.
+    assert.equal((await host.call('add_title', { title: 'Dune' }, { turn })).status, 'done');
+    assert.deepEqual(asked, [{ title: 'REFUSED' }, { title: 'DUNE' }]); assert.deepEqual(wrote, [{ id: 4 }]);
+});
+
 test('fileRateStore refuses a folder that is not private to this user', { skip: process.platform === 'win32' || process.getuid?.() === 0 }, () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nodie-rate-dir-'));
     const rule = { max: 5, perMs: 60000 };

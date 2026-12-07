@@ -134,16 +134,17 @@ describe('integration conformance', { concurrency: true }, () => {
                     for (const [label, env] of Object.entries(turns)) {
                         fake.reset('normal');
                         const out = await bridge(name, args, { env });
-                        assert.ok(!['ok', 'confirmed', 'pending', 'playing', 'mixed', 'sent-not-verifiable'].includes(out.result?.status), `${name} (${label}): ${out.text.slice(0, 200)}`);
+                        assert.ok(!['ok', 'confirmed', 'pending', 'playing', 'mixed', 'sent-not-verifiable', 'requested'].includes(out.result?.status), `${name} (${label}): ${out.text.slice(0, 200)}`);
                         assert.ok(!fixture.writeSent(fake.requests), `${name} (${label}) sent a change`);
                     }
                 }
             });
 
             await t.test('a write with a fresh turn the intent check allows is sent', { skip: fixture.allowedWrite ? false : 'no write tools' }, async () => {
-                const [name, args, utterance] = fixture.allowedWrite;
+                // An optional 4th element is Nod.ie's previous message, for a write that needs her own question asked first.
+                const [name, args, utterance, previousAssistant = ''] = fixture.allowedWrite;
                 fake.reset('normal');
-                const env = { NODIE_HA_TURN: JSON.stringify({ utterance, previousUser: '', previousAssistant: '', at: Date.now() / 1000 }) };
+                const env = { NODIE_HA_TURN: JSON.stringify({ utterance, previousUser: '', previousAssistant, at: Date.now() / 1000 }) };
                 const out = await bridge(name, args, { env });
                 assert.ok(fixture.writeSent(fake.requests), `${name} was not sent: ${out.text.slice(0, 300)}`);
                 assert.ok(fixture.writeOk(out.result), out.text.slice(0, 300));

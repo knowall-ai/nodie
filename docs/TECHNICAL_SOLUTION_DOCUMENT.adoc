@@ -38,6 +38,8 @@ include::HOME-ASSISTANT.adoc[]
 
 include::WEATHER.adoc[]
 
+include::JELLYSEERR.adoc[]
+
 include::GOOGLE.adoc[]
 
 include::PAYMENTS.adoc[]
