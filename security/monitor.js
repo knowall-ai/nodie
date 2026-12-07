@@ -142,8 +142,8 @@ class SecurityMonitor {
         const source = SOURCES[splitImage(item.image).repository];
         const plan = { id: crypto.randomUUID(), container: structuredClone(item), name: item.name, guide: source.guide, executable: false, createdAt: this.now(), summary: item.reason };
         // Only refresh a configured tag. Version changes and managed BTCPay stacks use their official upgrade path.
+        const inManagedStack = source.managed || this.current.containers.some(other => other.project === item.project && splitImage(other.image).repository === 'btcpayserver/btcpayserver');
         try {
-            const inManagedStack = source.managed || this.current.containers.some(other => other.project === item.project && splitImage(other.image).repository === 'btcpayserver/btcpayserver');
             if (inManagedStack || !item.project || !item.service || !/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/.test(item.service) || !/^[a-z0-9][a-z0-9_-]*$/.test(item.project) || !item.targetDigest || item.digestMatches) throw new Error('Use the official deployment upgrade procedure');
             const target = await this.manifest(item.image);
             if (target.digest !== item.targetDigest) throw new Error('Registry changed; scan again');
@@ -151,10 +151,18 @@ class SecurityMonitor {
             plan.target = splitImage(item.image).repository + '@' + target.digest;
             plan.executable = true;
             plan.summary += `\n\nContext: ${item.context}\nService: ${item.project}/${item.service}\nCurrent image: ${item.imageId}\nTarget: ${plan.target}\nOnly the existing tag is refreshed. Review upstream migration and recovery requirements.`;
-        } catch (error) { plan.summary += '\n\n' + error.message + '. Open the official update guide.'; }
+        } catch (error) {
+            plan.summary += '\n\n' + error.message + '. Open the official update guide.';
+            // Why it is a manual update, for the Settings screen (which never shows error text, as it can name paths).
+            plan.manual = inManagedStack ? 'managed' : /^Registry changed/.test(error.message) ? 'changed' : item.digestMatches ? 'new-version' : 'other';
+        }
         this.plans.set(plan.id, plan); return this.publicPlan(plan);
     }
-    publicPlan(plan) { return { id: plan.id, name: plan.name, executable: plan.executable, guide: plan.guide, summary: plan.summary }; }
+    /** What the renderer may see: no paths, contexts, digests or service names beyond the summary the approval dialog shows. */
+    publicPlan(plan) {
+        const item = plan.container;
+        return { id: plan.id, name: plan.name, title: item.title || null, current: splitImage(item.image).tag, latest: item.latest || null, executable: plan.executable, manual: plan.manual || null, guide: plan.guide, summary: plan.summary };
+    }
     getPlan(id) { const plan = this.plans.get(id); if (!plan || this.now() - plan.createdAt > 10 * 60 * 1000) throw new Error('Update plan expired; review again'); return this.publicPlan(plan); }
     async apply(id) {
         this.getPlan(id);

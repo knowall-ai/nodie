@@ -179,7 +179,7 @@ The Unmute Compose overlay requires `LLM_MODEL` to name an installed model with 
 
 Rule: no live microphone or camera when she is not visible. Nod.ie is `here` only when her own window is visible (not hidden, minimised, closed to the tray or destroyed) and the launcher says `here`; without a launcher (compact and `--fullscreen`) only the window counts. Until her page knows the value, or if it cannot find out, it treats her as away. A launcher `here` while no window is visible is held until her window is shown. The main process also drops audio and frames that reach it from the page while she is away (logged as `capture.dropped`).
 
-A TV launcher tells Nod.ie whether she is on screen with `nodie --presence=away` or `nodie --presence=here`, or with a `presence` message on the voice socket (see the Sofa voice service chapter). `away` turns off her own microphone and camera; `here` turns back on only what `away` turned off. A `--presence` launch forwards to the running instance without showing or focusing a window and never starts Nod.ie (it exits 0 if she is not running; malformed values exit 2). Repeats are ignored. The main process holds the value, so a window reload while away keeps the devices off. While away, curiosity holds back, `--say` still speaks but never listens, the guided enrolment closes and will not open, and the page's media permission requests are refused. Switching the microphone or camera while away changes what `here` turns back on, not the device. Sofa's push-to-talk requests (`ask`, `transcribe`) use Sofa's own microphone, so they are not gated. The README has the details for developers adding a feature that opens a device.
+A TV launcher tells Nod.ie whether she is on screen with `nodie --presence=away` or `nodie --presence=here`, or with a `presence` message on the voice socket (see the Sofa voice service chapter). `away` turns off her own microphone and camera; `here` turns back on only what `away` turned off. A `--presence` launch forwards to the running instance without showing or focusing a window and never starts Nod.ie (it exits 0 if she is not running; malformed values exit 2). Repeats are ignored. The main process holds the value, so a window reload while away keeps the devices off. While away, curiosity holds back, `--say` announcements are held until she is back (they never listen), the guided enrolment closes and will not open, and the page's media permission requests are refused. Switching the microphone or camera while away changes what `here` turns back on, not the device. Sofa's push-to-talk requests (`ask`, `transcribe`) use Sofa's own microphone, so they are not gated. The README has the details for developers adding a feature that opens a device.
 
 === Local app announcements
 
@@ -202,9 +202,15 @@ supported by this direct interface; use an installed moshi voice file.
 Settings → Advanced → Announcements → _Spoken announcements_ defaults on and is persisted locally.
 Disabled commands and delivery failures are logged without announcement text. Input
 is stripped of C0/C1 control characters, trimmed, then limited to 1–200 Unicode code
-points. One command is admitted per five seconds with one waiting slot. Playback waits
-for recording/response generation/current audio to finish and must start within ten
-seconds of receipt, including synthesis; otherwise it is dropped. Backend failure
+points. One command is admitted per five seconds; up to five wait, oldest first, and
+text identical to one already waiting is dropped. Playback waits for recording/response
+generation/current audio to finish and, while she is on screen, must start within ten
+seconds of receipt, including synthesis; otherwise it is dropped. While she is off screen
+(presence `away`) announcements are held, not spoken, for up to 15 minutes
+(`ANNOUNCEMENTS_HOLD_MINUTES`, 0–1440), then dropped (`expired-away`). When she is back
+they play in order, the first prefixed "While you were away:" if more than one was held.
+One already playing stops when she goes off screen. Settings → Advanced → Announcements
+shows how many are waiting. Backend failure
 shows an in-app notice and, where supported, a desktop notification. Speaker mute is
 respected. The command never calls STT, an LLM, memory or conversation history and never
 starts/resumes microphone capture. Existing realtime capture continues but does not

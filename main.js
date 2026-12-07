@@ -10,7 +10,7 @@ const { SecurityMonitor } = require('./security/monitor');
 const { Logger } = require('./lib/logger');
 const { Diagnostics } = require('./lib/diagnostics');
 const { dragPosition } = require('./lib/window-drag');
-const { launch, parseSay, Announcements } = require('./lib/announcements');
+const { launch, parseSay, Announcements, holdMinutes } = require('./lib/announcements');
 const { parsePresence, PresenceGate, followWindow } = require('./lib/presence');
 launch(app, process.argv, start);
 function start() {
@@ -52,6 +52,9 @@ function start() {
     const config = () => normalize({ ...env, ...Object.fromEntries(Object.entries(aliases).map(([key, alias]) => [key, store.get(alias) ?? env[key]])) });
     const announcements = new Announcements({
         enabled: () => config().ANNOUNCEMENTS_ENABLED,
+        // Off screen (presence away): held, not spoken, until she is back on screen (lib/announcements.js).
+        away: () => presenceGate.away,
+        holdMs: holdMinutes(env.getConfig('ANNOUNCEMENTS_HOLD_MINUTES')) * 60000,
         synthesize: (text, timeout) => require('./lib/announcement-tts').synthesize(text, timeout, { config: (key, fallback) => config()[key] ?? env.getConfig(key, fallback) }),
         log: code => {
             logger.write('info', 'announcement.dropped', { code });
@@ -193,16 +196,21 @@ function start() {
     handle('presence-get', () => presenceGate.value);
     handle('announcement-pending', () => announcements.hasPending());
     handle('announcement-take', busy => announcements.take(busy));
+    handle('announcement-waiting', () => announcements.waiting(), true);
     handle('voice-health', () => voice.health());
     // Unmute mode: the renderer forwards each real speech transcript; main parses, gates on direct
     // address and executes it here. The backend container never sees the Sofa socket.
     handle('sofa-voice-command', async text => {
         if (typeof text !== 'string' || text.length > 1000) return { handled: false };
-        const result = await sofaScreen.voiceCommand(text);
+        // Why a window transcript did not change the screen, as codes only (no text): not-addressed, not-command, echo, fell-through.
+        const result = await sofaScreen.voiceCommand(text, { report: (status, code) => logger.write('info', 'sofa.voice', { status, ...(code ? { code: String(code) } : {}) }) });
         if (!result.handled || !result.say) return result;
         try { return { ...result, audio: new Uint8Array(await require('./lib/announcement-tts').synthesize(result.say, 6000, { config: (key, fallback) => config()[key] ?? env.getConfig(key, fallback) })) }; }
         catch { return result; }
     });
+    // Whether Sofa Launcher's control socket is there and trusted (the same owner and permission check as
+    // every request), so the Unmute prompt can say screen changes are made for her. Checked each session.
+    handle('sofa-screen-available', () => sofaScreen.available());
     handle('now-playing', () => require('./lib/now-playing').readNowPlaying());
     // Unmute mode: text-free per-turn metrics from the backend audio gate (outcome, reason, flags, counts).
     handle('turn-metrics', metrics => {

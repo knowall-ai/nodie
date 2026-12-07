@@ -44,9 +44,19 @@ const error = err => {
     el('settings-error').textContent = text; ui.toast(text, 'error');
 };
 
+/** Announcements held while Nodie is off screen: "2 waiting for you". Hidden when none. */
+async function loadAnnouncementsWaiting() {
+    const count = await api.announcementWaiting?.();
+    const note = el('announcements-waiting');
+    if (!note) return;
+    note.hidden = !(count > 0);
+    note.textContent = count > 0 ? `${count} waiting for you.` : '';
+}
+
 async function load() {
     const config = await api.getConfig();
     el('announcementsEnabled').checked = config.ANNOUNCEMENTS_ENABLED;
+    loadAnnouncementsWaiting().catch(() => {});
     el('curiosityLevel').value = config.CURIOSITY_LEVEL;
     el('avatarEnabled').checked = config.AVATAR_ENABLED;
     el('avatarIdleEnabled').checked = config.AVATAR_IDLE_ENABLED;
@@ -64,48 +74,108 @@ async function load() {
     await loadSpeakers();
 }
 
-/* Updates */
-let currentPlan;
+/* Updates: one card per update; "See what will change" opens its plan inside the card, so the
+   remote goes straight from the card to Install. Installing is approved by the main process's own
+   dialog, so there is no second question here. */
+let currentPlan, planFor = null, applying = false, lastStatus;
+const planBox = el('update-plan');
+const ipcText = err => String(err?.message || err).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
+function showResult({ tone, text } = {}) {
+    const box = el('update-result');
+    box.textContent = text || ''; box.dataset.tone = tone || ''; box.hidden = !text;
+}
+function closePlan() {
+    const card = planBox.closest('.update-card');
+    planBox.hidden = true; currentPlan = null; planFor = null;
+    el('sec-updates').append(planBox);
+    if (card) card.querySelector('.update-actions').hidden = false;
+    return card;
+}
 function render(status) {
     if (!status || typeof status !== 'object') return;
+    lastStatus = status;
     publish('security', status);
     const summary = copy.updates(status);
     el('scan-status').textContent = summary.headline;
-    el('scan').disabled = status.state === 'scanning';
-    el('updates').replaceChildren();
-    for (const item of [...summary.attention, ...summary.unknown]) {
-        const row = make('div', {}, make('h3', { textContent: copy.updateTitle(item) }), make('p', { textContent: item.reason || '' }));
-        if (item.status !== 'unknown') {
-            const review = make('button', { type: 'button', textContent: 'See what will change' });
-            review.onclick = async () => {
-                try {
-                    currentPlan = await api.reviewUpdate(item.id);
-                    el('update-plan').textContent = currentPlan.summary;
-                    el('apply').hidden = false;
-                    el('apply').textContent = currentPlan.executable ? 'Install update' : 'How to update';
-                    // The plan is at the end of the section: bring it into view and put the remote on it.
-                    el('update-plan').scrollIntoView({ block: 'start' });
-                    el('apply').focus({ preventScroll: true });
-                    el('apply').scrollIntoView({ block: 'nearest' });
-                } catch (err) { error(err); }
-            };
-            // Dismissing only stops the reminders; the update stays listed until it is installed.
-            const dismiss = make('button', { type: 'button', textContent: 'Stop reminding me' });
-            dismiss.onclick = () => api.dismissUpdate(item.recommendationId).then(result => { render(result); ui.toast('Reminders off for this update'); }).catch(error);
-            row.append(review, dismiss);
-        }
-        el('updates').append(row);
-    }
-    if (summary.current) el('updates').append(make('p', { textContent: `${copy.capital(copy.plural(summary.current, 'part'))} up to date.` }));
+    el('scan-status').dataset.tone = summary.tone;
+    el('scan-detail').textContent = summary.detail;
+    el('scan').disabled = status.state === 'scanning' || applying;
+    // While an update is being installed the list stays as it is; it is redrawn with the result.
+    if (applying) return;
+    el('update-others').replaceChildren(...summary.others.map(text => make('p', { textContent: text })));
+    // Redraw the cards only when they changed, so a background check does not take the remote's place.
+    if (!fresh('update-cards', summary.attention)) return;
+    const open = planFor;
+    if (planBox.parentNode !== el('sec-updates')) el('sec-updates').append(planBox);
+    el('updates').replaceChildren(...summary.attention.map(item => {
+        const card = copy.updateCard(item);
+        const review = make('button', { type: 'button', textContent: 'See what will change' });
+        review.onclick = () => reviewUpdate(item, node);
+        // Dismissing only stops the reminders; the update stays listed until it is installed.
+        const dismiss = make('button', { type: 'button', textContent: 'Stop reminding me' });
+        dismiss.onclick = () => api.dismissUpdate(item.recommendationId).then(result => { render(result); ui.toast('Reminders off for this update'); }).catch(error);
+        const node = make('div', { className: 'update-card' },
+            make('div', { className: 'update-card-head' }, make('h3', { textContent: card.name }), make('span', { className: 'update-badge', textContent: card.badge })),
+            ...(card.change ? [make('p', { className: 'update-change', textContent: card.change })] : []),
+            make('p', { textContent: card.detail }),
+            make('div', { className: 'update-actions' }, review, dismiss));
+        node.dataset.kind = card.security ? 'security' : 'update';
+        node.dataset.id = item.id;
+        return node;
+    }));
+    // A plan stays open across a redraw while its update is still listed.
+    const still = open && [...el('updates').children].find(node => node.dataset.id === open);
+    if (still) { still.querySelector('.update-actions').hidden = true; still.append(planBox); planFor = open; }
+    else if (open) closePlan();
 }
-el('scan').onclick = () => { ui.toast('Checking…'); api.scanSecurity().then(render).catch(error); };
-// The main process asks for the approval itself (a native dialog), so there is no second question here.
+async function reviewUpdate(item, card) {
+    showResult();
+    try {
+        // The card's name goes with the plan, so two services of the same product stay told apart.
+        const plan = { ...await api.reviewUpdate(item.id), displayName: item.displayName };
+        if (planFor) closePlan();
+        currentPlan = plan; planFor = item.id;
+        const words = copy.updatePlan(plan);
+        el('update-plan-title').textContent = words.heading;
+        el('update-plan-intro').textContent = words.intro; el('update-plan-intro').hidden = !words.intro;
+        el('update-plan-steps').replaceChildren(...words.steps.map(step => make('li', { textContent: step })));
+        el('update-plan-note').textContent = words.note; el('update-plan-note').hidden = !words.note;
+        el('update-progress').hidden = true;
+        el('apply').textContent = words.action;
+        card.querySelector('.update-actions').hidden = true;
+        card.append(planBox); planBox.hidden = false;
+        // Show the card's name with its plan, and put the remote on Install.
+        card.scrollIntoView({ block: 'start' });
+        el('apply').focus({ preventScroll: true });
+        el('apply').scrollIntoView({ block: 'nearest' });
+    } catch (err) { showResult(copy.updateFailure(ipcText(err), item)); }
+}
+el('scan').onclick = () => { showResult(); ui.toast('Checking…'); api.scanSecurity().then(render).catch(error); };
+el('update-close').onclick = () => { const card = closePlan(); card?.querySelector('button')?.focus(); };
 el('apply').onclick = async () => {
-    if (!currentPlan) return;
-    el('apply').disabled = true;
-    try { const result = await api.applyUpdate(currentPlan.id); el('update-plan').textContent = result.message || (result.status === 'cancelled' ? 'Nothing was changed.' : result.status); }
-    catch (err) { error(err); }
-    finally { el('apply').hidden = true; el('apply').disabled = false; currentPlan = null; }
+    if (!currentPlan || applying) return;
+    const plan = currentPlan, progress = el('update-progress');
+    applying = true;
+    el('apply').disabled = el('update-close').disabled = el('scan').disabled = true;
+    progress.hidden = false;
+    progress.textContent = plan.executable ? 'Installing… This can take a few minutes. Keep Settings open to see how it went.' : 'Opening the update guide…';
+    let result, failure;
+    try { result = await api.applyUpdate(plan.id); }
+    catch (err) { failure = copy.updateFailure(ipcText(err), plan); }
+    applying = false;
+    el('apply').disabled = el('update-close').disabled = false;
+    if (result?.status === 'cancelled') {
+        // Still approved by nobody: the plan stays open to try again.
+        progress.textContent = copy.updateResult(result, plan).text;
+        el('scan').disabled = lastStatus?.state === 'scanning';
+        el('apply').focus();
+        return;
+    }
+    closePlan();
+    showResult(failure || copy.updateResult(result, plan));
+    seen['update-cards'] = null;
+    render(lastStatus);
+    el('scan').focus();
 };
 api.onSecurityStatus(render);
 
