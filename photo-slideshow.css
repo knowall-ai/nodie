@@ -1,0 +1,39 @@
+/*
+ * Photo slideshow (modules/photo-slideshow.js): a black full-window layer above everything, the
+ * picture fitted without cropping, a small date/place caption and counter. While it shows,
+ * body.photos hides and pauses the ambient backdrop (ambient-backdrop.css).
+ */
+#photo-slideshow {
+    position: fixed;
+    inset: 0;
+    z-index: 10000;
+    background: #000;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    outline: none;
+}
+#photo-slideshow[hidden] { display: none; }
+#photo-slideshow img {
+    max-width: 100%;
+    max-height: 100%;
+    object-fit: contain;
+}
+#photo-slideshow .photo-caption,
+#photo-slideshow .photo-counter,
+#photo-slideshow .photo-hints {
+    position: absolute;
+    bottom: 2.5vh;
+    color: rgba(255, 255, 255, 0.85);
+    font: 500 clamp(14px, 1.6vw, 28px)/1.3 system-ui, sans-serif;
+    text-shadow: 0 1px 4px rgba(0, 0, 0, 0.9);
+    pointer-events: none;
+}
+#photo-slideshow .photo-caption { left: 3vw; max-width: 60vw; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#photo-slideshow .photo-counter { right: 3vw; }
+#photo-slideshow .photo-hints { top: 2.5vh; bottom: auto; right: 3vw; font-size: clamp(12px, 1.1vw, 20px); opacity: 0.6; }
+body.photos::before,
+body.photos::after {
+    animation-play-state: paused !important;
+    opacity: 0 !important;
+}

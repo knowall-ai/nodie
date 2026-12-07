@@ -216,6 +216,35 @@ function start() {
     // Whether Sofa Launcher's control socket is there and trusted (the same owner and permission check as
     // every request), so the Unmute prompt can say screen changes are made for her. Checked each session.
     handle('sofa-screen-available', () => sofaScreen.available());
+    // Photos from Immich (read-only, docs/IMMICH.adoc). Main holds the key, the search and the slideshow's
+    // asset ids (memory only); her page gets a session token and one slide's image bytes at a time.
+    const immichLib = require('./lib/immich');
+    const immichConfig = () => immichLib.loadConfig(env.getConfig('IMMICH_CONFIG_PATH') || immichLib.DEFAULT_CONFIG_PATH);
+    const toWindow = (channel, value) => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(channel, value); };
+    const photos = new immichLib.PhotoLibrary({
+        config: immichConfig, logger,
+        immich: new immichLib.Immich({ config: immichConfig, endpointCheck: url => { const { endpointRefusal, allowRemoteAi } = require('./lib/ai-endpoints'); return endpointRefusal(url, { allowRemote: allowRemoteAi(env.getConfig) }); } }),
+        // Shown only in her own window while she is on screen and visible.
+        away: () => presenceGate.away || !mainWindow || mainWindow.isDestroyed() || !mainWindow.isVisible(),
+        onShow: show => toWindow('photos-show', show),
+        onStop: () => toWindow('photos-stop')
+    });
+    async function photoCommand(text, options = {}) {
+        if (typeof text !== 'string' || text.length > 1000) return { handled: false };
+        return photos.voiceCommand(text, options);
+    }
+    // Unmute mode: the renderer forwards each real transcript, as for Sofa commands; main parses and gates it.
+    handle('photo-voice-command', async text => {
+        const result = await photoCommand(text);
+        if (!result.handled || !result.say) return result;
+        try { return { ...result, audio: new Uint8Array(await require('./lib/announcement-tts').synthesize(result.say, 6000, { config: (key, fallback) => config()[key] ?? env.getConfig(key, fallback) })) }; }
+        catch { return result; }
+    });
+    handle('photos-available', () => photos.configured());
+    handle('photo-slide', (session, index) => photos.slide(session, index));
+    handle('photos-stop', () => { photos.stop(); return true; });
+    // Local voice: the same parser runs before the model (lib/local-voice.js).
+    voice.photos = photoCommand;
     handle('now-playing', () => require('./lib/now-playing').readNowPlaying());
     // Unmute mode: text-free per-turn metrics from the backend audio gate (outcome, reason, flags, counts).
     handle('turn-metrics', metrics => {
@@ -239,6 +268,8 @@ function start() {
         // Times the absence exactly, so a flap is not "While you were away:" (lib/announcements.js).
         announcements.presenceChanged(value);
         if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('presence', value);
+        // The slideshow ends when she goes off screen; its ids are forgotten.
+        if (value === 'away') photos.stop();
     };
     const voiceService = new (require('./lib/voice-service').VoiceService)({
         presence: { get: () => presenceGate.value, set: applyPresence },

@@ -1,0 +1,64 @@
+== Immich family photos
+
+Nod.ie can show a full-screen slideshow of family photos from an https://immich.app[Immich] server on the TV. Access is read-only. Ask her by name:
+
+* "Nodie, show photos from last Christmas"
+* "Nodie, show me pictures of the beach in Cornwall"
+* "Nodie, show photos of Gran from last summer" (only for people you enable, below)
+* "Nodie, stop the photos"
+
+Use the remote's Left and Right buttons to move between photos, and Back to close the slideshow. Photos also change on their own every few seconds. While the slideshow is showing, her ambient backdrop pauses. The slideshow closes when she goes off screen.
+
+=== How it works
+
+The Electron main process does all the Immich work. It checks that the request starts with her name, as Sofa screen commands do, then reads the date from the request ("last Christmas", "summer 2019", "June", "last year", "yesterday"). Any other words become an Immich smart search (CLIP), such as "the beach in Cornwall". Main then searches only your family albums and keeps the list of matching photos in memory. Her window receives one picture at a time as image data, which it shows from a `blob:` URL and releases when the slide changes. Nothing is cached to disk. The API key never reaches her window, the Unmute container, the model or the logs.
+
+This works the same in both voice modes. In Unmute mode her window passes each real transcript to main, the same way Sofa screen commands are handled, and she speaks the result herself (for example, "Here are 24 photos from Christmas 2025."). In local voice mode the same check runs before the model. The model never controls the slideshow and never sees the photos.
+
+=== Setup
+
+. In Immich, open *Account Settings → API Keys* and create a new key. Give it only these permissions: `asset.read`, `asset.view`, `album.read` and `person.read`. Leave `person.read` out if you do not want to search by name. Nod.ie refuses a key that has `all` or any permission that can change, download or share things, if Immich reports the key's permissions (`GET /api/api-keys/me`).
+. Decide which albums the TV may show. Only these albums can be searched. Photos that are archived, in the locked folder, hidden or in the trash are never shown, and neither are videos.
+. Create the private config file:
++
+[source,bash]
+----
+install -d -m 700 ~/.config/nodie
+install -m 600 /dev/null ~/.config/nodie/immich.json
+# Edit it to contain, for example:
+# {
+#   "url": "http://<immich-host>:2283",
+#   "apiKey": "<read-only key>",
+#   "albums": ["<Family album name or id>", "<Another album>"],
+#   "people": ["<Person name as named in Immich>"]
+# }
+----
++
+Optional fields: `smartSearch` (default `true`; set `false` to allow searches by date and person only) and `slideSeconds` (4 to 60, default 8). To keep the file somewhere else, set `IMMICH_CONFIG_PATH` in `.env`. Nod.ie ignores the file unless only its owner can read it.
+. Restart Nod.ie. No change to the Unmute backend is needed, because the key stays on this machine.
+
+=== Privacy on a shared TV
+
+* *Family albums only.* A search covers only the albums you list. Before showing any results, Nod.ie checks with Immich that the first photo really is in one of those albums. If it is not (for example, an old Immich server that ignores the album filter), she shows nothing. She checks each photo again just before showing it, in case it has since been archived, hidden, trashed or removed from the album.
+* *People.* Nod.ie searches for people by name only if you list them under `people`. If someone asks for a person Immich knows but you have not listed, she refuses ("I can only look for people who are switched on for photos on the TV.").
+* *Home network only.* The Immich address must be on this machine or the home network (loopback, 10/8, 172.16/12, 192.168/16, fd00::/8, `.local` names). Set `NODIE_ALLOW_REMOTE_AI=1` to allow other addresses. All requests refuse redirects, time out (5 s for searches, 10 s for images) and are size-capped: 4 MB of JSON, and 8 MB per image, which must really be a JPEG, PNG or WebP.
+* *What is said and logged.* Her spoken replies contain only counts and the words you used, never album names, file names, people's names from Immich or places. Captions (date and place) appear on screen only, as plain text. Logs record status codes only (`photos.voice`, `photos.slide`), never queries, names or IDs.
+* *Read-only.* Nod.ie makes only `GET` requests and the two search requests (`POST /api/search/metadata`, `POST /api/search/smart`). She cannot change, delete, share or download originals, so there is nothing for the turn-intent check to approve.
+
+=== Settings → Connections
+
+`lib/immich.js` exports `immichConnection` in the same shape as the Settings → Connections registry (`id`, `name`, `description`, `doc`, `fields`, `probe`). Its fields are the address, the read-only key, the family albums and the people. The probe returns fixed codes only: `connected`, `not-set-up`, `unreachable`, or `needs-fixing` with `not-private`, `invalid` (for example, a key that is too broad, rejected, or has no family albums) or `bad-address` (not on the home network). Until the registry is on master, use the private config file described above.
+
+=== Troubleshooting
+
+[cols="1,3"]
+|===
+| She says | Meaning
+
+| "Photos aren't set up on this TV yet." | No config file. Without it, photo requests go to the model, which says it can't show photos.
+| "The photo library key can do more than look…" | The key has more permissions than reading. Create a new key with only the read permissions above.
+| "No family albums are switched on for the TV yet." | `albums` is empty, or none of the listed names or IDs exist in Immich.
+| "Photo search by description isn't switched on…" | Immich smart search (machine learning) is turned off. Searching by date still works.
+| "The photo library isn't on the home network…" | The address is not local. See the privacy notes above.
+| "I couldn't reach the photo library just now." | Immich timed out, could not be reached, or sent back something too large or invalid.
+|===

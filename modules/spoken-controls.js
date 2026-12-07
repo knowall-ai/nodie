@@ -35,7 +35,7 @@ class SpokenControls {
         if(data.type==='response.created'){const text=this.text;this.text='';const handled=this.pendingControl;this.pendingControl=false;return handled || this.accept(text);}
     }
     async accept(text){
-        const intent=addressedIntent(text);if(!intent)return this.sofa(text);
+        const intent=addressedIntent(text);if(!intent)return await this.photos(text)||this.sofa(text);
         const r=this.renderer;
         if(intent==='speaker-off'||intent==='speaker-on')r.controls.setSpeakerMuted(intent==='speaker-off');
         else if(intent.startsWith('enrol-')){
@@ -55,6 +55,14 @@ class SpokenControls {
         else return false;
         return true;
     }
+    /** Unmute mode: an addressed photo request ("Nodie, show photos from last Christmas") is found and shown by main (lib/immich.js). */
+    async photos(text){
+        const r=this.renderer;
+        if(r.localVoice||typeof window==='undefined'||!window.nodie?.photoVoiceCommand||typeof text!=='string'||!text.trim())return false;
+        let result;
+        try{result=await window.nodie.photoVoiceCommand(text);}catch{return false;}
+        return this.speak(result);
+    }
     /** Unmute mode: main parses, gates and runs addressed Sofa screen commands from the real transcript. */
     // Unmute never sends input_audio_transcription.completed, so this runs on response.created: only after
     // #121's audio gate has accepted the turn. With media playing, a name with no pause after it may be gated first.
@@ -62,6 +70,10 @@ class SpokenControls {
         const r=this.renderer;
         if(r.localVoice||typeof window==='undefined'||!window.nodie?.sofaVoiceCommand||typeof text!=='string'||!text.trim())return false;
         const result=await window.nodie.sofaVoiceCommand(text);
+        return this.speak(result);
+    }
+    speak(result){
+        const r=this.renderer;
         if(!result?.handled)return false;
         // The backend's own reply is suppressed (it never saw the result); speak the verified outcome instead.
         if(result.audio?.byteLength)void this.play(result.audio).catch(()=>r.showNotification?.(result.say,['done','ok'].includes(result.status)?'info':'error'));
@@ -76,6 +88,8 @@ class SpokenControls {
     }
 }
 /** Unmute-mode prompt note when Sofa's screen can be controlled: the app, not the model, makes screen changes. */
+/** Unmute-mode prompt note when photos are set up: the app, not the model, finds and shows them. */
+const PHOTOS_NOTE="Photos in this session: you have no photo tool, but family photos can be shown on the TV. When someone addresses you by name and asks to see photos (\"Nodie, show photos from last Christmas\"), the app finds them in the family albums, shows them and speaks the result itself. If a request to show photos reaches you, it was not made: say briefly that you couldn't show them that time and, only if they did not use your name, suggest starting with your name. Never claim photos are showing and never describe photos you have not been given.";
 const SOFA_SCREEN_NOTE="TV screen in this session: you have no sofa_screen tool, but screen control is available. When someone addresses you by name and asks to change what the TV shows (open an app or camera, search, picture-in-picture, home), the app makes the change for you from their words and speaks the result itself. If a request to change the screen reaches you, it was not made: say briefly that you couldn't change the screen that time and, only if they did not use your name, suggest \"Nodie, open YouTube\" or Sofa's mic button. Never claim the screen changed.";
-if(typeof window!=='undefined'){window.SpokenControls=SpokenControls;window.SofaScreenNote=SOFA_SCREEN_NOTE;}
-if(typeof module!=='undefined')module.exports={addressedIntent,SpokenControls,SOFA_SCREEN_NOTE};
+if(typeof window!=='undefined'){window.SpokenControls=SpokenControls;window.SofaScreenNote=SOFA_SCREEN_NOTE;window.PhotosNote=PHOTOS_NOTE;}
+if(typeof module!=='undefined')module.exports={addressedIntent,SpokenControls,SOFA_SCREEN_NOTE,PHOTOS_NOTE};
