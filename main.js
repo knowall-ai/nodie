@@ -282,8 +282,6 @@ function start() {
         // Times the absence exactly, so a flap is not "While you were away:" (lib/announcements.js).
         announcements.presenceChanged(value);
         if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('presence', value);
-        // The slideshow ends when she goes off screen; its ids are forgotten.
-        if (value === 'away') photos.stop();
     };
     const voiceService = new (require('./lib/voice-service').VoiceService)({
         presence: { get: () => presenceGate.value, set: applyPresence },
@@ -318,6 +316,9 @@ function start() {
         speak: (text, options) => require('./lib/audio-out').speak(text, { ...options, synthesize: (chunk, timeout) => require('./lib/announcement-tts').synthesize(chunk, timeout, { config: (key, fallback) => config()[key] ?? env.getConfig(key, fallback) }) })
     });
     voiceService.start().then(file => console.info(`Nod.ie voice service: ${file}`)).catch(() => logger.write('error', 'voice-service.failed', { code: 'start-failed' }));
+    // The photo slideshow ends when she goes off screen; its ids are forgotten (lib/immich.js).
+    const presenceChanged = presenceGate.onChange;
+    presenceGate.onChange = (value, reason) => { presenceChanged(value, reason); if (value === 'away') photos.stop(); };
     handle('voice-turn', presenceGate.guard('voice-turn', OFF_SCREEN.voiceTurn, async audio => {
         // While the enrolment guide is open, speech is only read as a name: no model turn, no history.
         try { return await voice.converse(audio, { transcribeOnly: Boolean(enrolment.session) }); }
