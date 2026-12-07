@@ -33,7 +33,7 @@ function rig({ mode = 'screen', here = true, corner = false, avatarEnabled = tru
     const service = {
         health: async () => { if (!svc.reachable) throw new Error('down'); return { status: svc.loaded ? 'ready' : 'unloaded', ...(svc.managed ? { residency: 'on-demand' } : {}), ...(svc.gpuFree !== undefined ? { gpu_free_mib: svc.gpuFree } : {}) }; },
         load: async () => { steps.push('musetalk.load'); await new Promise(r => timers.setTimeout(r, svc.loadMs)); if (svc.loadFails-- > 0) throw new Error('oom'); svc.loaded = true; return {}; },
-        unload: async () => { steps.push('musetalk.unload'); await new Promise(r => timers.setTimeout(r, svc.unloadMs)); svc.loaded = false; return {}; }
+        unload: async () => { steps.push('musetalk.unload'); await new Promise(r => timers.setTimeout(r, svc.unloadMs)); if (svc.unloadFails > 0) { svc.unloadFails--; throw new Error('stuck'); } svc.loaded = false; return {}; }
     };
     // svc.ollama: queue of outcomes for the next unloads ('unloaded' by default, 'pending' or 'throw').
     svc.ollama = [];
@@ -385,4 +385,38 @@ test('ollamaResidency.placement reads size and size_vram for the active model fr
     assert.deepEqual(await llm.placement(), { sizeMiB: 3321, vramMiB: 2514 });
     ps.models.pop();
     assert.equal(await llm.placement(), null, 'not loaded');
+});
+
+test('giving way: a failed MuseTalk unload is retried with backoff, and lip sync is never offered meanwhile', async () => {
+    const h = rig();
+    h.svc.placement = () => (h.svc.loaded ? { sizeMiB: 3321, vramMiB: 2514 } : { sizeMiB: 3321, vramMiB: 3321 });
+    h.svc.unloadFails = 1;
+    h.residency.start(); await h.timers.advance(12000);
+    assert.deepEqual(h.steps, ['ollama.unload', 'musetalk.load', 'ollama.warm', 'musetalk.unload']);
+    assert.ok(h.logs.some(l => l.event === 'lipsync.unload' && l.code === 'yield-unload-failed'));
+    assert.equal(h.residency.yieldPending, true);
+    // The health poll sees MuseTalk still loaded: it must not offer lip sync again.
+    await h.timers.advance(29000);
+    assert.ok(!h.seen.includes(true), 'never advertised while the yield is pending');
+    await h.timers.advance(3000);
+    assert.deepEqual(h.steps.slice(4), ['musetalk.unload', 'ollama.unload', 'ollama.warm'], 'retried after 30 s, then the model reloads onto the GPU');
+    assert.equal(h.residency.yieldPending, false);
+    assert.ok(!h.seen.includes(true));
+    h.residency.stop();
+});
+
+test('giving way: the chat-model reload waits for a real idle gap (talking began during the load)', async () => {
+    const h = rig();
+    h.svc.placement = () => (h.svc.loaded ? { sizeMiB: 3321, vramMiB: 2514 } : { sizeMiB: 3321, vramMiB: 3321 });
+    h.residency.start(); await h.timers.advance(5000);
+    h.world.busy = true; // someone starts talking while MuseTalk loads
+    await h.timers.advance(7000);
+    assert.deepEqual(h.steps, ['ollama.unload', 'musetalk.load', 'ollama.warm', 'musetalk.unload'], 'MuseTalk goes, the model is not reloaded mid-conversation');
+    assert.ok(h.logs.some(l => l.event === 'lipsync.deferred' && l.stage === 'reload'));
+    await h.timers.advance(60000);
+    assert.equal(h.steps.length, 4);
+    h.world.busy = false; await h.timers.advance(4000);
+    assert.deepEqual(h.steps.slice(4), ['ollama.unload', 'ollama.warm'], 'reloaded in the first gap');
+    assert.ok(!h.seen.includes(true));
+    h.residency.stop();
 });
