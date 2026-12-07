@@ -158,6 +158,8 @@ test('the guide is wired into the avatar window, Settings and the web allow-list
     assert.match(index, /href="enrolment\.css"/);
     assert.match(fs.readFileSync('settings.html', 'utf8'), /<button id="enrol-person" type="button">/);
     assert.match(fs.readFileSync('settings.js', 'utf8'), /el\('enrol-person'\)\.onclick = \(\) => api\.openEnrolment\('both'\)/);
+    assert.match(fs.readFileSync('settings.js', 'utf8'), /el\('enrol-face'\)\.onclick = \(\) => api\.openEnrolment\('face'\)/);
+    assert.match(fs.readFileSync('settings.html', 'utf8'), /data-enrol-slot="faces"><button id="enrol-face" type="button">/);
     const css = fs.readFileSync('enrolment.css', 'utf8');
     assert.match(css, /@media \(prefers-reduced-motion: reduce\)/);
     for (const file of ['modules/enrolment-flow.js', 'modules/enrolment-overlay.js', 'enrolment.css']) assert.ok(fs.readFileSync('lib/web-server.js', 'utf8').includes(`'${file}'`), file);

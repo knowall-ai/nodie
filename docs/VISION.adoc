@@ -36,7 +36,7 @@ Face recognition is separate from Qwen scene descriptions. The desktop sends sel
 
 Recognition is disabled by default and requires the camera to be on. Frames reuse the current vision selection and quiet-period policy. No additional camera is opened. Input is capped at 512 KB and 1280 by 960 pixels, inference at three seconds, output at 64 KB, and processing at one request with no backlog. At most eight sufficiently large and sharp faces are analysed per frame; small/blurry faces are skipped. The worker uses no GPU. Images are never written to disk or sent to an external recognition provider.
 
-New people are added with the guided enrolment described below. Settings > People — faces supports enable, rename, forget and merge. Local embeddings are kept in `~/.config/nodie/recognition/faces.json`, with owner-only file permissions, atomic writes and locking. At most 32 profiles and four samples per profile are retained. Unknown runtime candidates remain in memory for at most 90 seconds without a match; confirmation creates a named profile that remains until removed. Legacy unnamed saved profiles expire after seven days. Disabling stops collection but preserves profiles; Forget all deletes profiles and disables recognition. Clear conversation history does not delete these profiles. Disabling, editing or deleting invalidates in-flight matches.
+New people are added with the guided enrolment described below (Settings > Voices / Faces). Settings > Faces supports enable, rename, forget and merge. Local embeddings are kept in `~/.config/nodie/recognition/faces.json`, with owner-only file permissions, atomic writes and locking. At most 32 profiles and four samples per profile are retained. Unknown runtime candidates remain in memory for at most 90 seconds without a match; confirmation creates a named profile that remains until removed. Legacy unnamed saved profiles expire after seven days. Disabling stops collection but preserves profiles; Forget all deletes profiles and disables recognition. Clear conversation history does not delete these profiles. Disabling, editing or deleting invalidates in-flight matches.
 
 The initial thresholds are conservative engineering defaults, not calibrated household accuracy guarantees. Ambiguous matches remain unnamed. A face match does not establish who is speaking, grant device access, or authenticate a person. Photos and screens may also match; no liveness detection is provided.
 
@@ -87,7 +87,7 @@ Enable People — faces and People — voices separately in Settings. Face match
 
 The guide is the supported way to teach Nod.ie who someone is. It runs full screen over the avatar and is driven by the remote alone (arrows, OK, Back).
 
-Start it with *Settings > People > Add a person*, or say "Nodie, learn who I am" (face and voice), "Nodie, learn my face" or "Nodie, learn my voice". The spoken form needs direct address in the real microphone transcript, like the other spoken controls; Nod.ie's own speech, quotations and questions about the phrase never start it.
+Start it with *Learn my face and voice* under Settings > Voices or *Learn my face* under Settings > Faces, or say "Nodie, learn who I am" (face and voice), "Nodie, learn my face" or "Nodie, learn my voice". The spoken form needs direct address in the real microphone transcript, like the other spoken controls; Nod.ie's own speech, quotations and questions about the phrase never start it.
 
 image::enrolment-consent.png[The privacy screen: what is kept, where it stays and how to change your mind]
 

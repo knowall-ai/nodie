@@ -47,13 +47,13 @@ python3 scripts/setup-speaker-models.py
 bash scripts/start-speaker-service.sh
 ----
 
-The service binds only `127.0.0.1:8106`, uses two CPU threads, and verifies model checksums at startup. It does not enable the microphone. In desktop Settings, enable _Recognise speakers during conversations_, then enable the mic normally. Recognition settings apply immediately. Rename or forget profiles in the same panel. The browser uses the same local profiles; manage them through desktop Settings.
+The service binds only `127.0.0.1:8106`, uses two CPU threads, and verifies model checksums at startup. It does not enable the microphone. In Settings > Voices, enable _Recognise voices_, then enable the mic normally. Recognition settings apply immediately. Rename or forget profiles in the same panel. The browser uses the same local profiles; manage them through desktop Settings.
 
 Model downloads are separate from Nod.ie's MIT source. The Reverb segmentation weights use the https://github.com/revdotcom/reverb[Rev Model Non-Production License], permitting personal testing/research/evaluation in nonproduction environments. The downloader saves its full license and attribution beside the weights. CAM++ comes from https://github.com/modelscope/3D-Speaker[3D-Speaker], with ONNX exports distributed by https://github.com/k2-fsa/sherpa-onnx/releases[sherpa-onnx]. Review model terms before deployment beyond home testing. No model binaries or personal profiles belong in Git.
 
 === Unmute speaker integration
 
-Install and start the speaker service from the speaker-diarization instructions first. Enable recognition in Settings > People; it is disabled by default.
+Install and start the speaker service from the speaker-diarization instructions first. Enable recognition in Settings > Voices; it is disabled by default.
 
 Run `python3 unmute-service/prepare-backend.py /path/to/unmute --with-speakers`. This prepares memory/privacy adapters, speaker schemas, exact-clock audio windows and word-end propagation together. Set `NODIE_SPEAKERS_DIR` to this branch’s `unmute-service` directory and append `compose.speakers.yml` after the other backend Compose overlays. Recreate only `unmute-backend`.
 
@@ -98,21 +98,39 @@ In both full-screen modes, Settings opens as a side panel on the right of Nod.ie
 of its width, full height), like the detail panel of a container in Sofa Launcher, so Nod.ie
 stays visible on the left. It is sized in 1%-of-screen-width units like Sofa Launcher. The panel
 is Nod.ie's child window: it stays above her without being always-on-top, so Sofa's menu and
-keyboard can still appear above it. The panel lists the sections; Up/Down move through them;
-Right or OK opens one, which then fills the panel; Up/Down move through its controls in reading
-order and Left/Right between controls on the same row. Left at the edge, or Back, returns to
-the list; Back from the list closes Settings and returns focus to Nod.ie. Switches toggle with OK and show On/Off. Choice lists open
-as an on-screen list (Up/Down, OK chooses, Back cancels). Status blocks that overflow scroll with
-Up/Down. Changes apply immediately, with a short "Saved" confirmation; an invalid value is
-reported and put back. Destructive actions (forgetting profiles, clearing history or the event
-journal, unlinking a person, applying an update) ask first, with Cancel selected.
+keyboard can still appear above it. The panel lists the sections (Appearance, Voices, Faces,
+Questions, Privacy, Advanced), each with its current state beside it ("On · 3 people",
+"2 updates"). Up/Down move through them; Right or OK opens one, which then fills the panel;
+Advanced opens a second list (Name, Updates, System health, Match voices and faces, Activity log
+entries, Announcements). Back goes up one level; Back from the first list closes Settings and
+returns focus to Nod.ie. Back is the only way out of a section: Left and Right never leave it.
+
+Inside a section, Up/Down move through its controls in reading order and Left/Right between
+controls on the same row. When there is no control further up or down, Up/Down scroll the section,
+so the heading and any text before the first control or after the last one can always be read; a
+control more than a page away is reached a page at a time. An edge that has more beyond it fades
+out. Switches toggle with OK, or are set with Left (off) and Right (on), and show On/Off. Choice
+lists open as an on-screen list with the value in force ticked (Up/Down, OK chooses, Back
+cancels). Each learned voice, face or matched person is one row; OK offers what can be done with
+it (Rename, Same person as…, Forget). Switches and choices apply immediately, with a short "Saved"
+confirmation; an invalid value is reported and put back. Destructive actions (forgetting voices or
+faces, clearing the recent conversation or the activity log, separating a person) ask first, with
+the safe answer selected. Installing an update is approved in the main process's own dialog. There
+are no Refresh buttons: a section reloads when it is opened.
 
 Text fields stay editable: under Sofa Launcher, select the field, open Sofa's menu →
-Keyboard / mic and type (Sofa types into the app in front), then press OK to save. Back discards
-an unsaved edit. In `--fullscreen` without Sofa a keyboard is needed for these fields.
-The desktop Settings window is unchanged. The TV layout is `settings-tv.css` and
-`modules/settings-tv.js`, which reorganise the same `settings.html`; key routing is
-`modules/tv-settings-nav.js`.
+Keyboard / mic and type (Sofa types into the app in front), then press OK to save. A field is
+saved with OK only: Back, or moving on without OK, discards the edit. In `--fullscreen` without
+Sofa a keyboard is needed for these fields. The voice service address, the voice path and the
+keyboard shortcut are desktop-only and do not appear on the TV.
+
+The desktop Settings window shows the same sections and wording as one page. The TV layout is
+`settings-tv.css` and `modules/settings-tv.js`, which reorganise the same `settings.html`; key
+routing and the list's shape are `modules/tv-settings-nav.js`; wording (dates, plurals, status
+lines) is `modules/settings-copy.js`. Each section declares its place with attributes, never its
+visible text: `data-tv-name` (name in the list), `data-tv-group="advanced"` (the Advanced list),
+`data-tv-hide` (desktop only; also valid on any element inside a section) and `data-tv-key` (the
+key a spoken command such as "Nodie, add my voice" opens it with).
 
 === Sofa Launcher backdrop (`--tv` only)
 

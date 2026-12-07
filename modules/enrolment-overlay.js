@@ -490,7 +490,7 @@ class EnrolmentOverlay {
             this.el('h1', {}, 'Nice to meet you, ', this.el('em', { text: result.name })),
             this.el('p', { class: 'enrol-lead', text: `I’ll look and listen out for your ${learned}. I can still get it wrong sometimes, so I’ll treat a match as a good guess.` }),
             result.problem ? this.el('p', { class: 'enrol-error', role: 'alert', text: result.problem }) : null,
-            this.el('p', { class: 'enrol-small', text: 'To make me forget, open Settings, then People.' }), this.memoryNote,
+            this.el('p', { class: 'enrol-small', text: 'To make me forget, open Settings, then Voices or Faces.' }), this.memoryNote,
             this.actions(this.button('Done', () => this.go('back'), true), result.memory ? this.button(`Yes, link my memories`, event => this.linkMemory(event.currentTarget)) : null));
         this.setRing(1);
         this.closeTimer = setTimeout(() => this.close(), 45000);
