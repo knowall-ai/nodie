@@ -1,0 +1,74 @@
+== Home Assistant skill
+
+Nod.ie can read Home Assistant state and control everyday devices by voice. It works in both voice modes:
+
+* *Unmute mode:* the `homeassistant` MCP stdio bridge (`unmute-service/home-assistant-mcp.cjs`) runs inside `unmute-backend`. It reaches Home Assistant on the Docker host through `host.docker.internal`, which is mapped to the host gateway.
+* *Local voice mode:* the same tools are registered in `lib/local-voice.js`. They are offered only when a valid configuration exists.
+
+The core adapter, `unmute-service/home-assistant.cjs`, discovers areas, devices and entities at runtime. No rooms, names or entity IDs are hard-coded.
+
+=== Tools
+
+`get_home_status`:: Read-only. With no arguments it returns an overview: rooms, lights on, open doors and windows, and unavailable devices. It can also filter by device name, room or domain. Only allow-listed domains and attributes are returned, so camera tokens, pictures and location attributes never reach the model.
+`get_door_activity`:: Read-only. Returns doorbell presses, camera person detections and motion times from Home Assistant `event` and `binary_sensor` entities, such as Ring or Frigate. It gives times only: no images and no identities.
+`control_home_device`:: Controls lights, switches and plugs, fans, climate, media players, covers and scenes through a fixed action-to-service allow-list. The safeguards:
++
+* *Validation:* arguments are checked strictly. Temperatures must also be within 5–35 degrees, whatever range the device advertises.
+* *Ambiguity:* when a name matches several devices, Nod.ie asks which one.
+* *Group actions:* `all` acts only within one device type. Several switches are changed together only if they are all outlets.
+* *Verification:* after the change the device state is polled, and each result is reported as `confirmed`, `pending`, `unconfirmed` or `failed`.
+* *Deadline:* the whole call finishes within about eight seconds, and nothing is sent after the deadline.
+
+=== Safety rules
+
+* *Direct requests only.* A device change needs a direct, current request that addresses Nod.ie by name, or a direct answer to her own clarification question. A fail-closed model check confirms this against the real transcribed turn, never against text the model wrote:
+** In Unmute mode, `home_assistant_context.py` publishes the turn to the bridge once per utterance, keyed by the message itself, so trimming older history does not refresh it. It stays valid for 30 seconds.
+** Background talk, television, camera views, memories and tool output never authorise a change.
+* *Security and essential devices are refused.* Names are folded first: accents, fullwidth letters and common Cyrillic and Greek look-alikes are converted, and common symbol substitutions (`@`, `$`, `0`, `1`, `3`, `5`) are read as letters. The entity id, the full friendly name and the name squashed together are then checked as whole words and as parts of compounds such as `frontdoor` or `sidedoorrelay`. These are always refused:
+** locks, alarm panels, valves, sirens, scripts, automations and `group.*` entities
+** devices whose class is door, garage, gate, lock, opening, window, safety or tamper
+** any domain: names suggesting cameras or detection, recording, fridges and freezers, network equipment, servers, pumps, boilers, frost protection, antifreeze, immersion heaters or medical equipment
+** switches, covers and scenes: names suggesting a door, gate, garage, lock, latch, strike, bolt, entrance or entry, window, hatch, opener, barrier, alarm, intercom, buzzer, release or shed
+** lights, fans, media players and climate: only names suggesting an actuator are refused (lock, latch, strike, bolt, opener, barrier, alarm, siren, relay, intercom, buzzer, release). A light named "Garage door" is therefore controllable; a door or gate relay exposed as a light is not protected by its name, so add it to `exclude`.
+** covers that are not a blind, curtain, shade, shutter or awning
+** switch, cover and scene names that still contain non-ASCII letters after folding
+** scenes and group helpers whose members include anything refused above, any member that is unknown, missing from Home Assistant or excluded, nested groups more than two levels deep, or more than 50 members; scenes without a member list; group helpers whose members are a different kind of device; switch groups unless every member is an outlet
+* *Private entities can be hidden.* List entity-id globs in `exclude`; excluded entities are neither readable nor controllable.
+
+=== Setup
+
+. In Home Assistant, open *Profile → Security → Long-lived access tokens* and create a token. Using a dedicated non-admin user is recommended.
+. On the Nod.ie host, create the private configuration file. It must be mode 600, or it is refused.
++
+[source,bash]
+----
+install -m 600 /dev/null ~/.config/nodie/home-assistant.json
+# {"url": "http://127.0.0.1:8123", "token": "<token>", "exclude": ["switch.private_*"]}
+----
++
+Local voice mode picks the file up on the next turn.
+. For Unmute mode, generate the private MCP entry and redeploy:
++
+[source,bash]
+----
+cd unmute-service
+node prepare-home-assistant.cjs            # [config-path] [docker-hostname]
+python3 prepare-backend.py <unmute_root>   # adds the turn hook
+docker compose -f <ai-stack compose> -f compose.override.yml -f compose.home-assistant.yml up -d unmute-backend
+----
++
+Notes:
++
+* *Host address:* a loopback URL is rewritten to `host.docker.internal`. This requires Home Assistant's port to be published on the host's interfaces. If Home Assistant runs on the same Docker network, pass its container name as the second argument instead.
+* *Intent check:* it uses the backend's `KYUTAI_LLM_URL`, `KYUTAI_LLM_MODEL` and `OLLAMA_NUM_CTX` (default 8192). Override them with `NODIE_HA_INTENT_LLM_URL` and `NODIE_HA_INTENT_LLM_MODEL` when running the script. If these are empty, every device change is refused.
+. To remove the integration, delete the configuration file and run `node prepare-home-assistant.cjs --remove`. Regenerating the memory configuration also drops the entry once the file is gone.
+
+=== Limitations
+
+* Device names are matched with simple rules, and the security word list deliberately over-refuses. For example, a switch named "Garage light" is refused.
+* A garage or roller door configured as a cover with device class `shutter` (for example "Roller Shutter") can be opened, because shutters are treated as blinds. Add such entities to `exclude`.
+* Names in languages other than English are not checked against the word lists (they are not translated). Use `exclude` for security devices with such names.
+* Scene and group membership is checked when the request is made. If a scene or group is edited in Home Assistant between that check and activation, a moment later, the new members are not checked. Keep security devices out of scenes, or list them in `exclude`.
+* `prepare-memory.cjs` also writes the Home Assistant entry, from the default `~/.config/nodie/home-assistant.json` only, and leaves it out when that file is absent. If you prepared it from a custom config path or Docker hostname, run `prepare-home-assistant.cjs` again after regenerating the memory configuration.
+* In Unmute mode the latest turn is shared through the backend process environment. The design assumes one household session at a time.
+* State subscriptions, Debug and journal events, and mower or vacuum control are not implemented yet.
