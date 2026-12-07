@@ -298,10 +298,12 @@ class AttentionTests(unittest.TestCase):
         self.assertFalse(self.end('so then he told her everything about the trip')[0], 'no reply yet')
         self.assertTrue(self.end('Nodie, what is the capital of France')[0])
         self.gate.assistant_finished('Paris.')
+        self.gate.reply_played()
         self.clock.t += 5
         self.assertTrue(self.end('and what about the capital city of Spain then')[0])
         self.assertEqual(self.gate.pending['reason'], 'on-screen')
         self.gate.assistant_finished('Madrid.')
+        self.gate.reply_played()
         self.clock.t += gate_module.ON_SCREEN_FOLLOW_UP_SEC + 1
         self.assertEqual(self.end('so then he told her everything about the trip')[1]['reason'], 'unaddressed-idle')
 
@@ -319,6 +321,7 @@ class AttentionTests(unittest.TestCase):
         self.gate.set_attention('window')
         self.end('Nodie, what is the capital of France')
         self.gate.assistant_finished('Paris.')
+        self.gate.reply_played()
         self.clock.t += 3
         self.end('and that one')
         self.assertFalse(self.gate.may_clarify())
@@ -376,6 +379,7 @@ class AttentionTests(unittest.TestCase):
         self.gate.set_attention('window')
         self.end('Nodie, what is the capital of France')
         self.gate.assistant_finished('Paris.')
+        self.gate.reply_played()
         self.clock.t += 15
         # Starts 15 s after her reply and lasts about 6 s: still addressed (the turn's start counts).
         self.assertTrue(self.end(' '.join(['and what about the capital city of Spain then'] * 2), spacing=0.3)[0])
@@ -398,6 +402,55 @@ class AttentionTests(unittest.TestCase):
         self.end('it is for you')
         self.assertIsNone(self.gate.confirmed_text)
         self.assertIsNone(self.gate.silenced_text)
+
+    def test_follow_up_starts_when_playback_drains_not_when_tts_finishes(self):
+        self.gate.set_attention('window')
+        self.end('Nodie, tell me about the history of the castle')
+        self.gate.assistant_finished('A long answer.')
+        # TTS finished, but her page is still playing 25 s of audio: no window yet, and none from then.
+        self.clock.t += 25
+        self.gate.reply_played()
+        self.clock.t += 15
+        self.assertTrue(self.end('and who built the tower then')[0], '15 s after it was heard')
+        self.assertEqual(self.gate.pending['reason'], 'on-screen')
+        # A turn with no relayed playback (a silent outcome, an older page) opens nothing.
+        self.gate.assistant_finished('Done.')
+        self.clock.t += 50
+        self.assertEqual(self.end('so then he told her everything about the trip')[1]['reason'], 'unaddressed-idle')
+        self.gate.reply_played()  # late, after a turn already ended: still only one window, from now
+        self.assertFalse(self.gate.attention_reply_due)
+
+    def test_confirmation_window_after_was_that_for_me_starts_when_it_was_heard(self):
+        self.end('what about that one')
+        self.gate.assistant_finished('Was that for me?')
+        self.clock.t += 6
+        self.gate.reply_played()  # her page played it late (buffered audio)
+        self.clock.t += gate_module.CLARIFY_ANSWER_SEC - 1
+        self.end('yes it was')
+        self.assertEqual(self.gate.pending['reason'], 'confirmed')
+
+    def test_silenced_words_and_windows_are_forgotten(self):
+        for forget in (lambda g: g.forget(), lambda g: g.set_attention('off')):
+            gate = AudioGate(clock=self.clock)
+            gate.set_attention('window')
+            speak(gate, self.clock, 'Nodie, what time is it')
+            gate.end_turn('Nodie, what time is it', False)
+            gate.assistant_finished('Ten.')
+            gate.reply_played()
+            speak(gate, self.clock, 'turn the lights on in the lounge')
+            gate.end_turn('turn the lights on in the lounge', False)
+            gate.silenced()
+            gate.remember_silenced('turn the lights on in the lounge')
+            forget(gate)
+            self.assertIsNone(gate.silenced_text)
+            self.assertIsNone(gate.silenced_at)
+            self.assertIsNone(gate.attention_replied_at)
+            gate.set_attention('window')
+            self.clock.t += 2
+            speak(gate, self.clock, 'It is for you')
+            gate.end_turn('It is for you', False)
+            self.assertNotEqual((gate.pending or {}).get('reason'), 'confirmed')
+            self.assertIsNone(gate.confirmed_text)
 
     def test_negated_confirmation_is_not_one(self):
         for text in ("No, it wasn't for you", "It's not for you", 'it is not for you', 'No', 'Never mind', "It isn't for you"):
@@ -1221,6 +1274,19 @@ class GeneratedHandlerTests(unittest.TestCase):
         self.words('so then he told her everything about the trip')
         self.end_turn()
         self.assertEqual(self.handler.generated, 1)
+
+    def test_replied_and_forget_session_flags(self):
+        self.assertIn('nodie_replied: bool | None = None', self.events)
+        self.assertIn('nodie_forget: bool | None = None', self.events)
+        gate = self.handler._nodie_gate
+        self.run_async(self.handler.update_session(types.SimpleNamespace(voice=None, nodie_push_to_talk=None, nodie_attention='window')))
+        gate.attention_reply_due = True
+        self.run_async(self.handler.update_session(types.SimpleNamespace(voice=None, nodie_push_to_talk=None, nodie_replied=True)))
+        self.assertIsNotNone(gate.attention_replied_at)
+        gate.silenced_text, gate.silenced_at = 'turn the lights on', 1.0
+        self.run_async(self.handler.update_session(types.SimpleNamespace(voice=None, nodie_push_to_talk=None, nodie_forget=True)))
+        self.assertIsNone(gate.silenced_text)
+        self.assertIsNone(gate.attention_replied_at)
 
     def test_push_to_talk_session_flag(self):
         self.run_async(self.handler.update_session(types.SimpleNamespace(voice=None, nodie_push_to_talk=True)))

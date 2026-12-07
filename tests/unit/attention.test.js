@@ -173,6 +173,9 @@ test('follow-up window: the next turn after her reply is addressed, so no "Was t
     let turn = 0;
     const t = local({ transcript: () => said[turn++], attention, reply: body => /France/.test(heard(body)) ? 'Paris.' : nudged(body) ? 'Madrid.' : 'Was that for me?' });
     assert.equal((await t.voice.converse(new Uint8Array(200))).reply, 'Paris.');
+    assert.equal(attention.repliedAt, null, 'not before her window has played the reply');
+    now += 30000;
+    attention.replied(); // her window finished playing "Paris." (local-voice-session onended -> attention-replied)
     now += 5000;
     assert.equal((await t.voice.converse(new Uint8Array(200))).reply, 'Madrid.');
 });
@@ -419,4 +422,34 @@ test('a confirmed request is routed by its own words: the real Jellyfin topic of
     assert.equal((await t.voice.converse(new Uint8Array(200))).silent, true);
     assert.equal((await t.voice.converse(new Uint8Array(200))).reply, 'We have 120 films.');
     assert.ok(t.chats.filter(c => heard(c) === 'It is for you').some(c => (c.tools || []).some(tool => tool.function.name === 'jellyfin.search')));
+});
+
+test('local: the follow-up opens when her window finishes playing the reply; Unmute relays the drain to the backend', () => {
+    const session = require('node:fs').readFileSync(require('node:path').join(__dirname, '../../modules/local-voice-session.js'), 'utf8');
+    assert.match(session, /player\.onended = \(\) => \{\s*if \(this\.player !== player\) return;[^]*?attentionReplied/);
+    const renderer = require('node:fs').readFileSync(require('node:path').join(__dirname, '../../renderer.js'), 'utf8');
+    assert.match(renderer, /attentionReplied\?\.\(\);[^]*?this\.sendSession\(\{ nodie_replied: true \}\)/);
+    assert.match(renderer, /onVoiceForget\?\.\(\(\) => \{[^}]*this\.sendSession\(\{ nodie_forget: true \}\)/);
+});
+
+test('a silenced request and the follow-up window are forgotten on clear history, presence away and the setting off', async () => {
+    let now = Date.now();
+    const attention = new Attention({ state: () => 'window', now: () => now });
+    const said = ['turn the lights on in the lounge', 'It is for you'];
+    let turn = 0;
+    const t = local({ transcript: () => said[turn++], attention, reply: '<silent>' });
+    assert.equal((await t.voice.converse(new Uint8Array(200))).silent, true);
+    assert.ok(t.voice.silencedRequest);
+    attention.replied();
+    await t.voice.clearHistory();
+    assert.equal(t.voice.silencedRequest, null);
+    assert.equal(t.voice.silencedAt, null);
+    assert.equal(attention.repliedAt, null);
+    // main.js calls forgetHeld (and tells the Unmute gate) on clear history, presence away, the setting off and leaving the screen.
+    const main = require('node:fs').readFileSync(require('node:path').join(__dirname, '../../main.js'), 'utf8');
+    assert.match(main, /const result = await voice\.clearHistory\(\);\s*forgetHeld\(\);/);
+    assert.match(main, /if \(value === 'away'\) forgetHeld\(\);/);
+    assert.match(main, /if \(!next\.LISTEN_ON_SCREEN\) forgetHeld\(\);/);
+    assert.match(main, /if \(state === 'off' && attentionSent !== null && attentionSent !== 'off'\) forgetHeld\(\);/);
+    assert.match(main, /webContents\.send\('voice-forget'\)/);
 });

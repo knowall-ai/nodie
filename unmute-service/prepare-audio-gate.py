@@ -46,7 +46,9 @@ class NodieTrim(BaseEvent[Literal["nodie.trim"]]):
 
 class SessionConfig(BaseModel):
     nodie_push_to_talk: bool | None = None
-    nodie_attention: Literal["on-screen", "window", "off"] | None = None''')
+    nodie_attention: Literal["on-screen", "window", "off"] | None = None
+    nodie_replied: bool | None = None
+    nodie_forget: bool | None = None''')
 events = events.replace('ServerEvent = Union[', 'ServerEvent = Union[\n    NodieTurn,\n    NodieTrim,')
 ast.parse(events)
 
@@ -151,6 +153,10 @@ if "'AVAILABLE TOOLS'" in ast.unparse(response):
 method('update_session').body += statements('if session.nodie_push_to_talk:\n    self._nodie_gate.push_to_talk()')
 # Her window says whether she is on screen (lib/attention.js): then speech needs no name (audio_gate.py ATTENTION).
 method('update_session').body += statements("if getattr(session, 'nodie_attention', None) is not None:\n    self._nodie_gate.set_attention(session.nodie_attention)")
+# Her page finished playing a spoken reply (the follow-up window starts then); and history cleared, presence
+# away or the setting off: forget silenced words and the windows (audio_gate.py reply_played, forget).
+method('update_session').body += statements("if getattr(session, 'nodie_replied', None):\n    self._nodie_gate.reply_played()")
+method('update_session').body += statements("if getattr(session, 'nodie_forget', None):\n    self._nodie_gate.forget()")
 
 cls.body += statements('''
 async def _nodie_emit_turn(self, metrics):

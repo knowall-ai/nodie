@@ -154,10 +154,18 @@ function start() {
     }) });
     voice.attention = attention;
     let attentionSent = null;
+    // History cleared, presence away, the setting off, or she left the screen: forget the follow-up window and any
+    // silenced words held for a confirmation, here (local voice) and in the Unmute audio gate (session.update nodie_forget).
+    const forgetHeld = () => {
+        attention.reset();
+        try { voice.forgetHeld?.(); } catch { /* optional */ }
+        if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('voice-forget');
+    };
     const sendAttention = (force = false) => {
         const state = attention.state();
         if (state === attentionSent && !force) return;
         if (state !== attentionSent) logger.write('info', 'attention.changed', { code: state });
+        if (state === 'off' && attentionSent !== null && attentionSent !== 'off') forgetHeld();
         attentionSent = state;
         if (state === 'off') attention.reset();
         if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('attention', state);
@@ -466,7 +474,7 @@ function start() {
     voiceService.start().then(file => console.info(`Nod.ie voice service: ${file}`)).catch(() => logger.write('error', 'voice-service.failed', { code: 'start-failed' }));
     // The photo slideshow ends when she goes off screen; its ids are forgotten (lib/immich.js).
     const presenceChanged = presenceGate.onChange;
-    presenceGate.onChange = (value, reason) => { presenceChanged(value, reason); if (value === 'away') photos.stop(); voiceService.checkArmed(); sendAttention(); };
+    presenceGate.onChange = (value, reason) => { presenceChanged(value, reason); if (value === 'away') forgetHeld(); if (value === 'away') photos.stop(); voiceService.checkArmed(); sendAttention(); };
     handle('attention-get', () => attention.state());
     // Unmute mode: her page says when she finished speaking a reply, for the follow-up window.
     ipcMain.on('attention-replied', event => {
@@ -489,6 +497,7 @@ function start() {
     handle('transcript-save', (epoch, turn) => historyStore.upsert(epoch, turn));
     handle('clear-history', async () => {
         const result = await voice.clearHistory();
+        forgetHeld();
         mainWindow?.webContents.send('history-cleared', { epoch: (await historyStore.load()).epoch });
         return result;
     }, true);
@@ -633,7 +642,7 @@ function start() {
             if ('MEDIA_ANNOUNCEMENTS_ENABLED' in settings) void mediaHook.reconcile().catch(() => {});
             if ('YOUTUBE_ANNOUNCEMENTS_ENABLED' in settings) youtube.reconcile();
             if ('WAKE_WORD' in settings) voiceService.checkArmed();
-            if ('LISTEN_ON_SCREEN' in settings) sendAttention();
+            if ('LISTEN_ON_SCREEN' in settings) { if (!next.LISTEN_ON_SCREEN) forgetHeld(); sendAttention(); }
             mainWindow?.webContents.send('config-changed', next);
             logger.write('info', 'settings.saved', { count: Object.keys(settings).length });
             return next;

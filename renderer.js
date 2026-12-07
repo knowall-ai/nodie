@@ -313,7 +313,12 @@ ${window.PhotosNote}`;
      */
     watchAttention() {
         if (!window.nodie?.attention) return;
-        if (!this.attentionWatched && window.nodie.onAttention) { this.attentionWatched = true; window.nodie.onAttention(value => { this.attentionState = value; this.sendAttention(); }); }
+        if (!this.attentionWatched && window.nodie.onAttention) {
+            this.attentionWatched = true;
+            window.nodie.onAttention(value => { this.attentionState = value; this.sendAttention(); });
+            // History cleared, presence away or the setting off: the audio gate forgets silenced words and windows.
+            window.nodie.onVoiceForget?.(() => { this.drainToken = (this.drainToken || 0) + 1; this.sendSession({ nodie_forget: true }); });
+        }
         window.nodie.attention().then(value => { this.attentionState = value; this.sendAttention(); }).catch(() => {});
     },
     /** Tell main she finished a spoken reply once its audio has been decoded and played (at most 60 s later). */
@@ -323,8 +328,14 @@ ${window.PhotosNote}`;
             if (token !== this.drainToken) return;
             if (this.state.audioPlayback?.announcementBusy?.() === true && Date.now() - started < limit) { setTimeout(check, poll); return; }
             window.nodie?.attentionReplied?.();
+            // The backend audio gate's follow-up window starts now too (audio_gate.py reply_played).
+            this.sendSession({ nodie_replied: true });
         };
         check();
+    },
+    sendSession(fields) {
+        if (this.localVoice || !this.state.isConnected || !this.state.wsHandler) return;
+        this.state.wsHandler.send({ type: 'session.update', session: { allow_recording: false, ...fields } });
     },
     sendAttention() {
         if (this.localVoice || !this.state.isConnected || !this.state.wsHandler) return;

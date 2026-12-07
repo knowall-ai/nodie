@@ -126,6 +126,8 @@ class LocalVoiceSession {
         manager?.setSpeechVideo(Boolean(video));
         player.onended = () => {
             if (this.player !== player) return;
+            // Heard to the end: the on-screen follow-up window starts now (lib/attention.js via main).
+            if (generation === this.generation) window.nodie?.attentionReplied?.();
             this.releasePlayback(); this.state = 'idle'; this.status(''); this.resumeListening();
         };
         const failed = () => {

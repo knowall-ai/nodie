@@ -48,6 +48,7 @@ contextBridge.exposeInMainWorld('nodie', {
     // On screen in a conversation (lib/attention.js): 'on-screen' | 'window' | 'off', for the Unmute audio gate.
     attention: () => ipcRenderer.invoke('attention-get'),
     onAttention: callback => subscribe('attention', callback),
+    onVoiceForget: callback => subscribe('voice-forget', callback),
     attentionReplied: () => ipcRenderer.send('attention-replied'),
     // A Frigate door snapshot to show for a few seconds ({image: Uint8Array, place, ms}); never stored by the page.
     onDoorSnapshot: callback => subscribe('door-snapshot', callback),
