@@ -469,6 +469,8 @@ function start() {
     };
     const voiceService = new (require('./lib/voice-service').VoiceService)({
         presence: { get: () => presenceGate.value, set: applyPresence },
+        // Away, a reply to a press or her wake word also goes up as a Sofa pop-up (the announcements' path and budget).
+        banner: text => announcements.popup(text),
         // Speech (STT), model (Ollama) and voice (TTS) services must be on this machine or the home network, unless
         // NODIE_ALLOW_REMOTE_AI=1; otherwise the request is refused before any audio is sent.
         endpointCheck: async type => {

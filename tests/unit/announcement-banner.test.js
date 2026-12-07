@@ -300,3 +300,22 @@ test('the refill timer is cleared on return and by dispose()', async () => {
     assert.deepEqual(d.sent, ['message 0', 'message 1'], 'nothing more after dispose');
     assert.match(fs.readFileSync('main.js', 'utf8'), /app\.on\('before-quit', \(\) => announcements\.dispose\(\)\)/);
 });
+
+test('popup: a reply pop-up while away, now or never, within the same Sofa budget as the announcements', async () => {
+    const { Announcements } = require('../../lib/announcements');
+    let time = 1000000, away = true, setting = 'popup';
+    const sent = [];
+    const q = new Announcements({ enabled: () => true, now: () => time, away: () => away, synthesize: async () => new Uint8Array(44), banner: text => setting === 'popup' ? (sent.push(text), Promise.resolve({ ok: true })) : null });
+    assert.equal(await q.popup('Sunny.'), 'shown');
+    assert.equal(await q.popup('Rain later.'), 'shown');
+    assert.equal(await q.popup('Third in ten seconds.'), 'rate_limited', 'Sofa allows two in any 10 s');
+    assert.deepEqual(sent, ['Sunny.', 'Rain later.']);
+    assert.equal(q.waiting(), 0, 'never queued to be spoken later');
+    time += 11000;
+    assert.equal(await q.popup('Later.'), 'shown');
+    away = false; assert.equal(await q.popup('Here.'), 'here');
+    away = true; setting = 'wait'; time += 11000; assert.equal(await q.popup('Wait.'), 'off');
+    const failing = new Announcements({ enabled: () => true, away: () => true, synthesize: async () => new Uint8Array(44), banner: () => Promise.reject(Object.assign(new Error('x'), { code: 'rate_limited' })) });
+    assert.equal(await failing.popup('x'), 'rate_limited');
+    assert.equal(await new Announcements({ enabled: () => true, away: () => true, synthesize: async () => new Uint8Array(44) }).popup('x'), 'unavailable');
+});
