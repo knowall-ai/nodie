@@ -101,13 +101,23 @@ test('a frame with no usable face reports the reason (debug only); a recognised 
     assert.match(read('main.js'), /`No usable face: \$\{result\.reason\|\|'no face detected'\}`/);
 });
 
-test('the reasoned line goes through the repeat limiter: a repeat waits 30 s, a changed reason passes at once', () => {
+test('the face line is repeat-limited by reason kind, not its numbers, and shows the latest numbers', () => {
+    assert.match(read('main.js'), /repeatLimiter\(text=>debug\('Face',text\),\{key:require\('\.\/lib\/face-recognition'\)\.faceLineKind\}\)/);
     assert.match(read('main.js'), /faceDebug\(result\.state==='ready'\?[^\n]*?`No usable face: \$\{result\.reason/);
+    const { faceLineKind } = require('../../lib/face-recognition');
+    const line = r => `No usable face: ${noFaceReason(r)}`;
+    const small = px => line(raw({ skipped: [{ box: [0, 0, px, px + 4], reason: 'small' }] }));
+    const blurry = s => line(raw({ skipped: [{ box: [0, 0, 80, 90], reason: 'blurry', sharpness: s, brightness: 100, contrast: 30 }] }));
+    const dark = b => line(raw({ skipped: [{ box: [0, 0, 80, 90], reason: 'blurry', sharpness: 9, brightness: b, contrast: 8 }] }));
+    const kinds = [line(raw()), line(raw({ size: [768, 432] })), line(raw({ weak: 1 })), line(raw({ weak: 3 })), small(31), small(58), blurry(21), blurry(35), dark(30), dark(41)].map(faceLineKind);
+    assert.deepEqual(kinds, ['No usable face: no face detected', 'No usable face: no face detected', 'No usable face: low detection score', 'No usable face: low detection score', 'No usable face: too small', 'No usable face: too small', 'No usable face: blurry', 'No usable face: blurry', 'No usable face: too dark', 'No usable face: too dark']);
+    assert.equal(faceLineKind('Possible match: Sam; Unknown person'), 'Possible match: Sam; Unknown person', 'recognition lines are unchanged');
+
     const { repeatLimiter } = require('../../lib/repeat-limiter');
-    let time = 0; const out = [], log = repeatLimiter(text => out.push(text), { now: () => time });
-    log('No usable face: too small (31 px face, needs 64 in 1920x1080)'); time = 5000;
-    log('No usable face: too small (31 px face, needs 64 in 1920x1080)');
-    log('No usable face: blurry (70 px face, sharpness 22 < 40 in 1920x1080)'); time = 40000;
-    log('No usable face: blurry (70 px face, sharpness 22 < 40 in 1920x1080)');
-    assert.deepEqual(out, ['No usable face: too small (31 px face, needs 64 in 1920x1080)', 'No usable face: blurry (70 px face, sharpness 22 < 40 in 1920x1080)', 'No usable face: blurry (70 px face, sharpness 22 < 40 in 1920x1080)']);
+    let time = 0; const out = [], log = repeatLimiter(text => out.push(text), { now: () => time, key: faceLineKind });
+    log(small(57)); time = 1000; log(small(58)); time = 2000; log(small(61)); // drifting pixels: one line
+    log(blurry(22)); // a different kind passes at once
+    time = 3000; log(small(60)); // back to too small: changed kind, passes
+    time = 40000; log(small(62)); // same kind after 30 s: shown again, with the latest numbers
+    assert.deepEqual(out, [small(57), blurry(22), small(60), small(62)]);
 });
