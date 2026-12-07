@@ -1,0 +1,10 @@
+# Optional download-progress skill. Apply after compose.override.yml, and set
+# DOWNLOADS_CONFIG_PATH before running prepare-memory.cjs so generated/mcp.json includes it.
+services:
+  unmute-backend:
+    extra_hosts:
+      - host.docker.internal:host-gateway
+    volumes:
+      - ${NODIE_UNMUTE_DIR:?}/downloads-core.cjs:/app/nodie/downloads-core.cjs:ro
+      - ${NODIE_UNMUTE_DIR:?}/downloads-readonly.cjs:/app/nodie/downloads-readonly.cjs:ro
+      - ${NODIE_UNMUTE_DIR:?}/../lib/ai-endpoints.js:/app/nodie/ai-endpoints.js:ro
