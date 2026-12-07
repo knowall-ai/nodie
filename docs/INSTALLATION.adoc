@@ -315,8 +315,12 @@ feed, `https://www.youtube.com/feeds/videos.xml?channel_id=UC…`, without follo
 with a ten-second timeout and a 1 MB limit. YouTube therefore sees this computer's address
 asking for those feeds. Only videos published after the channel was added (and within the last
 48 hours) are announced, so adding a channel never reads out its back catalogue, and each video
-is announced once. The lines go through the same queue as `--say`, so they wait until she is
-on screen. Titles and channel names are cleaned and only spoken, never sent to the language
+is announced once. Scheduled premieres and upcoming live streams appear in the feed before they
+can be watched, so an entry with no views yet, or dated in the future, is left for the next
+check and announced once it has views. The feed has no "upcoming" flag, so a brand-new upload
+with no views yet is announced one check later, and a premiere still unwatched after 48 hours is
+not announced. The lines go through the same queue as `--say`: while she is off screen they go
+out as a silent pop-up banner or wait until she is back, per _When I'm off screen_. Titles and channel names are cleaned and only spoken, never sent to the language
 model; the log records codes and counts only (`youtube.checked`, `youtube.ignored`,
 `youtube.failed`, `youtube.channel-added`), never titles or channels. The channel list is kept
 in Nod.ie's settings store with her other settings (it is not secret).

@@ -190,3 +190,69 @@ test('new-video lines go through the same announcements queue (held while away)'
     await announcements.take(false);
     assert.deepEqual(spoken, ['New video from Example Channel: Building a Rocket & Launching It.']);
 });
+
+test('feed parsing is linear: 1 MB of hostile input is refused or parsed in well under 200 ms', () => {
+    const MB = 1024 * 1024;
+    const head = '<feed xmlns="http://www.w3.org/2005/Atom"><title>Example Channel</title>';
+    const hostile = {
+        'unterminated <entry>': head + '<entry>'.repeat(Math.floor((MB - head.length) / 7)),
+        'repeated "<feed "': '<feed '.repeat(Math.floor(MB / 6)),
+        'unterminated <author>': head + '<author><name>x'.repeat(Math.floor((MB - head.length) / 15)),
+        'unterminated <title>': head + '<entry><title>'.repeat(Math.floor((MB - head.length) / 14)),
+        'many <link': head + '<entry><link   '.repeat(Math.floor((MB - head.length) / 15)) + '</entry>'
+    };
+    for (const [name, xml] of Object.entries(hostile)) {
+        assert.ok(xml.length > 0.9 * MB, name);
+        const started = performance.now();
+        try { yt.parseFeed(xml); } catch (error) { assert.equal(error.code, 'invalid-feed', name); }
+        const elapsed = performance.now() - started;
+        assert.ok(elapsed < 200, `${name}: ${elapsed.toFixed(1)} ms`);
+    }
+    // An <entry> with no closing tag ends the list; entries before it still count.
+    const cut = FEED.replace(/<\/feed>\s*$/, '') + '<entry><yt:videoId>vid00000009</yt:videoId>';
+    assert.equal(yt.parseFeed(cut).entries.length, 3);
+});
+
+test('premieres and upcoming streams wait until they have views (or their time has come), then are announced', async () => {
+    const h = harness();
+    const premiere = FEED.replace('<media:statistics views="100"/>', '<media:statistics views="0"/>');
+    let feed = premiere;
+    h.announcer.fetch = async () => response(feed);
+    h.data.set('youtubeChannels', [{ id: ID, name: 'Example Channel', enabled: true, addedAt: ADDED }]);
+    h.data.set('youtubeSeen', { [ID]: ['vid00000001'] });
+    assert.equal(await h.announcer.poll(), 0);
+    assert.ok(!h.data.get('youtubeSeen')[ID].includes('vid00000003'), 'left unseen, to look at again');
+    assert.ok(h.logs.some(entry => entry.event === 'youtube.ignored' && entry.code === 'upcoming' && entry.count === 1));
+    // Dated in the future: also waits.
+    feed = FEED.replace('2026-12-07T12:00:00+00:00', '2026-12-08T12:00:00+00:00');
+    assert.equal(await h.announcer.poll(), 0);
+    // Watchable now: announced once.
+    feed = FEED;
+    assert.equal(await h.announcer.poll(), 1);
+    assert.deepEqual(h.delivered.map(item => item.text), ['New video from Example Channel: Building a Rocket & Launching It.']);
+    assert.equal(await h.announcer.poll(), 0);
+    // No statistics at all is not treated as upcoming.
+    assert.equal(yt.parseFeed(FEED).entries[1].views, null);
+});
+
+test('a channel removed (or switched off) while a check is running is not announced or remembered', async () => {
+    const h = harness();
+    h.data.set('youtubeChannels', [{ id: ID, name: 'Example Channel', enabled: true, addedAt: ADDED }]);
+    h.data.set('youtubeSeen', { [ID]: ['vid00000001'] });
+    h.announcer.fetch = async () => { h.announcer.remove(ID); return response(FEED); };
+    assert.equal(await h.announcer.poll(), 0);
+    assert.deepEqual(h.delivered, []);
+    assert.equal(ID in h.data.get('youtubeSeen'), false);
+    assert.ok(h.logs.some(entry => entry.event === 'youtube.ignored' && entry.code === 'channel-removed'));
+});
+
+test('an abort or dropped stream while reading the feed is a YouTube timeout or network error with a plain message', async () => {
+    const failing = name => async () => new Response(new ReadableStream({ start(controller) { controller.enqueue(new TextEncoder().encode('<feed')); }, pull(controller) { const error = new Error('This operation was aborted'); error.name = name; controller.error(error); } }));
+    await assert.rejects(yt.fetchText(failing('AbortError'), 'https://x.invalid', { max: 100 }), error => error instanceof yt.YouTubeError && error.code === 'timeout' && /too long/.test(error.message));
+    await assert.rejects(yt.fetchText(failing('TimeoutError'), 'https://x.invalid', { max: 100 }), error => error.code === 'timeout');
+    await assert.rejects(yt.fetchText(failing('TypeError'), 'https://x.invalid', { max: 100 }), error => error.code === 'network' && !/aborted/.test(error.message));
+    // add() passes the friendly message on to Settings.
+    const h = harness();
+    h.announcer.fetch = failing('AbortError');
+    await assert.rejects(h.announcer.add(ID), /YouTube took too long to answer/);
+});
