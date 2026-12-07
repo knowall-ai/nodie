@@ -89,7 +89,7 @@ test('recognised live node questions require a snapshot before any model answer'
     let reads = 0, chats = 0; const wav = Buffer.alloc(44); wav.write('RIFF');
     const voice = new LocalVoice({ config, nodeSnapshot: async () => { reads++; return { lightning: { state: 'unavailable' } }; }, fetchImpl: async (url, options) => {
         if (url.includes('transcriptions')) return Response.json({ text: 'How many lightning channels do we have?' });
-        if (url.includes('/api/chat')) { chats++; assert.equal(reads, 1); const body = JSON.parse(options.body); assert.deepEqual(body.tools.map(tool => tool.function.name), ['get_docker_status', 'respond_to_user', 'set_voice_controls']); assert.match(body.messages.at(-1).content, /unavailable/); return Response.json({ message: { tool_calls: [{ function: { name: 'respond_to_user', arguments: { reply: 'I cannot check the node right now.' } } }] } }); }
+        if (url.includes('/api/chat')) { chats++; assert.equal(reads, 1); const body = JSON.parse(options.body); assert.deepEqual(body.tools.map(tool => tool.function.name), ['get_docker_status', 'get_now_playing', 'respond_to_user', 'set_voice_controls']); assert.match(body.messages.at(-1).content, /unavailable/); return Response.json({ message: { tool_calls: [{ function: { name: 'respond_to_user', arguments: { reply: 'I cannot check the node right now.' } } }] } }); }
         return new Response(wav);
     } });
     assert.equal((await voice.converse(new Uint8Array(200))).reply, 'I cannot check the node right now.');
@@ -99,7 +99,7 @@ test('recognised Docker questions read the published status before any model ans
     let reads = 0, chats = 0; const wav = Buffer.alloc(44); wav.write('RIFF');
     const voice = new LocalVoice({ config, nodeSnapshot: async () => { throw new Error('Unexpected node lookup'); }, dockerStatus: async () => { reads++; return { state: 'checked', total: 4, running: 3, unhealthyNames: [], notRunningNames: ['ollama'] }; }, fetchImpl: async (url, options) => {
         if (url.includes('transcriptions')) return Response.json({ text: 'Are all the Docker containers running?' });
-        if (url.includes('/api/chat')) { chats++; assert.equal(reads, 1); const body = JSON.parse(options.body); assert.deepEqual(body.tools.map(tool => tool.function.name), ['get_node_status', 'respond_to_user', 'set_voice_controls']); assert.equal(body.messages.at(-1).tool_name, 'get_docker_status'); assert.deepEqual(JSON.parse(body.messages.at(-1).content).notRunningNames, ['ollama']); return Response.json({ message: { tool_calls: [{ function: { name: 'respond_to_user', arguments: { reply: 'Three of four are running; ollama is stopped.' } } }] } }); }
+        if (url.includes('/api/chat')) { chats++; assert.equal(reads, 1); const body = JSON.parse(options.body); assert.deepEqual(body.tools.map(tool => tool.function.name), ['get_node_status', 'get_now_playing', 'respond_to_user', 'set_voice_controls']); assert.equal(body.messages.at(-1).tool_name, 'get_docker_status'); assert.deepEqual(JSON.parse(body.messages.at(-1).content).notRunningNames, ['ollama']); return Response.json({ message: { tool_calls: [{ function: { name: 'respond_to_user', arguments: { reply: 'Three of four are running; ollama is stopped.' } } }] } }); }
         return new Response(wav);
     } });
     assert.equal((await voice.converse(new Uint8Array(200))).reply, 'Three of four are running; ollama is stopped.');
@@ -190,7 +190,7 @@ test('a combined node question and speaker mute preserves the control after the 
         if (url.includes('transcriptions')) return Response.json({ text: 'Nodie, how many lightning channels do we have? Mute yourself too.' });
         if (url.includes('/api/chat')) {
             chats++; assert.equal(reads, 1); const body = JSON.parse(options.body);
-            assert.deepEqual(body.tools.map(tool => tool.function.name), ['get_docker_status', 'respond_to_user', 'set_voice_controls']);
+            assert.deepEqual(body.tools.map(tool => tool.function.name), ['get_docker_status', 'get_now_playing', 'respond_to_user', 'set_voice_controls']);
             assert.equal(JSON.parse(body.messages.at(-1).content).lightning.activeChannels, 3);
             return Response.json({ message: { tool_calls: [{ function: { name: 'set_voice_controls', arguments: { speakerEnabled: false, reply: 'Three channels are active; muting my speaker.' } } }] } });
         }
