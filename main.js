@@ -49,7 +49,7 @@ function start() {
     void journal.load().catch(()=>console.warn('Event journal unavailable'));
     const nodeConnections=require('./lib/node-connections');
     // Runtime node status goes through the integration kit: local network only (unless the owner allowed remote connections), pinned, capped.
-    const nodeClients={bitcoin:()=>{const c=savedConfig('bitcoin');return c?nodeConnections.bitcoinClient(c,{allowRemote:remoteConnections()}):null;},lnd:()=>{const c=savedConfig('lnd');try{return c?nodeConnections.lndClient(c,{allowRemote:remoteConnections()}):null;}catch{return null;}}};
+    const nodeClients={bitcoin:()=>{const c=savedConfig('bitcoin');return c?nodeConnections.bitcoinClient(c,{allowRemote:remoteConnections()}):null;},lnd:()=>nodeConnections.savedLndClient({saved:()=>{try{return connectionStore.saved('lnd');}catch{return false;}},config:()=>savedConfig('lnd'),allowRemote:remoteConnections()})};
     const nodePublisher=new(require('./lib/node-status-publisher').NodeStatusPublisher)(path.join(require('node:os').homedir(),'.config/nodie/events/node-status.json'),{snapshot:()=>require('./lib/node-snapshot').nodeSnapshot({clients:nodeClients})});
     nodePublisher.start();app.on('before-quit',()=>nodePublisher.stop());
     const speakerRecognition = new (require('./lib/speaker-recognition').SpeakerRecognition)();

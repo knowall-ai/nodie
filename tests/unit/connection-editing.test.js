@@ -89,6 +89,78 @@ test('LND kind keeps only the address and the two paths; the macaroon and certif
     fs.rmSync(dir, { recursive: true, force: true });
 });
 
+/* ---- A connection saved by an earlier build: macaroon (hex, keyring) and certificate stored in Settings ---- */
+function legacyStore(mac, { values = { url: 'https://127.0.0.1:8080' } } = {}) {
+    const data = memoryStore(), storage = safeStorage(), seen = [];
+    data.set('connections', { lnd: { values, secrets: { macaroon: storage.encryptString(mac).toString('base64'), certificate: CERT }, savedAt: 1 } });
+    const request = (url, options, onResponse) => {
+        seen.push({ url: String(url), method: options.method, macaroon: options.headers['Grpc-Metadata-macaroon'] });
+        const { EventEmitter } = require('node:events');
+        const req = new EventEmitter(); req.end = () => { const res = new EventEmitter(); res.statusCode = 200; onResponse(res); res.emit('data', Buffer.from('{"version":"0.18.0","num_pending_channels":0,"channels":[]}')); res.emit('end'); }; req.destroy = () => {};
+        return req;
+    };
+    const store = new ConnectionStore({ store: data, safeStorage: storage, lookup: async () => [{ address: '127.0.0.1' }], request });
+    return { store, data, seen, request };
+}
+
+test('legacy LND (stored read-only macaroon and certificate): still loads, checks and serves node status', async () => {
+    const { store, seen, request } = legacyStore(READONLY);
+    const config = store.config('lnd');
+    assert.equal(config.legacy, true);
+    assert.equal(config.macaroon, READONLY.toLowerCase());
+    await store.check('lnd');
+    assert.deepEqual(seen.map(s => [s.method, new URL(s.url).pathname]), [['GET', '/v1/getinfo']]);
+    assert.equal(seen[0].macaroon, READONLY.toLowerCase());
+    const page = store.settings('lnd');
+    assert.equal(JSON.stringify(page).includes(READONLY), false, 'never sent to the page');
+    assert.deepEqual(Object.keys(page.values).sort(), ['certificatePath', 'macaroonPath', 'url']);
+    // Node status stays on the configured node (not the container).
+    const client = nodes.savedLndClient({ saved: () => store.saved('lnd'), config: () => store.config('lnd'), build: (c, o) => nodes.lndClient(c, { ...o, request }) });
+    const snapshot = await nodeSnapshot({ clients: { lnd: () => client, bitcoin: () => null }, run: async () => { throw new Error('the container must not be asked'); } });
+    assert.equal(snapshot.lightning.state, 'checked');
+});
+
+test('legacy LND with an admin macaroon: never used, Settings says it needs fixing, node status does not fall back', async () => {
+    const { store, seen } = legacyStore(ADMIN);
+    assert.ok(store.config('lnd'), 'still loads, so the row is not dropped');
+    await assert.rejects(store.check('lnd'), e => e.code === 'not-read-only');
+    assert.equal(seen.length, 0, 'no request with it');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nodie-lnd-status-'));
+    const status = await createConnections({ mcpFile: () => path.join(dir, 'mcp.json'), configDir: path.join(dir, 'none'), nodeStatusFile: path.join(dir, 'none.json'), timeoutMs: 500, saved: id => id === 'lnd', check: id => store.check(id), pendingApply: () => false }).status();
+    fs.rmSync(dir, { recursive: true, force: true });
+    const item = status.items.find(i => i.id === 'lnd');
+    assert.deepEqual({ state: item.state, detail: item.detail }, { state: 'needs-fixing', detail: 'not-read-only' });
+    const line = copy.connectionStatus(item, require('../../unmute-service/connections/lnd.cjs').copy).line;
+    assert.match(line, /can do more than read, so Nodie will not use it\. Save the path of a read-only macaroon/);
+    let asked = 0;
+    const client = nodes.savedLndClient({ saved: () => store.saved('lnd'), config: () => store.config('lnd') });
+    const snapshot = await nodeSnapshot({ clients: { lnd: () => client, bitcoin: () => null }, run: async () => { asked++; throw new Error('no container'); } });
+    assert.equal(snapshot.lightning.state, 'unavailable');
+    assert.equal(asked <= 1, true); // bitcoin only
+    await assert.rejects(client.get('/v1/getinfo'), e => e.code === 'not-read-only');
+});
+
+test('legacy LND: saving file paths takes precedence and drops the stored macaroon and certificate', async () => {
+    const { store, data } = legacyStore(ADMIN);
+    const { dir, macaroonPath, certificatePath } = lndFiles();
+    assert.equal((await store.save('lnd', { url: '', macaroonPath, certificatePath })).code, 'saved');
+    assert.deepEqual(store.config('lnd'), { url: 'https://127.0.0.1:8080', macaroonPath, certificatePath });
+    assert.equal(JSON.stringify(data.data).includes('BEGIN CERTIFICATE'), false);
+    // Paths win even when old secrets are still present beside them.
+    const mixed = legacyStore(ADMIN, { values: { url: 'https://127.0.0.1:8080', macaroonPath, certificatePath } });
+    assert.deepEqual(mixed.store.config('lnd'), { url: 'https://127.0.0.1:8080', macaroonPath, certificatePath });
+    fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('manifests: legacySecrets must be secret or certificate keys outside the fields, with their own normalise', () => {
+    const { defineConnection } = require('../../unmute-service/connections/helpers.cjs');
+    const base = { id: 'x-test', fields: [{ key: 'url', kind: 'address', label: 'Address' }], settings: { test: async () => {}, normalise: i => i } };
+    assert.throws(() => defineConnection({ ...base, settings: { ...base.settings, legacySecrets: [{ key: 'url', kind: 'secret' }] } }), /legacySecrets/);
+    assert.throws(() => defineConnection({ ...base, settings: { ...base.settings, legacySecrets: [{ key: 'token', kind: 'text' }] } }), /legacySecrets/);
+    assert.throws(() => defineConnection({ ...base, settings: { test: async () => {}, legacySecrets: [{ key: 'token', kind: 'secret' }] } }), /own normalise/);
+    assert.ok(defineConnection({ ...base, settings: { ...base.settings, legacySecrets: [{ key: 'token', kind: 'secret' }] } }));
+});
+
 test('LND client: only read paths, macaroon header, TLS pinned to the node certificate', async () => {
     const seen = [];
     const request = (url, options, onResponse) => {

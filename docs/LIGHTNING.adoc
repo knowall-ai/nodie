@@ -75,6 +75,10 @@ WARNING: Without `--root_key_id`, `bakemacaroon` uses root key `0`, the one `adm
 Older connections that had the macaroon pasted in as hex must be saved again with the file paths.
 
 [[lightning-who-hears]]
+==== Connections saved by an earlier version
+
+Earlier versions saved the macaroon (in the system keyring) and tls.cert in Settings instead of their paths. Such a connection keeps working after an upgrade: Nodie reads the stored macaroon and certificate when no file paths are set, and still refuses any macaroon that can do more than read. If the stored macaroon can do more, Nodie never uses it: *Settings → Connections* shows the Lightning row as needing fixing ("Save the path of a read-only macaroon"), and node status reports the node as unavailable instead of quietly asking the lnd container. Saving file paths replaces the stored macaroon and certificate, which are then deleted from Settings.
+
 === Who hears it
 
 Nod.ie sits by the shared TV, so a guest, or speech from the TV, could ask "what's my balance?". `lightning_summary` answers only when one of these is true:
