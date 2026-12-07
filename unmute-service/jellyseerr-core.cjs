@@ -205,8 +205,13 @@ async function checkRequestIntent({ fetchImpl = fetch, url, model, turn, proposa
  * does not count.
  */
 function confirmationSpoken(turn, ask) {
-    const line = words(ask);
-    return Boolean(line) && ` ${words(turn?.previousAssistant)} `.includes(` ${line} `);
+    const line = words(ask), said = typeof turn?.previousAssistant === 'string' ? turn.previousAssistant : '';
+    if (!line || !said) return false;
+    // The ask line must begin her message or a sentence of it, so "Two (2024), shall I request it?"
+    // cannot match inside "Dune: Part Two (2024), shall I request it?". Each start runs to the end of
+    // the message, so a title containing a full stop ("Mr. Example") still matches from the start.
+    const starts = [0, ...[...said.matchAll(/[.!?…]+["'”’)]*\s+|\n+/g)].map(m => m.index + m[0].length)];
+    return starts.some(i => ` ${words(said.slice(i))} `.startsWith(` ${line} `));
 }
 
 /** Read a response body up to `cap` bytes; larger bodies are abandoned, never buffered whole. */

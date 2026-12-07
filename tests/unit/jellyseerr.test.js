@@ -325,6 +325,11 @@ test('the intent check sends the real turn and proposal to the conversation mode
     assert.equal(confirmationSpoken({ previousAssistant: 'It Follows (2014), shall I request it?' }, 'It (2017), shall I request it?'), false);
     assert.equal(confirmationSpoken({ previousAssistant: 'It (2017), shall I request it?' }, 'It (2017), shall I request it?'), true);
     assert.equal(confirmationSpoken({}, ASK), false);
+    // The ask line must start her message or a sentence, not sit inside a longer title's ask line.
+    assert.equal(confirmationSpoken({ previousAssistant: ASK }, 'Two (2024), shall I request it?'), false);
+    assert.equal(confirmationSpoken({ previousAssistant: 'Dune: Part Two (2024), shall I request it?' }, 'Part Two (2024), shall I request it?'), false);
+    assert.equal(confirmationSpoken({ previousAssistant: 'Found it!\nTwo (2024), shall I request it?' }, 'Two (2024), shall I request it?'), true);
+    assert.equal(confirmationSpoken({ previousAssistant: 'Mr. Example (2005), shall I request it?' }, 'Mr. Example (2005), shall I request it?'), true);
 });
 
 test('MCP bridge lists the tools and authorises requests only from the published real turn', async () => {
