@@ -287,7 +287,7 @@ class WeatherService {
 
 const weatherToolSchema = {
     name: 'get_weather_forecast',
-    description: 'Get the Met Office weather forecast for the configured home location. Read-only. Use for weather, rain, temperature, wind, UV or "do I need a coat or umbrella" questions. Choose the period: now, today (rest of today), tonight, tomorrow, weekend, or next_days (about five days). Never guess weather when this returns no data.',
+    description: 'Look up the real Met Office weather forecast for home. You CAN check the weather: call this first for any question about weather, rain, snow, sun, temperature, wind, UV, or whether a coat or umbrella is needed, e.g. "Will it rain tomorrow?" uses when "tomorrow". Never answer a weather question, or say you cannot check the weather, without calling this first. when: now, today (rest of today), tonight, tomorrow, weekend, or next_days (about five days); use today if no period is mentioned. Read-only. If the result has no data, say so and do not guess.',
     inputSchema: { type: 'object', properties: { when: { type: 'string', enum: PERIODS, description: 'Forecast period.' } }, required: ['when'], additionalProperties: false }
 };
 function validArgs(args) { return Boolean(args) && typeof args === 'object' && !Array.isArray(args) && Object.keys(args).length === 1 && PERIODS.includes(args.when); }

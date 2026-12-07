@@ -14,154 +14,232 @@
         <h1>Settings</h1>
         <p>Your voice companion, your preferences.</p>
     </header>
-    
-    <div class="section">
-        <h2>Avatar Settings</h2>
-        
+
+    <!--
+        Each .section is one entry in the TV section list (modules/settings-tv.js):
+          data-tv-name   its name in the list and the crumb (keep it equal to the h2)
+          data-tv-group  "advanced" puts it in the Advanced sub-list
+          data-tv-hide   desktop only: never shown on the TV (also works on any element inside a section)
+          data-tv-key    the key a spoken command opens it with (SETTINGS_SECTIONS in main.js)
+        The id (sec-<key>) names its status in the list (modules/settings-copy.js listStatus).
+        Rename freely: nothing matches on the visible text.
+    -->
+    <div class="section" id="sec-appearance" data-tv-name="Appearance">
+        <h2>Appearance</h2>
+        <p id="avatarStatus" role="status">Checking…</p>
         <div class="setting-row">
             <div class="setting-label">
-                <h3><label for="avatarEnabled">Show Avatar</label></h3>
-                <p>Display animated avatar with lip-sync when speaking</p>
+                <h3><label for="avatarEnabled">Show Nodie's face</label></h3>
+                <p>Nodie appears on screen and her lips move when she talks.</p>
             </div>
             <input type="checkbox" id="avatarEnabled">
         </div>
-        
         <div class="setting-row">
-            <div class="setting-label"><h3><label for="avatarIdleEnabled">Idle motion</label></h3><p>Gentle blinks and small movements while she is quiet. Respects reduced-motion preferences.</p></div>
+            <div class="setting-label">
+                <h3><label for="avatarIdleEnabled">Blink and move when quiet</label></h3>
+                <p>Small, natural movements while Nodie is listening.</p>
+            </div>
             <input type="checkbox" id="avatarIdleEnabled">
         </div>
+    </div>
+
+    <div class="section" id="sec-voices" data-tv-name="Voices" data-tv-key="voices">
+        <h2>Voices</h2>
+        <!-- Slot for the guided enrolment entry point ("Learn my face and voice"): a button placed
+             here is the first thing the remote lands on when the section opens. -->
+        <div class="enrol-slot" data-enrol-slot="voices"></div>
+        <p>Nodie learns who is speaking, so she can use your name. She can get it wrong in a noisy room. Learned voices are kept on this computer.</p>
         <div class="setting-row">
             <div class="setting-label">
-                <h3>Avatar Quality</h3>
-                <p>Rendering quality is managed by the avatar service.</p>
+                <h3><label for="speaker-enabled">Recognise voices</label></h3>
+                <p id="speaker-status" role="status"></p>
             </div>
-            <div id="avatarQuality" class="avatar-status">Service-managed</div>
+            <input type="checkbox" id="speaker-enabled">
         </div>
-        
+        <div id="speaker-profiles" class="people"></div>
+        <button id="speaker-forget">Forget all voices</button>
+    </div>
+
+    <div class="section" id="sec-faces" data-tv-name="Faces" data-tv-key="faces">
+        <h2>Faces</h2>
+        <!-- Slot for the guided enrolment entry point ("Learn my face and voice"), as in Voices. -->
+        <div class="enrol-slot" data-enrol-slot="faces"></div>
+        <p>Nodie learns faces she sees while the camera is on. Only people you name are saved, and only on this computer. She can get it wrong.</p>
         <div class="setting-row">
             <div class="setting-label">
-                <h3>Avatar Status</h3>
-                <p>Current avatar system status</p>
+                <h3><label for="face-enabled">Recognise faces</label></h3>
+                <p id="face-status" role="status"></p>
             </div>
-            <div id="avatarStatus" class="avatar-status">Checking...</div>
+            <input type="checkbox" id="face-enabled">
+        </div>
+        <div id="face-profiles" class="people"></div>
+        <button id="face-forget">Forget all faces</button>
+    </div>
+
+    <div class="section" id="sec-questions" data-tv-name="Questions">
+        <h2>Questions</h2>
+        <div class="setting-row">
+            <div class="setting-label">
+                <h3><label for="curiosityLevel">Nodie asks about what she sees</label></h3>
+                <p>She waits for a quiet moment and won't keep asking about the same thing. Needs the camera and the activity log on.</p>
+                <p id="curiosity-note" class="note" role="status" hidden></p>
+            </div>
+            <select id="curiosityLevel" data-title="Nodie asks about what she sees">
+                <option value="off">Never</option>
+                <option value="observe" data-tv-hide>Test mode (notes only, no questions)</option>
+                <option value="low">Rarely (new people and pets)</option>
+                <option value="normal">Sometimes (also things you hold)</option>
+                <option value="high">Often</option>
+            </select>
         </div>
     </div>
-    
-    <div class="section">
-        <h2>Connection Settings</h2>
-        <div class="setting-row">
-            <div class="setting-label"><h3><label for="announcementsEnabled">Allow other apps to make Nod.ie speak (announcements)</label></h3><p>Local --say commands use speech synthesis only. No listening or conversation model.</p></div>
-            <input type="checkbox" id="announcementsEnabled">
-        </div>
-        
+
+    <div class="section" id="sec-privacy" data-tv-name="Privacy">
+        <h2>Privacy</h2>
         <div class="setting-row">
             <div class="setting-label">
-                <h3><label for="assistantName">Assistant Name</label></h3>
-                <p>Name of your assistant</p>
+                <h3>Recent conversation</h3>
+                <p>Nodie keeps the last few things you said so she can pick up where you left off. Stored only on this computer.</p>
+            </div>
+            <button id="clear-history">Clear recent conversation</button>
+        </div>
+        <div class="setting-row">
+            <div class="setting-label">
+                <h3><label for="journal-enabled">Keep an activity log</label></h3>
+                <p>A short written note of who and what Nodie noticed, and when. No pictures or sound are kept.</p>
+            </div>
+            <input id="journal-enabled" type="checkbox">
+        </div>
+        <div class="setting-row">
+            <div class="setting-label">
+                <h3><label for="journal-retention">Keep notes for</label></h3>
+                <p>Choosing a shorter time deletes older notes straight away.</p>
+            </div>
+            <select id="journal-retention" data-title="Keep notes for">
+                <option value="7">A week</option>
+                <option value="30">A month</option>
+                <option value="0">Until I clear them</option>
+            </select>
+        </div>
+        <div class="setting-row">
+            <div class="setting-label">
+                <h3>Activity log</h3>
+                <p id="journal-status" role="status"></p>
+            </div>
+            <button id="journal-clear">Clear the log</button>
+        </div>
+    </div>
+
+    <p class="group-heading">Advanced</p>
+
+    <div class="section" id="sec-name" data-tv-name="Name" data-tv-group="advanced">
+        <h2>Name</h2>
+        <div class="setting-row">
+            <div class="setting-label">
+                <h3><label for="assistantName">Name</label></h3>
+                <p>What you call her.</p>
             </div>
             <input type="text" id="assistantName" placeholder="Nod.ie">
         </div>
-        
+    </div>
+
+    <div class="section" id="sec-updates" data-tv-name="Updates" data-tv-group="advanced">
+        <h2>Updates</h2>
+        <p>Nodie checks for updates by herself. Nothing is installed until you say so.</p>
+        <div class="setting-row">
+            <div class="setting-label"><p id="scan-status" role="status"></p></div>
+            <button id="scan">Check now</button>
+        </div>
+        <div id="updates"></div>
+        <pre id="update-plan"></pre>
+        <button id="apply" hidden>Install update</button>
+    </div>
+
+    <div class="section" id="sec-health" data-tv-name="System health" data-tv-group="advanced">
+        <h2>System health</h2>
+        <p>Nodie keeps an eye on the services she runs on. You can also ask her: "Nodie, is everything OK?"</p>
         <div class="setting-row">
             <div class="setting-label">
-                <h3><label for="unmuteBackendUrl">Unmute Backend URL</label></h3>
-                <p>WebSocket URL for Unmute</p>
+                <h3 id="diagnostics-headline" role="status">Checking…</h3>
+                <p id="diagnostics-detail"></p>
+            </div>
+            <button id="diagnostics-refresh">Check again</button>
+        </div>
+        <ul id="diagnostics-items"></ul>
+        <details data-tv-hide>
+            <summary>Technical details</summary>
+            <pre id="diagnostics-status"></pre>
+        </details>
+    </div>
+
+    <div class="section" id="sec-match" data-tv-name="Match voices and faces" data-tv-group="advanced">
+        <h2>Match voices and faces</h2>
+        <p>Tell Nodie which voice and which face belong to the same person, so she remembers them as one.</p>
+        <div id="people-list" class="people"></div>
+        <p id="people-status" role="status"></p>
+        <div class="person-link-fields">
+            <label>Who <select id="person-existing" data-title="Who"><option value="">Someone new</option></select></label>
+            <label>Name <input type="text" id="person-name" maxlength="160" data-tv-submit="person-save"></label>
+            <label>Face <select id="person-face" data-title="Face"></select></label>
+            <label>Voice <select id="person-voice" data-title="Voice"></select></label>
+            <label>Memories <select id="person-memory" data-title="Memories"></select></label>
+        </div>
+        <button id="person-save">Save</button>
+    </div>
+
+    <div class="section" id="sec-log" data-tv-name="Activity log entries" data-tv-group="advanced">
+        <h2>Activity log entries</h2>
+        <p id="journal-count" role="status"></p>
+        <ol id="journal-events"></ol>
+    </div>
+
+    <div class="section" id="sec-announcements" data-tv-name="Announcements" data-tv-group="advanced">
+        <h2>Announcements</h2>
+        <div class="setting-row">
+            <div class="setting-label">
+                <h3><label for="announcementsEnabled">Spoken announcements</label></h3>
+                <p>Let other apps on this computer ask Nodie to say something out loud.</p>
+            </div>
+            <input type="checkbox" id="announcementsEnabled">
+        </div>
+    </div>
+
+    <div class="section" id="sec-connection" data-tv-name="Connection" data-tv-group="advanced" data-tv-hide>
+        <h2>Connection</h2>
+        <div class="setting-row">
+            <div class="setting-label">
+                <h3><label for="unmuteBackendUrl">Voice service address</label></h3>
+                <p>Where Nodie's voice service runs. Only change this if you set it up yourself.</p>
             </div>
             <input type="url" id="unmuteBackendUrl" placeholder="ws://localhost:3000">
         </div>
-        
         <div class="setting-row">
             <div class="setting-label">
-                <h3><label for="voiceModel">Voice Model</label></h3>
-                <p>Voice to use for speech synthesis</p>
+                <h3><label for="voiceModel">Voice</label></h3>
+                <p>The voice Nodie speaks with.</p>
             </div>
-            <input type="text" id="voiceModel" placeholder="Configured Unmute voice path">
+            <input type="text" id="voiceModel" placeholder="Path of the voice to use">
         </div>
     </div>
-    
-    <div class="section">
-        <h2>Keyboard Shortcuts</h2>
-        
+
+    <div class="section" id="sec-shortcut" data-tv-name="Keyboard shortcut" data-tv-group="advanced" data-tv-hide>
+        <h2>Keyboard shortcut</h2>
         <div class="setting-row">
             <div class="setting-label">
-                <h3><label for="globalHotkey">Global Hotkey</label></h3>
-                <p>Keyboard shortcut to toggle Nod.ie</p>
+                <h3><label for="globalHotkey">Keyboard shortcut</label></h3>
+                <p>Keys that show or hide Nodie.</p>
             </div>
             <input type="text" id="globalHotkey" placeholder="CommandOrControl+Shift+Space">
         </div>
     </div>
-    
-    <div class="section">
-        <h2>Security and container updates</h2>
-        <p>Read-only checks run at startup and every six hours. Applying an update requires a separate confirmation. No models are loaded by scans.</p>
-        <button id="scan">Check now</button>
-        <p id="scan-status" role="status"></p>
-        <div id="updates"></div>
-        <pre id="update-plan" style="white-space: pre-wrap"></pre>
-        <button id="apply" hidden>Review and apply</button>
-    </div>
-    <div class="section">
-        <h2>Health and unusual activity</h2>
-        <p>Checks run every minute. Signals flag changes to investigate, not proof of an intrusion. Nod.ie can read this summary during a local voice conversation.</p>
-        <button id="diagnostics-refresh">Refresh summary</button>
-        <pre id="diagnostics-status" style="white-space: pre-wrap"></pre>
-    </div>
-    <div class="section">
-        <h2>People</h2>
-        <h3>Voice profiles</h3>
-        <p>Optional home experiment. Learns recurring voices locally; Nod.ie can ask an unfamiliar speaker their name. Matching can be wrong, especially with noise or overlapping voices.</p>
-        <label><input type="checkbox" id="speaker-enabled"> Recognise speakers locally</label>
-        <p id="speaker-status" role="status"></p>
-        <div id="speaker-profiles"></div>
-        <button id="speaker-forget">Forget voice profiles and disable recognition</button>
-        <h2>Conversation history</h2>
-        <p>The latest six local voice turns are saved privately on this computer and shared between desktop and browser. Clearing them does not delete Reverie memories.</p>
-        <button id="clear-history">Clear saved conversation history</button>
-        <p id="history-status" role="status"></p>
-    </div>
-    <div class="section">
-        <h2>People — faces</h2>
-        <label><input type="checkbox" id="face-enabled"> Learn and recognise faces locally</label>
-        <p>Uses selected frames only while the camera is on. Unknown candidates are temporary; only confirmed named profiles are saved. Names are labels, not verified identities.</p>
-        <p id="face-status" role="status"></p>
-        <button id="face-refresh">Refresh faces</button>
-        <div id="face-profiles"></div>
-        <button id="face-forget">Forget all face profiles</button>
-    </div>
-    <div class="section">
-        <h2>Visual curiosity</h2>
-        <label>How often may Nod.ie ask about something new? <select id="curiosityLevel"><option value="off">Off</option><option value="observe">Debug observations only</option><option value="low">Low — people and animals</option><option value="normal">Normal — also held objects</option><option value="high">More often</option></select></label>
-        <p>Requires the event journal, camera, microphone, speaker and Unmute conversation to be on. Waits for quiet and avoids repeating topics. Questions use the actual image; contents and identities may be uncertain.</p>
-    </div>
-    <div class="section">
-        <h2>Linked people and memory</h2>
-        <p>Explicitly connect enrolled face and voice profiles to the same person and an existing memory. Matching names alone never links them. These links guide recall, not authentication. Renaming or forgetting a recognition profile removes its links; relink it after correcting a name.</p>
-        <button id="people-refresh">Refresh people and memories</button>
-        <p id="people-status" role="status"></p><div id="people-list"></div>
-        <div class="person-link-fields">
-        <label>Person <select id="person-existing"><option value="">Create a new local person</option></select></label>
-        <label>Display name <input type="text" id="person-name" maxlength="160"></label>
-        <label>Face profile <select id="person-face"></select></label>
-        <label>Voice profile <select id="person-voice"></select></label>
-        <label>Memory record <select id="person-memory"></select></label>
-        </div>
-        <button id="person-save">Confirm selected links</button>
-    </div>
-    <div class="section">
-        <h2>Event journal</h2>
-        <p>Text observations only; no camera images or audio are saved. Appearance and disappearance refer to the camera view, not confirmed room entry or exit. Recognition can be wrong.</p>
-        <label><input id="journal-enabled" type="checkbox"> Keep a text event journal</label>
-        <p>Clearing recognition profiles does not clear past journal entries. Shortening retention permanently removes older entries.</p>
-        <label>Keep events <select id="journal-retention"><option value="7">7 days</option><option value="30">30 days</option><option value="0">Until cleared (up to 6,000 events)</option></select></label>
-        <button id="journal-refresh">Refresh events</button><button id="journal-clear">Clear event journal</button>
-        <p id="journal-status" role="status"></p><ol id="journal-events"></ol>
-    </div>
+
     <p id="settings-error" role="alert"></p>
     <div class="button-row">
         <button class="btn-secondary" id="cancel">Cancel</button>
         <button class="btn-primary" id="save">Save</button>
     </div>
-    
+
+    <script src="modules/settings-copy.js"></script>
     <script src="settings.js"></script>
     <script src="modules/settings-remote.js"></script>
     <script src="modules/spatial-nav.js"></script>
