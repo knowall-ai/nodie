@@ -480,6 +480,9 @@ async function loadRooms(current) {
  */
 const microphone = { devices: [], asked: false, loaded: false, sofa: false };
 // Under Sofa Launcher (main.js's launch mode, the same presentation the TV layout uses) Sofa provides the echo-cancelled microphone.
+// The microphone actually capturing (reported by the avatar window through main): undefined when unknown.
+api.microphoneInUse?.().then(value => { microphone.inUse = value ?? null; if (microphone.loaded) showMicrophones(); }).catch(() => {});
+api.onMicrophoneInUse?.(value => { microphone.inUse = value ?? null; if (microphone.loaded) showMicrophones(); });
 api.settingsPresentation?.().then(presentation => { microphone.sofa = Boolean(presentation?.sofa); if (microphone.loaded) showMicrophones(); }).catch(() => {});
 async function loadMicrophones(current) {
     const media = navigator.mediaDevices, mic = window.NodieMicrophone;
@@ -496,7 +499,7 @@ async function loadMicrophones(current) {
     showMicrophones(current);
 }
 function showMicrophones(current = el('microphoneDevice').value) {
-    const select = el('microphoneDevice'), view = window.NodieMicrophone.describe(microphone.devices, current, { sofa: microphone.sofa });
+    const select = el('microphoneDevice'), view = window.NodieMicrophone.describe(microphone.devices, current, { sofa: microphone.sofa, inUse: microphone.inUse });
     select.replaceChildren(...view.options.map(option => make('option', { value: option.value, textContent: option.text })));
     select.value = view.value;
     el('microphone-status').textContent = view.status;

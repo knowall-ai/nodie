@@ -83,7 +83,7 @@
             plan = constraints(base, await list(mediaDevices), '');
             stream = await mediaDevices.getUserMedia({ audio: plan.audio, video: false });
         }
-        return correct(stream, plan.audio, mediaDevices);
+        return track(await correct(stream, plan.audio, mediaDevices), mediaDevices);
     }
 
     const processingOn = audio => ['echoCancellation', 'autoGainControl', 'noiseSuppression'].some(key => audio[key] !== false);
@@ -118,6 +118,68 @@
         }
     }
 
+    /*
+     * The microphone actually capturing, for Settings' "In use" line (not the saved choice, which may be
+     * unplugged or not yet switched back to). The newest live stream wins; it is reported to the main
+     * process (window.nodie.reportMicrophone) when a stream opens and when its track stops or ends.
+     */
+    const live = [];
+    let reported;
+    function report() {
+        const now = live.at(-1)?.device || null;
+        const text = JSON.stringify(now);
+        if (text === reported) return;
+        reported = text;
+        try { root.nodie?.reportMicrophone?.(now); } catch { /* reporting never breaks capture */ }
+    }
+    /** What the capturing track is on: a real device id and its name (the default resolved when it can be). */
+    function deviceOf(track, devices) {
+        const id = track.getSettings?.().deviceId || '';
+        const known = devices.find(device => device.deviceId === id && real(device));
+        const resolved = known || (!id || id === 'default' ? systemDefault(devices) : null);
+        return { deviceId: resolved?.deviceId && resolved.deviceId !== 'default' ? resolved.deviceId : id, label: resolved?.label || track.label || '' };
+    }
+    async function track(stream, mediaDevices) {
+        const audio = stream?.getAudioTracks?.()[0];
+        if (!audio) return stream;
+        const entry = { audio, device: deviceOf(audio, await list(mediaDevices)) };
+        const release = () => { const at = live.indexOf(entry); if (at >= 0) { live.splice(at, 1); report(); } };
+        // Every capture site stops its tracks to close the microphone; that is when it stops being in use.
+        const stop = audio.stop.bind(audio);
+        audio.stop = () => { stop(); release(); };
+        audio.addEventListener?.('ended', release);
+        if (audio.readyState !== 'ended') { live.push(entry); report(); }
+        return stream;
+    }
+    /** The device the newest live stream is on, or null when Nodie is not listening. */
+    const inUse = () => live.at(-1)?.device || null;
+
+    /**
+     * While a stream is open: when the saved microphone (re)appears and the stream is not on it (it was
+     * unplugged when the stream opened), call `onPreferred` once, about a second after the change settles.
+     * The owner reopens through its usual start, which respects mute, presence and pause. One-shot, so it
+     * never loops; the returned function stops watching (call it when the stream is stopped).
+     */
+    function watch(stream, onPreferred, { mediaDevices = root.navigator?.mediaDevices, choice = savedChoice, delay = 1000 } = {}) {
+        const audio = stream?.getAudioTracks?.()[0];
+        if (!audio || !mediaDevices?.addEventListener) return () => {};
+        let timer, done = false;
+        const dispose = () => { done = true; clearTimeout(timer); mediaDevices.removeEventListener?.('devicechange', changed); };
+        const check = async () => {
+            const wanted = choice();
+            if (done || !wanted || audio.readyState === 'ended') return;
+            const devices = await list(mediaDevices);
+            if (done || !devices.some(device => device.deviceId === wanted)) return;
+            if (audio.getSettings?.().deviceId === wanted) return;
+            dispose();
+            console.info('🎤 The chosen microphone is back; switching to it');
+            onPreferred();
+        };
+        function changed() { clearTimeout(timer); timer = setTimeout(() => { check().catch(() => {}); }, delay); }
+        mediaDevices.addEventListener('devicechange', changed);
+        return dispose;
+    }
+
     /**
      * Settings → Microphone: the picker's options and the line saying which microphone is in use.
      * A chosen microphone that is unplugged keeps its option (so it is used again when it is back),
@@ -125,7 +187,7 @@
      * `sofa`: Nodie runs under Sofa Launcher (Settings' presentation, from main.js's launch mode), which
      * provides the echo-cancelled microphone itself; standalone, scripts/setup-echo-cancel.sh adds one.
      */
-    function describe(devices, choice = '', { sofa = false } = {}) {
+    function describe(devices, choice = '', { sofa = false, inUse } = {}) {
         const list = inputs(devices), named = list.filter(real), plan = resolve(list, choice);
         const auto = systemDefault(list);
         const name = (device, index = named.indexOf(device)) => device?.label || (index >= 0 ? `Microphone ${index + 1}` : '');
@@ -134,11 +196,22 @@
             ...named.map(device => ({ value: device.deviceId, text: tagged(device) }))];
         if (choice && !named.some(device => device.deviceId === choice)) options.push({ value: choice, text: plan.missing ? 'Not connected (chosen microphone)' : 'Chosen microphone' });
         const lines = [];
-        if (plan.missing) lines.push(auto?.label ? `The chosen microphone isn't connected, so Nodie is using the system default: ${auto.label}.` : "The chosen microphone isn't connected, so Nodie is using the system default.");
-        else if (plan.chosen) lines.push(plan.device?.label ? `In use: ${plan.device.label}.` : 'In use: the chosen microphone.');
-        else lines.push(auto?.label ? `In use: ${auto.label} (the system default).` : 'In use: the system default.');
+        // inUse: the device actually capturing (from the avatar window), null when Nodie is not listening,
+        // undefined when it cannot be known (then the line says what the choice resolves to).
+        const capturing = inUse && typeof inUse === 'object';
+        const isAuto = device => Boolean(auto && device && (device.deviceId === auto.deviceId || (device.label && device.label === auto.label)));
+        const heard = capturing ? { ...inUse, label: named.find(device => device.deviceId === inUse.deviceId)?.label || inUse.label } : null;
+        if (capturing) {
+            if (plan.missing) lines.push(heard.label ? `The chosen microphone isn't connected, so Nodie is using the system default: ${heard.label}.` : "The chosen microphone isn't connected, so Nodie is using the system default.");
+            else lines.push(`In use: ${heard.label || 'a microphone'}${!plan.chosen && isAuto(heard) ? ' (the system default)' : ''}.`);
+        } else {
+            const verb = inUse === null ? 'Not listening now. Next time Nodie listens she uses' : 'In use:';
+            if (plan.missing) lines.push(auto?.label ? `The chosen microphone isn't connected, so Nodie ${inUse === null ? 'will use' : 'is using'} the system default: ${auto.label}.` : `The chosen microphone isn't connected, so Nodie ${inUse === null ? 'will use' : 'is using'} the system default.`);
+            else if (plan.chosen) lines.push(plan.device?.label ? `${verb} ${plan.device.label}.` : `${verb} the chosen microphone.`);
+            else lines.push(auto?.label ? `${verb} ${auto.label} (the system default).` : `${verb} the system default.`);
+        }
         const recommended = named.find(isEchoCancel);
-        if (recommended && !isEchoCancel(plan.device)) lines.push(`${recommended.label} is recommended: it stops Nodie hearing herself.`);
+        if (recommended && !isEchoCancel(capturing ? heard : plan.device)) lines.push(`${recommended.label} is recommended: it stops Nodie hearing herself.`);
         // Only once names are known can "no echo-cancelled microphone" be told.
         if (!recommended && list.some(device => device.label)) lines.push(sofa ? 'Set up echo cancellation (see Sofa → Settings → Microphone).' : 'No echo-cancelled microphone: Nodie may hear herself through loudspeakers.');
         if (list.length && !list.some(device => device.label)) lines.push("Microphone names appear once Nodie has been allowed to use the microphone.");
@@ -146,7 +219,7 @@
         return { options, value: choice, status: lines.join(' '), missing: plan.missing };
     }
 
-    const api = { isEchoCancel, systemDefault, resolve, constraints, list, open, describe };
+    const api = { isEchoCancel, systemDefault, resolve, constraints, list, open, describe, watch, inUse };
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
     if (root) root.NodieMicrophone = api;
 })(typeof window !== 'undefined' ? window : globalThis);

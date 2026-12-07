@@ -169,7 +169,7 @@ test('a microphone that vanishes mid-conversation is reopened on what is there n
     const track = { stop() {}, addEventListener: (type, fn) => { if (type === 'ended') ended = fn; } };
     const stream = { getTracks: () => [track], getAudioTracks: () => [track] };
     const capture = new Capture(() => {});
-    let lost = 0; capture.onDeviceLost = () => lost++;
+    let lost = 0; capture.onReopen = () => lost++;
     globalThis.navigator ??= {};
     const saved = globalThis.window;
     globalThis.window = { AudioContext: class { createMediaStreamSource() { return { connect() {}, disconnect() {} }; } createAnalyser() { return { disconnect() {} }; } resume() { return Promise.resolve(); } close() { return Promise.resolve(); } }, location: { pathname: '/' }, Recorder: class { start() { return Promise.resolve(); } close() {} } };
@@ -180,7 +180,7 @@ test('a microphone that vanishes mid-conversation is reopened on what is there n
         ended(); assert.equal(lost, 1);
         capture.stop(); ended(); assert.equal(lost, 1, 'not after Nodie stopped it herself');
     } finally { globalThis.window = saved; }
-    assert.match(fs.readFileSync('renderer.js', 'utf8'), /capture\.onDeviceLost = \(\) => \{ if \(this\.state\.audioCapture !== capture\) return;[^\n]*this\.stopMicrophone\(\); void this\.startMicrophone\(\); \};/);
+    assert.match(fs.readFileSync('renderer.js', 'utf8'), /capture\.onReopen = \(\) => \{ if \(this\.state\.audioCapture !== capture\) return;[^\n]*this\.stopMicrophone\(\); void this\.startMicrophone\(\); \};/);
 });
 
 /*
@@ -248,4 +248,111 @@ test('already opened without processing (names known): nothing more is done', as
     await mic.open(CONVERSATION, { mediaDevices, choice: '' });
     assert.deepEqual(log.opened, [{ ...CONVERSATION, echoCancellation: false, autoGainControl: false }]);
     assert.deepEqual(log.applied, []);
+});
+
+/*
+ * The chosen microphone was unplugged when a conversation started (so it opened on the default) and is
+ * plugged back in: capture switches back to it. Settings' line says what is actually capturing.
+ */
+function changingDevices(present) {
+    const listeners = new Set();
+    let devices = present;
+    return {
+        set(next) { devices = next; for (const fn of listeners) fn(); },
+        enumerateDevices: async () => devices,
+        addEventListener: (type, fn) => { if (type === 'devicechange') listeners.add(fn); },
+        removeEventListener: (type, fn) => listeners.delete(fn),
+        listeners,
+    };
+}
+const liveTrack = deviceId => ({ readyState: 'live', label: '', stop() { this.readyState = 'ended'; }, getSettings: () => ({ deviceId }), addEventListener() {} });
+const streamOf = audio => ({ getTracks: () => [audio], getAudioTracks: () => [audio] });
+const tick = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+test('watch: the chosen microphone reconnecting switches back once, after the changes settle', async () => {
+    const media = changingDevices([input('default', 'Default - USB Audio Microphone'), USB]);
+    let calls = 0;
+    const dispose = mic.watch(streamOf(liveTrack('default')), () => calls++, { mediaDevices: media, choice: () => 'echo1', delay: 20 });
+    media.set([input('default', 'Default - USB Audio Microphone'), USB]); await tick(40);
+    assert.equal(calls, 0, 'an unrelated change: nothing');
+    media.set([input('default', 'Default - USB Audio Microphone'), USB, ECHO]); media.set([input('default', 'Default - USB Audio Microphone'), USB, ECHO]);
+    await tick(10); assert.equal(calls, 0, 'debounced');
+    await tick(40); assert.equal(calls, 1);
+    media.set([input('default', 'Default - USB Audio Microphone'), USB]); media.set([USB, ECHO]); await tick(40);
+    assert.equal(calls, 1, 'one-shot: never loops'); assert.equal(media.listeners.size, 0, 'stops listening');
+    dispose();
+});
+
+test('watch: nothing when already on the chosen one, with Automatic, or once stopped', async () => {
+    const media = changingDevices([USB, ECHO]);
+    let calls = 0;
+    mic.watch(streamOf(liveTrack('echo1')), () => calls++, { mediaDevices: media, choice: () => 'echo1', delay: 5 });
+    mic.watch(streamOf(liveTrack('default')), () => calls++, { mediaDevices: media, choice: () => '', delay: 5 });
+    const dispose = mic.watch(streamOf(liveTrack('default')), () => calls++, { mediaDevices: media, choice: () => 'echo1', delay: 5 });
+    dispose();
+    media.set([USB, ECHO]); await tick(30);
+    assert.equal(calls, 0);
+});
+
+test('conversation capture: reconnect reopens through the owner; paused waits for resume; stopped (muted) never reopens', async () => {
+    const Capture = require('../../modules/audio-capture-web.js');
+    const media = changingDevices([input('default', 'Default - USB Audio Microphone'), USB]);
+    const saved = { window: globalThis.window, navigator: globalThis.navigator, nodie: globalThis.NodieConfig };
+    globalThis.window = { AudioContext: class { createMediaStreamSource() { return { connect() {}, disconnect() {} }; } createAnalyser() { return { disconnect() {} }; } resume() { return Promise.resolve(); } close() { return Promise.resolve(); } }, location: { pathname: '/' }, Recorder: class { start() { return Promise.resolve(); } close() {} } };
+    globalThis.NodieConfig = { MICROPHONE_DEVICE: 'echo1' };
+    media.getUserMedia = async () => streamOf(liveTrack('default'));
+    Object.defineProperty(globalThis, 'navigator', { value: { mediaDevices: media }, configurable: true, writable: true });
+    const realWatch = mic.watch;
+    mic.watch = (stream, fn, options = {}) => realWatch(stream, fn, { ...options, delay: 5 });
+    try {
+        const open = async () => { const capture = new Capture(() => {}); let reopened = 0; capture.onReopen = () => reopened++; await capture.start(); return { capture, count: () => reopened }; };
+        const a = await open();
+        media.set([input('default', 'Default - USB Audio Microphone'), USB, ECHO]); await tick(30);
+        assert.equal(a.count(), 1, 'switched back');
+        a.capture.stop();
+        media.set([USB]);
+        const b = await open();
+        b.capture.pause();
+        media.set([USB, ECHO]); await tick(30);
+        assert.equal(b.count(), 0, 'not while paused');
+        b.capture.resume(); assert.equal(b.count(), 1, 'on resume');
+        b.capture.stop();
+        media.set([USB]);
+        const c = await open();
+        c.capture.stop(); // muted: the renderer stops capture
+        media.set([USB, ECHO]); await tick(30);
+        assert.equal(c.count(), 0, 'a closed microphone is never reopened');
+    } finally {
+        mic.watch = realWatch; globalThis.window = saved.window; globalThis.NodieConfig = saved.nodie;
+        Object.defineProperty(globalThis, 'navigator', { value: saved.navigator, configurable: true, writable: true });
+    }
+    // The owner's reopen is its usual start, which does nothing while muted, disconnected or off screen.
+    const renderer = fs.readFileSync('renderer.js', 'utf8');
+    assert.match(renderer, /async startMicrophone\(\) \{\n\s+if \(this\.state\.isMuted \|\| !this\.state\.isConnected \|\| this\.state\.audioCapture\) return;\n\s+if \(this\.mayCapture\?\.\('mic', 'unmute'\) === false\) return;/);
+});
+
+test('"In use" is the device actually capturing, reported when it opens and when it stops', async () => {
+    const reports = [];
+    globalThis.nodie = { reportMicrophone: value => reports.push(value) };
+    try {
+        const media = changingDevices([input('default', 'Default - USB Audio Microphone', 'g'), USB, input('kin', 'Xbox NUI Sensor Multichannel', 'g2')]);
+        media.getUserMedia = async () => streamOf(liveTrack('default'));
+        const stream = await mic.open(LOCAL, { mediaDevices: media, choice: 'echo1' });
+        assert.deepEqual(reports.at(-1), { deviceId: 'usb1', label: 'USB Audio Microphone' }, 'the default it really opened, not the saved choice');
+        assert.deepEqual(mic.inUse(), { deviceId: 'usb1', label: 'USB Audio Microphone' });
+        stream.getAudioTracks()[0].stop();
+        assert.notDeepEqual(mic.inUse(), { deviceId: 'usb1', label: 'USB Audio Microphone' }, 'stopped: no longer in use');
+    } finally { delete globalThis.nodie; }
+    // Settings' line from it: the saved choice is back but capture is still on the default.
+    const devicesNow = [input('default', 'Default - USB Audio Microphone'), USB, ECHO];
+    assert.match(mic.describe(devicesNow, 'echo1', { inUse: { deviceId: 'usb1', label: 'USB Audio Microphone' } }).status, /^In use: USB Audio Microphone\. Echo-cancelled microphone \(Kinect\) is recommended/);
+    assert.match(mic.describe(devicesNow, 'echo1', { inUse: { deviceId: 'echo1', label: 'Echo-cancelled microphone (Kinect)' } }).status, /^In use: Echo-cancelled microphone \(Kinect\)\.$/);
+    assert.equal(mic.describe(devicesNow, '', { inUse: { deviceId: 'usb1', label: 'USB Audio Microphone' } }).status.split('. ')[0], 'In use: USB Audio Microphone (the system default)');
+    assert.match(mic.describe(devicesNow, 'echo1', { inUse: null }).status, /^Not listening now\. Next time Nodie listens she uses Echo-cancelled microphone \(Kinect\)\./);
+    assert.match(mic.describe([input('default', 'Default - USB Audio Microphone'), USB], 'echo1', { inUse: null }).status, /^The chosen microphone isn't connected, so Nodie will use the system default: USB Audio Microphone\./);
+    // Main relays it from the avatar window only, and Settings asks for it.
+    const main = fs.readFileSync('main.js', 'utf8');
+    assert.match(main, /ipcMain\.on\('microphone-in-use', \(event, value\) => \{\n\s+if \(!trusted\(event\) \|\| event\.sender !== mainWindow\?\.webContents \|\| !isLocalFrame\(event, 'index\.html'\)\) return;/);
+    assert.match(main, /handle\('microphone-in-use-get', \(\) => microphoneInUse, true\);/);
+    assert.match(fs.readFileSync('settings.js', 'utf8'), /inUse: microphone\.inUse/);
 });
