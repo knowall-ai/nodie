@@ -31,6 +31,10 @@ if len(functions) != 1 or source.splitlines()[functions[0].end_lineno:]:
     raise SystemExit('Unsupported adapter layout: streaming function must end the module.')
 body = source[start:]
 source = source[:start] + '        try:\n' + ''.join('    ' + line if line.strip() else line for line in body.splitlines(keepends=True)) + '\n        finally:\n            start_warmup(str(self.client.base_url).removesuffix("/").removesuffix("/v1"), self.model, force=True)\n'
+# Honest memory claims: drop "I'll remember that..." unless save_memory returned saved this turn.
+sys.path.insert(0, str(Path(__file__).parent))
+import memory_claims
+source = memory_claims.install(source)
 output = Path(__file__).parent / 'generated'
 output.mkdir(exist_ok=True)
 (output / 'llm_utils.py').write_text(source)
@@ -146,6 +150,7 @@ async def execute_tool(self, tool_name, arguments):
                 status = __import__('json').loads(result).get('status')
             except (ValueError, AttributeError, TypeError):
                 status = 'unknown'
+            NOTE_SAVE_PLACEHOLDER
             if status not in ('saved', 'not-saved'):
                 _nodie_uncertain_save = True
                 return __import__('json').dumps({'status': 'unknown', 'reason': 'Saving was not confirmed and might have committed. Do not retry automatically. Check stored notes before restarting the backend.'})
@@ -159,7 +164,7 @@ async def execute_tool(self, tool_name, arguments):
             raise
         _nodie_uncertain_save = True
         return __import__('json').dumps({'status': 'unknown', 'reason': 'Saving was not confirmed and might have committed. Do not retry automatically. Check stored notes before restarting the backend.'})
-''').body[0]
+'''.replace('            NOTE_SAVE_PLACEHOLDER\n', ''.join('            ' + line + '\n' for line in memory_claims.NOTE_SAVE.splitlines()))).body[0]
 wrapper.name = '_nodie_guarded_execute_tool'
 manager_class.body.append(wrapper)
 manager_class.body.append(ast.parse("async def execute_tool(self, tool_name, arguments):\n    lock = getattr(self, '_nodie_tool_lock', None)\n    if lock is None:\n        lock = self._nodie_tool_lock = asyncio.Lock()\n    async with lock:\n        return await self._nodie_guarded_execute_tool(tool_name, arguments)\n").body[0])

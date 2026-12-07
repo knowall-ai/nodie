@@ -34,6 +34,15 @@ Each note line written by voice ends with a tag such as `[source=voice at=2026-1
 
 Local mode has no memory-write tool; it only recalls.
 
+=== Honest memory claims
+
+The model sometimes promised a save it never made ("I'll remember that one of your favourite films is The Matrix"). The prompt already said not to; now the code removes such claims:
+
+* *Unmute mode.* `prepare-backend.py` installs `unmute-service/memory_claims.py` into the generated `llm_utils.py`. It wraps the streaming `chat_completion`, so a sentence that promises or reports a memory write ("I'll remember…", "I've saved…", "Noted!") is dropped unless `save_memory` returned `saved` on this turn. The generated `mcp_manager.py` reports every `save_memory` result to it. A turn is the latest genuine user message (tool results do not start a new one). When a claim was dropped and the reply made no tool call, Nod.ie ends with "I haven't saved that to my memory." A promise said just before a `save_memory` call is dropped too; the reply after the tool result speaks for it. Ordinary text streams as before: only the rest of a sentence that could be a claim (from "I", "noted", "saved"…) is held until it ends. Re-run `prepare-backend.py` and recreate the backend to apply it.
+* *Local mode* cannot save, so any such claim is replaced with "I can't save new memories in this mode, so I won't be able to keep that for later." (`unmute-service/memory-claims.cjs`), in what is spoken and in the kept history.
+
+Recall ("I remember you said…"), questions ("Shall I remember that?") and negations ("I haven't saved that") are not claims. Both implementations are checked against the same examples (`tests/fixtures/memory-claims.json`).
+
 === Deployment
 
 The running bridge needs a Neo4j account with create/update permission. The bridge was renamed from `reverie-readonly.cjs`, which was never read-only, to `reverie-bridge.cjs`. `prepare-memory.cjs` now writes the new path. A thin `reverie-readonly.cjs` entry point remains, mounted by the Compose files, so a `generated/mcp.json` written before the rename still starts the same gated bridge until `prepare-memory.cjs` is re-run. Memory contents and tool arguments stay out of diagnostic logs. Clearing conversation history does not erase graph memories.
@@ -42,7 +51,7 @@ An unconfirmed mutation pauses further saves in that bridge process, preventing 
 
 == Name variants in streaming conversations
 
-The Unmute memory bridge first uses bounded keyword search. On a miss, it asks Reverie for hybrid keyword and local semantic candidates, sharing a four-second upstream search deadline. Exact names and known aliases retain the fast path. Semantic matches retain their score and match type; they are candidates for clarification, never permission to merge people or redirect a write. Saves still use exact name/alias lookup.
+The Unmute memory bridge first uses bounded keyword search. Reverie's keyword mode matches a memory when any query word appears anywhere in it and breaks ties newest first, so a query like "The Matrix" matched nearly everything through "the" and older memories were crowded out. The bridge therefore drops filler words (the, a, of, my, what's…) before searching, asks for 25 candidates, ranks them by how many of the query's words each memory's own text contains (Reverie's order breaks ties) and returns the top five. "What's my favourite film?" now finds the person whose notes say "One of my favourite films is The Matrix". On a miss, it asks Reverie for hybrid keyword and local semantic candidates, sharing a four-second upstream search deadline. Exact names and known aliases retain the fast path. Semantic matches retain their score and match type; they are candidates for clarification, never permission to merge people or redirect a write. Saves still use exact name/alias lookup.
 
 Local CPU embeddings use Reverie's quantized MiniLM model and a persistent Compose cache volume. The first use can download model weights; slow or unavailable embeddings leave keyword retrieval available and mark an incomplete semantic search explicitly. No additional GPU model or cloud embedding provider is configured. Cold-start and CPU contention can still affect latency. `REVERIE_EMBEDDINGS=none` in the bridge process environment disables semantic fallback. Vector arrays are removed from returned memory context without discarding relationships or match metadata.
 

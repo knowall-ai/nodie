@@ -25,7 +25,7 @@ test('actual MCP handler trims queries, fixes search limits and converts upstrea
  try{
   const result=await pair.client.callTool({name:'search_memories',arguments:{query:'  Example  '}});
   assert.equal(JSON.parse(result.content[0].text).status,'ok');
-  assert.deepEqual(seen.call,{name:'search_memories',arguments:{query:'Example',limit:5,depth:1,search_mode:'keyword'}});assert.equal(seen.options.timeout,4000);
+  assert.deepEqual(seen.call,{name:'search_memories',arguments:{query:'Example',limit:25,depth:1,search_mode:'keyword'}});assert.equal(seen.options.timeout,4000);
   failed=true;const failure=await pair.client.callTool({name:'search_memories',arguments:{query:'Example'}});assert.equal(failure.isError,true);assert.equal(JSON.parse(failure.content[0].text).status,'unavailable');
   const invalid=await pair.client.callTool({name:'search_memories',arguments:{query:'Example',limit:99}});assert.equal(invalid.isError,true);
  }finally{await pair.close();}
