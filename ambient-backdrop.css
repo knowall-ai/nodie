@@ -1,0 +1,82 @@
+/*
+ * Ambient backdrop for full screen: two soft pools of light, in the colours of the backdrop
+ * underneath, drift very slowly behind Nod.ie (one cycle takes over a minute). It is meant to
+ * be felt rather than watched.
+ *
+ * - Only transform and opacity animate, so the compositor moves the layers without repainting.
+ *   The gradients are drawn once.
+ * - The pools brighten a little while she is thinking and dim while she is muted.
+ * - Sofa's picture backdrops stay still. Sofa's glow backdrops tint the pools with the theme
+ *   accent; everything else uses Nod.ie's own slate blue.
+ * - Off under prefers-reduced-motion, and nothing at all outside full screen.
+ */
+body.fullscreen {
+    --ambient-a: rgba(84, 104, 130, 0.34);
+    --ambient-b: rgba(58, 76, 100, 0.30);
+    --ambient-c: rgba(104, 124, 150, 0.16);
+}
+:root[data-sofa-background="corner-glow"] body.tv-fullscreen,
+:root[data-sofa-background="horizon-glow"] body.tv-fullscreen,
+:root[data-sofa-background="brand-wash"] body.tv-fullscreen {
+    --ambient-a: color-mix(in srgb, var(--sofa-accent) 10%, transparent);
+    --ambient-b: color-mix(in srgb, var(--sofa-accent) 6%, transparent);
+    --ambient-c: rgba(104, 124, 150, 0.10);
+}
+
+body.fullscreen::before,
+body.fullscreen::after {
+    content: '';
+    position: fixed;
+    inset: -15%;
+    z-index: -1;
+    pointer-events: none;
+    opacity: 0.8;
+    transition: opacity 2.5s ease;
+    will-change: transform;
+}
+body.fullscreen::before {
+    background:
+        radial-gradient(38% 34% at 30% 36%, var(--ambient-a), transparent 72%),
+        radial-gradient(34% 30% at 72% 66%, var(--ambient-b), transparent 72%);
+    animation: ambient-drift-a 74s ease-in-out infinite alternate;
+}
+body.fullscreen::after {
+    background: radial-gradient(46% 40% at 62% 28%, var(--ambient-c), transparent 70%);
+    animation: ambient-drift-b 97s ease-in-out infinite alternate;
+}
+
+@keyframes ambient-drift-a {
+    0%   { transform: translate3d(-4%, -3%, 0) rotate(0deg) scale(1); }
+    50%  { transform: translate3d(2%, 2.5%, 0) rotate(6deg) scale(1.06); }
+    100% { transform: translate3d(4.5%, -1.5%, 0) rotate(-3deg) scale(1.02); }
+}
+@keyframes ambient-drift-b {
+    0%   { transform: translate3d(3%, 2%, 0) scale(1.04); }
+    50%  { transform: translate3d(-3.5%, -1%, 0) scale(0.97); }
+    100% { transform: translate3d(-1%, 3.5%, 0) scale(1.05); }
+}
+
+/* She is working something out: the light lifts a touch. Muted: it settles down. */
+body.fullscreen:has(#circle.thinking)::before,
+body.fullscreen:has(#circle.thinking)::after { opacity: 1; }
+body.fullscreen:has(#circle.muted)::before,
+body.fullscreen:has(#circle.muted)::after { opacity: 0.45; }
+
+/* Sofa's pictures are left exactly as Sofa shows them. */
+:root[data-sofa-background="horizon"] body.tv-fullscreen::before,
+:root[data-sofa-background="horizon"] body.tv-fullscreen::after,
+:root[data-sofa-background="ribbons"] body.tv-fullscreen::before,
+:root[data-sofa-background="ribbons"] body.tv-fullscreen::after,
+:root[data-sofa-background="smoke-left"] body.tv-fullscreen::before,
+:root[data-sofa-background="smoke-left"] body.tv-fullscreen::after,
+:root[data-sofa-background="smoke-right"] body.tv-fullscreen::before,
+:root[data-sofa-background="smoke-right"] body.tv-fullscreen::after,
+:root[data-sofa-background="nebula"] body.tv-fullscreen::before,
+:root[data-sofa-background="nebula"] body.tv-fullscreen::after,
+:root[data-sofa-background="planet"] body.tv-fullscreen::before,
+:root[data-sofa-background="planet"] body.tv-fullscreen::after { display: none; }
+
+@media (prefers-reduced-motion: reduce) {
+    body.fullscreen::before,
+    body.fullscreen::after { animation: none; }
+}
