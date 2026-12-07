@@ -98,10 +98,20 @@ test('entering the debug log from the bottom row, Up at its top still reaches Cl
     assert.equal(document.activeElement, clear, 'Clear inside the tall log stays reachable');
 });
 
+test('Up from the bottom row lands on the debug log even when Clear (top right of it) scores nearer', () => {
+    const { document, press, panel, clear, settings } = setup({ debugOn: true });
+    // Header layout: Clear sits at the panel's top-right corner, closer to the controls' column.
+    clear.rect = { x: 310, y: 36, width: 90, height: 32 };
+    assert.equal(nav.nearest(settings.rect, [{ el: panel, rect: panel.rect }, { el: clear, rect: clear.rect }], 'ArrowUp').el, clear, 'geometry alone would pick Clear');
+    settings.focus(); press('ArrowUp'); assert.equal(document.activeElement, panel);
+    press('ArrowUp'); assert.equal(document.activeElement, clear, 'Up at the top of the log still reaches Clear');
+});
+
 test('the debug log scrolls with Up/Down, then focus moves on; Back switches Debug off', () => {
     const { document, press, debug, panel, clear, mic } = setup({ debugOn: true });
     debug.focus();
-    press('ArrowLeft'); assert.equal(document.activeElement, clear, 'nearest control to the left is in the log');
+    press('ArrowLeft'); assert.equal(document.activeElement, panel, 'entering the log from outside lands on the log, not on Clear inside it');
+    press('ArrowUp'); assert.equal(document.activeElement, clear);
     press('ArrowDown'); assert.equal(document.activeElement, panel);
     press('ArrowDown'); assert.ok(panel.scrollTop > 0, 'Down scrolls the log');
     while (panel.scrollTop < panel.scrollHeight - panel.clientHeight) press('ArrowDown');

@@ -8,7 +8,11 @@
     <link rel="stylesheet" href="sofa-backdrops.css">
 </head>
 <body>
-    <aside id="debug-stream" aria-label="Live debug stream" tabindex="-1" data-remote-scroll hidden><button id="debug-clear" type="button">Clear stream</button><ol id="debug-lines"></ol></aside>
+    <aside id="debug-stream" aria-label="Live debug stream" tabindex="-1" data-remote-scroll hidden>
+        <header id="debug-header"><span id="debug-title">Debug</span><span id="debug-state" aria-hidden="true"></span><span id="debug-count">0 events</span><button id="debug-clear" type="button" aria-label="Clear debug stream">Clear</button></header>
+        <ol id="debug-lines"></ol>
+        <footer id="debug-hints" aria-hidden="true"><span><kbd>&#9650;</kbd><kbd>&#9660;</kbd>Scroll</span><span><kbd>Back</kbd>Close</span></footer>
+    </aside>
     <div id="app-version" aria-hidden="true" hidden></div>
     <div id="app">
         <div id="avatar-controls" role="group" aria-label="Nodie device controls">
