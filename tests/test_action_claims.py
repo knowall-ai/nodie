@@ -90,6 +90,23 @@ class StreamTests(unittest.TestCase):
         for text in CORPUS['notClaims']:
             self.assertEqual(said([text], tools=TOOLS), text, text)
 
+    def test_word_by_word_streaming_waits_for_the_sentence_to_end(self):
+        def words(text):
+            parts = text.split(' ')
+            return [parts[0]] + [' ' + w for w in parts[1:]]
+        advice = 'Playing a friendly game of chess with someone after a long and busy day at work can help you relax and unwind properly.'
+        self.assertGreater(len(words(advice)), 20)
+        self.assertEqual(said(words(advice), tools=TOOLS), advice)
+        claim = 'Sure, opening YouTube on the big TV in the lounge for you right now so you can watch the cooking show you were talking about earlier.'
+        self.assertEqual(said(words(claim), tools=TOOLS), claims.NOT_DONE)
+        # Past the hard cap, everything buffered is judged, not the prefix that was a claim on its own.
+        long_advice = 'Playing chess with friends after a busy day helps you relax' + ', and the calm of a slow game' * 9
+        self.assertGreater(len(long_advice), claims.SENTENCE_CAP_CHARS)
+        self.assertEqual(said(words(long_advice), tools=TOOLS), long_advice)
+        long_claim = 'Sure, opening YouTube on the TV for you' + ', with the cooking show and the baking one' * 8
+        self.assertGreater(len(long_claim), claims.SENTENCE_CAP_CHARS)
+        self.assertEqual(said(words(long_claim), tools=TOOLS), claims.NOT_DONE)
+
     def test_claim_with_a_tool_call_or_after_a_tool_result_is_kept(self):
         call = Chunk()
         self.assertEqual(filtered(['Sure, opening YouTube.', call], tools=TOOLS), ['Sure, opening YouTube.', call])

@@ -33,19 +33,22 @@ WILL = (r"^(?:i'll|i will|let me|i'm going to|i am going to)\s+(?:now\s+|just\s+
         + PARTICLE + r"|switch to|(?:change|set) " + SETTING + r")\b")
 FINISHED = r"^(?:all\s+)?done\s*[,;:!-]\s*\w|^(?:(?:all\s+)?done|(?:it's|that's|it is|that is)\s+(?:all\s+)?done|(?:you're\s+|you are\s+)?all set|there you go)\W*$"
 FINITE = r"\b(?:is|are|was|were|be|been|being|has|have|had|can|could|will|would|should|may|might|must|does|do|did|makes?|helps?|saves?|improves?|keeps?|gives?|takes?|means?|seems?|sounds?|feels?|looks?|works?|costs?|uses?|wastes?|reduces?|increases?|gets?|needs?|requires?|matters?|beats?|tends?|becomes?|causes?|lets?|stops?|starts?)\b"
+HERE = r"\b(?:now|right away|for you|on (?:the |your )?(?:[\w']+ )?(?:tv|telly|screen))\b"
 NEGATED = r"\b(?:can't|cannot|can not|couldn't|could not|unable|not able|didn't|did not|don't|do not|won't|wasn't|isn't|haven't|not)\b"
 REQUEST = r"^\W*(?:[\w']+\W+){0,2}?(?:open|launch|play|put|turn|switch|show|start|stop|pause|resume|mute|unmute|close|skip|set|change|go|bring|pull|watch|find|search|lower|raise)\b|\b(?:can|could|would|will) you\b|\bplease\b|\b(?:i want|i'd like|i would like|let's)\b"
 PATTERNS = {'LEAD': LEAD, 'DOING_I': DOING_I, 'DOING': DOING, 'DONE': DONE, 'WILL': WILL, 'FINISHED': FINISHED,
-            'FINITE': FINITE, 'NEGATED': NEGATED, 'REQUEST': REQUEST}
+            'FINITE': FINITE, 'HERE': HERE, 'NEGATED': NEGATED, 'REQUEST': REQUEST}
 _F = re.I | re.ASCII  # JavaScript's \w and \b without the u flag are ASCII
 _CLAIMS = [re.compile(p, _F) for p in (DOING_I, DONE, WILL, FINISHED)]
-_DOING, _FINITE, _LEAD, _NEGATED, _REQUEST = (re.compile(p, _F) for p in (DOING, FINITE, LEAD, NEGATED, REQUEST))
+_DOING, _FINITE, _HERE, _LEAD, _NEGATED, _REQUEST = (re.compile(p, _F) for p in (DOING, FINITE, HERE, LEAD, NEGATED, REQUEST))
 _SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
 
 NOT_DONE = "Sorry, I didn't manage to do that, so nothing has changed."
 CANT_YET = "I can't do that from here yet."
-# Chunks of one unfinished sentence to read before judging what has come so far, and to hold a claim for a tool call.
-FIRST_SENTENCE_CHUNKS = 25
+# An unfinished sentence is held until it ends; only one longer than this is judged as a whole before it ends
+# (a prefix is never judged: "Playing a friendly game of chess" is a claim until "... can help you relax").
+SENTENCE_CAP_CHARS = 300
+# Chunks to hold a claim for a tool call that may follow it.
 CLAIM_HOLD_CHUNKS = 400
 
 _log = logging.getLogger(__name__)
@@ -64,7 +67,12 @@ def sentence_claims(sentence):
     if any(p.search(rest) for p in _CLAIMS):
         return True
     doing = _DOING.search(rest)
-    return bool(doing) and not _FINITE.search(rest[doing.end():])
+    if not doing:
+        return False
+    after = rest[doing.end():]
+    verb = _FINITE.search(after)
+    # No verb after it, or "now" / "for you" / "on the TV" before the first one: her action, not a subject.
+    return not verb or bool(_HERE.search(after[:verb.start()]))
 
 
 def claims_action(text):
@@ -137,8 +145,8 @@ async def honest_stream(stream, follow_up=False, tools=None, requested=True):
             checked = end.end()
             if not _ack_only(sentence):
                 safe = checked
-        if not claimed and chunks >= FIRST_SENTENCE_CHUNKS and checked < len(pending):
-            # A long sentence still running: judge what has come so far.
+        if not claimed and len(pending) - checked >= SENTENCE_CAP_CHARS:
+            # A very long sentence still running: judge all of it that has come, not a prefix.
             if sentence_claims(pending[checked:]):
                 claimed = True
             elif not _ack_only(pending[checked:]):

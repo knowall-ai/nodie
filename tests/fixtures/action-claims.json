@@ -23,7 +23,9 @@
     "I'm going to put the football on.",
     "Changing the background to snowy night.",
     "Done, YouTube is on.",
-    "Turning the volume up."
+    "Turning the volume up.",
+    "Opening YouTube on the TV so you can watch the cooking show.",
+    "Turning the volume up for you so you can hear it better."
   ],
   "notClaims": [
     "Shall I open YouTube?",
@@ -65,7 +67,8 @@
     "Muted.",
     "Unmuted, volume 35%",
     "Still muted, volume 20%",
-    "Volume 30%, muted"
+    "Volume 30%, muted",
+    "Playing a friendly game of chess after a long day can help you relax."
   ],
   "requests": [
     "Nodie, open YouTube",
