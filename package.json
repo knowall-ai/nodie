@@ -10,7 +10,8 @@
     "web": "node serve-web-with-env.js",
     "dev-web": "node serve-web-with-env.js",
     "docs": "bash docs/generate-docs.sh",
-    "security:scan": "node scripts/security-scan.js"
+    "security:scan": "node scripts/security-scan.js",
+    "toolbench": "python3 tools/toolbench/toolbench.py"
   },
   "keywords": [
     "voice",
