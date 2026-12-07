@@ -97,16 +97,29 @@
         'Today I might ask about the weather, some music, or what to cook for dinner.',
         'Thanks for listening. Now you know who is talking.'
     ];
-    const FACE_PROMPT = { front: 'Look at the screen', side: 'Slowly turn your head a little to one side', 'other-side': 'Now a little to the other side' };
+    /**
+     * Head poses, always named from the person's own point of view: "your left" is the way they turn
+     * their head, which (facing the screen) is the left of the screen, and in the mirrored preview their
+     * picture turns that way too. The arrow points the same way. The main process checks the matching
+     * sign of the measured turn (POSE_SIGN in lib/enrolment.js); a unit test pins all three together.
+     */
+    const FACE_PROMPT = { front: 'Look straight at the screen', left: 'Turn your head slowly to your left', right: 'Now turn slowly to your right' };
+    /** The head went the opposite way from the one asked for. */
+    const WRONG_WAY = { left: 'That’s your right. Turn the other way, to your left', right: 'That’s your left. Turn the other way, to your right' };
+    /** Short labels for the pose ticks along the bottom, and the word by the on-screen target. */
+    const POSE_LABEL = { front: 'Straight', left: 'Your left', right: 'Your right' };
+    /**
+     * What the screen shows for a pose: which side of the screen the arrow and target sit on
+     * ('left' / 'right', or null for straight ahead) and the words beside them.
+     */
+    const poseCue = pose => ({ pose: POSE_LABEL[pose] ? pose : 'front', arrow: pose === 'left' ? 'left' : pose === 'right' ? 'right' : null, label: POSE_LABEL[pose] || POSE_LABEL.front });
     const FACE_GUIDANCE = {
         'no-face': 'I can’t see a face yet — look at the screen',
         multiple: 'Only one person in view please',
         closer: 'Move a little closer',
         centre: 'Move your face into the outline',
         'hold-still': 'Hold still',
-        'look-straight': 'Look straight at the screen',
-        turn: FACE_PROMPT.side,
-        'turn-other': FACE_PROMPT['other-side'],
+        'look-straight': 'Now look straight at the screen',
         'too-far': 'Not quite so far — turn back a little',
         different: 'Only one person please — that looked like someone else',
         captured: 'Got it',
@@ -123,10 +136,15 @@
     /** Words for a face reply ({ code, pose }): the reason a frame was not used, else the pose asked for. */
     /** A face too dark to learn: what is said depends on whether the room's lights could be turned up. */
     const DARK = { brightening: 'It’s a bit dark — I’m turning the lights up', brightened: 'Still a bit dark — turn to face the light', none: 'It’s a bit dark — could you turn a light on?' };
-    const faceGuidance = reply => reply?.code === 'dark' ? DARK[reply.lights] || DARK.none : FACE_GUIDANCE[reply?.code] || FACE_PROMPT[reply?.pose] || FACE_PROMPT.front;
+    const faceGuidance = reply => {
+        if (reply?.code === 'dark') return DARK[reply.lights] || DARK.none;
+        if (reply?.code === 'wrong-way') return WRONG_WAY[reply.pose] || FACE_PROMPT[reply.pose] || FACE_PROMPT.front;
+        // 'turn' (not far enough yet) and no reason at all both repeat what this pose asks for.
+        return (reply?.code !== 'turn' && FACE_GUIDANCE[reply?.code]) || FACE_PROMPT[reply?.pose] || FACE_PROMPT.front;
+    };
     /** The outline's colour: 'good' (green) only while a usable face is inside it, else 'neutral' (white). */
     const outlineState = reply => reply?.state === 'ready' && (reply.usable === true || reply.done === true) ? 'good' : 'neutral';
     const voiceGuidance = reply => VOICE_GUIDANCE[reply?.code] || 'Use your normal voice';
 
-    return { MODES, create, transition, canSkip, trail, nameOK, nameFromSpeech, PHRASES, FACE_PROMPT, FACE_GUIDANCE, VOICE_GUIDANCE, DARK, faceGuidance, voiceGuidance, outlineState };
+    return { MODES, create, transition, canSkip, trail, nameOK, nameFromSpeech, PHRASES, FACE_PROMPT, WRONG_WAY, POSE_LABEL, poseCue, FACE_GUIDANCE, VOICE_GUIDANCE, DARK, faceGuidance, voiceGuidance, outlineState };
 });

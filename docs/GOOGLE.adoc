@@ -1,6 +1,6 @@
 == Google account
 
-Settings → *Google account* signs Nodie in to a Google account so she can read the family's YouTube subscriptions. You pick which of those channels she tells you about when they post new videos. YouTube has no API for its notification bell, so Nodie keeps her own list of channels.
+Settings → Connections → *Google account* signs Nodie in to a Google account so she can read the family's YouTube subscriptions. You pick which of those channels she tells you about when they post new videos. YouTube has no API for its notification bell, so Nodie keeps her own list of channels.
 
 Nodie asks for one permission only: *YouTube read-only* (`https://www.googleapis.com/auth/youtube.readonly`). She reads the list of subscriptions and nothing else: not watch history, not email, and she can't post or change anything. On screen she shows "Signed in as <first name>" (from the YouTube channel name), never an email address.
 
@@ -8,7 +8,7 @@ Nodie asks for one permission only: *YouTube read-only* (`https://www.googleapis
 
 Nodie uses Google's sign-in for TVs and limited-input devices (the OAuth 2.0 device flow, https://developers.google.com/identity/protocols/oauth2/limited-input-device). Google lists `youtube.readonly` among the scopes this flow allows.
 
-. With the remote, open Settings → Google account and choose *Sign in*.
+. With the remote, open Settings → Connections → Google account and choose *Sign in*.
 . Nodie shows `google.com/device` and a code such as `ABCD-EFGH`.
 . On a phone or computer, go to google.com/device, enter the code, choose the account and allow access.
 . Nodie notices within a few seconds and shows "Signed in". The code lasts about 30 minutes; *Cancel* stops waiting. Closing Settings doesn't stop it: Nodie keeps waiting until the code runs out, and reopening Settings shows the same code.
@@ -38,7 +38,7 @@ GOOGLE_OAUTH_CLIENT_SECRET=<client secret>
 ----
 +
 You can set them as environment variables for the Nodie process instead. Google treats a TV client's secret as not truly secret, because the app is installed on a device, but keep it private anyway.
-. Restart Nodie. Settings → Google account now shows *Sign in* instead of "isn't set up".
+. Restart Nodie. Settings → Connections → Google account now shows *Sign in* instead of "isn't set up".
 
 === Staying signed in
 
@@ -63,5 +63,5 @@ No token or client secret ever reaches the Settings page: it sees only the sign-
 * `lib/google-account.js`: device flow, refresh, revoke and `subscriptions.list` (paged, 50 a page, at most 500 channels). Each request uses `redirect: 'error'`, a 10-second timeout and a response size cap. Responses are validated strictly. The code to visit must be on `https://google.com` or `https://www.google.com`. When Google says `slow_down`, polling waits 5 seconds longer, as RFC 8628 asks. Scopes are in `SCOPES`. Adding one later (for example Calendar read-only, `https://www.googleapis.com/auth/calendar.readonly`, which the device flow doesn't currently allow) means signing in again.
 * If *Choose channels* says the YouTube Data API isn't turned on, enable *YouTube Data API v3* in the Cloud project (setup step 2).
 * `lib/youtube-channels.js`: applies a choice from the imported subscriptions to `youtubeChannels` (`[{ id, name, enabled, addedAt }]`, as the YouTube announcer stores it). New channels start at `addedAt` = now, so older videos are never announced. The announcer checks each channel's public feed (`https://www.youtube.com/feeds/videos.xml?channel_id=<id>`), which needs no Google token. After a save, `main.js` calls the announcer's `reconcile()`, so polling starts or stops straight away.
-* `modules/google-settings.js` and `#sec-google` in `settings.html`: the Settings section, for the desktop window and the TV panel.
+* `modules/google-settings.js` and `#sec-google` in `settings.html`: the Google account row of Settings → Connections (its chip and controls), for the desktop window and the TV panel. It is not a connection manifest: its status comes from the sign-in, so the row has no `data-connection`.
 * Tests: `tests/unit/google-account.test.js` runs every flow against a fake Google.

@@ -179,6 +179,16 @@ test('system health: plain sentences instead of raw data', () => {
     assert.equal(copy.health({ state: 'checked', checkedAt: at(7, 17), alerts: [{ code: 'stopped', service: 'a' }] }, now).headline, '1 thing to look at. Checked today at 17:00.');
     assert.equal(copy.health({ state: 'not-checked', checkedAt: null, alerts: [] }, now).headline, 'Not checked yet.');
     assert.equal(copy.health({ state: 'unavailable', checkedAt: at(7, 17) }, now).headline, "Nodie can't check right now. Checked today at 17:00.");
+    assert.equal(copy.health({ state: 'unavailable', reason: 'status-job-missing', checkedAt: at(7, 17) }, now).headline, "Nodie can't check: the server's status job isn't running. Checked today at 17:00.");
+    assert.equal(copy.health({ state: 'unavailable', reason: 'status-job-stopped' }, now).headline, "Nodie can't check: the server's status job has stopped.");
+});
+
+test('system health lists the server\'s own problems first and lets them replace the same service\'s container alert', () => {
+    const summary = copy.health({ state: 'checked', checkedAt: at(7, 18), containers: 85, alerts: [{ code: 'stopped', service: 'jellyfin' }, { code: 'unhealthy', service: 'lnd' }],
+        serverProblems: [{ severity: 'critical', component: 'jellyfin', summary: 'jellyfin stopped unexpectedly (exit code 1)' }, { severity: 'warning', component: 'disks', summary: 'The raid1 disk is 93% full, 522 GB free' }] }, now);
+    assert.equal(summary.headline, '3 things to look at. Checked just now.');
+    assert.deepEqual(summary.items, ['Jellyfin stopped unexpectedly (exit code 1)', 'The raid1 disk is 93% full, 522 GB free', 'lnd is not responding properly']);
+    assert.equal(copy.health({ state: 'unavailable', reason: 'status-job-missing', serverProblems: [{ severity: 'warning', component: 'backup', summary: 'The last backup is 3 days old' }] }, now).items[0], 'The last backup is 3 days old');
 });
 
 test('people and log lines carry no ids, sample counts or raw timestamps', () => {

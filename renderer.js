@@ -251,6 +251,9 @@ const NodieRenderer = {
     setupTheme(config) {
         // Kept unmodified (window.CONFIG later gains the system prompt) to tell a look-only change apart.
         this.appliedConfig = { ...config };
+        // Camera previews are mirrored like a mirror (enrolment.css, renderer.css) unless the camera
+        // already sends a mirror image. Only what is shown flips; frames sent for analysis never do.
+        document.body?.classList.toggle('camera-source-mirrored', config?.CAMERA_MIRRORED === true);
         if (!window.NodieThemeManager) return;
         try {
             this.themeManager ??= new window.NodieThemeManager.ThemeManager();
