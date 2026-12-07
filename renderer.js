@@ -151,29 +151,56 @@ const NodieRenderer = {
         const radius = 125; // Avatar is 250px diameter, so radius is 125px
 
         let animationId;
-        const segments = 120;
-        const levels = new Float32Array(segments);
+        // Same voice ring as knowall.ai's Sallie, in Nod.ie's orange: a smooth, symmetric wave that
+        // bulges out from the avatar rim, the band between rim and wave filled, easing in when she
+        // hears or speaks and fading out in silence.
+        const POINTS = 120;
+        const reach = 24; // furthest the wave goes beyond the rim (canvas edge is 25px out)
+        const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+        let radii = new Float32Array(POINTS).fill(radius);
         let dataArray = new Uint8Array(0);
+        let alpha = 0;
         let lastFrame = performance.now();
 
         const draw = () => {
             animationId = requestAnimationFrame(draw);
             const now = performance.now();
-            // Frame-rate-independent easing prevents noisy input from flashing the contour.
-            const easing = 1 - Math.exp(-Math.min(now - lastFrame, 100) / 90);
+            // Frame-rate-independent easing, so the shape eases rather than jumps between frames.
+            const easing = 1 - Math.exp(-Math.min(now - lastFrame, 100) / 60);
             lastFrame = now;
             const analyser = this.state.analyser;
             if (analyser) {
                 if (dataArray.length !== analyser.frequencyBinCount) dataArray = new Uint8Array(analyser.frequencyBinCount);
                 analyser.getByteFrequencyData(dataArray);
             }
-            for (let i = 0; i < segments; i++) {
-                const amplitude = analyser ? (dataArray[Math.floor(i / segments * dataArray.length * 0.5)] || 0) / 255 : 0;
-                const target = amplitude > 0.1 ? amplitude * 15 : 0;
-                levels[i] += (target - levels[i]) * easing;
+            // Voice lives in the lower half of the spectrum.
+            const bins = analyser ? Math.max(1, Math.floor(dataArray.length / 2)) : 0;
+            let sum = 0;
+            for (let i = 0; i < bins; i++) sum += dataArray[i];
+            const level = bins ? sum / bins / 255 : 0;
+            alpha += ((level > 0.02 ? 1 : 0) - alpha) * easing;
+
+            // Radius per point, walking the spectrum up and down four times around the loop so the
+            // ring stays symmetric (bass lobes at 0 and 180 degrees).
+            const target = new Float32Array(POINTS);
+            for (let i = 0; i < POINTS; i++) {
+                const seg = Math.floor(i / 30) % 4, pos = (i % 30) / 30;
+                const amp = bins ? dataArray[Math.floor((seg % 2 === 0 ? pos : 1 - pos) * (bins - 1))] / 255 : 0;
+                target[i] = radius + amp * reach * (0.4 + 0.6 * level);
             }
+            // Smooth around the loop: two passes of a 5-point average.
+            for (let pass = 0; pass < 2; pass++) {
+                const src = target.slice();
+                for (let i = 0; i < POINTS; i++) {
+                    let total = 0;
+                    for (let k = -2; k <= 2; k++) total += src[(i + k + POINTS) % POINTS];
+                    target[i] = total / 5;
+                }
+            }
+            for (let i = 0; i < POINTS; i++) radii[i] += (target[i] - radii[i]) * easing;
+
             ctx.clearRect(0, 0, canvas.width, canvas.height);
-            // One steady, subtle halo; the moving contour itself has no repeated shadow passes.
+            // The avatar's steady orange rim.
             ctx.shadowColor = 'rgba(247, 147, 26, 0.6)';
             ctx.shadowBlur = 8;
             ctx.strokeStyle = '#f7931a';
@@ -181,25 +208,34 @@ const NodieRenderer = {
             ctx.beginPath();
             ctx.arc(centerX, centerY, radius, 0, Math.PI * 2);
             ctx.stroke();
-            ctx.shadowBlur = 0;
+            if (alpha < 0.01) { ctx.shadowBlur = 0; return; }
 
-            const rotationOffset = (now % 10000) / 10000 * Math.PI * 2;
-            ctx.beginPath();
-            for (let i = 0; i < segments; i++) {
-                const angle = i / segments * Math.PI * 2 + rotationOffset;
-                const r = radius + (levels[(i + segments - 1) % segments] + 2 * levels[i] + levels[(i + 1) % segments]) / 4;
-                const x = centerX + r * Math.cos(angle);
-                const y = centerY + r * Math.sin(angle);
-                if (i === 0) ctx.moveTo(x, y);
-                else ctx.lineTo(x, y);
+            const rotation = reduceMotion ? 0 : (now % 10000) / 10000 * Math.PI * 2;
+            const pt = i => {
+                const angle = i / POINTS * Math.PI * 2 + rotation, r = radii[(i + POINTS) % POINTS];
+                return [centerX + r * Math.cos(angle), centerY + r * Math.sin(angle)];
+            };
+            // Closed curve through the midpoints, so there are no corners.
+            const loop = new Path2D();
+            const [sx, sy] = pt(0), [nx, ny] = pt(1);
+            loop.moveTo((sx + nx) / 2, (sy + ny) / 2);
+            for (let i = 1; i <= POINTS; i++) {
+                const [px, py] = pt(i), [qx, qy] = pt(i + 1);
+                loop.quadraticCurveTo(px, py, (px + qx) / 2, (py + qy) / 2);
             }
-            ctx.closePath();
-            ctx.stroke();
-            // Opaque fill overlaps the base stroke, with the portrait centre left clear.
-            ctx.moveTo(centerX + radius - 1, centerY);
-            ctx.arc(centerX, centerY, radius - 1, 0, Math.PI * 2);
-            ctx.fillStyle = '#f7931a';
-            ctx.fill('evenodd');
+            loop.closePath();
+            // Fill rim to wave (the loop minus the circle), then edge the wave with a glow.
+            const band = new Path2D(loop);
+            band.arc(centerX, centerY, radius, 0, Math.PI * 2);
+            ctx.shadowBlur = 0;
+            ctx.fillStyle = `rgba(247, 147, 26, ${(0.55 * alpha).toFixed(3)})`;
+            ctx.fill(band, 'evenodd');
+            ctx.lineWidth = 2;
+            ctx.strokeStyle = `rgba(247, 147, 26, ${(0.95 * alpha).toFixed(3)})`;
+            ctx.shadowColor = 'rgba(247, 147, 26, 0.9)';
+            ctx.shadowBlur = 10;
+            ctx.stroke(loop);
+            ctx.shadowBlur = 0;
         };
 
         draw();
@@ -238,7 +274,7 @@ Streaming voice trial: the speech transport is Unmute with Qwen. The current loc
             this.messageQueue = Promise.resolve();
             const handler = new window.WebSocketHandler(config, {
                 onConnect: () => { this.curiosity?.reset();this.state.isConnected = true; if(window.RecognitionSession&&window.nodie?.analyseSpeakers){this.recognition ||= new window.RecognitionSession(this);this.recognition.start();} this.updateWSStatus('Connected'); this.checkIfFullyLoaded(); if(this.visionContext)this.visionContext.memoryBlocked=false; this.visionContext?.update(); },
-                onClose: () => { this.transcript?.finish(); this.state.isConnected = false; this.stopMicrophone(); this.stopPlayback(); this.updateWSStatus('Reconnecting...'); },
+                onClose: () => { this.setAnnouncementUserSpeaking(false); this.transcript?.finish(); this.state.isConnected = false; this.stopMicrophone(); this.stopPlayback(); this.updateWSStatus('Reconnecting...'); },
                 onError: error => this.showNotification(error.message, 'error'),
                 onMessage: data => {
                     this.messageQueue = this.messageQueue.then(() => {
@@ -252,8 +288,19 @@ Streaming voice trial: the speech transport is Unmute with Qwen. The current loc
         } catch (error) { this.updateWSStatus('Failed'); this.showNotification(error.message, 'error'); }
     },
 
+    setAnnouncementUserSpeaking(speaking) {
+        clearTimeout(this.announcementSpeechTimer);
+        this.announcementUserSpeaking = speaking;
+        if (speaking) {
+            // VAD can start on noise without a stop event or model response.
+            this.announcementSpeechTimer = setTimeout(() => { this.announcementUserSpeaking = false; }, 15000);
+        }
+    },
+
     async handleRealtimeMessage(data) {
                 await this.playbackStopping;
+                if (data.type === 'input_audio_buffer.speech_started') this.setAnnouncementUserSpeaking(true);
+                if (['input_audio_buffer.speech_stopped', 'response.done', 'error'].includes(data.type)) this.setAnnouncementUserSpeaking(false);
                 if(['input_audio_buffer.speech_started','conversation.item.input_audio_transcription.delta','response.created','response.audio.delta'].includes(data.type)){this.lastUserSpeech=Date.now();if(!this.lastJournalCancel||Date.now()-this.lastJournalCancel>=1000){this.lastJournalCancel=Date.now();window.nodie?.cancelJournal?.().catch(()=>{});}}
                 if(window.SpokenControls)this.spokenControls ||= new window.SpokenControls(this);
                 const handledControl=await this.spokenControls?.event(data).catch(()=>{this.showNotification('Voice control could not be applied.','error');return false;});
@@ -277,6 +324,7 @@ Streaming voice trial: the speech transport is Unmute with Qwen. The current loc
                 if(window.DebugStream)this.debugStream ||= new window.DebugStream();
                 this.debugStream?.event(data);
                 this.curiosity?.event(data);
+                if(window.NowPlayingRelay)this.nowPlaying ||= new window.NowPlayingRelay(this);void this.nowPlaying?.event(data);
                 this.recognition?.event(data);
                 this.transcript?.event(data);
                 this.visionContext?.voiceEvent(data);
@@ -386,7 +434,7 @@ Streaming voice trial: the speech transport is Unmute with Qwen. The current loc
     async startMicrophone() {
         if (this.state.isMuted || !this.state.isConnected || this.state.audioCapture) return;
         const capture = new AudioCapture(audioData => {
-            if (this.state.audioCapture === capture && !this.state.isMuted && this.state.isConnected && audioData.length >= 8) {
+            if (!this.announcements?.active && this.state.audioCapture === capture && !this.state.isMuted && this.state.isConnected && audioData.length >= 8) {
                 this.state.wsHandler?.send({ type: 'input_audio_buffer.append', audio: audioData });
             }
         });
@@ -423,13 +471,20 @@ Streaming voice trial: the speech transport is Unmute with Qwen. The current loc
         return this.playbackStopping;
     },
     toggleMute() {
-        if (this.localVoice) { this.localVoice.toggle(); return; }
+        if (this.announcements?.active && this.state.isMuted) return;
+        if (this.localVoice) {
+            if (this.announcements?.active) { this.localVoice.cancel(); this.localVoice.status(''); }
+            else this.localVoice.toggle();
+            return;
+        }
         this.state.isMuted = !this.state.isMuted;
         this.setStatus('idle');
         if (this.state.isMuted) this.stopMicrophone();
         else this.startMicrophone();
     },
     cleanup() {
+        this.setAnnouncementUserSpeaking(false);
+        this.announcements?.dispose();
         this.visionContext?.dispose();
         this.controls?.cameraSource?.stop();
         this.localVoice?.cancel();
@@ -564,6 +619,8 @@ Streaming voice trial: the speech transport is Unmute with Qwen. The current loc
         } catch (error) { this.showNotification(error.message, 'error'); }
         if (window.nodie) {
             window.nodie.onToggleMute(() => this.toggleMute());
+            // A subtle version number, bottom right on the full-screen (TV) layout.
+            window.nodie.appVersion?.().then(version => { const label = document.getElementById('app-version'); if (label && typeof version === 'string' && /^[0-9][0-9A-Za-z.+-]{0,30}$/.test(version)) { label.textContent = `Nod.ie v${version}`; label.hidden = false; } }).catch(() => {});
             window.nodie.onQuit(() => this.cleanup());
             window.nodie.onConfigChanged(config => {
                 window.CONFIG = window.NodieConfig = config;
@@ -575,6 +632,10 @@ Streaming voice trial: the speech transport is Unmute with Qwen. The current loc
             });
         }
         window.addEventListener('beforeunload', () => this.cleanup());
+        if (isElectron && window.nodie.takeAnnouncement) {
+            this.announcements = new window.AnnouncementPlayer(this);
+            this.announcements.start();
+        }
         // Initialize connections
         if (this.localVoice) this.localVoice.initialize().catch(error => this.showNotification(error.message, 'error'));
         else this.connectToUnmute();

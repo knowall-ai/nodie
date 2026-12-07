@@ -1,0 +1,36 @@
+== Met Office weather
+
+Nod.ie answers weather questions with the read-only `get_weather_forecast` tool (periods: `now`, `today`, `tonight`, `tomorrow`, `weekend`, `next_days`). It uses the Met Office Weather DataHub Site Specific (Global Spot) API and works in both voice modes: as the `weather` MCP server inside `unmute-backend`, and as a local-voice tool in the Electron main process. Answers credit the Met Office ("Powered by Met Office data").
+
+=== Setup
+
+. Register at https://datahub.metoffice.gov.uk and subscribe to the free *Site Specific (Global Spot)* plan. Copy its API key.
+. Create the private config. Choose the location yourself; nothing is hard-coded.
++
+[source,bash]
+----
+install -d -m 700 ~/.config/nodie
+install -m 600 /dev/null ~/.config/nodie/weather.json
+# Edit it to contain, for example:
+# {"apiKey":"<key>","latitude":51.81,"longitude":-0.35,"placeName":"Home"}
+----
++
+Optional fields: `timeZone` (default `Europe/London`), `cacheMinutes` (15 to 30, default 20) and `dailyCallLimit` (default 170). The file is ignored unless only its owner can read it.
+. Local voice: restart Nod.ie.
+. Unmute: re-run `node unmute-service/prepare-memory.cjs /abs/path/config.js <neo4j-host>`, then recreate `unmute-backend`. The container needs outbound HTTPS to `data.hub.api.metoffice.gov.uk`.
+
+=== Daily call budget
+
+The free plan allows 360 calls a day, resetting at 00:00 UTC; extra calls return HTTP 429. Local voice and the Unmute bridge each keep their own counter, so the default `dailyCallLimit` of 170 per path keeps the combined total under 360. If you use only one mode, you can raise that mode's limit to about 340.
+
+Forecasts are cached for `cacheMinutes`, and every period that uses the same product (hourly or daily) shares one call. Normal use therefore stays well below the limit. After a failure Nod.ie backs off: 60 minutes after 401, 403 or 429, and 2 to 5 minutes after other errors. Forecasts up to three hours old are then reused and marked stale. The backoff is tied to a one-way fingerprint of the key and location, so a corrected key is tried at once.
+
+=== Privacy and limits
+
+The API key is sent only in the `apikey` request header. It is never written to the cache (`~/.config/nodie/cache/weather.json` locally, `/tmp/nodie-weather/cache.json` in the container), results or logs. In Unmute mode it is stored in the private generated `mcp.json` (mode 600). After rotating or removing the key, re-run the generator.
+
+* `prepare-memory.cjs` also generates the Reverie configuration and stops if Reverie is not configured, so Unmute-mode weather currently requires Reverie.
+* Local voice fetches the forecast up front on a clear weather question, or an "and/what about…" follow-up to one, so the model cannot decline to check. The period comes from the words used (`now`, `today`, `tonight`, `tomorrow`, `weekend` or `next_days`, defaulting to `today`; "next week" and "the day after tomorrow" become `next_days`). Small talk ("That would be nice"), device temperatures and turns about the node, Docker, server health, now playing or the media library are not fetched; the tool is still offered when weather words appear, and the model can ask for any period.
+* In Unmute mode, MCP tools (weather and Jellyfin) are withheld for the rest of the session once a camera snapshot has been sent, and on now-playing turns. Nod.ie will then say she can't check the weather; start a new session to restore them.
+* Server health in Unmute mode is read from the host-written status file, so it needs the `unmute-service/compose.events.yml` overlay mounted (see the installation guide). Without it, Nod.ie reports server health as unavailable.
+* The Unmute handler condenses non-Reverie tool results. Weather results are short, but on the first live run, check that the summary reaches the model intact.

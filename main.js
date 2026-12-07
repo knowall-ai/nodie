@@ -1,4 +1,4 @@
-const { app, BrowserWindow, globalShortcut, Tray, Menu, ipcMain, dialog, Notification, session, shell } = require('electron');
+const { app, BrowserWindow, globalShortcut, Tray, Menu, ipcMain, dialog, Notification, session, shell, powerSaveBlocker } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
 const { pathToFileURL } = require('node:url');
@@ -10,7 +10,8 @@ const { SecurityMonitor } = require('./security/monitor');
 const { Logger } = require('./lib/logger');
 const { Diagnostics } = require('./lib/diagnostics');
 const { dragPosition } = require('./lib/window-drag');
-if (!app.requestSingleInstanceLock()) { app.quit(); } else { start(); }
+const { launch, parseSay, Announcements } = require('./lib/announcements');
+launch(app, process.argv, start);
 function start() {
     const store = new Store();
     const logger = new Logger(path.join(app.getPath('userData'), 'logs'));
@@ -25,11 +26,26 @@ function start() {
     const nodePublisher=new(require('./lib/node-status-publisher').NodeStatusPublisher)(path.join(require('node:os').homedir(),'.config/nodie/events/node-status.json'));
     nodePublisher.start();app.on('before-quit',()=>nodePublisher.stop());
     const speakerRecognition = new (require('./lib/speaker-recognition').SpeakerRecognition)();
-    const voice = new LocalVoice({ logger, historyStore, journal, speakerRecognition, avatarEnabled: () => config().AVATAR_ENABLED, diagnostics: () => diagnostics.status() });
+    // Sofa Launcher's control socket is in this user's runtime dir; only this process opens it.
+    // SOFA_SEARCH_ENABLED=false/0/no/off turns off app search on the TV (both voice modes).
+    const sofaScreen = new (require('./lib/sofa-screen').SofaScreen)({ logger, searchEnabled: () => require('./lib/sofa-screen').searchSettingEnabled(env.getConfig('SOFA_SEARCH_ENABLED')) });
+    const voice = new LocalVoice({ logger, historyStore, journal, speakerRecognition, sofaScreen, avatarEnabled: () => config().AVATAR_ENABLED, diagnostics: () => diagnostics.status() });
     let windowMode;
+    const launchFlags = require('./lib/launch-flags');
+    // 'compact' | 'fullscreen' (Nod.ie owns full screen) | 'tv' (a TV launcher manages the window).
+    const launchMode = launchFlags.windowMode(process.argv);
+    const keepAwake = launchFlags.displayKeepAwake(powerSaveBlocker, app);
     let mainWindow, pointerTracker, settingsWindow, tray, monitor, dragTimer, dragDeadline, dragMoved = false, updateDrag;
     const stopDrag = () => { updateDrag?.(); clearInterval(dragTimer); clearTimeout(dragDeadline); dragTimer = null; updateDrag = null; return dragMoved; };
     const config = () => normalize({ ...env, ...Object.fromEntries(Object.entries(aliases).map(([key, alias]) => [key, store.get(alias) ?? env[key]])) });
+    const announcements = new Announcements({
+        enabled: () => config().ANNOUNCEMENTS_ENABLED,
+        synthesize: (text, timeout) => require('./lib/announcement-tts').synthesize(text, timeout, { config: (key, fallback) => config()[key] ?? env.getConfig(key, fallback) }),
+        log: code => {
+            logger.write('info', 'announcement.dropped', { code });
+            if (code === 'unavailable' && Notification.isSupported()) new Notification({ title: 'Nod.ie', body: 'Announcement unavailable: speech backend could not be reached.' }).show();
+        }
+    });
     const isLocalFrame = (event, file) => event.senderFrame === event.sender.mainFrame && event.senderFrame.url === pathToFileURL(path.join(__dirname, file)).href;
     const trusted = event => [mainWindow, settingsWindow].some(win => win && !win.isDestroyed() && event.sender === win.webContents) && (isLocalFrame(event, 'index.html') || isLocalFrame(event, 'settings.html'));
     const handle = (channel, callback, settingsOnly = false) => ipcMain.handle(channel, (event, ...args) => {
@@ -44,10 +60,29 @@ function start() {
         win.loadFile(file);
         return win;
     }
-    function showSettings() {
-        if (settingsWindow && !settingsWindow.isDestroyed()) return settingsWindow.focus();
-        settingsWindow = secureWindow({ width: 780, height: 850, parent: mainWindow, title: 'Nod.ie Settings' }, 'settings.html');
-        settingsWindow.on('closed', () => { settingsWindow = null; });
+    // Sections Nod.ie may open Settings at (her spoken "add my voice/face" command).
+    const SETTINGS_SECTIONS = ['voices', 'faces'];
+    let pendingSettingsSection = null;
+    function showSettings(section = null) {
+        if (section !== null && !SETTINGS_SECTIONS.includes(section)) throw new Error('Unknown settings section');
+        if (settingsWindow && !settingsWindow.isDestroyed()) {
+            if (section) settingsWindow.webContents.send('settings-section', section);
+            return settingsWindow.focus();
+        }
+        pendingSettingsSection = section;
+        const tv = launchMode !== 'compact';
+        // Full-screen modes: a right-hand side panel on Nod.ie's display (Sofa's detail-panel look),
+        // not a second full-screen window, so she stays visible. As her child (transient) window it
+        // stacks above her without being always-on-top, so a launcher's overlays (Sofa's menu and
+        // on-screen keyboard) still appear above it.
+        const panel = tv && mainWindow && !mainWindow.isDestroyed() ? require('./lib/window-controls').settingsPanelBounds(require('electron').screen.getDisplayMatching(mainWindow.getBounds()).workArea) : null;
+        settingsWindow = secureWindow({ width: 780, height: 850, parent: mainWindow, title: 'Nod.ie Settings', show: false, ...(tv ? { frame: false, autoHideMenuBar: true, skipTaskbar: true } : {}), ...(panel ? { ...panel, resizable: false, movable: false, minimizable: false, maximizable: false, fullscreenable: false, backgroundColor: '#121722' } : tv ? { fullscreen: true } : {}) }, 'settings.html');
+        settingsWindow.once('ready-to-show', () => { settingsWindow?.show(); settingsWindow?.focus(); });
+        settingsWindow.on('closed', () => {
+            settingsWindow = null;
+            // The remote goes back to Nod.ie, not to whatever the window manager picks.
+            if (panel && mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible()) mainWindow.focus();
+        });
     }
     function shortcuts() {
         globalShortcut.unregisterAll();
@@ -62,7 +97,12 @@ function start() {
     }
     handle('window-action', value => windowMode.action(value));
     handle('get-config', config);
-    handle('open-settings', () => { showSettings(); return { status: 'opened' }; });
+    handle('app-version', () => app.getVersion());
+    handle('open-settings', section => { showSettings(section ?? null); return { status: 'opened' }; });
+    // Both full-screen modes get the remote-friendly settings layout; only --tv follows Sofa's look.
+    handle('settings-presentation', () => ({ layout: launchMode === 'compact' ? 'desktop' : 'tv', panel: launchMode !== 'compact', sofa: launchMode === 'tv' ? sofaAppearance : null }), true);
+    // The section a spoken command asked for, handed over once to the TV layout.
+    handle('take-settings-section', () => { const section = pendingSettingsSection; pendingSettingsSection = null; return section; }, true);
     handle('diagnostics-status', () => diagnostics.status());
     const streamLips = new (require('./lib/streaming-lip-sync').StreamingLipSync)({ url: env.getConfig('LOCAL_LIP_SYNC_URL'), enabled: () => config().AVATAR_ENABLED });
     handle('lip-segment', (audio, trim) => streamLips.render(audio, undefined, trim));
@@ -113,7 +153,19 @@ function start() {
     handle('vision-analyse' , image => vision.analyse(image));
     handle('vision-cancel', () => vision.cancel());
     app.on('before-quit', () => vision.cancel());
+    handle('announcement-pending', () => announcements.hasPending());
+    handle('announcement-take', busy => announcements.take(busy));
     handle('voice-health', () => voice.health());
+    // Unmute mode: the renderer forwards each real speech transcript; main parses, gates on direct
+    // address and executes it here. The backend container never sees the Sofa socket.
+    handle('sofa-voice-command', async text => {
+        if (typeof text !== 'string' || text.length > 1000) return { handled: false };
+        const result = await sofaScreen.voiceCommand(text);
+        if (!result.handled || !result.say) return result;
+        try { return { ...result, audio: new Uint8Array(await require('./lib/announcement-tts').synthesize(result.say, 6000, { config: (key, fallback) => config()[key] ?? env.getConfig(key, fallback) })) }; }
+        catch { return result; }
+    });
+    handle('now-playing', () => require('./lib/now-playing').readNowPlaying());
     handle('voice-turn', async audio => {
         try { return await voice.converse(audio); }
         catch (error) { return { failure: require('./lib/voice-error').publicError(error) }; }
@@ -182,7 +234,7 @@ function start() {
         try { pointerTracker?.setRegions(value); } catch { logger.write('warn', 'overlay.invalid-hit-regions'); }
     });
     ipcMain.on('begin-drag', event => {
-        if (!trusted(event) || event.sender !== mainWindow.webContents || dragTimer || windowMode?.isFullscreen()) return;
+        if (!trusted(event) || event.sender !== mainWindow.webContents || dragTimer || windowMode?.isFullscreen() || launchMode === 'tv') return;
         const { screen } = require('electron');
         const origin = screen.getCursorScreenPoint();
         const start = mainWindow.getPosition();
@@ -217,30 +269,55 @@ function start() {
         if (result.response !== 1 || !result.checkboxChecked) return { status: 'cancelled' };
         return monitor.apply(id);
     }, true);
-    app.whenReady().then(() => {
-        session.defaultSession.setPermissionRequestHandler((contents, permission, callback, details) => {
-            callback(contents === mainWindow?.webContents && contents.getURL() === pathToFileURL(path.join(__dirname, 'index.html')).href && permission === 'media');
-        });
-        session.defaultSession.setPermissionCheckHandler((contents, permission, _origin, details) => contents === mainWindow?.webContents && permission === 'media' && contents.getURL() === pathToFileURL(path.join(__dirname, 'index.html')).href);
-        mainWindow = secureWindow({ width: 300, height: 300, title: 'Nod.ie', frame: false, transparent: true, alwaysOnTop: true, resizable: false, skipTaskbar: true, ...(process.platform === 'linux' ? { type: 'dock' } : {}) }, 'index.html');
+    function createMainWindow() {
+        mainWindow = secureWindow({ width: 300, height: 300, title: 'Nod.ie', frame: false, transparent: true, alwaysOnTop: true, resizable: false, skipTaskbar: true, ...(process.platform === 'linux' && launchMode === 'compact' ? { type: 'dock' } : {}) }, 'index.html');
         // A Linux dock overlay avoids KWin's normal-window panel avoidance and resize drift.
         mainWindow.setAlwaysOnTop(true, 'screen-saver');
         const input = require('./lib/window-hit-test');
         pointerTracker = process.platform === 'linux' && process.env.DISPLAY ? input.nativeInputRegion(mainWindow, logger) : input.trackPointer(mainWindow, require('electron').screen, () => Boolean(dragTimer));
-        windowMode=require('./lib/window-controls').windowControls(mainWindow,pointerTracker,globalShortcut);
+        const win = mainWindow;
+        windowMode=require('./lib/window-controls').windowControls(win,pointerTracker,globalShortcut,{mode:launchMode,screen:require('electron').screen});
         const position = store.get('position');
         const { screen } = require('electron');
         const area = screen.getPrimaryDisplay().workArea;
         if (position && Number.isFinite(position.x) && Number.isFinite(position.y) && screen.getAllDisplays().some(d => { const p = dragPosition({ x: 0, y: 0 }, { x: 0, y: 0 }, [position.x, position.y], [300, 300], d.bounds); return p[0] === position.x && p[1] === position.y; })) mainWindow.setPosition(position.x, position.y);
         else mainWindow.setPosition(area.x + area.width - 350, area.y + area.height - 350);
-        mainWindow.on('moved', () => { if(windowMode.isFullscreen())return; const [x, y] = mainWindow.getPosition(); store.set('position', { x, y }); });
-        mainWindow.on('close', event => { if (!app.isQuitting) { event.preventDefault(); mainWindow.hide(); } });
-        const menu = Menu.buildFromTemplate([{ label: 'Show Nod.ie', click: () => mainWindow.show() }, { label: 'Settings and security updates', click: showSettings }, { label: 'Reload', click: () => mainWindow.reload() }, { label: 'Developer tools', click: () => mainWindow.webContents.openDevTools({ mode: 'detach' }) }, { type: 'separator' }, { label: 'Quit', click: () => app.quit() }]);
-        mainWindow.webContents.on('context-menu', () => menu.popup());
+        if (launchMode !== 'compact') windowMode.action('fullscreen');
+        // In TV mode the launcher owns the geometry (including screen-in-screen); never save it.
+        win.on('moved', () => { if(windowMode.isFullscreen() || launchMode === 'tv')return; const [x, y] = win.getPosition(); store.set('position', { x, y }); });
+        win.on('close', event => { if (!app.isQuitting) { event.preventDefault(); win.hide(); } });
+        const menu = Menu.buildFromTemplate([{ label: 'Show Nod.ie', click: () => mainWindow.show() }, { label: 'Settings and security updates', click: () => showSettings() }, { label: 'Reload', click: () => mainWindow.reload() }, { label: 'Developer tools', click: () => mainWindow.webContents.openDevTools({ mode: 'detach' }) }, { type: 'separator' }, { label: 'Quit', click: () => app.quit() }]);
+        win.webContents.on('context-menu', () => menu.popup());
+        return menu;
+    }
+    // --tv only: paint Sofa Launcher's chosen background and accent (read-only; Sofa owns the file).
+    let sofaAppearance = { theme: null, background: null }, sofaWatcher;
+    function followSofaAppearance() {
+        const sofa = require('./lib/sofa-appearance');
+        const send = () => {
+            for (const win of [mainWindow, settingsWindow]) if (win && !win.isDestroyed()) win.webContents.send('sofa-appearance', sofaAppearance);
+        };
+        mainWindow.webContents.on('did-finish-load', send);
+        sofaWatcher = sofa.watchSofaAppearance(sofa.sofaConfigPath(), next => {
+            sofaAppearance = next;
+            logger.write('info', 'desktop.sofa-appearance', { status: next.background ?? 'none', stage: next.theme ?? 'none' });
+            console.info(`Sofa appearance: background ${next.background ?? 'none'}, theme ${next.theme ?? 'none'}`);
+            send();
+        });
+        app.on('before-quit', () => sofaWatcher?.close());
+    }
+    app.whenReady().then(() => {
+        if (process.argv.includes('--keep-awake')) keepAwake();
+        session.defaultSession.setPermissionRequestHandler((contents, permission, callback, details) => {
+            callback(contents === mainWindow?.webContents && contents.getURL() === pathToFileURL(path.join(__dirname, 'index.html')).href && permission === 'media');
+        });
+        session.defaultSession.setPermissionCheckHandler((contents, permission, _origin, details) => contents === mainWindow?.webContents && permission === 'media' && contents.getURL() === pathToFileURL(path.join(__dirname, 'index.html')).href);
+        const menu = createMainWindow();
+        if (launchMode === 'tv') followSofaAppearance();
         const trayIcon = path.join(__dirname, 'assets/icons/tray.png');
         if (fs.existsSync(trayIcon)) { tray = new Tray(trayIcon); tray.setToolTip('Nod.ie'); tray.setContextMenu(menu); tray.on('click', () => mainWindow.show()); }
         shortcuts();
-        monitor = new SecurityMonitor({ stateDir: path.join(app.getPath('userData'), 'security'), onChange: status => { if (settingsWindow && !settingsWindow.isDestroyed()) settingsWindow.webContents.send('security-status-changed', status); }, notify: count => { if (Notification.isSupported()) { const notice = new Notification({ title: 'Nod.ie: updates recommended', body: `${count} container update recommendation(s). Open Settings to review before applying.` }); notice.on('click', showSettings); notice.show(); } } });
+        monitor = new SecurityMonitor({ stateDir: path.join(app.getPath('userData'), 'security'), onChange: status => { if (settingsWindow && !settingsWindow.isDestroyed()) settingsWindow.webContents.send('security-status-changed', status); }, notify: count => { if (Notification.isSupported()) { const notice = new Notification({ title: 'Nod.ie: updates recommended', body: `${count} container update recommendation(s). Open Settings to review before applying.` }); notice.on('click', () => showSettings()); notice.show(); } } });
         diagnostics.start();
         monitor.start().catch(() => logger.write('error', 'updates.monitor-failed'));
         logger.write('info', 'desktop.started');
@@ -259,5 +336,21 @@ function start() {
         })().catch(() => {});
     });
     app.on('will-quit', () => globalShortcut.unregisterAll());
-    app.on('second-instance', () => { mainWindow?.show(); mainWindow?.focus(); });
+    // Sofa closes its managed apps with SIGTERM; use the normal device cleanup.
+    process.once('SIGTERM', () => app.quit());
+    process.once('SIGINT', () => app.quit());
+    app.on('second-instance', (_event, commandLine, _directory, additionalData) => {
+        try {
+            const command = parseSay(commandLine, additionalData);
+            if (command) { announcements.offer(command.say); return; }
+        } catch { logger.write('warn', 'announcement.dropped', { code: 'invalid-text' }); return; }
+        void app.whenReady().then(() => launchFlags.applySecondLaunch(commandLine, {
+            window: mainWindow, mode: launchMode, keepAwake,
+            notify: message => {
+                console.info(message);
+                logger.write('info', 'desktop.window-mode-restart-required');
+                if (Notification.isSupported()) new Notification({ title: 'Nod.ie: window mode', body: message }).show();
+            }
+        }));
+    });
 }

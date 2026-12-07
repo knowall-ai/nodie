@@ -39,6 +39,10 @@ Each local voice turn includes a brief implementation description with allowlist
 
 The model can select the `get_node_status` tool for live node questions and follow-ups. One tool round per turn runs bounded five-second queries to the local `bitcoind` and `lnd` Docker containers. Fixed argument lists call Bitcoin `getnetworkinfo` and LND `getinfo`/`listchannels`; LND explicitly uses its `readonly.macaroon`, never the admin credential. The tool takes no arguments; unsupported names, arguments and extra tool rounds are rejected. No model-generated command is executed. Missing containers, CLI access or credentials produce an unavailable state. Other node deployments require an adapter.
 
+Where the desktop user has no Docker access (the TV), a root host service writes `~/.config/nodie/events/node-status.json` and `docker-status.json` every 30 seconds. `get_node_status` prefers a node file under 60 seconds old and only then queries Docker; Nod.ie's own publisher never overwrites the file with an all-unavailable snapshot. `get_docker_status` reads only `docker-status.json` (under 90 seconds old) and cannot start, stop or restart containers. In Unmute mode, `node_context.py` and `docker_context.py` inject the same files when the user's words match the topic.
+
+The same host service writes `server-status.json`: disk use, RAID state, memory/swap, load, uptime, CPU/GPU temperature, failed units, and (refreshed every five minutes) CrowdSec ban counts without addresses, pending OS updates, the last off-host backup pull and the maintenance window result, plus a `problems` list. `get_server_health` (local voice) and `server_context.py` (Unmute) read it only when under 90 seconds old and answer problems first; neither can change the server.
+
 The per-turn snapshot includes time, versions, open/active/pending counts, aggregate balances and reserves, and at most 20 anonymised channel summaries. It excludes peer keys, channel identifiers, addresses, credentials and raw errors. Inactive balances are distinguished from active totals; local/remote balances are not guaranteed routable liquidity. Queries are best-effort, not atomic, and are not background polling.
 
 The model can deliver an explicit final answer through `respond_to_user`, avoiding a second model call for ordinary conversation. A node lookup needs one subsequent answer-generation call without tool definitions. If selection produces prose instead of a tool call, that draft is discarded and a final answer is generated separately. Only the validated reply or final answer reaches speech and conversation history. This separates Llama tool-selection commentary from spoken replies.
@@ -124,10 +128,35 @@ A separate bounded model request interprets explicit introductions without a fix
 
 Unfamiliar identities can prompt a naturally worded question at most once per eligible observation and with a five-minute profile cooldown. Seeing one or two people only narrows possible candidates; off-camera speech and television remain possible. Recognition is never authentication and cannot authorize privileged actions.
 
-Local voice mode supports conversational naming and enrolment. Unmute matches existing profiles and uses names assigned in Settings > People. Conversational naming through Unmute and real household accuracy/calibration remain follow-up work.
+Local voice mode supports conversational naming and enrolment. Unmute matches existing profiles and uses names assigned in Settings > Voices. Conversational naming through Unmute and real household accuracy/calibration remain follow-up work.
 
 The diarizer can emit intervals inside its padded inference window beyond the submitted audio. Those intervals are clipped to the recording duration; padding-only intervals are discarded before matching and attribution. A four-second, 24 kHz synthetic WAV took 118 ms on the local two-thread CPU engine after initialization. This checks pipeline latency and bounds, not household recognition accuracy.
 
 === Conversation grounding after interruptions
 
 The shared system prompt distinguishes user speech from assistant replies. Recovery questions refer to the assistant's recorded words; incomplete user fragments must not become an invented assistant continuation. Visual observations do not establish ownership, contents or history without separate evidence. Recent corrections take precedence over assumptions, and an unanswered follow-up should not be repeated just to fill a pause. The shared prompt consolidates overlapping policy into a shorter set of instructions. These are model instructions, not canned responses or a guarantee of transcription accuracy. Local synthetic checks showed cleaner visual grounding, but unsolicited follow-ups remain inconsistent and the model can still invent why it gave an interrupted acknowledgement. This remains unresolved; prompt length alone is not a proven cause. Synthetic conversation checks should exercise interrupted replies, incomplete speech, repeated questions and unsupported visual inferences against the deployed model.
+
+
+=== Local announcement command
+
+The Electron single-instance lock forwards cleaned `--say` text in additionalData;
+argv is retained as a fallback. A cold command exits 1 instead of invoking normal
+startup, which enables listening. Forwarded announcements return before window-mode,
+focus or keep-awake handling. No HTTP command listener or additional dependency is added.
+
+The main process owns the persisted default-on settings gate, five-second admission
+limit and single-slot ten-second queue. A desktop-only output player polls availability,
+claims only between conversation utterances, and rechecks busy/expiry/settings after
+synthesis. Playback starts are also spaced by at least five seconds so deferral cannot
+bunch announcements. Realtime buffered PCM duration and decoder settling are included
+in the busy gate, beyond the model's response.done event. Local recording/processing/
+playback are all busy. An announcement cannot start or resume capture; existing
+realtime microphone pages are withheld during its synthesis/playback. The player
+honours speaker mute, bounds playback, and releases media on completion or shutdown.
+
+TTS is independent of conversation: local mode posts the exact cleaned text to the
+existing HTTP TTS service; Unmute mode uses moshi's Ready/Text/Eos MessagePack protocol,
+selected voice and 24 kHz PCM converted to WAV. The announcement never enters STT,
+LLM, memory, transcript or lip-sync paths. The small protocol codec accepts only the
+bounded string/map/array/numeric subset needed for speech packets. Failed synthesis
+produces a text-free diagnostic and a small availability notice.

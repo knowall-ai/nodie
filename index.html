@@ -5,10 +5,15 @@
     <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' ws: wss: http: https:; worker-src 'self' blob:; object-src 'none'; base-uri 'none'">
     <title>Nodie</title>
     <link rel="stylesheet" href="renderer.css">
+    <link rel="stylesheet" href="sofa-backdrops.css">
 </head>
 <body>
-    <button id="control-debug" type="button" aria-pressed="false">Debug</button>
-    <aside id="debug-stream" aria-label="Live debug stream" hidden><button id="debug-clear" type="button">Clear stream</button><ol id="debug-lines"></ol></aside>
+    <aside id="debug-stream" aria-label="Live debug stream" tabindex="-1" data-remote-scroll hidden>
+        <header id="debug-header"><span id="debug-title">Debug</span><span id="debug-state" aria-hidden="true"></span><button id="debug-clear" type="button" aria-label="Clear debug stream">Clear</button></header>
+        <ol id="debug-lines"></ol>
+        <footer id="debug-hints"><span aria-hidden="true"><kbd>&#9650;</kbd><kbd>&#9660;</kbd>Scroll</span><span aria-hidden="true"><kbd>Back</kbd>Close</span><span id="debug-count">0 events</span></footer>
+    </aside>
+    <div id="app-version" aria-hidden="true" hidden></div>
     <div id="app">
         <div id="avatar-controls" role="group" aria-label="Nodie device controls">
             <button id="control-mic" class="orbit-control" type="button" aria-label="Microphone" aria-pressed="false" disabled title="Microphone off"><img src="assets/icons/lucide/mic-off.svg" alt="" aria-hidden="true"></button>
@@ -17,6 +22,7 @@
             <button id="control-fullscreen" class="orbit-control" type="button" aria-label="Full screen" title="Full screen" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5"/></svg></button>
             <button id="control-tray" class="orbit-control" type="button" aria-label="Minimize to system tray" title="Minimize to system tray" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg></button>
             <button id="control-settings" class="orbit-control" type="button" aria-label="Settings" title="Settings" hidden><img src="assets/icons/lucide/settings.svg" alt="" aria-hidden="true"></button>
+            <button id="control-debug" class="orbit-control" type="button" aria-label="Debug off" aria-pressed="false" title="Debug off"><img src="assets/icons/lucide/bug.svg" alt="" aria-hidden="true"></button>
         </div>
         <canvas id="waveform"></canvas>
         <div id="circle" class="listening">
@@ -62,14 +68,19 @@
     <script src="modules/vision-camera.js"></script>
     <script src="modules/vision-context.js"></script>
     <script src="modules/curiosity-session.js"></script>
+    <script src="modules/now-playing-relay.js"></script>
     <script src="modules/avatar-controls.js"></script>
     <script src="modules/streaming-transcript.js"></script>
 
     <script src="modules/stream-speakers.js"></script>
     <script src="modules/spoken-controls.js"></script>
     <script src="modules/recognition-session.js"></script>
+    <script src="modules/announcement-player.js"></script>
     <script src="renderer.js"></script>
     <script src="modules/window-controls.js"></script>
+    <script src="modules/sofa-backdrop.js"></script>
+    <script src="modules/spatial-nav.js"></script>
+    <script src="modules/remote-controls.js"></script>
     <script src="modules/debug-stream.js"></script>
     <script src="modules/overlay-hit-regions.js"></script>
 </body>

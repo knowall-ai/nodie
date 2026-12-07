@@ -1,0 +1,9 @@
+# Optional Jellyfin media-library skill. Apply after compose.override.yml, and set
+# JELLYFIN_CONFIG_PATH before running prepare-memory.cjs so generated/mcp.json includes it.
+services:
+  unmute-backend:
+    extra_hosts:
+      - host.docker.internal:host-gateway
+    volumes:
+      - ${NODIE_UNMUTE_DIR:?}/jellyfin-core.cjs:/app/nodie/jellyfin-core.cjs:ro
+      - ${NODIE_UNMUTE_DIR:?}/jellyfin-readonly.cjs:/app/nodie/jellyfin-readonly.cjs:ro
