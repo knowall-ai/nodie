@@ -1,0 +1,120 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const mic = require('../../modules/microphone');
+const { normalize, validate, validateSettingsPatch, aliases } = require('../../lib/config-schema');
+
+const input = (deviceId, label, groupId = deviceId) => ({ kind: 'audioinput', deviceId, label, groupId });
+const ECHO = input('echo1', 'Echo-cancelled microphone (Kinect)');
+const KINECT = input('kinect1', 'Xbox NUI Sensor Multichannel');
+const USB = input('usb1', 'USB Audio Microphone');
+const devices = (defaultLabel = 'Default') => [input('default', defaultLabel, 'g-default'), ECHO, KINECT, USB, { kind: 'videoinput', deviceId: 'cam', label: 'Camera' }];
+// Each capture site's own constraints, as before this change.
+const CONVERSATION = { echoCancellation: true, noiseSuppression: false, autoGainControl: true, channelCount: 1 };
+const LOCAL = { echoCancellation: true, channelCount: 1 };
+
+test('the echo-cancelled microphone turns off the browser processing PipeWire already does', () => {
+    const { audio, device, missing } = mic.constraints(CONVERSATION, devices(), 'echo1');
+    assert.equal(device, ECHO); assert.equal(missing, false);
+    assert.deepEqual(audio, { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1, deviceId: { exact: 'echo1' } });
+    assert.ok(mic.isEchoCancel({ label: 'echo-cancel-source' }));
+    assert.ok(!mic.isEchoCancel({ label: '' }) && !mic.isEchoCancel(null));
+});
+
+test('any other microphone keeps each capture site\'s constraints exactly', () => {
+    assert.deepEqual(mic.constraints(CONVERSATION, devices(), 'usb1').audio, { ...CONVERSATION, deviceId: { exact: 'usb1' } });
+    assert.deepEqual(mic.constraints(LOCAL, devices(), 'kinect1').audio, { ...LOCAL, deviceId: { exact: 'kinect1' } });
+    // Automatic on an ordinary default: exactly today's request, no deviceId.
+    assert.deepEqual(mic.constraints(CONVERSATION, [input('default', 'Default - USB Audio Microphone'), USB], '').audio, CONVERSATION);
+    assert.deepEqual(mic.constraints(LOCAL, [], '').audio, LOCAL);
+    // channelCount stays 1 even if a site forgot it.
+    assert.equal(mic.constraints({ echoCancellation: true }, [], '').audio.channelCount, 1);
+});
+
+test('a chosen microphone that is missing falls back to Automatic (the system default)', () => {
+    const plan = mic.constraints(CONVERSATION, [input('default', 'Default - USB Audio Microphone'), USB], 'echo1');
+    assert.equal(plan.missing, true); assert.equal(plan.chosen, false); assert.equal(plan.device, USB);
+    assert.deepEqual(plan.audio, CONVERSATION);
+    // Missing, but the default is the echo-cancel node: its processing is still turned off.
+    const onEcho = mic.constraints(CONVERSATION, [input('default', 'Default - Echo-cancelled microphone (Kinect)'), ECHO, USB], 'gone');
+    assert.equal(onEcho.missing, true); assert.equal(onEcho.audio.echoCancellation, false); assert.equal(onEcho.audio.deviceId, undefined);
+    // Before any permission grant there are no ids, so it cannot be told missing: asked for, not demanded.
+    const unnamed = mic.constraints(LOCAL, [{ kind: 'audioinput', deviceId: '', label: '', groupId: '' }], 'usb1');
+    assert.equal(unnamed.missing, false); assert.deepEqual(unnamed.audio, { ...LOCAL, deviceId: { ideal: 'usb1' } });
+});
+
+test('Automatic resolves the system default by its "Default - <name>" label, a shared groupId, or the first input', () => {
+    assert.equal(mic.systemDefault(devices('Default - Echo-cancelled microphone (Kinect)')), ECHO);
+    assert.equal(mic.systemDefault([input('default', 'Default', 'usb1'), ECHO, USB]), USB);
+    assert.equal(mic.systemDefault([USB, ECHO]), USB);
+    assert.equal(mic.systemDefault(devices('Default')), null, 'a bare "Default" with no shared group cannot be told');
+    assert.equal(mic.systemDefault([]), null);
+    // Automatic on the echo-cancel default: processing off, still no deviceId.
+    const auto = mic.constraints(CONVERSATION, devices('Default - Echo-cancelled microphone (Kinect)'), '');
+    assert.deepEqual(auto.audio, { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 });
+});
+
+test('open() asks for the planned constraints, and falls back to the default if the device vanished meanwhile', async () => {
+    const asked = [];
+    const media = (fail) => ({ enumerateDevices: async () => devices(), getUserMedia: async request => { asked.push(request); if (fail && asked.length === 1) throw Object.assign(new Error('gone'), { name: 'OverconstrainedError' }); return { request }; } });
+    await mic.open(CONVERSATION, { mediaDevices: media(false), choice: 'echo1' });
+    assert.deepEqual(asked[0], { audio: { ...CONVERSATION, echoCancellation: false, autoGainControl: false, deviceId: { exact: 'echo1' } }, video: false });
+    asked.length = 0;
+    await mic.open(CONVERSATION, { mediaDevices: media(true), choice: 'usb1' });
+    assert.equal(asked.length, 2); assert.deepEqual(asked[1], { audio: CONVERSATION, video: false });
+    // No enumerateDevices (an old browser or a test stand-in): today's request.
+    asked.length = 0;
+    await mic.open(LOCAL, { mediaDevices: { getUserMedia: async request => asked.push(request) }, choice: '' });
+    assert.deepEqual(asked[0], { audio: LOCAL, video: false });
+    // Other errors (permission refused) are not hidden by a retry.
+    await assert.rejects(mic.open(LOCAL, { mediaDevices: { enumerateDevices: async () => devices(), getUserMedia: async () => { throw Object.assign(new Error('no'), { name: 'NotAllowedError' }); } }, choice: 'usb1' }), /no/);
+});
+
+test('the picker: Automatic shows the resolved device, the echo-cancelled one is recommended, a missing choice is said', () => {
+    const view = mic.describe(devices('Default - USB Audio Microphone'), '');
+    assert.deepEqual(view.options.map(option => option.text), ['Automatic (system default): USB Audio Microphone', 'Echo-cancelled microphone (Kinect) (recommended)', 'Xbox NUI Sensor Multichannel', 'USB Audio Microphone']);
+    assert.equal(view.value, '');
+    assert.match(view.status, /^In use: USB Audio Microphone \(the system default\)\. Echo-cancelled microphone \(Kinect\) is recommended/);
+    const chosen = mic.describe(devices(), 'echo1');
+    assert.equal(chosen.status, 'In use: Echo-cancelled microphone (Kinect).');
+    const missing = mic.describe([input('default', 'Default - USB Audio Microphone'), USB], 'echo1');
+    assert.equal(missing.value, 'echo1', 'kept, so it is used again when plugged back in');
+    assert.equal(missing.options.at(-1).text, 'Not connected (chosen microphone)'); assert.equal(missing.missing, true); assert.equal(view.missing, false);
+    assert.match(missing.status, /^The chosen microphone isn't connected, so Nodie is using the system default: USB Audio Microphone\./);
+    // No permission yet: empty labels are numbered, never blank, and the line says why.
+    const unnamed = mic.describe([{ kind: 'audioinput', deviceId: 'a', label: '', groupId: '' }, { kind: 'audioinput', deviceId: 'b', label: '', groupId: '' }], '');
+    assert.deepEqual(unnamed.options.map(option => option.text), ['Automatic (system default)', 'Microphone 1', 'Microphone 2']);
+    assert.match(unnamed.status, /names appear once Nodie has been allowed/);
+    assert.match(mic.describe([], '').status, /No microphone found/);
+});
+
+test('the microphone choice is a stored setting: saved by key, read back, validated', () => {
+    assert.equal(normalize({}).MICROPHONE_DEVICE, '');
+    assert.equal(aliases.MICROPHONE_DEVICE, 'microphoneDevice');
+    // main.js stores each saved key under its alias and reads config() back from the store the same way.
+    const store = {};
+    const next = validate({ VOICE_MODE: 'local', ...validateSettingsPatch({ MICROPHONE_DEVICE: 'echo1' }) });
+    store[aliases.MICROPHONE_DEVICE] = next.MICROPHONE_DEVICE;
+    assert.equal(normalize({ VOICE_MODE: 'local', ...Object.fromEntries(Object.entries(aliases).map(([key, alias]) => [key, store[alias]])) }).MICROPHONE_DEVICE, 'echo1');
+    assert.doesNotThrow(() => validateSettingsPatch({ MICROPHONE_DEVICE: '' }));
+    for (const bad of [1, null, 'x'.repeat(513), 'a\nb']) assert.throws(() => validateSettingsPatch({ MICROPHONE_DEVICE: bad }), /Invalid microphone/);
+    assert.equal(normalize({ microphoneDevice: 42 }).MICROPHONE_DEVICE, '');
+    // Saved on the desktop's Save and on the TV as soon as it changes.
+    assert.match(fs.readFileSync('settings.js', 'utf8'), /MICROPHONE_DEVICE: el\('microphoneDevice'\)\.value/);
+    assert.match(fs.readFileSync('modules/settings-tv.js', 'utf8'), /microphoneDevice: 'MICROPHONE_DEVICE'/);
+});
+
+test('all three capture sites open the microphone through the shared helper', () => {
+    for (const file of ['modules/audio-capture-web.js', 'modules/local-voice-session.js', 'modules/enrolment-overlay.js']) {
+        const source = fs.readFileSync(file, 'utf8');
+        assert.match(source, /globalThis\.NodieMicrophone\.open\(audio\)/, file);
+        assert.ok(!/getUserMedia\(\{ audio: \{/.test(source), `${file} still builds its own request`);
+    }
+    assert.ok(fs.readFileSync('index.html', 'utf8').indexOf('modules/microphone.js') < fs.readFileSync('index.html', 'utf8').indexOf('modules/audio-capture-web.js'));
+});
+
+test('the Settings window may use audio only, and only behind the presence gate', () => {
+    const main = fs.readFileSync('main.js', 'utf8');
+    assert.match(main, /types\.every\(type => type === 'audio'\)/);
+    assert.match(main, /settingsAudio\(contents, details\?\.mediaTypes \|\| \[\]\)\) && permission === 'media' && presenceGate\.mayCapture\('permission'\)/);
+});

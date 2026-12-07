@@ -10,7 +10,9 @@ class AudioCaptureWeb {
     }
     async open(generation) {
         try {
-            const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: false, autoGainControl: true, channelCount: 1 }, video: false });
+            // The chosen microphone (Settings); on PipeWire's echo-cancel node the browser's own processing is off (modules/microphone.js).
+            const audio = { echoCancellation: true, noiseSuppression: false, autoGainControl: true, channelCount: 1 };
+            const stream = await (globalThis.NodieMicrophone ? globalThis.NodieMicrophone.open(audio) : navigator.mediaDevices.getUserMedia({ audio, video: false }));
             if (generation !== this.generation) { stream.getTracks().forEach(track => track.stop()); return; }
             this.stream = stream;
             this.audioContext = new (window.AudioContext || window.webkitAudioContext)();

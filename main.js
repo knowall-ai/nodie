@@ -701,11 +701,15 @@ function start() {
     }
     app.whenReady().then(() => {
         if (process.argv.includes('--keep-awake')) keepAwake();
+        // Settings → Microphone may list the microphones (their names need the permission) and, only when
+        // none is named yet, open the default one for a moment: audio only, never the camera.
+        const settingsAudio = (contents, types) => contents === settingsWindow?.webContents && contents.getURL() === pathToFileURL(path.join(__dirname, 'settings.html')).href && types.length > 0 && types.every(type => type === 'audio');
         session.defaultSession.setPermissionRequestHandler((contents, permission, callback, details) => {
             // Backstop for the presence gate: no microphone or camera while Nod.ie is off screen.
-            callback(contents === mainWindow?.webContents && contents.getURL() === pathToFileURL(path.join(__dirname, 'index.html')).href && permission === 'media' && presenceGate.mayCapture('permission'));
+            const avatar = contents === mainWindow?.webContents && contents.getURL() === pathToFileURL(path.join(__dirname, 'index.html')).href;
+            callback((avatar || settingsAudio(contents, details?.mediaTypes || [])) && permission === 'media' && presenceGate.mayCapture('permission'));
         });
-        session.defaultSession.setPermissionCheckHandler((contents, permission, _origin, details) => contents === mainWindow?.webContents && permission === 'media' && contents.getURL() === pathToFileURL(path.join(__dirname, 'index.html')).href && !presenceGate.away);
+        session.defaultSession.setPermissionCheckHandler((contents, permission, _origin, details) => ((contents === mainWindow?.webContents && contents.getURL() === pathToFileURL(path.join(__dirname, 'index.html')).href) || settingsAudio(contents, [details?.mediaType])) && permission === 'media' && !presenceGate.away);
         if (!startInBackground) createMainWindow();
         if (launchMode === 'tv') followSofaAppearance();
         const trayIcon = path.join(__dirname, 'assets/icons/tray.png');

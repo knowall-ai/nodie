@@ -182,6 +182,16 @@ Rule: no live microphone or camera when she is not visible. Nod.ie is `here` onl
 
 A TV launcher tells Nod.ie whether she is on screen with `nodie --presence=away` or `nodie --presence=here`, or with a `presence` message on the voice socket (see the Sofa voice service chapter). `away` turns off her own microphone and camera; `here` turns back on only what `away` turned off. A `--presence` launch forwards to the running instance without showing or focusing a window and never starts Nod.ie (it exits 0 if she is not running; malformed values exit 2). Repeats are ignored. The main process holds the value, so a window reload while away keeps the devices off. While away, curiosity holds back, `--say` announcements are held until she is back (they never listen), the guided enrolment closes and will not open, and the page's media permission requests are refused. Switching the microphone or camera while away changes what `here` turns back on, not the device. Sofa's push-to-talk requests (`ask`, `transcribe`) use Sofa's own microphone, so they are not gated. The README has the details for developers adding a feature that opens a device.
 
+=== Microphone and echo cancellation
+
+Settings > Advanced > Microphone chooses the microphone Nodie listens through. _Automatic (system default)_ is the default and shows which device that resolves to; the line under the title says which microphone is in use. A chosen microphone that is unplugged is not forgotten: Nodie uses the system default meanwhile, says so on that line, and goes back to the chosen one when it returns. The choice is saved with her other settings and applies to conversation, local voice and the voice step of the guided enrolment.
+
+On a TV, the speakers play Nodie's own voice back into the room. A PipeWire echo-cancel source (the `libpipewire-module-echo-cancel` WebRTC module, with the TV's audio output as its reference) removes that sound before Nodie hears it. It shows as _Echo-cancelled microphone_ and is marked _(recommended)_ in the picker; making it the system default (for example with WirePlumber) lets Automatic pick it up. On that device Nodie turns the browser's own echo cancellation, noise suppression and automatic gain control off, because PipeWire already does all three and stacking them degrades the audio. Every other microphone keeps the browser processing as before.
+
+Microphone names are only visible after the microphone permission has been granted. To show them, the Settings window may open the default microphone for a moment while it is open and Nodie is on screen, then closes it at once; it never asks for the camera.
+
+NOTE: Voices are recognised best through the microphone chain they were enrolled with. A voice enrolled through a different microphone, or before switching to the echo-cancelled one, may score lower. If Nodie stops recognising someone after a microphone change, set up their voice again (Settings > People) through the microphone now in use.
+
 === Local app announcements
 
 Start the desktop normally before running `nodie --say "Someone's at the front door"`

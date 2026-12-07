@@ -7,6 +7,7 @@
 |Electron SUID sandbox error |Use the app-specific AppArmor setup script. Do not add `--no-sandbox`.
 |Voice endpoints healthy but no conversation |Run a complete recorded turn; health probes alone do not establish model readiness.
 |Microphone unavailable |Grant browser permission and select a working input device. Local mode releases it after each recording.
+|Nodie hears herself on the TV, or stops recognising a voice after a microphone change |Choose the _Echo-cancelled microphone (recommended)_ in Settings > Advanced > Microphone. Voices enrolled through a different microphone may score lower: set the voice up again through the microphone now in use (see Microphone and echo cancellation in Installation).
 |Lip sync unavailable |Check `LOCAL_LIP_SYNC_URL` and the neural service `/health` endpoint. Run the model setup script with `--verify`. Check GPU headroom and container health. Speech remains available if rendering fails.
 |Avatar stops near the bottom edge |The whole transparent window stays inside the usable desktop area, including the panel boundary. At 300% scaling, a 300-DIP window occupies 900 physical pixels. Movement stops at that boundary.
 |Nod.ie will not leave fullscreen |Expected when started with `--fullscreen`: Escape and Restore are ignored, and window-manager fullscreen exits are reversed. Quit and restart without the flag for compact mode. No window or renderer is replaced.
