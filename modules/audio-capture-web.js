@@ -15,6 +15,9 @@ class AudioCaptureWeb {
             const stream = await (globalThis.NodieMicrophone ? globalThis.NodieMicrophone.open(audio) : navigator.mediaDevices.getUserMedia({ audio, video: false }));
             if (generation !== this.generation) { stream.getTracks().forEach(track => track.stop()); return; }
             this.stream = stream;
+            // The device went away while in use (unplugged, PipeWire restarted, Sofa's echo cancellation
+            // switched off): onDeviceLost lets the owner reopen on what is there now (modules/microphone.js).
+            for (const track of stream.getAudioTracks?.() || []) track.addEventListener?.('ended', () => { if (generation === this.generation) this.onDeviceLost?.(); });
             this.audioContext = new (window.AudioContext || window.webkitAudioContext)();
             this.source = this.audioContext.createMediaStreamSource(stream);
             this.analyser = this.audioContext.createAnalyser();

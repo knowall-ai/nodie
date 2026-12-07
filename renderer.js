@@ -473,6 +473,8 @@ ${window.PhotosNote}`;
             }
         });
         this.state.audioCapture = capture;
+        // The microphone vanished mid-conversation: reopen once on whatever is there now (the system default).
+        capture.onDeviceLost = () => { if (this.state.audioCapture !== capture) return; console.info('🎤 Microphone went away; reopening on the system default'); this.stopMicrophone(); void this.startMicrophone(); };
         try {
             await capture.start();
             if (this.state.audioCapture !== capture || this.state.isMuted || this.presence?.away) { capture.stop(); if (this.state.audioCapture === capture) this.state.audioCapture = null; return; }

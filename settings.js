@@ -467,7 +467,9 @@ async function loadRooms(current) {
  * Microphone: Automatic or one of the microphones. Their names need the microphone permission, so when
  * none is named yet the default microphone is opened once, only here with Settings open, and closed at once.
  */
-const microphone = { devices: [], asked: false, loaded: false };
+const microphone = { devices: [], asked: false, loaded: false, sofa: false };
+// Under Sofa Launcher (main.js's launch mode, the same presentation the TV layout uses) Sofa provides the echo-cancelled microphone.
+api.settingsPresentation?.().then(presentation => { microphone.sofa = Boolean(presentation?.sofa); if (microphone.loaded) showMicrophones(); }).catch(() => {});
 async function loadMicrophones(current) {
     const media = navigator.mediaDevices, mic = window.NodieMicrophone;
     if (!media?.enumerateDevices || !mic) return;
@@ -483,7 +485,7 @@ async function loadMicrophones(current) {
     showMicrophones(current);
 }
 function showMicrophones(current = el('microphoneDevice').value) {
-    const select = el('microphoneDevice'), view = window.NodieMicrophone.describe(microphone.devices, current);
+    const select = el('microphoneDevice'), view = window.NodieMicrophone.describe(microphone.devices, current, { sofa: microphone.sofa });
     select.replaceChildren(...view.options.map(option => make('option', { value: option.value, textContent: option.text })));
     select.value = view.value;
     el('microphone-status').textContent = view.status;

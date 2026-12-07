@@ -89,8 +89,10 @@
      * Settings → Microphone: the picker's options and the line saying which microphone is in use.
      * A chosen microphone that is unplugged keeps its option (so it is used again when it is back),
      * while the line says the system default is being used meanwhile.
+     * `sofa`: Nodie runs under Sofa Launcher (Settings' presentation, from main.js's launch mode), which
+     * provides the echo-cancelled microphone itself; standalone, scripts/setup-echo-cancel.sh adds one.
      */
-    function describe(devices, choice = '') {
+    function describe(devices, choice = '', { sofa = false } = {}) {
         const list = inputs(devices), named = list.filter(real), plan = resolve(list, choice);
         const auto = systemDefault(list);
         const name = (device, index = named.indexOf(device)) => device?.label || (index >= 0 ? `Microphone ${index + 1}` : '');
@@ -104,6 +106,8 @@
         else lines.push(auto?.label ? `In use: ${auto.label} (the system default).` : 'In use: the system default.');
         const recommended = named.find(isEchoCancel);
         if (recommended && !isEchoCancel(plan.device)) lines.push(`${recommended.label} is recommended: it stops Nodie hearing herself.`);
+        // Only once names are known can "no echo-cancelled microphone" be told.
+        if (!recommended && list.some(device => device.label)) lines.push(sofa ? 'For an echo-cancelled microphone, turn on echo cancellation in Sofa.' : 'No echo-cancelled microphone: Nodie may hear herself through loudspeakers.');
         if (list.length && !list.some(device => device.label)) lines.push("Microphone names appear once Nodie has been allowed to use the microphone.");
         if (!list.length) lines.push('No microphone found.');
         return { options, value: choice, status: lines.join(' '), missing: plan.missing };

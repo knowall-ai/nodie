@@ -118,3 +118,67 @@ test('the Settings window may use audio only, and only behind the presence gate'
     assert.match(main, /types\.every\(type => type === 'audio'\)/);
     assert.match(main, /settingsAudio\(contents, details\?\.mediaTypes \|\| \[\]\)\) && permission === 'media' && presenceGate\.mayCapture\('permission'\)/);
 });
+
+/*
+ * Both ways Nodie runs: standalone (our scripts/setup-echo-cancel.sh node, "Echo-cancelled microphone")
+ * and under Sofa Launcher on the TV (Sofa's node, "Echo-cancelled microphone (Kinect)"). Same node.name,
+ * so the same picker and constraints; only the hint differs when there is no such node.
+ */
+const OURS = input('ours', 'Echo-cancelled microphone');
+const SOFA = input('sofa', 'Echo-cancelled microphone (Kinect)');
+const NAMED_BY_NODE = input('bare', 'echo-cancel-source');
+for (const [mode, node, sofa] of [['standalone', OURS, false], ['under Sofa', SOFA, true]]) {
+    test(`${mode}: the echo-cancel node is recommended and used without browser processing`, () => {
+        const list = [input('default', `Default - ${node.label}`), node, USB];
+        const view = mic.describe(list, '', { sofa });
+        assert.ok(view.options.some(option => option.text === `${node.label} (recommended)`));
+        assert.equal(view.status, `In use: ${node.label} (the system default).`);
+        assert.equal(mic.constraints(CONVERSATION, list, '').audio.echoCancellation, false);
+        assert.equal(mic.constraints(LOCAL, list, node.deviceId).audio.noiseSuppression, false);
+        // Another microphone chosen: today's constraints, and the node is pointed out.
+        assert.deepEqual(mic.constraints(CONVERSATION, list, 'usb1').audio, { ...CONVERSATION, deviceId: { exact: 'usb1' } });
+        assert.match(mic.describe(list, 'usb1', { sofa }).status, /is recommended: it stops Nodie hearing herself/);
+    });
+    test(`${mode}: when the echo-cancel node goes (PipeWire restart, Sofa switched off) Nodie falls back quietly`, async () => {
+        const gone = [input('default', 'Default - USB Audio Microphone'), USB];
+        for (const choice of ['', node.deviceId]) {
+            const plan = mic.constraints(CONVERSATION, gone, choice);
+            assert.deepEqual(plan.audio, CONVERSATION, 'today\'s constraints on the default source');
+            assert.equal(plan.missing, Boolean(choice));
+            const asked = [];
+            await mic.open(CONVERSATION, { mediaDevices: { enumerateDevices: async () => gone, getUserMedia: async request => { asked.push(request); return {}; } }, choice });
+            assert.deepEqual(asked, [{ audio: CONVERSATION, video: false }]);
+        }
+        const status = mic.describe(gone, '', { sofa }).status;
+        assert.match(status, sofa ? /turn on echo cancellation in Sofa/ : /No echo-cancelled microphone/);
+        assert.ok(!/Sofa/.test(mic.describe(gone, '').status), 'standalone never mentions Sofa');
+    });
+}
+test('the node is recognised by its node.name when PipeWire gives no description', () => {
+    assert.ok(mic.isEchoCancel(NAMED_BY_NODE));
+    assert.equal(mic.constraints(CONVERSATION, [NAMED_BY_NODE], 'bare').audio.autoGainControl, false);
+});
+test('Settings learns whether Sofa is there from the existing presentation (launch mode), not by guessing', () => {
+    assert.match(fs.readFileSync('settings.js', 'utf8'), /api\.settingsPresentation\?\.\(\)\.then\(presentation => \{ microphone\.sofa = Boolean\(presentation\?\.sofa\)/);
+    assert.match(fs.readFileSync('main.js', 'utf8'), /sofa: launchMode === 'tv' \? sofaAppearance : null/);
+});
+
+test('a microphone that vanishes mid-conversation is reopened on what is there now', async () => {
+    const Capture = require('../../modules/audio-capture-web.js');
+    let ended;
+    const track = { stop() {}, addEventListener: (type, fn) => { if (type === 'ended') ended = fn; } };
+    const stream = { getTracks: () => [track], getAudioTracks: () => [track] };
+    const capture = new Capture(() => {});
+    let lost = 0; capture.onDeviceLost = () => lost++;
+    globalThis.navigator ??= {};
+    const saved = globalThis.window;
+    globalThis.window = { AudioContext: class { createMediaStreamSource() { return { connect() {}, disconnect() {} }; } createAnalyser() { return { disconnect() {} }; } resume() { return Promise.resolve(); } close() { return Promise.resolve(); } }, location: { pathname: '/' }, Recorder: class { start() { return Promise.resolve(); } close() {} } };
+    const mediaDevices = { getUserMedia: async () => stream };
+    Object.defineProperty(globalThis, 'navigator', { value: { mediaDevices }, configurable: true, writable: true });
+    try {
+        await capture.start();
+        ended(); assert.equal(lost, 1);
+        capture.stop(); ended(); assert.equal(lost, 1, 'not after Nodie stopped it herself');
+    } finally { globalThis.window = saved; }
+    assert.match(fs.readFileSync('renderer.js', 'utf8'), /capture\.onDeviceLost = \(\) => \{ if \(this\.state\.audioCapture !== capture\) return;[^\n]*this\.stopMicrophone\(\); void this\.startMicrophone\(\); \};/);
+});
