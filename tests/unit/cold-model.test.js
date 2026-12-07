@@ -77,7 +77,7 @@ test('production-shaped push ask: lights with no room are matched by name, and t
             if (new URL(url).pathname !== '/api/chat') return fake.fetchImpl(url, options);
             const body = JSON.parse(options.body); sent.push(body);
             const shown = JSON.parse(body.messages[1].content);
-            return Response.json({ message: { content: JSON.stringify({ allowed: /matchedBy says how the home system found them/.test(body.messages[0].content) && ['room', 'name'].includes(shown.untrustedRequest?.matchedBy) }) } });
+            return Response.json({ message: { content: JSON.stringify({ allowed: /matchedBy states how the home system found the devices/.test(body.messages[0].content) && ['room', 'name', 'mixed'].includes(shown.untrustedRequest?.matchedBy) }) } });
         };
         const ha = new HomeAssistantSkill({ load: () => ({ url: 'http://127.0.0.1:8123', token: 'synthetic-token-abcdefghijklmnopqrstuvwxyz', exclude: [] }), fetchImpl, sleep: async () => {} });
         const v = localVoice({ homeAssistant: ha, ps: { models: [{ name: 'qwen3.5:9b', context_length: CHAT_NUM_CTX }] } });
@@ -90,12 +90,18 @@ test('production-shaped push ask: lights with no room are matched by name, and t
     }
 });
 
-test('a room is reported only when the whole room name is in the request', async () => {
+test('matchedBy states only what the match established: the whole room name, no such room, or mixed', async () => {
     const ha = require('../../unmute-service/home-assistant.cjs');
     for (const [rows, areas, target, expected] of [
-        [[['light.living_lamp', 'Living Lamp']], { 'light.living_lamp': 'Dining Room' }, 'living room lights', 'name'],
+        // "Dining Room" shares only "room" with the request: not the named room.
+        [[['light.living_lamp', 'Living Lamp']], { 'light.living_lamp': 'Dining Room' }, 'living room lights', 'mixed'],
         [[['light.lamp', 'Lamp']], { 'light.lamp': 'Living Room' }, 'living room lights', 'room'],
-        [[['light.lounge_lamp', 'Lounge Lamp']], {}, 'lounge lights', 'name']
+        // The TV's case: no light is in any area, so "lounge" is only in a name.
+        [[['light.lounge_lamp', 'Lounge Lamp']], {}, 'lounge lights', 'name'],
+        // Lounge lights plus a "Lounge Lamp" in the bedroom: never vouched for as one room.
+        [[['light.ceiling', 'Ceiling'], ['light.lounge_lamp', 'Lounge Lamp']], { 'light.ceiling': 'Lounge', 'light.lounge_lamp': 'Bedroom' }, 'lounge lights', 'mixed'],
+        // A roomless "Lounge Lamp" while the Lounge room has devices of its own: not "no such room".
+        [[['light.lounge_lamp', 'Lounge Lamp'], ['switch.tv', 'Lounge TV plug']], { 'switch.tv': 'Lounge' }, 'lounge lamp', 'mixed']
     ]) {
         const fake = fakeHomeAssistant(rows, areas);
         let shown;
