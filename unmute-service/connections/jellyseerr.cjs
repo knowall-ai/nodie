@@ -3,7 +3,7 @@ const path = require('node:path');
 const { defineConnection, httpAddress, probe, defaultFetch, fail, passes, statusCode } = require('./helpers.cjs');
 
 module.exports = defineConnection({
-    id: 'jellyseerr', name: 'Jellyseerr', description: 'Lets Nodie request films and series, and say what is waiting to download.', doc: 'docs/JELLYSEERR.adoc',
+    id: 'jellyseerr', order: 35, name: 'Jellyseerr', description: 'Lets Nodie request films and series, and say what is waiting to download.', doc: 'docs/JELLYSEERR.adoc',
     fields: [
         { key: 'url', kind: 'address', label: 'Address', placeholder: 'http://jellyseerr.local:5055', required: true },
         { key: 'apiKey', kind: 'secret', label: 'API key', help: 'In Jellyseerr: Settings → General → API Key.', required: true },
@@ -11,7 +11,12 @@ module.exports = defineConnection({
     ],
     status: { probe: 'tool', localFile: ctx => ctx.getConfig('JELLYSEERR_CONFIG_PATH') || path.join(ctx.configDir, 'jellyseerr.json'), // The key may live in JELLYSEERR_API_KEY instead of the file, so a file without one still counts as set up.
         validate: data => require('../jellyseerr-core.cjs').fromRaw({ apiKey: 'k'.repeat(16), ...data }).state === 'ok' },
-    copy: { details: { 'auto-approve-user': 'That user would approve requests automatically. Choose a user with only the Request permission.', 'no-user': 'That user number was not found in Jellyseerr.' } },
+    copy: {
+        results: {
+            'auto-approve-user': 'Not saved: that user would approve requests automatically. Choose a user with only the Request permission.',
+            'no-user': 'Not saved: that user number was not found in Jellyseerr.'
+        }
+    },
     bridge: {
         server: 'jellyseerr', entry: 'jellyseerr-mcp.cjs', compose: 'compose.jellyseerr.yml',
         tools: () => require('../jellyseerr-core.cjs').TOOL_NAMES,
@@ -27,6 +32,8 @@ module.exports = defineConnection({
         refresh: skill => skill?.refresh?.()
     },
     settings: {
+        // Never save a key or user that would request as an auto-approver.
+        testBeforeSave: true,
         normalise: input => passes(() => {
             const result = require('../jellyseerr-core.cjs').fromRaw({ url: httpAddress(input.url), apiKey: String(input.apiKey || '').trim(), userId: input.userId });
             if (result.state !== 'ok' || !result.config.userId) throw new Error('invalid');

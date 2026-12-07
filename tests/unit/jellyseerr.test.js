@@ -452,3 +452,18 @@ test('the manifest: one registry entry, a read-only Settings test that reports c
     assert.equal(manifest.status.validate({ url: BASE, userId: 7 }), true, 'the key may live in the environment');
     assert.equal(manifest.status.validate({ url: 'nope' }), false);
 });
+
+test('refused attempts never use the request allowance: three refusals, then a genuine request still goes through', async () => {
+    let verdict = false;
+    const fake = fakeFetch(standard());
+    const host = createJellyseerrHost({ config: () => ok(cfg), fetchImpl: fake.impl, intent: { settings: { url: 'http://10.0.0.6:11434', model: 'm' }, check: async () => verdict } });
+    const ask = turn => host.call('request_media', { title: 'Dune Part Two', type: 'movie' }, { turn });
+    // Refused by the intent check, by a missing ask line and by having no turn: none counts.
+    for (let i = 0; i < REQUEST_RATE.max; i++) assert.equal((await ask(yesTurn())).status, 'not-authorized');
+    assert.equal((await ask(yesTurn('Here is the weather.'))).status, 'not-confirmed');
+    assert.equal((await ask(undefined)).status, 'not-authorized');
+    assert.equal(posts(fake.calls).length, 0);
+    verdict = true;
+    assert.equal((await ask(yesTurn())).status, 'requested');
+    assert.equal(posts(fake.calls).length, 1);
+});
