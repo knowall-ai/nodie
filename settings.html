@@ -147,6 +147,15 @@
         <h2>Connections</h2>
         <p>What Nodie is connected to, and what each one is for. She checks again each time you open this.</p>
         <p id="connections-checked" class="note" role="status">Checking…</p>
+        <!-- Unmute only: saved connections reach the voice service when sent (generated/mcp.json) and it restarts. -->
+        <div id="connections-apply-box" class="setting-row" hidden>
+            <div class="setting-label">
+                <h3>Send your changes to the voice service</h3>
+                <p>Connections you save here reach the voice service when you send them to it, then restart it. Nodie never restarts it by herself.</p>
+                <p id="connections-apply-result" role="status" hidden></p>
+            </div>
+            <button id="connections-apply" type="button">Send to the voice service</button>
+        </div>
         <ul id="connections-list" class="connections">
         <li class="connection" data-connection="voice">
             <div class="connection-head"><h3>Voice service</h3><span class="connection-pill" data-tone="unknown">Checking…</span></div>
@@ -220,10 +229,16 @@
             <p class="connection-how">How to set up: see <code>docs/SOLUTION_DESIGN.adoc</code> in Nodie's folder.</p>
         </li>
         <li class="connection" data-connection="bitcoin">
-            <div class="connection-head"><h3>Bitcoin and Lightning node</h3><span class="connection-pill" data-tone="unknown">Checking…</span></div>
-            <p class="connection-desc">Lets Nodie tell you how your node and channels are doing. Read only.</p>
+            <div class="connection-head"><h3>Bitcoin Core</h3><span class="connection-pill" data-tone="unknown">Checking…</span></div>
+            <p class="connection-desc">Lets Nodie tell you how your Bitcoin node is doing. Read only: it can never send or spend.</p>
             <p class="connection-line" role="status"></p>
-            <p class="connection-how">How to set up: see <code>docs/SOLUTION_DESIGN.adoc</code> in Nodie's folder.</p>
+            <p class="connection-how">How to set up: see <code>docs/CONNECTIONS.adoc</code> in Nodie's folder.</p>
+        </li>
+        <li class="connection" data-connection="lnd">
+            <div class="connection-head"><h3>Lightning (LND)</h3><span class="connection-pill" data-tone="unknown">Checking…</span></div>
+            <p class="connection-desc">Lets Nodie tell you about your Lightning channels and balances. Read only: it can never pay or create invoices.</p>
+            <p class="connection-line" role="status"></p>
+            <p class="connection-how">How to set up: see <code>docs/CONNECTIONS.adoc</code> in Nodie's folder.</p>
         </li>
         <!-- SLOT for feat/media-announcements: the Sonarr/Radarr row. Its status comes from the
              'media-announcements' entry in lib/connections.js; give it a doc there and here. -->

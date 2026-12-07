@@ -38,13 +38,78 @@ image::settings-connections-tv.png[Connections on the TV,336]
 |Jellyfin library, Home Assistant, Met Office weather |Local voice: the private setup file (`JELLYFIN_CONFIG_PATH`, `~/.config/nodie/home-assistant.json`, `~/.config/nodie/weather.json`), checked to be private (mode 600) and valid with the skill's own validator. Unmute: the *names* of the servers in `unmute-service/generated/mcp.json` (or `$NODIE_UNMUTE_DIR/generated/mcp.json`), which the `prepare-*.cjs` scripts write; entries are never read. A valid setup file here that the voice service was not given reads Needs fixing; no generated file reads Can't check from here. |README, `docs/HOME-ASSISTANT.adoc`, `docs/WEATHER.adoc`
 |Sofa Launcher |Sofa's control socket is present and trusted (`SofaScreen.available()`), and Nod.ie's voice socket for Sofa's microphone button is listening. |`docs/SOFA-SCREEN.adoc`
 |Server health |`~/.config/nodie/events/server-status.json`: under 10 minutes old is Up to date. |`docs/SOLUTION_DESIGN.adoc`
-|Bitcoin and Lightning node |`~/.config/nodie/events/node-status.json`: under 5 minutes old with Bitcoin Core or LND checked is Up to date. |`docs/SOLUTION_DESIGN.adoc`
+|Bitcoin Core, Lightning (LND) |Saved in Settings: one read-only call now (`getblockchaininfo` plus the rpcwhitelist check, or LND `GET /v1/getinfo`), Connected or Can't reach. Otherwise `~/.config/nodie/events/node-status.json`: under 5 minutes old with that node checked is Up to date. |This page
 |New episodes and films |Slot for Sonarr/Radarr announcements (the `media-announcements` entry in `lib/connections.js`). |—
 |===
+
+=== Setting up a connection in Settings
+
+Jellyfin, Home Assistant, Met Office weather, Bitcoin Core and LND can be added, changed, tested
+and removed in Settings → Connections (_Set up_ / _Change_, _Test_, _Save_, _Remove_). The memory
+connection keeps its own form in the Memory row.
+
+* *Secrets* (tokens, API keys, passwords, macaroons) are encrypted by the OS keyring (Electron
+  `safeStorage`, as for the memory password) and kept in Nodie's settings store, never in
+  `config.json` or a plain file. They are never sent back to the page: a saved one shows only as
+  "Saved. Leave blank to keep it". A computer without a usable keyring cannot save them.
+* *Addresses* must be on this computer or the home network (the same rule as the AI services,
+  `lib/ai-endpoints.js`). Set `NODIE_ALLOW_REMOTE_CONNECTIONS=1` to allow others; Settings then
+  warns that the address is outside the home network.
+* *Test* makes one read-only call with what is in the form (blank secrets: the saved ones):
+  Home Assistant `GET /api/`, Jellyfin `GET /System/Info`, Met Office one daily forecast (counts
+  towards the day's allowance), Bitcoin Core `getblockchaininfo` plus the rpcwhitelist check, LND
+  `GET /v1/getinfo`. Results are fixed messages; nothing a service replies is shown.
+* *Local voice* uses a saved connection before the private setup file (`~/.config/nodie/*.json`,
+  `JELLYFIN_CONFIG_PATH`). Home Assistant and weather changes apply at once; a Jellyfin connection
+  added when none existed applies when Nodie restarts.
+* *The voice service (Unmute)* gets them with _Send to the voice service_: it writes their entries
+  into `unmute-service/generated/mcp.json` (mode 600) with the same builders as the `prepare-*.cjs`
+  scripts, removes the entries it wrote earlier for connections since removed, and leaves every other
+  entry (Reverie, set-up-by-file skills) alone. Nodie never restarts the voice service: restart it
+  yourself (for example `docker compose restart unmute-backend`). Until then the row reads
+  "Needs fixing: the voice service hasn't been given this setup yet". Running `prepare-memory.cjs`
+  rewrites the file from the setup files, so send the Settings connections again afterwards.
+
+On the TV, rows show their status and a _Test_ button; _Set up_ / _Change_ opens the same form,
+whose fields can be filled with Sofa's on-screen keyboard (OK in a field saves). Addresses only
+appear on the TV once the form is opened.
+
+==== Bitcoin Core: a read-only RPC user
+
+Nodie only calls `getblockchaininfo`, `getnetworkinfo`, `getmempoolinfo`, `estimatesmartfee`,
+`getblockcount` and `uptime`, and refuses any other method before it reaches the node. bitcoind
+must also enforce this for the user Nodie is given. In `bitcoin.conf`:
+
+[source,ini]
+----
+rpcauth=nodie:<salt>$<hash>   # from share/rpcauth/rpcauth.py nodie
+rpcwhitelist=nodie:getblockchaininfo,getnetworkinfo,getmempoolinfo,estimatesmartfee,getblockcount,uptime
+rpcwhitelistdefault=0
+----
+
+Restart bitcoind, then enter the RPC address (for example `http://bitcoin.local:8332`), `nodie`
+and its password. _Save_ first proves the restriction: it sends `sendrawtransaction` with the
+undecodable `00` and requires bitcoind to refuse it as not whitelisted (HTTP 403). An unrestricted
+user would only get "TX decode failed", so nothing is ever broadcast, but the connection is
+then not saved ("this RPC user can do more than read").
+
+==== LND: the read-only macaroon
+
+Only a macaroon whose every permission is `read` is accepted. Nodie decodes the macaroon itself
+(its identifier lists the permissions) instead of trusting the file name, so `admin.macaroon`,
+`invoice.macaroon` or a baked macaroon with any write or generate permission is refused before any
+network call. Enter the REST address (`https://lnd.local:8080`), the macaroon as hex
+(`xxd -ps -u -c 10000 readonly.macaroon`) and the node's `tls.cert`; connections are pinned to that
+certificate. Nodie reads only `/v1/getinfo`, `/v1/channels` and `/v1/balance/channels`.
+
+A saved Bitcoin Core or LND connection is used by the existing node status (`get_node_status` in
+local voice, and `node-status.json` for the voice service) instead of `docker exec`.
 
 === Adding a connection type
 
 Each type is one entry in `CONNECTION_TYPES` (`lib/connections.js`): `id`, `name`, `description`,
-`doc`, `fields` (`address`, `text` or `secret`, for an editing screen) and a read-only `probe`
-that returns `{ state, detail?, place?, minutes? }` from the fixed lists. Add a matching
+`doc`, `fields` (`address`, `text`, `secret` or `certificate`) and a read-only `probe` that
+returns `{ state, detail?, place?, minutes? }` from the fixed lists. An editable type sets
+`editable: true` and adds a kind to `lib/connection-kinds.js` (`fields`, `normalise`, a read-only
+`test`, and `mcpServer` if the voice service runs it as a tool). Add a matching
 `data-connection` row to `settings.html`; `tests/unit/connections.test.js` checks the two agree.

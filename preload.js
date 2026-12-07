@@ -97,6 +97,12 @@ contextBridge.exposeInMainWorld('nodie', {
     resetMemoryConnection:()=>ipcRenderer.invoke('memory-reset'),
     // Settings only: fixed status codes for each connection (lib/connections.js), never addresses or keys.
     connectionsStatus:()=>ipcRenderer.invoke('connections-status'),
+    connectionTypes:()=>ipcRenderer.invoke('connection-types'),
+    connectionSettings:id=>ipcRenderer.invoke('connection-settings',id),
+    testConnection:(id,input)=>ipcRenderer.invoke('connection-test',id,input),
+    saveConnection:(id,input)=>ipcRenderer.invoke('connection-save',id,input),
+    removeConnection:id=>ipcRenderer.invoke('connection-remove',id),
+    applyConnections:()=>ipcRenderer.invoke('connections-apply'),
     getConfig: () => ipcRenderer.invoke('get-config'),
     getSystemPrompt: () => ipcRenderer.invoke('get-system-prompt'),
     appVersion: () => ipcRenderer.invoke('app-version'),
