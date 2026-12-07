@@ -15,6 +15,7 @@ The code is `lib/sofa-screen.js` (commands, guards and spoken lines) and `lib/wa
 |Search (YouTube, Netflix, Prime) |"Nodie, search YouTube for bluey", "Nodie, find bluey on Netflix", "Nodie, look up how to draw a cat on YouTube"
 |Watch history (read only) |"Nodie, what was I watching on YouTube?", "Nodie, what did we watch on Netflix last night?"
 |Put something back on |"Nodie, put it back on", "Nodie, resume the second one", "Nodie, carry on watching <title>", "Nodie, open the one about cats"
+|Her own Settings panel |"Nodie, open your settings", "Nodie settings", "Nodie, close your settings" (see Her own Settings by voice)
 |Launcher background (Sofa 0.9.19+) |"Nodie, change the background to snowy night", "Nodie, make the background nebula", "Nodie, Christmas background", "Nodie, next background", "Nodie, what background is this?", "Nodie, what backgrounds are there?"
 |===
 
@@ -81,6 +82,17 @@ Nodie has a background of her own too: her Theme (Standard, Christmas, Automatic
 * *Otherwise* ("Christmas" and "snowy night" exist in both, and "next background" names nothing): hers while she is on screen, and Sofa's while she is away (or hidden) and Sofa's home screen is showing. Anything else gets "Mine or Sofa's?". Within 20 seconds, only a complete selection picks one: "mine", "yours", "Nodie's", "Sofa's", "the TV's", "the launcher", "the first one" or "the second one", optionally with "please" or her name. Anything else ("what do you mean?", "turn off the TV") ends the question and runs nothing. As with "X or Y?", a negated answer ("not yours") re-asks "OK, which one then?" once and then drops the question, "no" or "never mind" drops it, and unrelated talk ends it and goes the normal way.
 * *Without Sofa* (no control socket) a plain "the background" is hers. "Sofa's background" then goes to the model, as other screen commands do.
 * *Her replies.* "Falling snow it is.", "Christmas theme on, with the snowy night." (a Christmas background chosen while the theme is Standard, or Automatic outside December, turns the Christmas theme on too), "Standard theme on.", "My Christmas theme is already on.", "I'm on my Christmas theme, with the snowy night."
+
+=== Her own Settings by voice
+
+"Nodie, open your settings", "Nodie, show me your settings", "Nodie settings" and, from Sofa's mic button or after her wake word, plain "open settings" open her Settings panel: the same TV side panel as the remote's gear button. "Nodie, close your settings" closes it. It is a fast command with no model turn, in every route (her own window in both voice modes, Sofa's mic button and her wake word), so she never only claims it: the reply is the real outcome. The parser is `modules/settings-request.js` (shared by her window and main) and the runner `lib/own-settings.js`; `SofaScreen.voiceCommand` checks it before any tile, so "settings" is never opened as an app.
+
+* *Presence and privacy.* Settings opens only while she is on screen: presence `here` and her window shown and not minimised. That is checked again just before the panel is shown.
+* *Not in front.* Asked while Sofa or an app is in front, while she is hidden, or while she is half of a picture-in-picture pair, she first sends `{"v":1,"cmd":"open","appId":"nodie"}` on the control socket, waits up to 3 seconds for her window to be on screen, and then opens Settings. If she does not come forward in time she says "I couldn't come to the front, so I haven't opened my settings."; `locked` and `rate_limited` get their own lines.
+* *Without Sofa* (no control socket) she opens Settings only if she is already on screen; otherwise she says "I need to be on the screen first. Open me from the launcher, then ask again."
+* *Sofa's settings.* "Sofa settings", "Sofa's settings", "the launcher settings" and "the TV's settings" are Sofa Launcher's. Sofa has no control command for its own settings, so nothing is sent and she says "I can't open Sofa's settings. Use the Sofa menu for those."
+* *Replies.* "Here are my settings.", "My settings are open." (already open: it is focused), "Closed my settings.", "My settings aren't open.", "I couldn't open my settings." (the panel did not appear within 3 seconds).
+* *Guards.* As for screen commands: her name (or Sofa's mic button or her wake word), and no quotes, negation ("don't open your settings"), conditional, reported or explanatory speech ("how do I open settings?"). Logs record the stage, status and a code only.
 
 === Pop-up banners for announcements
 

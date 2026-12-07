@@ -616,6 +616,25 @@ function start() {
         here: () => !presenceGate.away && Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible()),
         logger
     });
+    // Her own Settings panel by voice (lib/own-settings.js): the gear button's panel, opened only while she is
+    // on screen. Asked from Sofa's mic while she is not in front, Sofa is asked to bring her forward first.
+    const onScreen = () => !presenceGate.away && Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && !mainWindow.isMinimized());
+    sofaScreen.settings = new (require('./lib/own-settings').OwnSettings)({
+        sofa: sofaScreen,
+        front: onScreen,
+        show: () => { if (!onScreen()) throw new Error('Nodie is off screen'); showSettings(); },
+        shown: () => Boolean(settingsWindow && !settingsWindow.isDestroyed() && settingsWindow.isVisible()),
+        close: () => settingsWindow?.close(),
+        logger
+    });
+    // Her window's spoken controls (both voice modes): the same runner and the real outcome, spoken.
+    handleAvatar('settings-voice-command', async text => {
+        if (typeof text !== 'string' || text.length > 1000) return { handled: false };
+        const result = await sofaScreen.settingsCommand(text);
+        if (!result) return { handled: false };
+        try { return { ...result, audio: new Uint8Array(await require('./lib/announcement-tts').synthesize(result.say, 6000, { config: (key, fallback) => config()[key] ?? env.getConfig(key, fallback) })) }; }
+        catch { return result; }
+    });
     // The microphone the avatar window is capturing from (modules/microphone.js), for Settings' "In use" line.
     let microphoneInUse = null;
     const microphoneValue = value => value && typeof value === 'object' && typeof value.deviceId === 'string' && value.deviceId.length <= 512 && typeof value.label === 'string' && value.label.length <= 256

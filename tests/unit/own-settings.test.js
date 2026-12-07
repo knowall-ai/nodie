@@ -1,0 +1,206 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const net = require('node:net');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { parse } = require('../../modules/settings-request');
+const { OwnSettings, LINES } = require('../../lib/own-settings');
+const { SofaScreen } = require('../../lib/sofa-screen');
+const { addressedIntent, SpokenControls } = require('../../modules/spoken-controls');
+// Never read a real Sofa now-playing report or socket from the developer's session.
+process.env.XDG_RUNTIME_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'sofa-runtime-'));
+
+const TILES = [{ appId: 'netflix', name: 'Netflix', type: 'app', running: true }, { appId: 'nodie', name: 'Nod.ie', type: 'app', running: true }];
+/** A fake Sofa control socket (private 0700 directory, 0600 socket), as in sofa-screen.test.js. */
+async function fakeSofa(handler) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sofa-settings-'));
+    fs.chmodSync(dir, 0o700);
+    const file = path.join(dir, 'control.sock');
+    const requests = [];
+    const server = net.createServer(socket => {
+        let buffer = '';
+        socket.on('data', chunk => {
+            buffer += chunk;
+            if (!buffer.includes('\n')) return;
+            const message = JSON.parse(buffer.slice(0, buffer.indexOf('\n')));
+            requests.push(message);
+            socket.end(JSON.stringify(handler(message)) + '\n');
+        });
+        socket.on('error', () => {});
+    });
+    await new Promise(resolve => server.listen(file, resolve));
+    fs.chmodSync(file, 0o600);
+    return { file, requests, close: () => new Promise(resolve => server.close(() => { fs.rmSync(dir, { recursive: true, force: true }); resolve(); })) };
+}
+const listReply = (pip = null) => ({ ok: true, tiles: TILES, screen: 'app', pip });
+
+/** A fake desktop: her window (front or not) and the Settings panel, recording the order of events. */
+function desktop({ front = true } = {}) {
+    const events = [];
+    const state = { front, shown: false, showWorks: true };
+    return {
+        state, events,
+        options: {
+            front: () => state.front,
+            show: () => { events.push(`show:${state.front ? 'front' : 'not-front'}`); if (!state.front) throw new Error('off screen'); if (state.showWorks) state.shown = true; },
+            shown: () => state.shown,
+            close: () => { events.push('close'); state.shown = false; },
+            frontMs: 300, shownMs: 200, pollMs: 10
+        }
+    };
+}
+
+test('settings requests: hers, Sofa\'s, open and close, only when addressed', () => {
+    for (const [text, expected] of [
+        ['Nodie, open your settings', { action: 'open', owner: 'own' }],
+        ['Nodie, open settings', { action: 'open', owner: 'own' }],
+        ['Nodie, show me your settings', { action: 'open', owner: 'own' }],
+        ['Nodie settings', { action: 'open', owner: 'own' }],
+        ["Hey Nodie, can you open Nodie's settings please?", { action: 'open', owner: 'own' }],
+        ['Nodie, bring up the settings page', { action: 'open', owner: 'own' }],
+        ['Nodie, close your settings', { action: 'close', owner: 'own' }],
+        ['Nodie, exit settings', { action: 'close', owner: 'own' }],
+        ['Nodie, open Sofa settings', { action: 'open', owner: 'sofa' }],
+        ["Nodie, open Sofa's settings", { action: 'open', owner: 'sofa' }],
+        ['Nodie, open the launcher settings', { action: 'open', owner: 'sofa' }],
+        ['Nodie, show me the Sofa Launcher settings', { action: 'open', owner: 'sofa' }]
+    ]) assert.deepEqual(parse(text), expected, text);
+    // Sofa's mic button (push-to-talk) and her wake word address her without the name.
+    assert.deepEqual(parse('open settings', { addressed: true }), { action: 'open', owner: 'own' });
+    assert.deepEqual(parse('close the settings', { addressed: true }), { action: 'close', owner: 'own' });
+});
+
+test('negation, quotes, questions, reported speech and other talk are not settings requests', () => {
+    for (const text of [
+        'open settings', 'open your settings', 'She said Nodie open your settings',
+        "Nodie, don't open your settings", 'Nodie, do not open settings', 'Nodie, never open settings',
+        'Nodie, "open settings"', 'Nodie, “open your settings”',
+        'Nodie, how do I open settings?', 'Nodie, what if I open your settings', 'Nodie, where are your settings?',
+        'Nodie, explain your settings', 'Nodie, the settings are wrong', 'Nodie, open Netflix', 'Nodie, open the people settings',
+        'Nodie, open settings later', 'Nodie, change your settings to dark'
+    ]) assert.equal(parse(text), null, text);
+    assert.equal(parse("don't open settings", { addressed: true }), null);
+});
+
+test('on screen: the panel opens with no Sofa request and the reply is the real result', async () => {
+    const d = desktop({ front: true });
+    const result = await new OwnSettings(d.options).run({ action: 'open', owner: 'own' });
+    assert.deepEqual([result.status, result.say, result.action], ['done', LINES.opened, 'settings']);
+    assert.deepEqual(d.events, ['show:front']);
+});
+
+test('not in front: Sofa is asked to bring her forward first, then Settings opens once she is on screen', async () => {
+    const d = desktop({ front: false });
+    const sofa = await fakeSofa(message => {
+        // Sofa brings her app forward a moment after the request, as the real launcher does.
+        if (message.cmd === 'open') setTimeout(() => { d.events.push('front'); d.state.front = true; }, 50);
+        return message.cmd === 'list' ? listReply() : { ok: true };
+    });
+    try {
+        const screen = new SofaScreen({ file: sofa.file });
+        const result = await new OwnSettings({ ...d.options, sofa: screen }).run({ action: 'open', owner: 'own' });
+        assert.deepEqual(sofa.requests, [{ v: 1, cmd: 'open', appId: 'nodie' }]);
+        assert.deepEqual(d.events, ['front', 'show:front'], 'Settings opens only after she is in front');
+        assert.equal(result.status, 'done');
+        assert.equal(result.say, LINES.opened);
+    } finally { await sofa.close(); }
+});
+
+test('in Sofa\'s picture-in-picture corner counts as not in front', async () => {
+    const d = desktop({ front: true });
+    const sofa = await fakeSofa(message => message.cmd === 'list' ? listReply({ base: 'netflix', inset: 'nodie', focused: 'base' }) : { ok: true });
+    try {
+        const result = await new OwnSettings({ ...d.options, sofa: new SofaScreen({ file: sofa.file }) }).run({ action: 'open', owner: 'own' });
+        assert.deepEqual(sofa.requests.map(r => r.cmd), ['list', 'open']);
+        assert.equal(sofa.requests[1].appId, 'nodie');
+        assert.equal(result.status, 'done');
+    } finally { await sofa.close(); }
+});
+
+test('no false success: Sofa never brings her forward, so Settings is not opened and she says so', async () => {
+    const d = desktop({ front: false });
+    const sofa = await fakeSofa(() => ({ ok: true }));
+    try {
+        const result = await new OwnSettings({ ...d.options, sofa: new SofaScreen({ file: sofa.file }) }).run({ action: 'open', owner: 'own' });
+        assert.equal(result.status, 'error');
+        assert.equal(result.say, LINES['not-front']);
+        assert.deepEqual(d.events, [], 'Settings is never shown while she is off screen');
+        assert.doesNotMatch(result.say, /here are/i);
+    } finally { await sofa.close(); }
+});
+
+test('no false success: Sofa refuses (locked), or the panel never appears', async () => {
+    const d = desktop({ front: false });
+    const sofa = await fakeSofa(message => message.cmd === 'open' ? { ok: false, error: 'locked' } : listReply());
+    try {
+        const locked = await new OwnSettings({ ...d.options, sofa: new SofaScreen({ file: sofa.file }) }).run({ action: 'open', owner: 'own' });
+        assert.deepEqual([locked.status, locked.say], ['error', LINES.locked]);
+        assert.deepEqual(d.events, []);
+    } finally { await sofa.close(); }
+    const stuck = desktop({ front: true });
+    stuck.state.showWorks = false;
+    const result = await new OwnSettings(stuck.options).run({ action: 'open', owner: 'own' });
+    assert.deepEqual([result.status, result.say], ['error', LINES.failed]);
+});
+
+test('without Sofa: opens only if she is already on screen, otherwise asks to be opened first', async () => {
+    const missing = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'no-sofa-')), 'control.sock');
+    const away = desktop({ front: false });
+    const result = await new OwnSettings({ ...away.options, sofa: new SofaScreen({ file: missing }) }).run({ action: 'open', owner: 'own' });
+    assert.deepEqual([result.status, result.say], ['error', LINES['not-here']]);
+    assert.deepEqual(away.events, []);
+    const here = desktop({ front: true });
+    assert.equal((await new OwnSettings({ ...here.options, sofa: new SofaScreen({ file: missing }) }).run({ action: 'open', owner: 'own' })).status, 'done');
+});
+
+test("Sofa's settings are not opened and nothing is sent; close reports the real state", async () => {
+    const d = desktop({ front: true });
+    const sofa = await fakeSofa(() => ({ ok: true }));
+    try {
+        const settings = new OwnSettings({ ...d.options, sofa: new SofaScreen({ file: sofa.file }) });
+        const result = await settings.run({ action: 'open', owner: 'sofa' });
+        assert.deepEqual([result.status, result.say], ['unsupported', LINES.sofa]);
+        assert.equal(sofa.requests.length, 0);
+        assert.deepEqual(d.events, []);
+        assert.deepEqual((await settings.run({ action: 'close', owner: 'own' })).say, LINES['not-open']);
+        await settings.run({ action: 'open', owner: 'own' });
+        const closed = await settings.run({ action: 'close', owner: 'own' });
+        assert.deepEqual([closed.status, closed.say], ['done', LINES.closed]);
+        assert.equal(d.state.shown, false);
+    } finally { await sofa.close(); }
+});
+
+test('SofaScreen.voiceCommand handles settings before tiles, for Sofa\'s mic (no name) and by name', async () => {
+    const d = desktop({ front: true });
+    const sofa = await fakeSofa(message => message.cmd === 'list' ? listReply() : { ok: true });
+    try {
+        const screen = new SofaScreen({ file: sofa.file });
+        screen.settings = new OwnSettings({ ...d.options, sofa: screen });
+        const pushed = await screen.voiceCommand('open settings', { addressed: true });
+        assert.deepEqual([pushed.handled, pushed.action, pushed.status], [true, 'settings', 'done']);
+        const sofaOwn = await screen.voiceCommand('Nodie, open Sofa settings');
+        assert.deepEqual([sofaOwn.handled, sofaOwn.status], [true, 'unsupported']);
+        assert.equal(sofa.requests.filter(r => r.cmd === 'open').length, 0, 'never opened as a tile');
+        assert.equal((await screen.voiceCommand('Nodie, what are your settings?')).handled, false);
+        // Without a runner attached, settings requests still fall through to the model as before.
+        assert.equal((await new SofaScreen({ file: sofa.file }).voiceCommand('Nodie, open your settings')).handled, false);
+    } finally { await sofa.close(); }
+});
+
+test('her window: "Nodie settings" and "close your settings" go to main; the existing open intent is unchanged', async () => {
+    assert.equal(addressedIntent('Nodie, open your settings'), 'settings');
+    const calls = [];
+    global.window = { nodie: { settingsVoiceCommand: async text => { calls.push(text); return { handled: true, status: 'done', say: 'Closed my settings.' }; } } };
+    try {
+        const notes = [];
+        const controls = new SpokenControls({ showNotification: (text, kind) => notes.push([text, kind]) });
+        assert.equal(await controls.accept('Nodie, close your settings'), true);
+        assert.equal(await controls.accept('Nodie settings'), true);
+        assert.deepEqual(calls, ['Nodie, close your settings', 'Nodie settings']);
+        assert.deepEqual(notes[0], ['Closed my settings.', 'info']);
+        global.window.nodie.settingsVoiceCommand = async () => ({ handled: true, status: 'error', say: LINES['not-here'] });
+        assert.equal(await controls.accept('Nodie settings'), true);
+        assert.deepEqual(notes.at(-1), [LINES['not-here'], 'error']);
+    } finally { delete global.window; }
+});

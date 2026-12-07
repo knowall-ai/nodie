@@ -35,7 +35,7 @@ class SpokenControls {
         if(data.type==='response.created'){const text=this.text;this.text='';const handled=this.pendingControl;this.pendingControl=false;return handled || this.accept(text);}
     }
     async accept(text){
-        const intent=addressedIntent(text);if(!intent)return await this.photos(text)||this.sofa(text);
+        const intent=addressedIntent(text);if(!intent)return await this.settings(text)||await this.photos(text)||this.sofa(text);
         const r=this.renderer;
         if(intent==='speaker-off'||intent==='speaker-on')r.controls.setSpeakerMuted(intent==='speaker-off');
         else if(intent.startsWith('enrol-')){
@@ -54,6 +54,14 @@ class SpokenControls {
         }else if(window.nodie?.windowAction)await window.nodie.windowAction(intent);
         else return false;
         return true;
+    }
+    /** Both voice modes: "Nodie settings", "close your settings", "open Sofa's settings": main opens or closes the panel and returns the real outcome. */
+    async settings(text){
+        const parse=(typeof window!=='undefined'&&window.SettingsRequest?.parse)||require('./settings-request').parse;
+        if(typeof window==='undefined'||!window.nodie?.settingsVoiceCommand||!parse(text))return false;
+        let result;
+        try{result=await window.nodie.settingsVoiceCommand(text);}catch{return false;}
+        return this.speak(result);
     }
     /** Unmute mode: an addressed photo request ("Nodie, show photos from last Christmas") is found and shown by main (lib/immich.js). */
     async photos(text){
