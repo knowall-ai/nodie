@@ -194,7 +194,9 @@ dialog.choice h2 { margin: 0 0 10px; line-height: 1.35; }
 .connection-actions button, .connection-form-actions button { margin: 0; }
 .connection-actions button[hidden] { display: none; }
 .connection-form { margin-top: 10px; padding-top: 6px; border-top: 1px dashed var(--line); }
-.connection-form textarea { width: 100%; box-sizing: border-box; font: 12px/1.4 ui-monospace, monospace; }
+.connection-form textarea { width: 100%; box-sizing: border-box; font: 12px/1.4 ui-monospace, monospace; padding: 10px 12px; border: 1px solid #bda17b; border-radius: 9px; background: #fff; color: var(--ink); }
+/* A list (one item per line) reads like the other text fields, not like a pasted certificate. */
+.connection-form textarea.connection-list { font: inherit; line-height: 1.4; resize: vertical; }
 .connection-result { font-weight: 600; }
 .connection-result[data-tone='ok'] { color: #2f5d17; }
 .connection-result[data-tone='warn'] { color: #8a2b17; }

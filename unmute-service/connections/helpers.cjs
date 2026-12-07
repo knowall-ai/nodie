@@ -37,7 +37,10 @@ const PROBES = Object.freeze(['voice', 'memory', 'tool', 'feed', 'node', 'sofa',
 // groups and several instances live in the setup file (settings.extras).
 const FORM_KINDS = Object.freeze(['address', 'url', 'text', 'secret', 'certificate', 'number', 'integer', 'boolean', 'enum', 'time', 'time-range', 'list']);
 /** A list field's form text ("a, b" or one per line) as the array validateFields expects; arrays pass through. */
-const formList = value => { if (typeof value !== 'string') return value; const items = value.split(/[\n,]/).map(item => item.trim()).filter(Boolean); return items.length ? items : ''; };
+// One item per line. Commas stay inside an item: album and place names often have them.
+const formList = value => { if (typeof value !== 'string') return value; const items = value.split(/\r?\n/).map(item => item.trim()).filter(Boolean); return items.length ? items : ''; };
+/** How the store keeps a list field: one item per line, the same text the form shows. */
+const listText = value => Array.isArray(value) ? value.map(item => String(item).trim()).filter(Boolean).join('\n') : String(value);
 const fromForm = (fields, input) => input && typeof input === 'object' && !Array.isArray(input) ? Object.fromEntries(Object.entries(input).map(([key, value]) => [key, fields.find(field => field.key === key)?.kind === 'list' ? formList(value) : value])) : input;
 const isFn = value => typeof value === 'function';
 
@@ -161,4 +164,4 @@ function checkEntry(id, entry) {
     return entry;
 }
 
-module.exports = { formList, defineConnection, checkEntry, ConnectionError, fail, pick, passes, httpAddress, probe, defaultFetch, statusCode, CONFIG_DIR, TIMEOUT_MS, FIELD_KINDS, FORM_KINDS, PROBES };
+module.exports = { formList, listText, defineConnection, checkEntry, ConnectionError, fail, pick, passes, httpAddress, probe, defaultFetch, statusCode, CONFIG_DIR, TIMEOUT_MS, FIELD_KINDS, FORM_KINDS, PROBES };

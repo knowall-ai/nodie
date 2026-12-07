@@ -188,7 +188,7 @@ Every section but `id` is optional. A connection can start as a status row only,
 * `list`;
 * `group` (sub-fields) and `objects` (several instances of a group).
 
-The Settings form shows every kind except `group` and `objects`; those live in the setup file and reach the connection through `settings.extras`. A `list` is one text box: one item per line, or separated by commas (`formList` in `connections/helpers.cjs`).
+The Settings form shows every kind except `group` and `objects`; those live in the setup file and reach the connection through `settings.extras`. A `list` is one text box with one item per line (`formList` in `connections/helpers.cjs`). Commas stay inside an item, because names such as "Cornwall, 2019" have them, and the store keeps the list one item per line (`listText`), as the form shows it.
 
 *Status probes* (`status.probe`) are listed in `PROBES` in `connections/helpers.cjs`. A connection with no bridge that the app can check itself uses `live`: `main.js` passes `live: { <id>: signal => status }` to `createConnections`, and the check returns fixed codes only (`state`, `detail`, `place`), which `publicStatus` filters again. Without a `live` check the row reads `unknown`.
 

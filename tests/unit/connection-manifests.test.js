@@ -160,15 +160,18 @@ test('local skills are built from a context, and an explicit undefined turns a s
     // The turn itself reaching a skill is checked in jellyfin.test.js (local voice on a media turn).
 });
 
-test('Settings forms show list fields as one text box: one item per line or comma-separated', () => {
-    const { formList } = require('../../unmute-service/connections/helpers.cjs');
-    assert.deepEqual(formList('Family, Holidays\n Garden \n\n'), ['Family', 'Holidays', 'Garden']);
-    assert.equal(formList(' , \n'), '', 'an empty list counts as missing');
+test('Settings forms show list fields as one text box: one item per line, commas kept inside an item', () => {
+    const { formList, listText } = require('../../unmute-service/connections/helpers.cjs');
+    assert.deepEqual(formList('Family, Holidays\r\n Garden \n\n'), ['Family, Holidays', 'Garden'], 'a comma never splits an item: "Cornwall, 2019" is one album');
+    assert.deepEqual(formList('Cornwall, 2019'), ['Cornwall, 2019']);
+    assert.equal(formList(' \n \n'), '', 'an empty list counts as missing');
     assert.deepEqual(formList(['a']), ['a']);
+    assert.equal(listText(['Family 2024', 'Cornwall, 2019', ' ']), 'Family 2024\nCornwall, 2019', 'kept one item per line, the same text the form shows');
+    assert.deepEqual(formList(listText(['Cornwall, 2019', 'Gran'])), ['Cornwall, 2019', 'Gran'], 'what is saved reads back as the same items');
     const photos = defineConnection({ id: 'photos', fields: [{ key: 'url', kind: 'address', required: true }, { key: 'albums', kind: 'list', required: true, max: 2 }, { key: 'people', kind: 'list' }], settings: { test() {} } });
-    assert.deepEqual(photos.settings.normalise({ url: 'http://photos.lan', albums: 'Family, Holidays', people: '' }), { url: 'http://photos.lan', albums: ['Family', 'Holidays'] });
+    assert.deepEqual(photos.settings.normalise({ url: 'http://photos.lan', albums: 'Family\nHolidays, 2019', people: '' }), { url: 'http://photos.lan', albums: ['Family', 'Holidays, 2019'] });
     assert.throws(() => photos.settings.normalise({ url: 'http://photos.lan', albums: ' ' }), error => error.code === 'invalid', 'a required list may not be blank');
-    assert.throws(() => photos.settings.normalise({ url: 'http://photos.lan', albums: 'a, b, c' }), error => error.code === 'invalid', 'max items still applies');
+    assert.throws(() => photos.settings.normalise({ url: 'http://photos.lan', albums: 'a\nb\nc' }), error => error.code === 'invalid', 'max items still applies');
     assert.throws(() => defineConnection({ id: 'photos', fields: [{ key: 'owner', kind: 'group', fields: [{ key: 'name', kind: 'text' }] }], settings: { test() {} } }), /Settings cannot show owner \(group\)/);
 });
 

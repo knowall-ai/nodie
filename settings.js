@@ -349,7 +349,7 @@ function buildEditor(type) {
     const fields = type.fields.map(field => {
         const id = `conn-${type.id}-${field.key}`;
         const input = field.kind === 'certificate' ? make('textarea', { id, rows: 4, spellcheck: false })
-            : field.kind === 'list' ? make('textarea', { id, rows: 3, spellcheck: false })
+            : field.kind === 'list' ? make('textarea', { id, rows: 3, spellcheck: false, className: 'connection-list' })
             : field.kind === 'enum' ? make('select', { id }, ...(field.required ? [] : [make('option', { value: '', textContent: '' })]), ...field.values.map(value => make('option', { value, textContent: value })))
             : make('input', { id, type: INPUT_TYPES[field.kind] || 'text', spellcheck: false, autocomplete: field.kind === 'secret' ? 'new-password' : 'off' });
         if (field.min !== undefined) input.min = field.min;
