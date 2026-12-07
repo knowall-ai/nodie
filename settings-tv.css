@@ -2,6 +2,10 @@
  * TV settings screen (html.tv, set by modules/settings-tv.js in the full-screen modes only).
  * 10-foot sizing in Sofa Launcher's units: 1rem = 1% of screen width. The desktop window never
  * gets html.tv, so settings.css alone styles it.
+ *
+ * html.tv-panel: settings is a side panel on the right of the TV (main.js), styled like Sofa's
+ * container detail panel. Drill-down: the section list fills the panel, and an opened section
+ * (html.tv-in-section) replaces it.
  */
 html.tv-pending body { visibility: hidden; }
 html.tv {
@@ -11,35 +15,51 @@ html.tv {
 }
 /* In --tv the accent follows Sofa's theme (sofa-backdrops.css defines --sofa-accent). */
 html.tv[data-sofa-theme] { --tv-accent: var(--sofa-accent); --tv-accent-strong: var(--sofa-accent-strong); }
+/* The panel window is 35% of the TV's width (SETTINGS_PANEL_FRACTION in lib/window-controls.js),
+ * so 1rem stays 1% of the TV's width. */
+html.tv.tv-panel {
+    font-size: calc(100vw / 35);
+    --tv-ink: #eef1f6; --tv-muted: #9ba5b8; --tv-panel: #1a2130; --tv-line: rgba(255, 255, 255, 0.1);
+}
 html.tv, html.tv body { height: 100%; overflow: hidden; }
 html.tv body {
     margin: 0; padding: 0; color: var(--tv-ink);
     font: 1.45rem/1.45 'Inter', 'Noto Sans', system-ui, sans-serif;
     background: radial-gradient(120% 90% at 20% 0%, #2a2018 0%, #120e0b 55%, #070605 100%);
 }
+/* Sofa's detail panel: plain #121722 with an inset accent bar in Nod.ie's own orange. */
+html.tv.tv-panel body { background: #121722; }
+html.tv.tv-panel body::before { content: ''; position: fixed; inset: 0 auto 0 0; width: .42rem; background: #f7931a; z-index: 40; }
 html.tv body > .button-row { display: none; }
-#tv-shell { display: grid; grid-template-columns: 26rem 1fr; gap: 2.5rem; height: 100vh; padding: 2.5rem 3rem; box-sizing: border-box; }
-#tv-column { display: flex; flex-direction: column; min-height: 0; }
-html.tv .settings-header { padding: 0 0 1.5rem; margin: 0; background: none; border: 0; border-radius: 0; }
+#tv-shell { display: flex; flex-direction: column; gap: 1rem; height: 100vh; padding: 2rem 2.4rem 1.4rem 2.8rem; box-sizing: border-box; }
+html.tv .settings-header { flex-shrink: 0; padding: 0 0 .6rem; margin: 0; background: none; border: 0; border-radius: 0; }
 html.tv .brand-name { font-size: 1.8rem; }
 html.tv .brand-dot { width: .5rem; height: .5rem; }
 html.tv h1 { font-size: 2.6rem; margin: .4rem 0 0; color: #fff; }
 html.tv .settings-header p { display: none; }
-#tv-sections { display: flex; flex-direction: column; gap: .2rem; overflow: auto; padding: .6rem; margin: -.6rem; scrollbar-width: none; }
+#tv-crumb { display: none; flex-shrink: 0; margin: 0; font-size: 1.1rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--tv-muted); }
+#tv-sections { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: .3rem; overflow: auto; padding: 1rem; margin: -1rem; scrollbar-width: none; }
 html.tv .tv-section-item {
-    margin: 0; min-height: 0; text-align: left; font-weight: 600; font-size: 1.6rem; line-height: 1.2; font-family: inherit; padding: .65rem 1.3rem; border-radius: .8rem;
-    background: transparent; border: .2rem solid transparent; color: var(--tv-muted);
+    flex-shrink: 0; display: flex; justify-content: space-between; align-items: center;
+    margin: 0; min-height: 0; text-align: left; font-weight: 600; font-size: 1.6rem; line-height: 1.2; font-family: inherit; padding: .75rem 1.3rem; border-radius: .8rem;
+    background: transparent; border: .2rem solid transparent; color: var(--tv-ink);
 }
-html.tv .tv-section-item[aria-current] { color: #fff; background: rgba(255, 255, 255, 0.08); }
-#tv-hint { margin-top: auto; padding-top: 1rem; font-size: 1.15rem; color: var(--tv-muted); }
+html.tv .tv-section-item[aria-current] { background: rgba(255, 255, 255, 0.06); }
+html.tv .tv-section-item::after { content: '›'; font-size: 1.9rem; line-height: 1; color: var(--tv-muted); }
+html.tv .tv-section-item:focus::after { color: inherit; }
+#tv-hint { flex-shrink: 0; margin: 0; padding-top: .8rem; border-top: 1px solid var(--tv-line); font-size: 1.15rem; color: var(--tv-muted); }
 
-#tv-pane { overflow: auto; min-height: 0; padding: .8rem 1.4rem 4rem; margin: -.8rem -1.4rem; scroll-padding: 2rem; }
-html.tv .section { display: none; background: var(--tv-panel); border: 1px solid var(--tv-line); border-radius: 1.4rem; padding: 2rem 2.4rem; margin: 0; box-shadow: none; }
+#tv-pane { display: none; flex: 1 1 auto; overflow: auto; min-height: 0; padding: 1rem 1.4rem 4rem; margin: -1rem -1.4rem; scroll-padding: 2rem; scrollbar-width: none; }
+html.tv-in-section .settings-header, html.tv-in-section #tv-sections { display: none; }
+html.tv-in-section #tv-crumb, html.tv-in-section #tv-pane { display: block; }
+html.tv .section { display: none; background: none; border: 0; border-radius: 0; padding: 0; margin: 0; box-shadow: none; }
 html.tv .section.tv-active { display: block; }
-html.tv h2 { font-size: 2.1rem; margin: 0 0 1.2rem; color: #fff; }
+html.tv .section:focus { outline: none; box-shadow: none; }
+html.tv h2 { font-size: 2.2rem; line-height: 1.15; margin: 0 0 1rem; color: #fff; }
 html.tv h3 { font-size: 1.55rem; margin: 0 0 .3rem; color: #fff; font-weight: 650; }
 html.tv p, html.tv .setting-label p { font-size: 1.3rem; color: var(--tv-muted); margin: .3rem 0 1rem; }
-html.tv .setting-row { gap: 2rem; padding: 1.1rem 0; margin: 0; border-bottom: 1px solid var(--tv-line); }
+html.tv .setting-row { flex-wrap: wrap; gap: .6rem 1.6rem; padding: 1.1rem 0; margin: 0; border-bottom: 1px solid var(--tv-line); }
+html.tv .setting-label { flex: 1 1 16rem; }
 html.tv .setting-row:last-child { border: 0; }
 html.tv .tv-note { font-size: 1.15rem; color: var(--tv-accent); }
 html.tv label { display: flex; align-items: center; gap: 1.2rem; font-size: 1.45rem; margin: .6rem 0; flex-wrap: wrap; }
@@ -50,7 +70,7 @@ html.tv button, html.tv input[type='text'], html.tv input[type='url'], html.tv i
     font-weight: 600; font-size: 1.4rem; line-height: 1.2; font-family: inherit; min-height: 3.6rem; padding: .7rem 1.4rem; border-radius: .8rem;
     border: .15rem solid rgba(255, 255, 255, 0.25); background: rgba(255, 255, 255, 0.07); color: var(--tv-ink);
 }
-html.tv input[type='text'], html.tv input[type='url'], html.tv input:not([type]), html.tv select { width: 26rem; max-width: 100%; }
+html.tv input[type='text'], html.tv input[type='url'], html.tv input:not([type]), html.tv select { width: 26rem; max-width: 100%; box-sizing: border-box; }
 html.tv select { appearance: none; background-image: linear-gradient(45deg, transparent 50%, var(--tv-muted) 50%), linear-gradient(135deg, var(--tv-muted) 50%, transparent 50%); background-position: calc(100% - 1.6rem) 50%, calc(100% - 1.1rem) 50%; background-size: .5rem .5rem; background-repeat: no-repeat; padding-right: 3rem; }
 html.tv button { margin: .4rem .8rem .4rem 0; }
 html.tv .btn-primary, html.tv #apply { background: var(--tv-accent); color: #140b02; border-color: transparent; }
@@ -84,7 +104,8 @@ html.tv :where(button, input, select):disabled { opacity: .45; }
 
 /* Choice lists and confirmations. */
 .tv-overlay { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; background: rgba(0, 0, 0, 0.7); }
-.tv-overlay-card { min-width: 34rem; max-width: 60rem; max-height: 80vh; overflow: auto; padding: 2.4rem; border-radius: 1.6rem; background: #1b1510; border: .15rem solid var(--tv-line); }
+.tv-overlay-card { box-sizing: border-box; min-width: min(34rem, calc(100vw - 4rem)); max-width: 60rem; max-height: 80vh; overflow: auto; padding: 2.4rem; border-radius: 1.6rem; background: #1b1510; border: .15rem solid var(--tv-line); }
+html.tv-panel .tv-overlay-card { width: calc(100vw - 4rem); background: #1a2130; }
 .tv-overlay-card p { color: var(--tv-ink) !important; font-size: 1.5rem !important; }
 .tv-options { display: flex; flex-direction: column; gap: .6rem; }
 .tv-dialog .tv-options { flex-direction: row; justify-content: flex-end; gap: 1.2rem; margin-top: 1.5rem; }
@@ -92,7 +113,7 @@ html.tv .tv-option { width: 100%; text-align: left; margin: 0; }
 html.tv .tv-dialog .tv-option { width: auto; min-width: 12rem; text-align: center; }
 html.tv .tv-option[aria-selected]::before { content: '› '; }
 
-#tv-toast { position: fixed; right: 3rem; bottom: 2.5rem; z-index: 60; padding: 1rem 1.8rem; border-radius: .9rem; font: 700 1.4rem/1.2 'Inter', system-ui, sans-serif; background: var(--tv-accent); color: #140b02; }
+#tv-toast { position: fixed; right: 2.4rem; bottom: 4.5rem; z-index: 60; padding: 1rem 1.8rem; border-radius: .9rem; font: 700 1.4rem/1.2 'Inter', system-ui, sans-serif; background: var(--tv-accent); color: #140b02; }
 #tv-toast[data-kind='error'] { background: #b3261e; color: #fff; }
 #tv-toast[hidden] { display: none; }
-html.tv #settings-error:not(:empty) { position: fixed; left: 3rem; bottom: 2.5rem; z-index: 60; max-width: 50rem; padding: 1rem 1.8rem; border-radius: .9rem; background: #b3261e; color: #fff; font-size: 1.4rem; }
+html.tv #settings-error:not(:empty) { position: fixed; left: 2.8rem; right: 2.4rem; bottom: 4.5rem; z-index: 60; max-width: 50rem; padding: 1rem 1.8rem; border-radius: .9rem; background: #b3261e; color: #fff; font-size: 1.4rem; }

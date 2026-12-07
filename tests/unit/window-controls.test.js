@@ -1,4 +1,15 @@
-const {test}=require('node:test');const assert=require('node:assert/strict');const {EventEmitter}=require('node:events');const {windowControls}=require('../../lib/window-controls');
+const {test}=require('node:test');const assert=require('node:assert/strict');const {EventEmitter}=require('node:events');const {windowControls,settingsPanelBounds,SETTINGS_PANEL_FRACTION}=require('../../lib/window-controls');
+test('settings side panel: full work-area height on the right edge, 35% of the width (Sofa\'s detail panel)',()=>{
+ assert.equal(SETTINGS_PANEL_FRACTION,0.35);
+ assert.deepEqual(settingsPanelBounds({x:0,y:0,width:3840,height:2160}),{x:2496,y:0,width:1344,height:2160});
+ assert.deepEqual(settingsPanelBounds({x:0,y:0,width:1920,height:1080}),{x:1248,y:0,width:672,height:1080});
+ // A second display, and a work area that leaves room for a desktop panel at the top.
+ assert.deepEqual(settingsPanelBounds({x:1920,y:40,width:1920,height:1040}),{x:3168,y:40,width:672,height:1040});
+ assert.deepEqual(settingsPanelBounds({x:0,y:0,width:1000,height:500},0.5),{x:500,y:0,width:500,height:500});
+ // settings-tv.css sizes type from the same fraction, so 1rem stays 1% of the TV width.
+ const css=require('node:fs').readFileSync('settings-tv.css','utf8');
+ assert.ok(css.includes(`font-size: calc(100vw / ${Math.round(SETTINGS_PANEL_FRACTION*100)});`));
+});
 test('compact: fullscreen restores compact bounds, Escape and tray preserve the running window',()=>{
  const w=new EventEmitter();w.webContents=new EventEmitter();const modes=[];w.webContents.send=(_c,x)=>modes.push(x);const bounds={x:50,y:70,width:300,height:300};
  Object.assign(w,{getBounds:()=>bounds,setBounds:x=>w.bounds=x,setAlwaysOnTop:x=>w.above=x,setResizable:x=>w.resizable=x,setFullScreen:x=>w.nativeFull=x,isFullScreen:()=>Boolean(w.nativeFull),hide:()=>w.hidden=true,show:()=>w.hidden=false,focus:()=>w.focused=true});

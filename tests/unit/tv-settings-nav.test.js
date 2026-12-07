@@ -109,3 +109,63 @@ test('OK on the nested person-name input clicks person-save once and ignores key
     press(false);
     assert.equal(saved, 1, 'a save in progress must not be repeated');
 });
+
+test('side panel drill-down: OK opens a section to fill the panel, Back returns to the list, Back at the list closes settings', () => {
+    const fs = require('node:fs'), vm = require('node:vm');
+    const source = fs.readFileSync('modules/settings-tv.js', 'utf8');
+    // The real view switching and key handler, with the real router, without Electron.
+    const hints = source.indexOf('    const HINTS =');
+    const code = source.slice(hints, source.indexOf('\n', hints))
+        + source.slice(source.indexOf('    /** Drill-down'), source.indexOf('    function state(current)'))
+        + source.slice(source.indexOf('    function onKey(event)'), source.indexOf('    /** A modal list'));
+    const document = {};
+    const focusable = name => ({ name, focus() { document.activeElement = this; } });
+    const items = [focusable('item-0'), focusable('item-1')];
+    const control = focusable('switch');
+    // Section 0 has a switch; section 1 has nothing to focus (it holds focus itself).
+    const sections = [{ ...focusable('section-0'), contains: node => node === sections[0] || node === control }, { ...focusable('section-1'), contains: node => node === sections[1] }];
+    const classes = new Set();
+    document.activeElement = items[0];
+    let closed = 0;
+    const context = vm.createContext({
+        document, route, items, sections, active: 0, level: 'list', overlay: null, CONFIG: {},
+        root: { classList: { toggle: (name, on) => on ? classes.add(name) : classes.delete(name) } },
+        hint: { textContent: '' }, pane: { scrollTop: 40 },
+        window: { close: () => { closed++; } },
+        controls: () => context.active === 0 && classes.has('tv-in-section') ? [control] : [],
+        focusInPane: node => node.focus(),
+        show: index => { context.active = index; },
+        state: () => context.level === 'list' ? { level: 'list' } : pane(document.activeElement === control ? 'switch' : 'scroll', { canScroll: { up: false, down: false } })
+    });
+    vm.runInContext(code, context);
+    const press = key => context.onKey({ key, repeat: false, preventDefault() {}, stopPropagation() {} });
+
+    press('Enter');
+    assert.equal(context.level, 'pane');
+    assert.ok(classes.has('tv-in-section'), 'the section replaces the list');
+    assert.equal(document.activeElement, control, 'its first control is focused once it is on screen');
+    assert.equal(context.pane.scrollTop, 0);
+    assert.match(context.hint.textContent, /Back returns/);
+    press('Escape');
+    assert.equal(context.level, 'list');
+    assert.ok(!classes.has('tv-in-section'), 'the list is back');
+    assert.equal(document.activeElement, items[0]);
+    assert.match(context.hint.textContent, /Back closes/);
+    assert.equal(closed, 0);
+
+    // A section without controls still opens; OK does nothing there; Left (or Back) returns.
+    press('ArrowDown');
+    assert.equal(context.active, 1);
+    assert.equal(document.activeElement, items[1]);
+    press('Enter');
+    assert.equal(document.activeElement, sections[1]);
+    assert.equal(context.level, 'pane');
+    press('Enter');
+    assert.equal(context.level, 'pane');
+    press('ArrowLeft');
+    assert.equal(context.level, 'list');
+    assert.equal(document.activeElement, items[1]);
+
+    press('Escape');
+    assert.equal(closed, 1, 'Back at the list closes settings');
+});
