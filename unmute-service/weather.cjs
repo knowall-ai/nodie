@@ -8,6 +8,8 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const kit = require('./kit/index.cjs');
+// Unit-test fakes reach the transport only through the kit's test seams.
+const { seams } = require('./kit/testing.cjs');
 
 const API_BASE = 'https://data.hub.api.metoffice.gov.uk/sitespecific/v0/point/';
 const ATTRIBUTION = 'Powered by Met Office data';
@@ -250,7 +252,7 @@ class WeatherService {
                 url.search = new URLSearchParams({ latitude: String(config.latitude), longitude: String(config.longitude), includeLocationName: 'true', excludeParameterMetadata: 'true' });
                 let body;
                 try {
-                    body = await kit.safeJson(url, { headers: { apikey: config.apiKey, accept: 'application/json' }, allowHosts: [API_HOST], timeoutMs: FETCH_TIMEOUT_MS, maxBytes: MAX_RESPONSE_BYTES, ...(this.fetch ? { fetchImpl: this.fetch } : {}) });
+                    body = await kit.safeJson(url, { headers: { apikey: config.apiKey, accept: 'application/json' }, allowHosts: [API_HOST], timeoutMs: FETCH_TIMEOUT_MS, maxBytes: MAX_RESPONSE_BYTES, ...seams({ fetchImpl: this.fetch }) });
                 } catch (error) {
                     // 429 = daily quota spent; 401/403 = key or plan problem. Back off rather than hammering.
                     if (error?.status) this.backoffUntil = now + (error.status === 429 || error.status === 401 || error.status === 403 ? 60 : 5) * 60000;
@@ -295,7 +297,7 @@ const weatherToolSchema = {
 const weatherTool = kit.defineTool({ ...weatherToolSchema, effect: 'read', sensitivity: 'public' });
 /** The tool host both the MCP bridge and local voice serve: deadline, validation and the untrusted envelope. */
 function createWeatherHost(service) {
-    return kit.createToolHost({ id: 'weather', trust: TRUST, maxChars: 1500, tools: [kit.defineTool({ ...weatherTool, handler: ({ when }) => service.forecast(when) })] });
+    return kit.createToolHost({ id: 'weather', source: 'Met Office', trust: TRUST, maxChars: 1500, tools: [kit.defineTool({ ...weatherTool, handler: ({ when }) => service.forecast(when) })] });
 }
 function validArgs(args) { return Boolean(args) && typeof args === 'object' && !Array.isArray(args) && Object.keys(args).length === 1 && PERIODS.includes(args.when); }
 

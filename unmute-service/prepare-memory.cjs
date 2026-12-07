@@ -30,7 +30,7 @@ const weather = require('./weather.cjs').readConfigFile(require('node:path').joi
 if (weather.state === 'ok') mcpServers.weather = require('./weather.cjs').weatherServerEntry(weather.config);
 else if (weather.state !== 'missing') console.log(`Weather skill skipped: ~/.config/nodie/weather.json is ${weather.state === 'insecure' ? 'readable by other users (chmod 600 it)' : 'invalid'}.`);
 // Home Assistant skill: optional; omitted (with its token) whenever the private config is absent.
-const homeAssistant = require('./prepare-home-assistant.cjs').homeAssistantMcpServer();
+const homeAssistant = require('./prepare-home-assistant.cjs').homeAssistantMcpServer({ getConfig });
 if (homeAssistant) mcpServers.homeassistant = homeAssistant;
 fs.writeFileSync(output, JSON.stringify({ mcpServers }), { mode: 0o600 });
 fs.chmodSync(output, 0o600);

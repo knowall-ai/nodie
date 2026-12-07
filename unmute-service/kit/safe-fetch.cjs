@@ -10,16 +10,17 @@
  *    nothing is buffered first and checked afterwards.
  *  - Optional TLS trust for self-signed services (custom CA, optionally pinned by fingerprint).
  *  - Errors are KitError with a fixed code, never a URL, body or credential:
- *    bad-url, remote-host, dns-failed, timeout, aborted, too-large, redirect, http-<status>,
- *    tls, network, invalid-response.
+ *    bad-url, bad-request, bad-check, remote-host, private-host, insecure-remote, dns-failed,
+ *    timeout, aborted, too-large, redirect, http-<status>, tls, network, invalid-response,
+ *    unexpected-type.
  *
- * `fetchImpl` is a unit-test seam only (a fake WHATWG fetch): the policy, deadline, redirect and
- * cap rules still apply, but the pinned connection does not. Production code never passes it;
- * tests/conformance exercises the real path against real local servers.
+ * There is no option that skips the policy: `checked` must be a result the kit itself produced
+ * (checkHost / checkedEndpoint) for the same host. Test fakes go through kit/testing.cjs.
  */
 const http = require('node:http');
 const https = require('node:https');
-const { checkHost, pinnedLookup } = require('./hosts.cjs');
+const { checkHost, approvalOf } = require('./hosts.cjs');
+const { SEAMS } = require('./testing.cjs');
 
 const DEFAULT_TIMEOUT_MS = 8000;
 const DEFAULT_MAX_BYTES = 1_000_000;
@@ -76,7 +77,7 @@ function nodeRequest(url, { method, headers, body, maxBytes, lookup, tls, accept
         const finish = (fn, value) => {
             if (settled) return; settled = true;
             abortSignal.removeEventListener('abort', onAbort);
-            if (fn === reject) { req.destroy?.(); res?.destroy?.(); }
+            if (fn === reject) { req?.destroy?.(); res?.destroy?.(); }
             fn(value);
         };
         const onAbort = () => finish(reject, abortSignal.reason instanceof KitError ? abortSignal.reason : new KitError('aborted'));
@@ -85,7 +86,11 @@ function nodeRequest(url, { method, headers, body, maxBytes, lookup, tls, accept
             ...(tls.fingerprint256 ? { checkServerIdentity: (_host, cert) => (cert?.fingerprint256 || '').toUpperCase() === String(tls.fingerprint256).toUpperCase() ? undefined : Object.assign(new Error('certificate fingerprint mismatch'), { code: 'ERR_TLS_CERT_ALTNAME_INVALID' }) } : {}),
             rejectUnauthorized: true
         } : {};
-        const req = request(url, { method, headers, agent: false, ...(lookup ? { lookup } : {}), ...tlsOptions }, incoming => {
+        let req;
+        // An invalid header or method throws synchronously: report a code, never the header.
+        try { req = request(url, { method, headers, agent: false, ...(lookup ? { lookup } : {}), ...tlsOptions }, onResponse); }
+        catch { return finish(reject, new KitError('bad-request')); }
+        function onResponse(incoming) {
             res = incoming;
             const status = res.statusCode;
             if (status >= 300 && status < 400) return finish(reject, new KitError('redirect'));
@@ -102,7 +107,7 @@ function nodeRequest(url, { method, headers, body, maxBytes, lookup, tls, accept
             res.on('aborted', () => finish(reject, new KitError('network')));
             res.on('close', () => finish(reject, new KitError('network'))); // no-op once 'end' settled
             res.on('error', () => finish(reject, new KitError('network')));
-        });
+        }
         req.on('error', error => finish(reject, abortSignal.aborted ? abortSignal.reason : new KitError(tlsError(error) ? 'tls' : 'network')));
         if (abortSignal.aborted) return onAbort();
         abortSignal.addEventListener('abort', onAbort, { once: true });
@@ -152,18 +157,20 @@ async function fetchRequest(url, { method, headers, body, maxBytes, acceptStatus
  *   timeoutMs                      a per-request ceiling inside the deadline (default 8 s)
  *   signal                         an extra AbortSignal (the caller's turn)
  *   maxBytes                       body cap, enforced while streaming (default 1 MB)
- *   allowRemote, allowHosts        network policy (see kit/hosts.cjs)
- *   lookup                         DNS lookup used for the check (tests inject one)
- *   pinned                         an already-checked lookup: skip the policy check and connect with it
+ *   allowRemote, allowHosts,       network policy (kit/hosts.cjs checkHost); allowRemote is the
+ *   httpsForRemote                 owner's switch, passed in by the caller
+ *   checked                        a genuine result of checkHost/checkedEndpoint for this host
+ *                                  (Settings checks once, then calls): connect with its pin
  *   accept                         sets the Accept header
  *   acceptStatus                   statuses besides 2xx returned instead of thrown (array or 'any')
  *   tls                            { ca, fingerprint256 } for a self-signed service
- *   requestImpl, fetchImpl         test seams
  */
 async function safeFetch(input, options = {}) {
-    const { method = 'GET', body, deadline: dl, signal, timeoutMs, maxBytes = DEFAULT_MAX_BYTES, allowRemote = false, allowHosts = [], lookup, pinned, accept, acceptStatus = [], tls, requestImpl, fetchImpl } = options;
+    const { method = 'GET', body, deadline: dl, signal, timeoutMs, maxBytes = DEFAULT_MAX_BYTES, allowRemote = false, allowHosts = [], httpsForRemote = false, checked, accept, acceptStatus = [], tls } = options;
+    const { fetchImpl, requestImpl, lookup } = options[SEAMS] || {};
     const budget = Math.min(Number.isFinite(timeoutMs) ? timeoutMs : DEFAULT_TIMEOUT_MS, dl ? dl.left() : Infinity);
     if (!(budget > 0) || dl?.expired()) throw new KitError('timeout');
+    if (signal?.aborted) throw new KitError('aborted');
     // The clock starts before DNS: one timer for the whole request.
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(new KitError('timeout')), budget);
@@ -174,12 +181,17 @@ async function safeFetch(input, options = {}) {
         let url;
         try { url = new URL(String(input)); } catch { throw new KitError('bad-url'); }
         if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) throw new KitError('bad-url');
-        let connectLookup = pinned || null;
-        if (!pinned) {
+        let connectLookup = null;
+        if (checked !== undefined) {
+            // Checked earlier by the kit, for this very host: connect to what that check approved.
+            const approval = approvalOf(checked);
+            if (!approval || approval.host !== url.hostname.replace(/^\[|\]$/g, '').toLowerCase()) throw new KitError('bad-check');
+            connectLookup = approval.lookup;
+        } else {
             const race = new Promise((_, reject) => { if (controller.signal.aborted) reject(controller.signal.reason); else controller.signal.addEventListener('abort', () => reject(controller.signal.reason), { once: true }); });
-            const checked = await Promise.race([checkHost(url, { allowRemote, allowHosts, ...(lookup ? { lookup } : {}) }), race]);
-            if (checked.refusal) throw new KitError(checked.refusal === 'bad-url' ? 'bad-url' : checked.refusal === 'dns-failed' ? 'dns-failed' : 'remote-host');
-            if (checked.addresses) connectLookup = pinnedLookup(checked.addresses);
+            const result = await Promise.race([checkHost(url, { allowRemote, allowHosts, httpsForRemote, ...(lookup ? { lookup } : {}) }), race]);
+            if (result.refusal) throw new KitError(['bad-url', 'dns-failed', 'private-host', 'insecure-remote'].includes(result.refusal) ? result.refusal : 'remote-host');
+            connectLookup = result.lookup;
         }
         const headers = { ...(accept ? { Accept: accept } : {}), ...(options.headers || {}) };
         if (body !== undefined && body !== null && !Object.keys(headers).some(k => k.toLowerCase() === 'content-length')) headers['Content-Length'] = Buffer.byteLength(body);
@@ -210,11 +222,32 @@ function fetchLike(defaults = {}) {
 }
 
 /**
- * Drop-in for #158's interim lib/pinned-fetch.js: fetchLike over an already-checked lookup
- * (from checkedEndpoint), so the connection goes only to the approved addresses.
+ * Drop-in for #158's lib/pinned-fetch.js: fetchLike bound to one genuine check result (from
+ * checkedEndpoint), so the connection goes only to the host and addresses that were approved.
+ * Anything else (a bare lookup function, null) is refused when the fetch is made.
  */
-function pinnedFetch(lookup, { timeoutMs = 5000, maxBytes = 1024 * 1024, requestImpl } = {}) {
-    return fetchLike({ timeoutMs, maxBytes, requestImpl, pinned: lookup || ((host, opts, cb) => require('node:dns').lookup(host, opts, cb)) });
+function pinnedFetch(checked, { timeoutMs = 5000, maxBytes = 1024 * 1024, ...rest } = {}) {
+    if (!approvalOf(checked)) throw new KitError('bad-check');
+    return fetchLike({ timeoutMs, maxBytes, checked, ...(rest[SEAMS] ? { [SEAMS]: rest[SEAMS] } : {}) });
 }
 
-module.exports = { KitError, deadline, safeFetch, safeJson, fetchLike, pinnedFetch, DEFAULT_TIMEOUT_MS, DEFAULT_MAX_BYTES };
+const MAGIC = {
+    'image/jpeg': bytes => bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff,
+    'image/png': bytes => bytes.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])),
+    'image/gif': bytes => bytes.subarray(0, 4).toString('latin1') === 'GIF8',
+    'image/webp': bytes => bytes.subarray(0, 4).toString('latin1') === 'RIFF' && bytes.subarray(8, 12).toString('latin1') === 'WEBP'
+};
+/**
+ * A binary download (a camera snapshot): safeFetch, then the declared content type and the
+ * file's own first bytes must both be one of `types`. Resolves { type, bytes }; otherwise
+ * KitError('unexpected-type'). Supported types: image/jpeg, image/png, image/gif, image/webp.
+ */
+async function safeBinary(input, { types = ['image/jpeg', 'image/png'], ...options } = {}) {
+    for (const type of types) if (!MAGIC[type]) throw new TypeError(`safeBinary: unsupported type ${type}`);
+    const res = await safeFetch(input, { accept: types.join(', '), ...options });
+    const declared = String(res.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+    if (!types.includes(declared) || !MAGIC[declared](res.bytes)) throw new KitError('unexpected-type');
+    return { type: declared, bytes: res.bytes };
+}
+
+module.exports = { KitError, deadline, safeFetch, safeJson, safeBinary, fetchLike, pinnedFetch, DEFAULT_TIMEOUT_MS, DEFAULT_MAX_BYTES };

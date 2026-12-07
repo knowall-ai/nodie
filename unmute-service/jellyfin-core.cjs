@@ -6,6 +6,8 @@
 const os = require('node:os');
 const path = require('node:path');
 const kit = require('./kit/index.cjs');
+// Unit-test fakes reach the transport only through the kit's test seams.
+const { seams } = require('./kit/testing.cjs');
 
 const DEFAULT_CONFIG_PATH = path.join(os.homedir(), '.config/nodie/jellyfin.json');
 const ID = /^[0-9a-f]{32}$/i;
@@ -151,7 +153,7 @@ function createJellyfin({ config, fetchImpl, lookup, timeoutMs = 4000, onHandoff
         const url = new URL(cfg.url + pathname);
         for (const [key, value] of Object.entries(params)) if (value !== undefined && value !== null && value !== '') url.searchParams.set(key, String(value));
         try {
-            return await kit.safeJson(url, { headers: { Authorization: `MediaBrowser Client="Nodie", Device="Nodie", DeviceId="nodie-voice", Version="1.1.0", Token="${cfg.apiKey}"` }, signal, deadline: cfg.deadline, timeoutMs, maxBytes: MAX_BODY, allowRemote: remoteOk(), ...(lookup ? { lookup } : {}), ...(fetchImpl ? { fetchImpl } : {}) });
+            return await kit.safeJson(url, { headers: { Authorization: `MediaBrowser Client="Nodie", Device="Nodie", DeviceId="nodie-voice", Version="1.1.0", Token="${cfg.apiKey}"` }, signal, deadline: cfg.deadline, timeoutMs, maxBytes: MAX_BODY, allowRemote: remoteOk(), ...seams({ fetchImpl, lookup }) });
         } catch (error) { throw new JellyfinError(jellyfinCode(error?.code)); }
     }
     /** Jellyfin 10.9 moved some per-user routes; try each route, falling through only on 404. */
@@ -252,7 +254,7 @@ function createJellyfin({ config, fetchImpl, lookup, timeoutMs = 4000, onHandoff
 const DEFINITIONS = TOOLS.map(tool => kit.defineTool({ ...tool, effect: 'read', sensitivity: 'household' }));
 /** The tool host both voice modes serve: one deadline per call below Unmute's 10 s limit. */
 function createJellyfinHost(client) {
-    return kit.createToolHost({ id: 'jellyfin', tools: DEFINITIONS, call: (name, args, ctx) => client.call(name, args, ctx) });
+    return kit.createToolHost({ id: 'jellyfin', trust: TRUST, maxChars: MAX_OUTPUT, tools: DEFINITIONS, call: (name, args, ctx) => client.call(name, args, ctx), timeoutResult: () => ({ status: 'unavailable', reason: 'Jellyfin took too long to answer.', note: 'Do not guess what is in the library.' }) });
 }
 
 module.exports = { DEFAULT_CONFIG_PATH, TOOLS, DEFINITIONS, createJellyfinHost, TRUST, MAX_OUTPUT, JellyfinError, createJellyfin, loadConfig, configFromEnv, validConfig, validArgs, normaliseArgs, summary, overview, bounded, playbackHandoff };

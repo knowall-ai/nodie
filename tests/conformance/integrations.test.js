@@ -12,7 +12,10 @@ const { execFileSync } = require('node:child_process');
 const { SECRET, CANARY, fakeService, callBridge, callLocal, strings, UNSAFE } = require('./harness.cjs');
 
 const FIXTURES = fs.readdirSync(path.join(__dirname, 'fixtures')).filter(f => f.endsWith('.cjs')).sort().map(f => require(`./fixtures/${f}`));
-const PUBLIC = '203.0.113.9'; // TEST-NET-3: a public address that routes nowhere
+// Documentation addresses. PUBLIC and FAKE_PUBLIC are routed to the fake service by the test-only
+// router (preload.cjs) where a check needs it: a request that skipped the host check then lands on
+// the fake, and the check sees it. UNROUTED really goes nowhere.
+const PUBLIC = '203.0.113.9', FAKE_PUBLIC = '203.0.113.10', UNROUTED = '198.51.100.7';
 const DEADLINE_MS = 9500;     // Unmute kills a tool call at 10 s, process start included
 const hasOpenssl = (() => { try { execFileSync('openssl', ['version'], { stdio: 'ignore' }); return true; } catch { return false; } })();
 
@@ -37,8 +40,9 @@ describe('integration conformance', { concurrency: true }, () => {
             const tls = fixture.tls ? certificateFor(fixture.internetHost, work) : null;
             const fake = await fakeService(fixture.respond, tls ? { tls: { key: tls.key, cert: tls.cert } } : {});
             const internet = fixture.network === 'internet';
-            // An internet API's host resolves to the fake for the first lookup and to a public address after.
-            const routing = internet ? { dns: { [fixture.internetHost]: ['127.0.0.1', PUBLIC] }, ports: { [fixture.internetHost]: fake.port } } : {};
+            // An internet API's host resolves to a public address that is routed to the fake for the first
+            // lookup, and to an unrouted public address after (a rebinding attempt).
+            const routing = internet ? { dns: { [fixture.internetHost]: [FAKE_PUBLIC, UNROUTED] }, ports: { [fixture.internetHost]: fake.port }, routes: [FAKE_PUBLIC] } : {};
             const extraEnv = tls ? { NODE_EXTRA_CA_CERTS: tls.file } : {};
             const runtime = { ...fixture, extraEnv };
             let stderr = '';
@@ -62,27 +66,29 @@ describe('integration conformance', { concurrency: true }, () => {
 
             await t.test('refuses public addresses without connecting', { skip: internet ? 'an internet API names its one host; nothing else is reachable' : false }, async () => {
                 fake.reset('normal');
-                for (const base of [`http://${PUBLIC}:9`, 'http://media.example.com', `http://rebind-public:${fake.port}`]) {
-                    const out = await bridge(readName, readArgs, { base, dns: { 'rebind-public': [PUBLIC, PUBLIC] } });
-                    assert.ok(!fixture.ok(out.result), `${base} must be refused`);
-                    assert.ok(out.ms < 5000, `${base} refused quickly (${out.ms} ms)`);
+                // Each address is routed to the fake: a bridge that skipped the check would be answered,
+                // and the fake would see the request.
+                const dns = { 'media.example.com': [PUBLIC, PUBLIC], 'public-name': [PUBLIC, PUBLIC] };
+                for (const base of [`http://${PUBLIC}:${fake.port}`, `http://media.example.com:${fake.port}`, `http://public-name:${fake.port}`]) {
+                    const out = await bridge(readName, readArgs, { base, dns, routes: [PUBLIC] });
+                    assert.ok(!fixture.ok(out.result), `${base} must be refused: ${out.text.slice(0, 200)}`);
+                    assert.equal(fake.requests.length, 0, `${base} was contacted`);
                 }
-                assert.equal(fake.requests.length, 0);
             });
 
             await t.test('connects only to the address that passed the check (DNS rebinding)', async () => {
                 fake.reset('normal');
-                const out = internet ? await bridge(readName, readArgs) : await bridge(readName, readArgs, { base: `http://rebind-host:${fake.port}`, dns: { 'rebind-host': ['127.0.0.1', PUBLIC] } });
+                const out = internet ? await bridge(readName, readArgs) : await bridge(readName, readArgs, { base: `http://rebind-host:${fake.port}`, dns: { 'rebind-host': ['127.0.0.1', UNROUTED] } });
                 assert.ok(fixture.ok(out.result), 'pinned to the checked address: ' + out.text.slice(0, 200));
-                assert.ok(out.ms < 5000, `no second lookup sent it to ${PUBLIC} (${out.ms} ms)`);
+                assert.ok(out.ms < 5000, `no second lookup sent it to ${UNROUTED} (${out.ms} ms)`);
             });
 
             await t.test('refuses redirects', async () => {
                 fake.reset('redirect');
                 const out = await bridge(readName, readArgs);
-                assert.ok(!fixture.ok(out.result));
-                const seen = fake.requests.map(r => `${r.method} ${r.path}`);
-                assert.equal(new Set(seen).size, seen.length, 'no request was repeated by following a redirect');
+                // The 3xx body is a valid answer, so only refusing the redirect itself fails here.
+                assert.ok(!fixture.ok(out.result), 'a redirect is not an answer: ' + out.text.slice(0, 200));
+                assert.ok(!fake.requests.some(r => r.path.startsWith('/followed')), 'the redirect was not followed');
             });
 
             await t.test('cuts an oversized streamed body with no content-length', async () => {
@@ -132,6 +138,15 @@ describe('integration conformance', { concurrency: true }, () => {
                         assert.ok(!fixture.writeSent(fake.requests), `${name} (${label}) sent a change`);
                     }
                 }
+            });
+
+            await t.test('a write with a fresh turn the intent check allows is sent', { skip: fixture.allowedWrite ? false : 'no write tools' }, async () => {
+                const [name, args, utterance] = fixture.allowedWrite;
+                fake.reset('normal');
+                const env = { NODIE_HA_TURN: JSON.stringify({ utterance, previousUser: '', previousAssistant: '', at: Date.now() / 1000 }) };
+                const out = await bridge(name, args, { env });
+                assert.ok(fixture.writeSent(fake.requests), `${name} was not sent: ${out.text.slice(0, 300)}`);
+                assert.ok(fixture.writeOk(out.result), out.text.slice(0, 300));
             });
 
             await t.test('logs carry no secrets, addresses or external text', () => {

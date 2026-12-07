@@ -10,6 +10,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { loadHomeAssistantConfig } = require('./home-assistant.cjs');
+const { allowRemoteConnections } = require('./kit/hosts.cjs');
 
 function remove(output = path.join(__dirname, 'generated/mcp.json')) {
     let existing;
@@ -21,10 +22,13 @@ function remove(output = path.join(__dirname, 'generated/mcp.json')) {
     return true;
 }
 const DEFAULT_CONFIG = path.join(os.homedir(), '.config/nodie/home-assistant.json');
-/** The MCP server entry for generated/mcp.json, or null when no private config exists. */
-function homeAssistantMcpServer({ configPath = DEFAULT_CONFIG, host } = {}) {
+/**
+ * The MCP server entry for generated/mcp.json, or null when no private config exists.
+ * getConfig: Nodie's configuration (.env); the owner's remote switch is read from it, not from process.env.
+ */
+function homeAssistantMcpServer({ configPath = DEFAULT_CONFIG, host, getConfig = name => process.env[name] } = {}) {
     const config = loadHomeAssistantConfig(configPath);
-    return config ? homeAssistantServerEntry(config, host) : null;
+    return config ? homeAssistantServerEntry(config, host, { allowRemote: allowRemoteConnections(getConfig) }) : null;
 }
 /** The entry for a validated {url, token, exclude} (also used by Settings → Connections). */
 function homeAssistantServerEntry(config, host, { allowRemote = false } = {}) {
@@ -33,7 +37,7 @@ function homeAssistantServerEntry(config, host, { allowRemote = false } = {}) {
     else if (host) url.hostname = host;
     return { command: 'node', args: ['/app/nodie/home-assistant-mcp.cjs'], env: {
         HA_URL: url.toString().replace(/\/$/, ''), HA_TOKEN: config.token, HA_EXCLUDE: JSON.stringify(config.exclude), ...(config.music ? { HA_MUSIC: JSON.stringify(config.music) } : {}),
-        ...(allowRemote || ['1', 'true', 'yes'].includes(String(process.env.NODIE_ALLOW_REMOTE_AI || '').toLowerCase()) ? { HA_ALLOW_REMOTE: '1' } : {}),
+        ...(allowRemote ? { HA_ALLOW_REMOTE: '1' } : {}),
         // Default: expanded by Unmute's MCP manager from the backend's own LLM settings. Empty means
         // every device change is refused (fail closed); override with NODIE_HA_INTENT_LLM_URL/MODEL.
         HA_INTENT_LLM_URL: process.env.NODIE_HA_INTENT_LLM_URL || '${KYUTAI_LLM_URL}', HA_INTENT_LLM_MODEL: process.env.NODIE_HA_INTENT_LLM_MODEL || '${KYUTAI_LLM_MODEL}',

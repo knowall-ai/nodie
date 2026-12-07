@@ -45,7 +45,7 @@ A loopback URL is rewritten to `host.docker.internal` (mapped to the Docker host
 
 === Privacy and limits
 
-* *Local network only.* The client contacts only loopback, private-range (10.x, 172.16-31.x, 192.168.x), `.local` or single-label hosts that resolve to private addresses. Anything else is refused without a request, in config generation and again at every call. Set `NODIE_ALLOW_REMOTE_AI=1` only if you really want to allow other hosts, as for the speech and model services.
+* *Local network only.* The client contacts only addresses on this computer or the home network: a name is looked up on every call and allowed when every answer is private (`.local`, `.lan`, `.home.arpa`, single-label and container names all work). A public IP address is refused when the config is generated, and anything that resolves publicly is refused at every call. Set `NODIE_ALLOW_REMOTE_CONNECTIONS=1` only if you really want to allow other hosts (`NODIE_ALLOW_REMOTE_AI=1` also counts).
 * Keys and passwords are sent only in request headers, never in URLs, results, logs or errors. In Unmute mode they live in the private generated `mcp.json` (mode 600) and are removed from the bridge's environment after start-up.
 * No redirects are followed, every request has a timeout (4 seconds), response bodies over 2 MB are rejected, and every external field is validated; states are mapped to fixed words.
 * Download names are untrusted data. Results are framed as untrusted reference data, names are stripped of control characters and markup and length-limited, and the system prompt tells Nod.ie never to follow anything written in them. Logs record short codes only, never names.
