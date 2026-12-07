@@ -33,11 +33,11 @@ const statusCode = response => response.status === 401 || response.status === 40
 const { FIELD_KINDS, validateFields } = require('../kit/config.cjs');
 // 'live': a read-only check the app itself runs (ctx.live[id](signal)), for a connection with no bridge.
 const PROBES = Object.freeze(['voice', 'memory', 'tool', 'feed', 'node', 'sofa', 'media', 'youtube', 'live']);
-// What the shared Settings form can show. A list is one text box, one item per line (or comma-separated);
+// What the shared Settings form can show. A list is one text box, one item per line;
 // groups and several instances live in the setup file (settings.extras).
 const FORM_KINDS = Object.freeze(['address', 'url', 'text', 'secret', 'certificate', 'number', 'integer', 'boolean', 'enum', 'time', 'time-range', 'list']);
-/** A list field's form text ("a, b" or one per line) as the array validateFields expects; arrays pass through. */
-// One item per line. Commas stay inside an item: album and place names often have them.
+/** A list field's form text (one item per line) as the array validateFields expects; arrays pass through.
+ *  Commas stay inside an item: album and place names often have them. */
 const formList = value => { if (typeof value !== 'string') return value; const items = value.split(/\r?\n/).map(item => item.trim()).filter(Boolean); return items.length ? items : ''; };
 /** How the store keeps a list field: one item per line, the same text the form shows. */
 const listText = value => Array.isArray(value) ? value.map(item => String(item).trim()).filter(Boolean).join('\n') : String(value);
