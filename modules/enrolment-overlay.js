@@ -265,11 +265,19 @@ class EnrolmentOverlay {
         this.count = this.el('p', { class: 'enrol-count', text: `0 of ${target}` });
         // The camera takes the whole screen, where Nodie's own picture normally is, with a face-shaped
         // outline over it: white until a usable face is inside it, then green. (A status light, not focus.)
-        this.disc = this.el('div', { class: 'enrol-view', 'data-outline': 'neutral' }, this.video, this.svg(EnrolmentOverlay.OUTLINE, 'enrol-outline'));
+        // Only the <video> is mirrored (enrolment.css), like a mirror; the outline and the direction cue
+        // are drawn in screen terms on top, so "your left" is the left of the screen, where the
+        // mirrored picture turns. Frames for analysis are drawn from the unflipped video (frame()).
+        const poses = Array.isArray(this.session.facePoses) && this.session.facePoses.length === target ? this.session.facePoses : Array.from({ length: target }, () => 'front');
+        this.cue = this.svg(EnrolmentOverlay.CUE, 'enrol-cue');
+        this.cue.dataset.arrow = 'none'; this.cue.style.setProperty('--reach', '0');
+        this.disc = this.el('div', { class: 'enrol-view', 'data-outline': 'neutral' }, this.video, this.svg(EnrolmentOverlay.OUTLINE, 'enrol-outline'), this.cue);
         this.root.dataset.view = 'camera';
+        this.lastCaptured = 0; this.holdUntil = 0;
+        const tick = pose => { const { arrow, label } = this.flow.poseCue(pose); return this.el('span', { class: 'enrol-pip', 'data-pose': pose }, this.el('span', { class: 'enrol-pip-fill' }), this.el('span', { class: 'enrol-pip-label', text: `${arrow === 'left' ? '← ' : ''}${label}${arrow === 'right' ? ' →' : ''}` }), this.el('span', { class: 'enrol-pip-tick', text: '✓' })); };
         this.stage.append(this.disc, this.el('div', { class: 'enrol-under' },
             this.el('h1', { class: 'enrol-hidden', text: 'Let me see your face' }), this.guidance,
-            this.el('div', { class: 'enrol-progress' }, this.el('div', { class: 'enrol-pips', 'aria-hidden': 'true' }, ...Array.from({ length: target }, () => this.el('span', { class: 'enrol-pip' }))), this.count),
+            this.el('div', { class: 'enrol-progress' }, this.el('div', { class: 'enrol-pips', 'aria-hidden': 'true' }, ...poses.map(tick)), this.count),
             this.el('p', { class: 'enrol-small', text: 'Come within about a metre and a half of the camera, with your face inside the outline. I only keep numbers, never the picture.' }),
             this.actions(this.button('Stop', () => this.go('back')))));
         this.setRing(0); this.capturing = true;
@@ -289,7 +297,12 @@ class EnrolmentOverlay {
         try {
             const scale = Math.min(1, 1280 / video.videoWidth, 720 / video.videoHeight);
             this.canvas.width = Math.max(1, Math.round(video.videoWidth * scale)); this.canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
-            this.canvas.getContext('2d').drawImage(video, 0, 0, this.canvas.width, this.canvas.height);
+            // The frame analysed is the camera's own picture, never the mirrored preview: drawImage reads
+            // the video's pixels (CSS transforms on it do not apply) and the transform is reset to identity,
+            // so left and right in the landmarks are the camera's (lib/enrolment.js POSE_SIGN relies on it).
+            const context = this.canvas.getContext('2d');
+            context.setTransform(1, 0, 0, 1, 0, 0);
+            context.drawImage(video, 0, 0, this.canvas.width, this.canvas.height);
             let blob = await new Promise(resolve => this.canvas.toBlob(resolve, 'image/jpeg', .82));
             if (blob && blob.size > 500000) blob = await new Promise(resolve => this.canvas.toBlob(resolve, 'image/jpeg', .5));
             if (!blob || blob.size > 500000 || generation !== this.generation) return;
@@ -307,16 +320,40 @@ class EnrolmentOverlay {
         if (reply.code !== 'no-face') this.touch();
         this.setRing(reply.captured);
         this.count.textContent = `${reply.captured} of ${reply.target}`;
-        this.guidance.textContent = this.flow.faceGuidance(reply);
+        // A new sample: "Got it" stays up for a moment before the next pose is asked for.
+        const now = Date.now(), got = reply.captured > (this.lastCaptured ?? 0);
+        this.lastCaptured = reply.captured;
+        if (got) this.holdUntil = now + EnrolmentOverlay.GOT_IT_MS;
+        if (got || now >= (this.holdUntil ?? 0)) this.guidance.textContent = got && !reply.done ? this.flow.FACE_GUIDANCE.captured : this.flow.faceGuidance(reply);
+        this.showCue(reply);
         this.disc.dataset.outline = this.flow.outlineState(reply);
         this.disc.dataset.state = ['captured', 'done'].includes(reply.code) ? 'good' : ['no-face', 'multiple', 'different'].includes(reply.code) ? 'wait' : 'look';
         if (reply.done) this.celebrate('That’s your face learned');
+    }
+    /**
+     * The direction cue for the pose being asked for: an arrow and a target on that side of the screen
+     * (the person's own left or right), whose ring fills as the head turns towards it (reply.reach).
+     * Hidden while the face itself needs sorting out (no face, too far, someone else).
+     */
+    showCue(reply) {
+        const { arrow, label } = this.flow.poseCue(reply.pose);
+        const reach = Number.isFinite(reply.reach) ? Math.min(1, Math.max(0, reply.reach)) : 0;
+        this.cue.dataset.arrow = arrow || 'none';
+        // While "Got it" is up the next pose's cue waits, so the two are never on screen together.
+        this.cue.dataset.active = String(Boolean(reply.usable) && !reply.done && Date.now() >= (this.holdUntil ?? 0));
+        this.cue.dataset.wrong = String(reply.code === 'wrong-way');
+        this.cue.style.setProperty('--reach', reach.toFixed(2));
+        for (const text of this.cue.querySelectorAll('.enrol-cue-label')) text.textContent = label;
+        // The tick for the pose being asked for fills the same way.
+        const current = this.root?.querySelector('.enrol-pip.next');
+        this.root?.querySelectorAll('.enrol-pip').forEach(pip => pip.style.setProperty('--reach', pip === current && reply.usable ? reach.toFixed(2) : '0'));
     }
     /** The ring closes and a tick draws itself, then the guide moves on. */
     celebrate(text) {
         clearInterval(this.frameTimer); this.frameTimer = null; clearTimeout(this.clipTimer); clearTimeout(this.advanceTimer);
         this.guidance.textContent = text;
         this.disc.dataset.state = 'done'; if (this.disc.dataset.outline) this.disc.dataset.outline = 'good';
+        if (this.cue?.isConnected) this.cue.dataset.active = 'false';
         this.advanceTimer = setTimeout(() => this.go('captured'), 1500);
     }
 
@@ -538,10 +575,26 @@ EnrolmentOverlay.ICONS = {
     alert: '<svg viewBox="0 0 24 24"><path d="M12 4l9 16H3L12 4z"/><path d="M12 10v4.500M12 17.500v.01"/></svg>'
 };
 EnrolmentOverlay.IDLE_MS = 90000;
+/** How long "Got it" stays up after a face sample before the next pose is asked for. */
+EnrolmentOverlay.GOT_IT_MS = 1100;
 // A face shape (wider at the brow, narrower at the chin) in a 1600 by 900 picture, the shade around
 // it, and the tick drawn when the step is finished.
 EnrolmentOverlay.FACE = 'M800 110C908 110 965 200 965 315C965 455 887 560 800 560C713 560 635 455 635 315C635 200 692 110 800 110Z';
 EnrolmentOverlay.OUTLINE = `<svg viewBox="0 0 1600 900" preserveAspectRatio="xMidYMid slice"><path class="enrol-shade" fill-rule="evenodd" d="M-800 -450H2400V1350H-800Z${EnrolmentOverlay.FACE}"/><path class="enrol-face-line" d="${EnrolmentOverlay.FACE}"/><path class="enrol-face-tick" pathLength="100" d="M738 340l46 46 84-92"/></svg>`;
+/**
+ * The direction cue, in the outline's own 1600x900 frame so it lines up with it: for each side an
+ * arrow from beside the face outline out towards a target, the target's progress ring (filled by
+ * --reach) and the label under it. Only the side asked for is shown (data-arrow). Screen-left is the
+ * person's left as they face the screen; the cue is never mirrored, so the text stays readable.
+ */
+EnrolmentOverlay.CUE = (() => {
+    const side = (name, x, dir) => `<g class="enrol-cue-side enrol-cue-${name}">`
+        + `<path class="enrol-cue-arrow" d="M${800 + dir * 210} 335H${x - dir * 150}M${x - dir * 225} 255L${x - dir * 145} 335L${x - dir * 225} 415"/>`
+        + `<circle class="enrol-cue-track" cx="${x}" cy="335" r="78"/><circle class="enrol-cue-fill" cx="${x}" cy="335" r="78" pathLength="100" transform="rotate(-90 ${x} 335)"/>`
+        + `<circle class="enrol-cue-dot" cx="${x}" cy="335" r="22"/>`
+        + `<text class="enrol-cue-label" x="${x}" y="485" text-anchor="middle"></text></g>`;
+    return `<svg viewBox="0 0 1600 900" preserveAspectRatio="xMidYMid slice">${side('left', 255, -1)}${side('right', 1345, 1)}</svg>`;
+})();
 if (typeof window !== 'undefined') {
     window.EnrolmentOverlay = EnrolmentOverlay;
     window.addEventListener('DOMContentLoaded', () => {

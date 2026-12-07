@@ -538,7 +538,7 @@ function start() {
     void roomLights.recover();
     handle('room-options', async () => ({ ...(await roomLights.rooms()), room: config().NODIE_ROOM || '' }), true);
     const enrolment = new (require('./lib/enrolment').Enrolment)({
-        lights: roomLights,
+        lights: roomLights, cameraMirrored: () => config().CAMERA_MIRRORED,
         faceStore: faces.store, speakerStore: speakerRecognition.store, people, memoryOptions, serial: identityChange, record: event => recorder.record(event),
         analyseFace: (image, signal) => (enrolWorker ||= new (require('./lib/face-worker').FaceWorker)()).analyse(image, signal),
         closeFace: () => { enrolWorker?.close(); enrolWorker = null; },
