@@ -136,7 +136,8 @@ test('local voice: the real skill runs the intent check; a refusal changes nothi
         const { reply } = await v.push('Turn the lounge lights off');
         assert.equal(intents.length >= 1, true, 'the intent check ran');
         assert.equal(intents[0].turn.utterance, 'Turn the lounge lights off'); assert.equal(intents[0].turn.how, 'push-to-talk');
-        assert.deepEqual(intents[0].proposal.devices.sort(), ['Ceiling light (Lounge)', 'Floor lamp (Lounge)']);
+        assert.deepEqual(intents[0].proposal.devices.sort(), ['Ceiling light (light, Lounge)', 'Floor lamp (light, Lounge)']);
+        assert.deepEqual(intents[0].proposal.requested, { target: 'lounge lights', all: true });
         assert.ok(haLogs.some(l => l.event === 'home-assistant.tool'), 'logged as usual');
         if (allowed) {
             assert.equal(reply, 'The lounge lights are off.'); assert.deepEqual(fake.services.sort(), ['turn_off:light.lounge_ceiling', 'turn_off:light.lounge_lamp']);
@@ -155,4 +156,41 @@ test('local voice: the same confirmed command twice in a row is answered both ti
     assert.equal((await ask()).reply, 'The lounge lights are off.');
     assert.equal(skill.calls.length, 2);
     assert.ok(!v.logs.some(l => l.event === 'voice.repeat-suppressed'));
+});
+
+test('production-shaped push ask: the real intent check sees each device\'s kind and room and how the request was read', async () => {
+    // Lounge lights whose names do not say "light" (common in Home Assistant), as on the TV where every request was refused.
+    const states = new Map([['light.sofa', { state: 'on', attributes: { friendly_name: 'Sofa' } }], ['light.corner', { state: 'on', attributes: { friendly_name: 'Corner' } }]]);
+    const services = [], sent = [], logs = [];
+    const out = id => ({ entity_id: id, state: states.get(id).state, attributes: states.get(id).attributes, last_changed: new Date().toISOString() });
+    const fetchImpl = async (url, options = {}) => {
+        const p = new URL(url).pathname;
+        if (p === '/api/chat') {
+            // The intent model, as the skill really calls it (kit checkTurnIntent): allowed only when the request shows
+            // the devices are what was asked for: every one is a light in the requested room, read from a push-to-talk turn.
+            const body = JSON.parse(options.body); sent.push(body);
+            const data = JSON.parse(body.messages[1].content);
+            const allowed = /pressed a push-to-talk button/.test(body.messages[0].content) && /whatever each device is called/.test(body.messages[0].content)
+                && data.untrustedRequest?.target === 'lounge lights' && data.untrustedRequest.all === true
+                && data.untrustedDeviceNames.length === 2 && data.untrustedDeviceNames.every(name => /\(light, Lounge\)$/.test(name));
+            return Response.json({ message: { content: JSON.stringify({ allowed }) } });
+        }
+        if (p === '/api/states') return Response.json([...states.keys()].map(out));
+        if (p === '/api/template') return Response.json([...states.keys()].map(id => [id, 'Lounge']));
+        if (p.startsWith('/api/states/')) return Response.json(out(p.split('/').pop()));
+        const service = p.match(/^\/api\/services\/(\w+)\/(\w+)$/);
+        if (service) { const body = JSON.parse(options.body); services.push(`${service[2]}:${body.entity_id}`); states.get(body.entity_id).state = service[2] === 'turn_off' ? 'off' : 'on'; return Response.json([]); }
+        return new Response('', { status: 404 });
+    };
+    const skill = new HomeAssistantSkill({ load: () => ({ url: 'http://127.0.0.1:8123', token: 'synthetic-token-abcdefghijklmnopqrstuvwxyz', exclude: [] }), fetchImpl, sleep: async () => {}, logger: { write: (level, event, fields = {}) => logs.push({ event, ...fields }) } });
+    const v = localVoice({ homeAssistant: skill, values: { LOCAL_LLM_MODEL: 'qwen3.5:9b' } });
+    const { reply } = await v.push('Turn the lounge lights off.');
+    assert.equal(reply, 'The lounge lights are off.');
+    assert.deepEqual(services.sort(), ['turn_off:light.corner', 'turn_off:light.sofa']);
+    assert.equal(sent.length, 1); assert.equal(sent[0].model, 'qwen3.5:9b'); assert.equal(sent[0].think, false);
+    assert.equal(JSON.parse(sent[0].messages[1].content).currentUtterance, 'Turn the lounge lights off.');
+    // The trace: codes and counts only, never the words, names or rooms.
+    const trace = logs.find(l => l.event === 'home-assistant.intent-check');
+    assert.deepEqual({ ...trace, ms: undefined }, { event: 'home-assistant.intent-check', action: 'turn_off', source: 'push-to-talk', state: 'utt', count: 2, total: 1, outcome: 'request-all', status: 'allowed', ms: undefined });
+    assert.doesNotMatch(JSON.stringify(logs), /lounge|sofa|corner|turn the/i);
 });
