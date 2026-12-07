@@ -14,11 +14,29 @@ Use *Clear recent conversation* under Settings → Privacy (desktop or TV) to er
 
 == Unmute memory writing
 
-The streaming voice bridge exposes bounded `search_memories` and `save_memory` tools. The latter stores a concise user-supplied fact under a person or topic name. An exact-name/alias search precedes each save: a unique existing memory receives appended notes, while a missing name creates a memory. Multiple matches require clarification. Existing properties and relationships remain intact; corrections are appended and do not erase older statements.
+The streaming voice bridge exposes bounded `search_memories` and `save_memory` tools. The latter stores a concise user-supplied fact under a person or topic name, and only when asked to (see Authorisation below). An exact-name/alias search precedes each save: a unique existing memory receives appended notes, while a missing name creates a memory. Multiple matches require clarification. Existing properties and relationships remain intact; corrections are appended and do not erase older statements.
 
-Names are limited to 160 characters, facts to 1,500 characters and accumulated notes to 12,000 characters. Identical fact lines are idempotent. Writes are serialized within the bridge process; unrelated external graph writers are not coordinated. No delete, arbitrary property, relationship-write or Cypher tool is exposed. The voice prompt requires a successful `saved` result before acknowledging persistence. A timeout after a mutation reports `unknown`, never success, and must not trigger an automatic retry. Model compliance remains a limitation; tool results are the evidence of persistence.
+Names are limited to 160 characters, facts to 600 characters and accumulated notes to 12,000 characters. Identical fact lines are idempotent. Writes are serialized within the bridge process; unrelated external graph writers are not coordinated. No delete, arbitrary property, relationship-write or Cypher tool is exposed. The voice prompt requires a successful `saved` result before acknowledging persistence. A timeout after a mutation reports `unknown`, never success, and must not trigger an automatic retry. Model compliance remains a limitation; tool results are the evidence of persistence.
 
-The running bridge needs a Neo4j account with create/update permission. Its legacy filename `reverie-readonly.cjs` is retained for compatibility with existing mounts; the bridge now permits the bounded save operation. Memory contents and tool arguments stay out of diagnostic logs. Clearing conversation history does not erase graph memories.
+=== Authorisation
+
+`save_memory` is the only durable write the conversation model can reach, so it is authorised like Home Assistant device control. Before any memory connection is opened, the bridge (`unmute-service/reverie-bridge.cjs`) checks the backend's own latest genuine user utterance, published by `home_assistant_context.py` from chat history and never by the model. The utterance must use a remember-style word, and a fail-closed check by the conversation's own LLM (`turn-intent.cjs`, shared with Home Assistant) must confirm that it addresses Nod.ie by name, explicitly asks her to remember or save something, and that the proposed note says only that. A direct answer to her clarifying question also counts ("Nod.ie, remember Sam's surname", "Which Sam?", "Sam Smith"), but only when the previous genuine utterance made the remember request within the last 30 seconds and she replied in between.
+
+The checker sees exactly the note that is stored. Name and fact are cleaned once (control characters, `<`, `>` and backticks removed, whitespace collapsed), and that same string is both judged and written. A fact longer than 600 characters is refused before the check, so no unjudged tail can be stored.
+
+Television and background speech, quotations, tool results, titles, camera text, logs and recalled memories never authorise a save. A refused save returns `not-saved` with a reason telling the model that nothing was saved. If the checker is missing, slow, unavailable or gives a malformed answer, or the published turn is missing or older than 30 seconds, the save is refused. Unmute streaming has no push-to-talk signal, so the name is required.
+
+Residual risk: the check judges the words, not who spoke them. Television or film dialogue, or an utterance merged with someone else's speech, that literally says "Nod.ie, remember that ..." is a genuine user-role transcript and can pass, exactly as it could for a Home Assistant change. The impact is a durable note that is recalled into later conversations, but it is tagged with its source and time so it can be found and removed. The mitigations are dropping un-addressed or overheard speech before it reaches chat history (the transcript filtering work in #121) and reviewing voice-tagged notes in bulk.
+
+The checker defaults to the backend's `KYUTAI_LLM_URL` and `KYUTAI_LLM_MODEL`. Set `NODIE_MEMORY_INTENT_LLM_URL` and `NODIE_MEMORY_INTENT_LLM_MODEL` when running `prepare-memory.cjs` to use another model.
+
+Each note line written by voice ends with a tag such as `[source=voice at=2026-12-07T19:30:00Z]` (UTC). This lets voice-written notes be reviewed and removed in bulk. Facts that contain a `[source=` tag are rejected so a note cannot forge one, and a fact that is already present, with or without its tag, is not added again.
+
+Local mode has no memory-write tool; it only recalls.
+
+=== Deployment
+
+The running bridge needs a Neo4j account with create/update permission. The bridge was renamed from `reverie-readonly.cjs`, which was never read-only, to `reverie-bridge.cjs`. `prepare-memory.cjs` now writes the new path. A thin `reverie-readonly.cjs` entry point remains, mounted by the Compose files, so a `generated/mcp.json` written before the rename still starts the same gated bridge until `prepare-memory.cjs` is re-run. Memory contents and tool arguments stay out of diagnostic logs. Clearing conversation history does not erase graph memories.
 
 An unconfirmed mutation pauses further saves in that bridge process, preventing another read-modify-write from racing a possibly running request. Check stored notes and restart the bridge only after the upstream operation has settled. Mutation requests have a seven-second deadline to accommodate local embedding work; this is not proof of database cancellation.
 

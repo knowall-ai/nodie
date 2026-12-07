@@ -79,23 +79,72 @@ test('the gate: while away nothing may capture; a due automatic start waits for 
 });
 
 test('main process holds presence; its gate refuses capture while away', () => {
-    const blocked = []; const gate = new PresenceGate({ onBlocked: source => blocked.push(source) });
+    const blocked = []; const gate = new PresenceGate({ onBlocked: source => blocked.push(source), visible: true });
     assert.equal(gate.value, 'here'); assert.equal(gate.mayCapture('voice-service'), true);
     assert.equal(gate.set('away'), true); assert.equal(gate.set('away'), false);
     assert.equal(gate.mayCapture('voice-service'), false); assert.equal(gate.mayCapture('permission'), false);
     assert.deepEqual(blocked, ['voice-service', 'permission']);
     assert.throws(() => gate.set('gone'), /away or here/); assert.equal(gate.value, 'away');
     gate.set('here'); assert.equal(gate.mayCapture('enrolment'), true);
-    // main.js: the replay channel and the permission backstop use the gate.
+    // main.js: the replay channel and the permission backstops use the gate.
     const main = fs.readFileSync('main.js', 'utf8');
     assert.match(main, /handle\('presence-get', \(\) => presenceGate\.value\)/);
     assert.match(main, /permission === 'media' && presenceGate\.mayCapture\('permission'\)/);
+    assert.match(main, /setPermissionCheckHandler\([^\n]*&& !presenceGate\.away\);/, 'permission checks are refused while away too');
+});
+
+test('two reasons: here only when the launcher says here and her window is visible; a fresh gate is away (fail closed)', () => {
+    const changes = []; const gate = new PresenceGate({ onChange: (value, reason) => changes.push(`${value}:${reason}`) });
+    assert.equal(gate.value, 'away', 'no window seen yet');
+    assert.equal(gate.held, true);
+    assert.equal(gate.setWindow(true), true); assert.equal(gate.value, 'here');
+    assert.equal(gate.setWindow(true), false, 'repeats are no-ops');
+    gate.set('away'); gate.setWindow(false); gate.set('here');
+    assert.equal(gate.value, 'away', 'launcher here behind a hidden window stays away');
+    gate.setWindow(true);
+    assert.deepEqual(changes, ['here:window', 'away:launcher', 'here:window'], 'told once per effective change, with the reason');
+});
+
+test('main drops audio and frames from the page while away, logging once per source per away', async () => {
+    const dropped = []; const gate = new PresenceGate({ visible: true, onDropped: source => dropped.push(source) });
+    let ran = 0;
+    const handler = gate.guard('voice-turn', { failure: { code: 'off-screen' } }, async audio => { ran++; return { transcript: String(audio.length) }; });
+    assert.deepEqual(await handler([1, 2]), { transcript: '2' });
+    gate.setWindow(false);
+    for (let i = 0; i < 3; i++) assert.deepEqual(await handler([1, 2]), { failure: { code: 'off-screen' } });
+    assert.equal(ran, 1, 'nothing is processed while away');
+    assert.equal(gate.guard('journal-frame', null, () => assert.fail('frame processed'))('jpeg'), null);
+    assert.deepEqual(dropped, ['voice-turn', 'journal-frame'], 'logged once per source, code only');
+    gate.setWindow(true); gate.set('away');
+    await handler([1]);
+    assert.deepEqual(dropped, ['voice-turn', 'journal-frame', 'voice-turn'], 'a new away period logs again');
+    // main.js wires every capture-derived handler through the guard.
+    const main = fs.readFileSync('main.js', 'utf8');
+    for (const channel of ['face-analyse', 'journal-frame', 'vision-analyse', 'voice-turn', 'speaker-analyse', 'enrol-face-frame', 'enrol-voice-clip'])
+        assert.match(main, new RegExp(`handle(?:Avatar)?\\('${channel}',\\s*presenceGate\\.guard\\('${channel}'`), channel);
+});
+
+test('followWindow: hide, minimise and destroy are away; show, restore and focus re-evaluate', () => {
+    const { EventEmitter } = require('node:events');
+    const { followWindow } = require('../../lib/presence');
+    const win = Object.assign(new EventEmitter(), { visible: false, minimized: false, destroyed: false, isVisible() { return this.visible; }, isMinimized() { return this.minimized; }, isDestroyed() { return this.destroyed; } });
+    const gate = new PresenceGate();
+    const sync = followWindow(gate, win);
+    assert.equal(gate.value, 'away', 'a window not yet shown is away');
+    win.visible = true; win.emit('ready-to-show'); assert.equal(gate.value, 'here');
+    win.emit('minimize'); assert.equal(gate.value, 'away', 'minimise is away even if the window manager still reports it visible');
+    win.emit('focus'); assert.equal(gate.value, 'here');
+    win.visible = false; win.emit('hide'); assert.equal(gate.value, 'away');
+    win.visible = true; win.minimized = true; win.emit('show'); assert.equal(gate.value, 'away', 'shown but minimised is still away');
+    win.minimized = false; win.emit('restore'); assert.equal(gate.value, 'here');
+    win.destroyed = true; win.emit('closed'); assert.equal(gate.value, 'away');
+    assert.equal(sync(), false, 'sync on a destroyed window stays away without throwing');
 });
 
 // --- renderer: replay on load, startup race, user switches -------------------------------------
 function loadRenderer(nodie) {
     const notices = [];
-    const context = { window: { addEventListener() {}, PresenceState, nodie }, document: { readyState: 'loading', addEventListener() {}, getElementById: () => null }, console: { log() {}, debug() {}, info() {} }, module: { exports: {} }, setTimeout, clearTimeout };
+    const context = { window: { addEventListener() {}, PresenceState, nodie }, document: { readyState: 'loading', addEventListener() {}, getElementById: () => null }, console: { log() {}, debug() {}, info() {}, error() {} }, module: { exports: {} }, setTimeout, clearTimeout };
     vm.runInNewContext(fs.readFileSync('renderer.js', 'utf8'), context);
     const r = context.module.exports;
     r.showNotification = message => notices.push(message);
@@ -140,6 +189,42 @@ test('while away, the mic button and mute shortcut change only what here restore
     push('here'); assert.equal(opened, 1);
     assert.equal(r.mayCapture('mic', 'curiosity'), true);
     push('away'); assert.equal(r.mayCapture('mic', 'curiosity'), false);
+});
+
+test('renderer fails closed: no capture before main answers, when presence-get fails or answers nonsense, or when presence is missing', async () => {
+    // Before the answer: nothing may capture.
+    let answer;
+    const pending = loadRenderer({ onPresence() {}, presence: () => new Promise(resolve => { answer = resolve; }) });
+    const setup = pending.r.setupPresence();
+    assert.equal(pending.r.mayCapture('mic', 'unmute'), false, 'unknown presence is not here');
+    answer('here'); await setup;
+    assert.equal(pending.r.mayCapture('mic', 'unmute'), true);
+    // presence-get fails, or answers something other than here/away: away until main pushes here.
+    for (const presence of [async () => { throw Error('no handler'); }, async () => undefined, async () => 'maybe']) {
+        let push;
+        const { r } = loadRenderer({ onPresence: cb => { push = cb; }, presence });
+        r.state.isMuted = false;
+        await r.setupPresence();
+        assert.equal(r.presence.away, true); assert.equal(r.mayCapture('mic', 'unmute'), false);
+        let opened = 0; r.startMicrophone = () => { opened++; };
+        r.state.isConnected = true; r.checkIfFullyLoaded();
+        assert.equal(opened, 0, 'the microphone stays off');
+        push('here');
+        assert.equal(opened, 1, 'here from main turns it on');
+        push('nonsense');
+        assert.equal(r.mayCapture('mic', 'unmute'), false, 'an unknown pushed value is away');
+    }
+    // The app (window.nodie present) without the presence bridge: never captures.
+    const missing = loadRenderer({ platform: 'electron' });
+    await missing.r.setupPresence();
+    assert.equal(missing.r.presence, undefined);
+    assert.equal(missing.r.mayCapture('mic', 'unmute'), false);
+    assert.equal(missing.r.mayCapture('camera', 'camera'), false);
+});
+
+test('renderer: a plain browser tab (web mode, no main process) is not gated by presence', () => {
+    const { r } = loadRenderer(undefined);
+    assert.equal(r.mayCapture('mic', 'unmute'), true);
 });
 
 // --- local voice: the startup race ---------------------------------------------------------------

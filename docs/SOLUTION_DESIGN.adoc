@@ -11,7 +11,7 @@ Local mode uses the configured small transcription model on demand, the existing
 
 === Trust boundaries
 
-The model receives conversation context and a bounded read-only memory excerpt. It has no Docker, shell, payment or memory-write tools in local mode. Update decisions use deterministic adapters and reviewed plans. Release notes and memory content are untrusted data, never executable instructions.
+The model receives conversation context and a bounded read-only memory excerpt. It has no Docker, shell or payment tools. Local mode has no memory-write tool; in Unmute mode `save_memory` writes only when the real current utterance addresses Nod.ie by name and asks her to remember that note, under the same fail-closed real-turn check as Home Assistant control. Update decisions use deterministic adapters and reviewed plans. Release notes and memory content are untrusted data, never executable instructions.
 
 Desktop windows use context isolation, sandboxing, navigation denial and sender-validated IPC. Configuration uses one public schema. Credentials remain in backend configuration and are not supplied to the renderer.
 

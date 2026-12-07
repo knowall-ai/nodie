@@ -383,11 +383,11 @@ test('store limits are respected: 32 people, and a voice failure does not lose t
 
 test('enrolment IPC is limited to the avatar window; Settings can only ask it to open', async () => {
     const source = fsSync.readFileSync('main.js', 'utf8'), dirname = path.resolve('.');
-    const window = file => { const frame = { url: pathToFileURL(path.join(dirname, file)).href }; const sent = []; return { sent, shown: 0, focused: 0, closed: 0, isDestroyed: () => false, show() { this.shown++; }, focus() { this.focused++; }, close() { this.closed++; }, webContents: { mainFrame: frame, send: (...args) => sent.push(args) } }; };
+    const window = file => { const frame = { url: pathToFileURL(path.join(dirname, file)).href }; const sent = []; return { sent, shown: 0, focused: 0, closed: 0, visible: false, isDestroyed: () => false, show() { this.shown++; this.visible = true; }, focus() { this.focused++; }, close() { this.closed++; }, webContents: { mainFrame: frame, send: (...args) => sent.push(args) } }; };
     const settingsWindow = window('settings.html'), mainWindow = window('index.html');
     const sender = win => ({ sender: win.webContents, senderFrame: win.webContents.mainFrame });
     const handlers = new Map(), immediate = [];
-    const context = vm.createContext({ settingsWindow, mainWindow, path, pathToFileURL, __dirname: dirname, setImmediate: fn => immediate.push(fn), ipcMain: { handle: (name, handler) => handlers.set(name, handler) }, enrolment: { begin: mode => ({ began: mode }) }, presenceGate: { away: false, mayCapture() { return !this.away; } } });
+    const context = vm.createContext({ settingsWindow, mainWindow, path, pathToFileURL, __dirname: dirname, setImmediate: fn => immediate.push(fn), ipcMain: { handle: (name, handler) => handlers.set(name, handler) }, enrolment: { begin: mode => ({ began: mode }) }, presenceGate: new (require('../../lib/presence').PresenceGate)(), syncWindowPresence: () => context.presenceGate.setWindow(mainWindow.visible) });
     vm.runInContext(source.slice(source.indexOf('    const isLocalFrame ='), source.indexOf('    function secureWindow(')), context);
     vm.runInContext(source.split('\n').find(line => line.includes("handleAvatar('enrol-begin'")), context);
     const begin = handlers.get('enrol-begin');
@@ -403,11 +403,14 @@ test('enrolment IPC is limited to the avatar window; Settings can only ask it to
     const open = handlers.get('enrol-open');
     assert.throws(() => open(sender(mainWindow), 'both'), /Untrusted IPC sender/, 'the settings-only flag is set');
     assert.throws(() => open(sender(settingsWindow), 'everyone'), /Invalid enrolment mode/);
-    context.presenceGate.away = true;
+    context.presenceGate.set('away');
     assert.throws(() => open(sender(settingsWindow), 'both'), /off screen/, 'off screen the guide is refused with a message');
-    assert.equal(mainWindow.sent?.length ?? 0, 0);
-    context.presenceGate.away = false;
+    assert.equal(mainWindow.sent?.length ?? 0, 0); assert.equal(mainWindow.shown, 0);
+    // The launcher says here but her window is hidden (the tray): opening the guide shows her, which makes her here.
+    context.presenceGate.set('here');
+    assert.equal(context.presenceGate.value, 'away');
     assert.equal(open(sender(settingsWindow), 'both').status, 'opened');
+    assert.equal(context.presenceGate.value, 'here', 'shown before the guide is told to open');
     assert.equal(JSON.stringify(mainWindow.sent), JSON.stringify([['enrolment-open', 'both']]));
     immediate.forEach(fn => fn());
     assert.equal(settingsWindow.closed, 1, 'Settings closes so the remote returns to Nod.ie'); assert.equal(mainWindow.focused, 1);

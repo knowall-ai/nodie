@@ -20,7 +20,11 @@ if (['localhost', '127.0.0.1', '[::1]'].includes(uri.hostname)) {
 }
 const output = path.join(__dirname, 'generated/mcp.json');
 fs.mkdirSync(path.dirname(output), { recursive: true, mode: 0o700 });
-const mcpServers = { reverie: { command: 'node', args: ['/app/nodie/reverie-readonly.cjs'], env }, ...require('./prepare-jellyfin.cjs').jellyfinMcpServers(getConfig) };
+// save_memory is authorised by a fail-closed check of the real utterance using the conversation's own
+// LLM (expanded by Unmute's MCP manager). Empty means every save is refused; override with
+// NODIE_MEMORY_INTENT_LLM_URL/MODEL.
+Object.assign(env, { MEMORY_INTENT_LLM_URL: process.env.NODIE_MEMORY_INTENT_LLM_URL || '${KYUTAI_LLM_URL}', MEMORY_INTENT_LLM_MODEL: process.env.NODIE_MEMORY_INTENT_LLM_MODEL || '${KYUTAI_LLM_MODEL}', MEMORY_INTENT_NUM_CTX: '${OLLAMA_NUM_CTX:-8192}' });
+const mcpServers = { reverie: { command: 'node', args: ['/app/nodie/reverie-bridge.cjs'], env }, ...require('./prepare-jellyfin.cjs').jellyfinMcpServers(getConfig) };
 // Met Office weather skill: optional; the key stays in this private generated file and the server's environment only.
 const weather = require('./weather.cjs').readConfigFile(require('node:path').join(require('node:os').homedir(), '.config/nodie/weather.json'));
 if (weather.state === 'ok') mcpServers.weather = { command: 'node', args: ['/app/nodie/weather-mcp.cjs'], env: { WEATHER_API_KEY: weather.config.apiKey, WEATHER_LATITUDE: String(weather.config.latitude), WEATHER_LONGITUDE: String(weather.config.longitude), WEATHER_TIMEZONE: weather.config.timeZone, WEATHER_DAILY_LIMIT: String(weather.config.dailyCallLimit), WEATHER_CACHE_MINUTES: String(weather.config.cacheMs / 60000), ...(weather.config.placeName ? { WEATHER_PLACE: weather.config.placeName } : {}) } };
