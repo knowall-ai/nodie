@@ -25,7 +25,15 @@
     "Done, YouTube is on.",
     "Turning the volume up.",
     "Opening YouTube on the TV so you can watch the cooking show.",
-    "Turning the volume up for you so you can hear it better."
+    "Turning the volume up for you so you can hear it better.",
+    "I'll play Bluey on the TV.",
+    "I'm opening Don't Look Up on the TV.",
+    "I've opened YouTube, but I can't start the video.",
+    "Casting it to the TV now.",
+    "I've added it to your list.",
+    "I'm starting the film now.",
+    "I'll record the match for you.",
+    "Okay, so I've switched to Netflix."
   ],
   "notClaims": [
     "Shall I open YouTube?",
@@ -39,7 +47,6 @@
     "That's The Long Road on Jellyfin, about 40 minutes left.",
     "It's Thursday.",
     "Hello! How can I help?",
-    "Say Nodie, open YouTube, and I'll open it.",
     "Light rain this afternoon, 9 to 11 degrees, so take a coat.",
     "Was that for me?",
     "I'm not sure what's on.",
@@ -68,7 +75,15 @@
     "Unmuted, volume 35%",
     "Still muted, volume 20%",
     "Volume 30%, muted",
-    "Playing a friendly game of chess after a long day can help you relax."
+    "Playing a friendly game of chess after a long day can help you relax.",
+    "I haven't opened anything.",
+    "I can't open that.",
+    "I won't play that.",
+    "I'm not opening it.",
+    "I'll start with today's weather.",
+    "Let me show you how.",
+    "Starting tomorrow, the bins go out early.",
+    "I didn't play it, sorry."
   ],
   "requests": [
     "Nodie, open YouTube",

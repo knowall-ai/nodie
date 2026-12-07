@@ -23,24 +23,45 @@ import re
 LEAD = r"^\W*(?:(?:sure thing|sure|okay|ok|alright|all right|right|yes|yeah|of course|certainly|no problem|got it|absolutely|will do|on it|great|perfect)\b\W*)*"
 SETTING = r"(?:the |your |my |a )?(?:[\w']+ )?(?:volume|background|theme|channel|settings?|brightness|timer|alarm|temperature|heating)"
 PARTICLE = r"(?:[\w']+ ){0,3}?(?:on|off|up|down)"
-_VERBS = (r"(?:opening|launching|playing|muting|unmuting|pausing|resuming|showing|bringing up|pulling up|closing|skipping|lowering|raising|(?:turning|switching|putting) "
-          + PARTICLE + r"|switching to|(?:changing|setting) " + SETTING + r")\b")
-DOING_I = r"^(?:i'm|i am)\s+(?:now\s+|just\s+)?" + _VERBS
-DOING = r"^(?:now\s+)?" + _VERBS
-DONE = (r"^(?:i've|i have|i just|i)\s+(?:now\s+|just\s+|already\s+)?(?:opened|launched|muted|unmuted|paused|resumed|closed|skipped|lowered|raised|pulled up|brought up|(?:turned|switched|put) "
-        + PARTICLE + r"|switched to|(?:changed|set) " + SETTING + r")\b")
-WILL = (r"^(?:i'll|i will|let me|i'm going to|i am going to)\s+(?:now\s+|just\s+|go ahead and\s+)?(?:open|launch|mute|unmute|pause|resume|close|skip|pull up|bring up|(?:turn|switch|put) "
-        + PARTICLE + r"|switch to|(?:change|set) " + SETTING + r")\b")
+# One action-verb table for every form, so the tenses cannot drift: (base, -ing, past). Identical to
+# lib/action-claims.js VERBS (a test compares the generated patterns).
+VERBS = [
+    ('open', 'opening', 'opened'), ('launch', 'launching', 'launched'), ('play', 'playing', 'played'),
+    ('start', 'starting', 'started'), ('show', 'showing', '(?:shown|showed)'), ('stop', 'stopping', 'stopped'),
+    ('pause', 'pausing', 'paused'), ('resume', 'resuming', 'resumed'), ('mute', 'muting', 'muted'),
+    ('unmute', 'unmuting', 'unmuted'), ('close', 'closing', 'closed'), ('skip', 'skipping', 'skipped'),
+    ('cast', 'casting', 'cast'), ('record', 'recording', 'recorded'), ('add', 'adding', 'added'),
+    ('send', 'sending', 'sent'), ('book', 'booking', 'booked'), ('lower', 'lowering', 'lowered'),
+    ('raise', 'raising', 'raised'), ('pull up', 'pulling up', 'pulled up'), ('bring up', 'bringing up', 'brought up'),
+    ('switch to', 'switching to', 'switched to'),
+]
+PARTICLE_VERBS = [('turn', 'turning', 'turned'), ('switch', 'switching', 'switched'), ('put', 'putting', 'put')]
+SETTING_VERBS = [('set', 'setting', 'set'), ('change', 'changing', 'changed')]
+NOT_AFTER = r"(?!\s+(?:with|by|about|to|from|tomorrow|today|tonight|next|thinking|talking|explaining|over|you how|you what)\b)"
+
+
+def _verbs(form):
+    """The action verbs in one form (0 base, 1 -ing, 2 past) as one alternation."""
+    return '(?:' + '|'.join([v[form] + NOT_AFTER for v in VERBS] + [v[form] + ' ' + PARTICLE for v in PARTICLE_VERBS]
+                            + [v[form] + ' ' + SETTING for v in SETTING_VERBS]) + r')\b'
+
+
+DOING_I = r"^(?:i'm|i am)\s+(?:now\s+|just\s+)?" + _verbs(1)
+DOING = r"^(?:now\s+)?" + _verbs(1)
+DONE = r"^(?:i've|i have|i just|i)\s+(?:now\s+|just\s+|already\s+)?" + _verbs(2)
+WILL = r"^(?:i'll|i will|let me|i'm going to|i am going to)\s+(?:now\s+|just\s+|go ahead and\s+)?" + _verbs(0)
 FINISHED = r"^(?:all\s+)?done\s*[,;:!-]\s*\w|^(?:(?:all\s+)?done|(?:it's|that's|it is|that is)\s+(?:all\s+)?done|(?:you're\s+|you are\s+)?all set|there you go)\W*$"
 FINITE = r"\b(?:is|are|was|were|be|been|being|has|have|had|can|could|will|would|should|may|might|must|does|do|did|makes?|helps?|saves?|improves?|keeps?|gives?|takes?|means?|seems?|sounds?|feels?|looks?|works?|costs?|uses?|wastes?|reduces?|increases?|gets?|needs?|requires?|matters?|beats?|tends?|becomes?|causes?|lets?|stops?|starts?)\b"
 HERE = r"\b(?:now|right away|for you|on (?:the |your )?(?:[\w']+ )?(?:tv|telly|screen))\b"
 NEGATED = r"\b(?:can't|cannot|can not|couldn't|could not|unable|not able|didn't|did not|don't|do not|won't|wasn't|isn't|haven't|not)\b"
 REQUEST = r"^\W*(?:[\w']+\W+){0,2}?(?:open|launch|play|put|turn|switch|show|start|stop|pause|resume|mute|unmute|close|skip|set|change|go|bring|pull|watch|find|search|lower|raise)\b|\b(?:can|could|would|will) you\b|\bplease\b|\b(?:i want|i'd like|i would like|let's)\b"
+# Where a clause can start inside a sentence: after a comma, semicolon or colon, or before but / and / so / then.
+CLAUSE = r"[,;:]\s*|\s(?=(?:but|and|so|then)\s)"
 PATTERNS = {'LEAD': LEAD, 'DOING_I': DOING_I, 'DOING': DOING, 'DONE': DONE, 'WILL': WILL, 'FINISHED': FINISHED,
-            'FINITE': FINITE, 'HERE': HERE, 'NEGATED': NEGATED, 'REQUEST': REQUEST}
+            'FINITE': FINITE, 'HERE': HERE, 'NEGATED': NEGATED, 'REQUEST': REQUEST, 'CLAUSE': CLAUSE}
 _F = re.I | re.ASCII  # JavaScript's \w and \b without the u flag are ASCII
 _CLAIMS = [re.compile(p, _F) for p in (DOING_I, DONE, WILL, FINISHED)]
-_DOING, _FINITE, _HERE, _LEAD, _NEGATED, _REQUEST = (re.compile(p, _F) for p in (DOING, FINITE, HERE, LEAD, NEGATED, REQUEST))
+_DOING, _FINITE, _HERE, _LEAD, _NEGATED, _REQUEST, _CLAUSE = (re.compile(p, _F) for p in (DOING, FINITE, HERE, LEAD, NEGATED, REQUEST, CLAUSE))
 _SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
 
 NOT_DONE = "Sorry, I didn't manage to do that, so nothing has changed."
@@ -58,21 +79,28 @@ def straight(text):
     return re.sub(r"\s+", ' ', re.sub(r"[‘’ʼ]", "'", str(text or ''))).strip()
 
 
-def sentence_claims(sentence):
-    """One sentence claims an action (questions and negated sentences never do)."""
-    s = straight(sentence)
-    if not s or re.search(r"\?\s*[\"')]*$", s) or _NEGATED.search(s):
-        return False
-    rest = _LEAD.sub('', s, count=1)
-    if any(p.search(rest) for p in _CLAIMS):
-        return True
+def _rest_claims(rest):
+    """From one clause start to the end of the sentence: a claim made there, not negated in itself."""
+    rest = _LEAD.sub('', re.sub(r"^\s*(?:(?:but|and|so|then)\s+)?", '', rest, count=1, flags=_F), count=1)
+    claimed = next((m for m in (p.search(rest) for p in _CLAIMS) if m), None)
+    if claimed:
+        return not _NEGATED.search(claimed.group(0))
     doing = _DOING.search(rest)
-    if not doing:
+    if not doing or _NEGATED.search(doing.group(0)):
         return False
     after = rest[doing.end():]
     verb = _FINITE.search(after)
     # No verb after it, or "now" / "for you" / "on the TV" before the first one: her action, not a subject.
     return not verb or bool(_HERE.search(after[:verb.start()]))
+
+
+def sentence_claims(sentence):
+    """One sentence claims an action in any of its clauses (questions never do). A negation counts only inside
+    the claim itself ("I haven't opened"), not elsewhere ("I'm opening Don't Look Up", "..., but I can't...")."""
+    s = straight(sentence)
+    if not s or re.search(r"\?\s*[\"')]*$", s):
+        return False
+    return any(_rest_claims(s[start:]) for start in [0] + [m.end() for m in _CLAUSE.finditer(s)])
 
 
 def claims_action(text):
