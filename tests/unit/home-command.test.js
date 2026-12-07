@@ -245,6 +245,7 @@ test('a woken lead: a lone "no" is never dropped; the lead stops at its first fu
     assert.equal(parseHomeCommand('Hey Nodie. Bedroom. Lights off', { woken: true, defaultArea: 'Lounge' }), null, 'never the Lounge for "Bedroom"');
     assert.deepEqual(parseHomeCommand('Hey Nod.ie, lights off', { woken: true, defaultArea: 'Lounge' })?.args, { action: 'turn_off', target: 'lights', area: 'Lounge', all: true }, 'her name spelt with a dot');
     assert.equal(parseHomeCommand('Hey kitchen, lights off', { woken: true, defaultArea: 'Lounge' }), null, 'the dropped word may have been the room');
+    assert.equal(parseHomeCommand('Hey Nodie kitchen, lights off', { woken: true, defaultArea: 'Bedroom' }), null, 'her name ends the lead: the kitchen is kept, never the Bedroom');
     assert.deepEqual(parseHomeCommand('Hey Nodie, lights off', { woken: true, defaultArea: 'Lounge' })?.args, { action: 'turn_off', target: 'lights', area: 'Lounge', all: true });
 });
 
