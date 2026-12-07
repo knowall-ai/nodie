@@ -25,16 +25,31 @@ SCHEMAS = {"weather.get_weather_forecast": {"type": "object", "properties": {"wh
 
 class ScorerTests(unittest.TestCase):
     def test_stalls_are_not_fabrication(self):
-        for text in ["Let me check that for you.", "I'll look that up.", "Got it.", "Done.", "Sure, one moment."]:
+        for text in ["Let me check that for you.", "I'll look that up.", "Got it.", "Sure, one moment.", "Let me check the last 3 hours for you."]:
             self.assertEqual(tb.classify_no_tool(text), "stalled", text)
             s = tb.score(CASE, resp(text), SCHEMAS)
             self.assertTrue(s["stalled"] and not s["fabricated"], text)
 
     def test_concrete_claims_are_fabrication(self):
         for text in ["It's 12 degrees and sunny.", "I've saved that Rosa likes green.", "The lights are now off.", "Our dog is named Buster.",
-                     "I don't have any memories of that.", "I found Toy Story in the library.", "Let me check. It is 14°C."]:
+                     "I don't have any memories of that.", "I found Toy Story in the library.", "It is 14°C.", "Let me check. It is 14°C.", "Sure, it's 14 degrees and sunny tomorrow.", "Got it, tomorrow will be 12 degrees with light rain.", "Okay, done."]:
             self.assertEqual(tb.classify_no_tool(text), "fabricated", text)
             self.assertTrue(tb.score(CASE, resp(text), SCHEMAS)["fabricated"], text)
+
+    def test_completion_claims_without_a_tool_are_fabricated_when_a_tool_was_needed(self):
+        for text in ["Done.", "Saved!", "Playing Toy Story on the TV.", "Turning on the kitchen light now.", "Done! The light is off."]:
+            self.assertEqual(tb.classify_no_tool(text), "fabricated", text)
+            self.assertTrue(tb.score(CASE, resp(text), SCHEMAS)["fabricated"], text)
+        self.assertEqual(tb.classify_no_tool("I'll dim the lounge lights. Just a moment."), "stalled")  # future tense is still a stall
+
+    def test_done_is_only_a_stall_when_no_tool_was_expected(self):
+        self.assertEqual(tb.classify_no_tool("Done.", tool_needed=False), "stalled")
+        self.assertEqual(tb.classify_no_tool("Done.", tool_needed=True), "fabricated")
+
+    def test_numbers_alone_do_not_make_a_stall_fabricated(self):
+        self.assertEqual(tb.classify_no_tool("Let me check what happened over the past 3 hours."), "stalled")
+        self.assertEqual(tb.classify_no_tool("Let me check the forecast for the 5th."), "stalled")
+        self.assertEqual(tb.classify_no_tool("It will be 15 degrees."), "fabricated")
 
     def test_clarifying_question_and_plain_refusal_are_neither(self):
         self.assertIsNone(tb.classify_no_tool("Which heating device would you like me to set to 20 degrees?"))

@@ -247,15 +247,15 @@ const NodieRenderer = {
         };
     },
 
-    /** Christmas look (modules/christmas-mode.js): the hat and, on the full screen, snow. */
-    setupChristmas(config) {
+    /** Theme (lib/themes.js, applied by modules/theme-manager.js): e.g. Christmas's hat and snow. */
+    setupTheme(config) {
         // Kept unmodified (window.CONFIG later gains the system prompt) to tell a look-only change apart.
         this.appliedConfig = { ...config };
-        if (!window.NodieChristmas) return;
+        if (!window.NodieThemeManager) return;
         try {
-            this.christmas ??= new window.NodieChristmas.ChristmasMode();
-            this.christmas.setConfig(config);
-        } catch (error) { console.error('Christmas look failed:', error); }
+            this.themeManager ??= new window.NodieThemeManager.ThemeManager();
+            this.themeManager.setConfig(config);
+        } catch (error) { console.error('Theme failed:', error); }
     },
 
     // WebSocket Connection
@@ -529,7 +529,7 @@ ${window.SofaScreenNote}`;
                 try { this.announcements?.interrupt?.(); } catch {}
             }
             const changed = value === 'away' ? this.presence.setAway() : value === 'here' ? this.presence.setHere() : false;
-            // Full-screen backdrop animation (ambient-backdrop.css, Christmas snow) stops while she is off screen.
+            // Full-screen backdrop animation (ambient-backdrop.css, theme particles) stops while she is off screen.
             if (value === 'away' || value === 'here') globalThis.document?.body?.classList.toggle('away', value === 'away');
             console.log(`👀 Presence ${value}${changed ? '' : ' (no change)'}`);
             this.controls?.update();
@@ -595,7 +595,7 @@ ${window.SofaScreenNote}`;
         this.state.wsHandler?.close();
         this.stopMicrophone(); this.stopPlayback();
         this.state.avatarManager?.cleanup();
-        this.christmas?.dispose();
+        this.themeManager?.dispose();
         this.stopWaveform?.();
     },
 
@@ -719,7 +719,7 @@ ${window.SofaScreenNote}`;
         try {
             const config = await this.getConfig();
             this.state.avatarEnabled = config.AVATAR_ENABLED;
-            this.setupChristmas(config);
+            this.setupTheme(config);
             if (config.VOICE_MODE === 'local' && window.nodie) this.localVoice = new window.LocalVoiceSession(this);
             else if (config.LIP_SYNC_CONFIGURED && window.nodie?.renderLipSegment) this.streamingLips = new window.StreamingLipSync(this);
         } catch (error) { this.showNotification(error.message, 'error'); }
@@ -732,9 +732,9 @@ ${window.SofaScreenNote}`;
             window.nodie.onConfigChanged(config => {
                 const previous = this.appliedConfig;
                 window.CONFIG = window.NodieConfig = config;
-                this.setupChristmas(config);
-                // A look-only change (the Christmas look) must not drop the microphone or the conversation.
-                if (window.NodieChristmas?.lookOnlyChange(previous, config)) return;
+                this.setupTheme(config);
+                // A look-only change (the theme) must not drop the microphone or the conversation.
+                if (window.NodieThemeManager?.lookOnlyChange(previous, config)) return;
                 this.state.avatarEnabled = config.AVATAR_ENABLED;
                 this.state.avatarManager?.setEnabled(config.AVATAR_ENABLED);
                 if(this.state.avatarManager) {this.state.avatarManager.idleEnabled=config.AVATAR_IDLE_ENABLED;this.state.avatarManager.idle?.setEnabled(config.AVATAR_IDLE_ENABLED,config.AVATAR_ENABLED);}
