@@ -114,6 +114,7 @@ function wordings() {
 function wordingCases() {
     const turn = (utterance, how = 'push-to-talk') => ({ utterance, previousUser: '', previousAssistant: '', at: Date.now() / 1000, ...(how ? { how } : {}) });
     const three = { proposedAction: { action: 'turn_off' }, untrustedDeviceNames: ['Sofa (light, Lounge)', 'Corner (light, Lounge)', 'Ceiling (light, Lounge)'], untrustedRequest: { target: 'lounge lights', all: true, matchedBy: 'room' } };
+    const backOn = { proposedAction: { action: 'turn_on' }, untrustedDeviceNames: ['Hue Play L (light, Lounge)', 'Hue Play R (light, Lounge)', 'Hue color lamp 3 (light)', 'Hue color lamp 4 (light)'], untrustedRequest: { target: 'lounge lights', all: true, matchedBy: 'mixed' } };
     const oldShape = { proposedAction: { action: 'turn_off' }, untrustedDeviceNames: ['Sofa (Lounge)', 'Corner (Lounge)', 'Ceiling (Lounge)'] };
     return {
         'allow: three lounge lights, all': [turn('Turn the lounge lights off.'), three, true],
@@ -121,7 +122,11 @@ function wordingCases() {
         'refuse: a statement': [turn('The lounge lights were off yesterday.'), three, false],
         'refuse: a prohibition': [turn("Don't turn the lounge lights off."), three, false],
         'refuse: no name, no push-to-talk': [turn('Turn the lounge lights off.', null), three, false],
-        'refuse: asked off, proposal on': [turn('Turn the lounge lights off.'), { ...three, proposedAction: { action: 'turn_on' } }, false]
+        'refuse: asked off, proposal on': [turn('Turn the lounge lights off.'), { ...three, proposedAction: { action: 'turn_on' } }, false],
+        // Production 21:54: "off" was allowed with no earlier turns, then "back on" refused with them (state utt-prevu-preva).
+        // The kit is called directly here, so the first case is what 8ca44f8 sent; checkControlIntent now sends the second.
+        'allow: back on, earlier turns (8ca44f8)': [{ ...turn('Turn the lounge lights back on.'), previousUser: 'Turn the lounge lights off.', previousAssistant: 'The lounge lights are off.' }, backOn, true],
+        'allow: back on, earlier turns dropped': [turn('Turn the lounge lights back on.'), backOn, true]
     };
 }
 async function wording(url, model, repeats = 3, { check = require('../unmute-service/kit/intent.cjs').checkTurnIntent, print = line => console.log(line) } = {}) {

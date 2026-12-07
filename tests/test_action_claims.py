@@ -82,6 +82,14 @@ LONG_COMMAS = ', '.join(['the weather in the hills stays mild for most of the we
 
 
 class CorpusTests(unittest.TestCase):
+    def test_device_state_after_a_device_request(self):
+        for request, reply in CORPUS['deviceStatePairs']:
+            self.assertTrue(claims.looks_like_request(request), request)
+            self.assertTrue(claims.claims_action(reply, request), reply)
+            self.assertFalse(claims.claims_action(reply), reply)
+        for request, reply in CORPUS['deviceStateNotClaims']:
+            self.assertFalse(claims.claims_action(reply, request), reply)
+
     def test_shared_corpus(self):
         for text in CORPUS['claims']:
             self.assertTrue(claims.claims_action(text), text)

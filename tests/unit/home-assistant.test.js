@@ -198,6 +198,21 @@ test('intent check puts the push-to-talk / wake fact first, once, before the unc
     for (const body of seen) assert.doesNotMatch(body.messages[1].content, /"how"|push-to-talk|wake word/, 'the fact never rides in the untrusted user message');
 });
 
+test('intent check: earlier turns are sent only after her own clarifying question, so "off" then "back on" is judged on its own words', async () => {
+    const seen = [];
+    const fetchImpl = async (url, options) => { seen.push(JSON.parse(JSON.parse(options.body).messages[1].content)); return Response.json({ message: { content: JSON.stringify({ allowed: true }) } }); };
+    const proposal = { action: 'turn_on', devices: ['Hue Play L (light, Lounge)'], requested: { target: 'lounge lights', all: true, matchedBy: 'mixed' } };
+    const check = (previousUser, previousAssistant) => ha.checkControlIntent({ fetchImpl, url: 'http://ollama:11434/', model: 'qwen3.5:9b', turn: { utterance: 'Turn the lounge lights back on', previousUser, previousAssistant, how: 'push-to-talk' }, proposal });
+    await check('Turn the lounge lights off', 'The lounge lights are off.');
+    assert.equal(seen[0].previousUserUtterance, ''); assert.equal(seen[0].previousAssistantMessage, '', 'a statement is not sent');
+    await check('Nodie, turn on the lounge light', 'Which one do you mean: Hue Play L or Hue Play R?');
+    assert.equal(seen[1].previousUserUtterance, 'Nodie, turn on the lounge light'); assert.match(seen[1].previousAssistantMessage, /Which one/, 'a clarifying question is (clause b)');
+    assert.deepEqual(ha.intentTurn({ utterance: 'x', previousUser: 'a', previousAssistant: 'Did you mean the lamp?" ' }).previousUser, 'a');
+    assert.equal(ha.intentTurn({ utterance: 'The corner one', previousUser: 'Nodie, lamp off', previousAssistant: 'Which lamp did you mean? There are two in the lounge.' }).previousUser, 'Nodie, lamp off', 'a question before a statement still counts');
+    assert.equal(ha.intentTurn({ utterance: 'The corner one', previousUser: 'Nodie, lamp off', previousAssistant: 'Please tell me which lamp you mean.' }).previousAssistant, 'Please tell me which lamp you mean.');
+    assert.equal(ha.intentTurn(undefined), undefined);
+});
+
 test('intent check uses the real turn, fails closed and treats content as data', async () => {
     let seen;
     const llm = allowed => async (url, options) => { seen = { url, redirect: options.redirect, body: JSON.parse(options.body) }; return Response.json({ message: { content: JSON.stringify({ allowed }) } }); };

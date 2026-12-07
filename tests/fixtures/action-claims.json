@@ -318,5 +318,105 @@
       "Describe your home please",
       "It's a cosy little server in the corner of the lounge. There you go."
     ]
+  ],
+  "deviceStatePairs": [
+    [
+      "Nodie, turn the lounge lights back on",
+      "The lounge lights are back on."
+    ],
+    [
+      "Nodie, turn the lounge lights off",
+      "Okay, the lounge lights are off now."
+    ],
+    [
+      "Turn the lounge lights back on",
+      "They're back on."
+    ],
+    [
+      "Nodie, switch the kitchen lamp on",
+      "Sure! The kitchen lamp is on."
+    ],
+    [
+      "Nodie, turn the heating on",
+      "The heating's on."
+    ],
+    [
+      "Nodie, turn off all the lights",
+      "All the lights have been switched off."
+    ],
+    [
+      "Nodie, lounge lights back on please",
+      "The lounge lights are back on."
+    ]
+  ],
+  "deviceStateNotClaims": [
+    [
+      "Nodie, turn the lounge lights back on",
+      "The lounge lights aren't on."
+    ],
+    [
+      "Nodie, turn the lounge lights off",
+      "The lounge lights are already off."
+    ],
+    [
+      "Nodie, turn the lounge lights on",
+      "The lounge lights are on a timer."
+    ],
+    [
+      "Nodie, turn the lounge lights on",
+      "Shall I check whether the lounge lights are on?"
+    ],
+    [
+      "Nodie, turn the lounge lights on",
+      "Sorry, I didn't manage to do that, so nothing has changed."
+    ],
+    [
+      "Nodie, open YouTube",
+      "It's on the TV now."
+    ],
+    [
+      "Turn the lights on",
+      "If the lights are on, you can switch them off at the wall."
+    ],
+    [
+      "Nodie, turn the lounge lamp off",
+      "Check whether the lounge lamp is off."
+    ],
+    [
+      "Turn all the lights on",
+      "Not all the lights are on."
+    ],
+    [
+      "Turn all the lights on",
+      "I doubt the lights are on."
+    ],
+    [
+      "Turn the lounge lights on",
+      "Maybe the lounge lights are on already."
+    ],
+    [
+      "Turn the lights off",
+      "The lights are off already."
+    ],
+    [
+      "Don't turn the lights off",
+      "The lights are on."
+    ],
+    [
+      "Nodie, never switch off the lounge lamp",
+      "The lounge lamp is on."
+    ],
+    [
+      "Can you show the heating status please",
+      "The heating is on."
+    ],
+    [
+      "Did you turn the lights off?",
+      "The lights are off."
+    ],
+    [
+      "Nodie, have you switched the heating on?",
+      "The heating's on."
+    ]
   ]
 }

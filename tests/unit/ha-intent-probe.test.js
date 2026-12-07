@@ -57,7 +57,8 @@ test('the intent probe sends the real intent-check request per variant and print
     console.log = line => lines.push(String(line));
     try { await intent(`http://127.0.0.1:${server.address().port}`, 'qwen3.5:9b', 1); } finally { console.log = log; }
     assert.equal(lines.length, 13);
-    assert.match(lines[0], /^as-deployed: earlier turns, one device, all\s+refused:\d+ms$/);
+    // The fake refuses whenever earlier turns are shown; checkControlIntent no longer sends them after a statement.
+    assert.match(lines[0], /^as-deployed: earlier turns, one device, all\s+allowed:\d+ms$/);
     assert.match(lines[1], /^no earlier turns, one device, all\s+allowed:\d+ms$/);
     assert.ok(bodies.every(b => b.model === 'qwen3.5:9b' && b.think === false && /pressed a push-to-talk button/.test(b.messages[0].content)), 'the real request shape, from a push-to-talk turn');
     assert.deepEqual(JSON.parse(bodies[0].messages[1].content).untrustedRequest, { target: 'lounge lights', all: true, matchedBy: 'room' });
@@ -79,10 +80,10 @@ test('the wording probe changes one thing at a time and keeps the controls', asy
     assert.match(w['before #216, clause (a) includes push-to-talk'].instruction, /pressed to talk to her/);
     assert.match(w['current, push-to-talk note first'].instruction, /^Trusted fact from the app/);
     const calls = [], lines = [];
-    // A fake checker that allows only push-to-talk requests for turn_off with no negation: the controls must come out right.
-    const check = async ({ instruction, turn, proposal }) => { calls.push({ instruction, turn }); return turn.how === 'push-to-talk' && proposal.proposedAction.action === 'turn_off' && /^Turn the/.test(turn.utterance); };
+    // A fake checker that allows only push-to-talk requests ("Turn the ...") for the action they name: the controls must come out right.
+    const check = async ({ instruction, turn, proposal }) => { calls.push({ instruction, turn }); return turn.how === 'push-to-talk' && proposal.proposedAction.action === (/ off\.$/.test(turn.utterance) ? 'turn_off' : 'turn_on') && /^Turn the/.test(turn.utterance); };
     await wording('http://127.0.0.1:1', 'qwen3.5:9b', 1, { check, print: line => lines.push(line) });
-    assert.equal(lines.length, 36, 'six wordings by six cases');
+    assert.equal(lines.length, 48, 'six wordings by eight cases');
     assert.ok(lines.filter(l => !/current, push-to-talk note first/.test(l)).every(l => / ok$/.test(l)), lines.join('\n'));
     assert.ok(calls.filter(c => /^Trusted fact/.test(c.instruction)).every(c => c.turn.how === undefined), 'the note is not added twice');
     assert.match(lines.find(l => /note first.*no name, no push-to-talk/.test(l)), /n\/a skipped/);
