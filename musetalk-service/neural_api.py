@@ -170,20 +170,31 @@ def release_cuda():
     torch.cuda.ipc_collect()
 
 
+def build_engine():
+    """Build the engine in a worker thread. On failure (for example out of memory) free what it allocated
+    there and then: outside the except block no traceback or executor future still references the
+    half-built engine, so collecting and emptying the cache really returns its memory."""
+    failure = None
+    try:
+        return Engine(), None
+    except Exception as error:
+        # Keep only the type: the exception's traceback holds the half-built engine's frames.
+        failure = type(error).__name__
+    release_cuda()
+    return None, failure
+
+
 async def load_engine():
     global engine, state
     async with residency:
         if engine is not None:
             return {'status': 'ready', 'loaded': False, 'durationMs': 0, 'gpuFreeMiB': gpu_free_mib()}
         state, started = 'loading', time.monotonic()
-        try:
-            engine = await asyncio.to_thread(Engine)
-        except Exception:
+        engine, failure = await asyncio.to_thread(build_engine)
+        if failure is not None:
             state = 'failed'
-            # A half-built engine (for example out of memory) must not keep its allocations.
-            await asyncio.to_thread(release_cuda)
-            LOG.warning('model_load_failed %s', json.dumps({'gpu_free_mib': gpu_free_mib()}))
-            raise
+            LOG.warning('model_load_failed %s', json.dumps({'error': failure, 'gpu_free_mib': gpu_free_mib()}))
+            raise RuntimeError('Lip-sync model could not load')
         state = 'ready'
         result = {'status': 'ready', 'loaded': True, 'durationMs': round((time.monotonic() - started) * 1000), 'gpuFreeMiB': gpu_free_mib()}
         LOG.info('model_loaded %s', json.dumps(result))

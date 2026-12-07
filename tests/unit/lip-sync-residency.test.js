@@ -35,7 +35,9 @@ function rig({ mode = 'screen', here = true, corner = false, avatarEnabled = tru
         load: async () => { steps.push('musetalk.load'); await new Promise(r => timers.setTimeout(r, svc.loadMs)); if (svc.loadFails-- > 0) throw new Error('oom'); svc.loaded = true; return {}; },
         unload: async () => { steps.push('musetalk.unload'); await new Promise(r => timers.setTimeout(r, svc.unloadMs)); svc.loaded = false; return {}; }
     };
-    const llm = { unload: async () => { steps.push('ollama.unload'); return { count: 1 }; }, warm: async () => { steps.push('ollama.warm'); } };
+    // svc.ollama: queue of outcomes for the next unloads ('unloaded' by default, 'pending' or 'throw').
+    svc.ollama = [];
+    const llm = { unload: async () => { steps.push('ollama.unload'); const outcome = svc.ollama.shift() || 'unloaded'; if (outcome === 'throw') throw new Error('down'); return { count: 1, status: outcome }; }, warm: async () => { steps.push('ollama.warm'); } };
     const residency = new LipSyncResidency({
         want: () => lipSyncWanted({ configured: true, ...world }), service, llm, busy: () => world.busy, timers,
         log: (level, event, fields) => logs.push({ level, event, ...fields }),
@@ -264,4 +266,32 @@ test('chatModels: every effective model is unloaded; only the active voice mode\
     assert.deepEqual(await llm.unload(), { count: 2, status: 'unloaded' });
     await llm.warm();
     assert.deepEqual(posts, [{ model: 'qwen:9b', keep_alive: 0 }, { model: 'llama3:latest', keep_alive: 0 }, { model: 'llama3:latest', keep_alive: '30m', stream: false }]);
+});
+
+test('MuseTalk loads only once the chat model is confirmed gone; pending or failed unloads retry with backoff', async () => {
+    for (const outcome of ['pending', 'throw']) {
+        const h = rig();
+        h.svc.ollama.push(outcome);
+        h.residency.start(); await h.timers.advance(20000);
+        assert.deepEqual(h.steps, ['ollama.unload'], `${outcome}: MuseTalk is not loaded and nothing is warmed`);
+        assert.equal(h.residency.available, false);
+        assert.ok(h.logs.some(l => l.event === 'lipsync.load' && l.status === 'deferred'));
+        await h.timers.advance(10000 + 10000);
+        assert.deepEqual(h.steps, ['ollama.unload', 'ollama.unload', 'musetalk.load', 'available.true', 'ollama.warm'], `${outcome}: retried after 30 s`);
+        h.residency.stop();
+    }
+});
+
+test('after MuseTalk unloads, the chat model is warmed only once its old copy is confirmed gone', async () => {
+    const h = rig({ loaded: true });
+    h.residency.start(); await h.timers.advance(0); h.steps.length = 0;
+    h.svc.ollama.push('pending');
+    h.world.here = false; h.residency.evaluate(); await h.timers.advance(61000 + 1000);
+    assert.deepEqual(h.steps, ['available.false', 'musetalk.unload', 'ollama.unload'], 'no warm-up onto the old allocation');
+    await h.timers.advance(30000);
+    assert.deepEqual(h.steps, ['available.false', 'musetalk.unload', 'ollama.unload', 'ollama.unload', 'ollama.warm'], 'retried, then warmed');
+    assert.equal(h.residency.llmReloadPending, false);
+    await h.timers.advance(300000);
+    assert.equal(h.steps.filter(s => s === 'ollama.warm').length, 1, 'no further reloads once done');
+    h.residency.stop();
 });

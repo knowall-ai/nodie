@@ -10,6 +10,7 @@ import os
 import sys
 import types
 import unittest
+import weakref
 from pathlib import Path
 from unittest import mock
 
@@ -115,15 +116,24 @@ class ResidencyTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_failed_load_cleans_up_and_reports_503(self):
         api, cuda = load_module()
+        partial = []
 
-        def out_of_memory():
-            raise RuntimeError('CUDA out of memory')
-        api.Engine = out_of_memory
+        class OutOfMemory:
+            def __init__(self):
+                # Like Engine: some allocations made, then the next one fails.
+                self.vae = bytearray(1024)
+                partial.append(weakref.ref(self))
+                raise RuntimeError('CUDA out of memory')
+        api.Engine = OutOfMemory
+        released = []
+        # When the cache is emptied, the half-built engine must already be unreachable.
+        cuda.empty_cache = lambda: released.append(partial[0]() is None)
         with self.assertRaises(HTTPException) as caught:
             await api.load(Request())
         self.assertEqual(caught.exception.status_code, 503)
         self.assertEqual((await api.health())['status'], 'failed')
-        self.assertIn('empty_cache', cuda.calls)
+        self.assertEqual(released, [True], 'the partial engine was freed before empty_cache()')
+        self.assertIsNone(caught.exception.__context__ and caught.exception.__context__.__context__, 'no traceback chain keeps it alive')
         api.Engine = lambda: types.SimpleNamespace(last_stats={})
         self.assertEqual((await api.load(Request()))['status'], 'ready', 'a later load can succeed')
 
