@@ -218,6 +218,7 @@ test('one broken calendar does not hide the others, and a stale copy is reused b
     fail = true; now += 15 * 60000;
     const stale = await cal.call('calendar_events', { when: 'tomorrow' });
     assert.equal(stale.stale, true);
+    assert.match(stale.note, /may be out of date/, 'said to be possibly out of date');
     assert.equal(stale.events.length, 4);
 });
 
@@ -445,7 +446,10 @@ test('large ordinary feeds fit the production worker deadline, in a fresh worker
 test('a TZID without its VTIMEZONE is not looked up again for every time: twice the feed, well under three times the work', () => {
     const { parseFeed, expand } = require('../../unmute-service/calendar-expand.cjs');
     const from = Date.parse('2026-12-07T00:00:00Z'), to = from + 86400000;
-    const texts = [bigFeed(400), bigFeed(800)];
+    // One-off events only, each with a TZID and no VTIMEZONE: without the zone seeding the lookups
+    // rescan the feed and doubling costs about ×4; with it about ×2.
+    const oneOffs = n => ics(...Array.from({ length: n }, (_, i) => vevent({ UID: `one-${i}`, SUMMARY: `Thing ${i}`, DTSTART: `;TZID=Europe/London:2018${String(1 + (i % 12)).padStart(2, '0')}${String(1 + (i % 28)).padStart(2, '0')}T100000`, DURATION: 'PT1H' })));
+    const texts = [oneOffs(3000), oneOffs(6000)];
     const cost = text => { const started = process.hrtime.bigint(); const result = expand(parseFeed(text), { name: 'C' }, from, to, 'Europe/London', { deadlineAt: Date.now() + 60000 }); assert.ok(!result.incomplete); return Number(process.hrtime.bigint() - started); };
     texts.forEach(cost); // warm up
     // The best of three runs each, so a busy machine does not decide it.
@@ -559,10 +563,15 @@ test('a feed that hangs the parser is remembered for a few minutes; a broken ref
     const hang = ics(vevent({ UID: 'a', SUMMARY: 'S', DTSTART: '20200101T000000Z', RRULE: 'FREQ=DAILY;BYMONTH=2;BYMONTHDAY=30' }));
     let body = hang, now = NOW;
     const cal = createCalendar({ config: settings(), fetchImpl: async () => new Response(body), lookup: lan, now: () => now, workerDeadlineMs: 800, cacheMs: 0 });
-    assert.deepEqual((await cal.call('calendar_events', { when: 'tomorrow' })).problems, [{ calendar: 'Family', code: 'timeout' }]);
+    // A kill at the full deadline can also be a busy machine: the first one is not remembered.
     let started = Date.now();
     assert.deepEqual((await cal.call('calendar_events', { when: 'tomorrow' })).problems, [{ calendar: 'Family', code: 'timeout' }]);
-    assert.ok(Date.now() - started < 400, 'answered at once, without waiting for the kill again');
+    started = Date.now();
+    assert.deepEqual((await cal.call('calendar_events', { when: 'tomorrow' })).problems, [{ calendar: 'Family', code: 'timeout' }]);
+    assert.ok(Date.now() - started >= 700, 'tried a second time');
+    started = Date.now();
+    assert.deepEqual((await cal.call('calendar_events', { when: 'tomorrow' })).problems, [{ calendar: 'Family', code: 'timeout' }]);
+    assert.ok(Date.now() - started < 400, 'after two in a row, answered at once without waiting for the kill again');
     now += 6 * 60000;
     started = Date.now();
     await cal.call('calendar_events', { when: 'tomorrow' });
@@ -579,6 +588,30 @@ test('a feed that hangs the parser is remembered for a few minutes; a broken ref
     body = FAMILY.replace('Football', 'Rugby');
     now += 60000;
     assert.ok((await cal.call('calendar_events', { when: 'tomorrow' })).events.some(e => e.title === 'Rugby'), 'a good refresh replaces it');
+});
+
+test('a timed-out read that then succeeds is not held back; a refresh that does not parse is never cached for the next question', async () => {
+    // One kill at the full deadline (a busy moment), then the same text reads fine.
+    let slow = true, body = FAMILY, now = NOW;
+    const flaky = createCalendar({ config: settings(), fetchImpl: async () => new Response(slow ? ics(vevent({ UID: 'a', SUMMARY: 'S', DTSTART: '20200101T000000Z', RRULE: 'FREQ=DAILY;BYMONTH=2;BYMONTHDAY=30' })) : body), lookup: lan, now: () => now, workerDeadlineMs: 800, cacheMs: 0 });
+    assert.deepEqual((await flaky.call('calendar_events', { when: 'tomorrow' })).problems, [{ calendar: 'Family', code: 'timeout' }]);
+    slow = false;
+    assert.equal((await flaky.call('calendar_events', { when: 'tomorrow' })).events.length, 4);
+
+    // With a ten-minute cache: a good feed, then (after the cache time) a refresh that does not parse.
+    const fetched = [];
+    const cal = createCalendar({ config: settings(), fetchImpl: async () => { fetched.push(now); return new Response(body); }, lookup: lan, now: () => now });
+    assert.equal((await cal.call('calendar_events', { when: 'tomorrow' })).events.length, 4);
+    body = 'BEGIN:VCALENDAR\r\nthis is not a calendar\r\n';
+    now += 11 * 60000;
+    const kept = await cal.call('calendar_events', { when: 'tomorrow' });
+    assert.equal(kept.events.length, 4); assert.equal(kept.stale, true);
+    // The next question: had the broken text been cached, it would be used (and fail) without a download.
+    now += 60000;
+    const next = await cal.call('calendar_events', { when: 'tomorrow' });
+    assert.equal(next.events.length, 4, 'still the last good copy');
+    assert.equal(next.stale, true);
+    assert.equal(fetched.length, 3, 'the cache was not refreshed by the broken text, so it downloaded again');
 });
 
 test('RDATE without RRULE keeps DTSTART; RDATE periods are occurrences; DST gaps move forward and overlaps take the first', async () => {

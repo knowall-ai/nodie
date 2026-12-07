@@ -39,8 +39,10 @@ const WORKER_HEAP_MB = 256; // a 5 MB feed parses into well under this; a runawa
 const EXPAND_HEADROOM_MS = 700; // expand() stops this much before the kill and reports incomplete
 const MIN_WORKER_MS = 500;
 const CACHE_MS = 10 * 60 * 1000;
+const STALE_NOTE = 'Some of this is the last copy of the calendar that could be read; say it may be out of date.';
 const BAD_FEED_MS = 5 * 60 * 1000; // a feed text that hung or failed to parse is not tried again for this long
 const MAX_BAD_FEEDS = 32;
+const STRIKES_TO_SKIP = 2; // failures in a row before a feed text is skipped (a parse error counts as both)
 const MAX_STALE_MS = 2 * 60 * 60 * 1000;
 const SEARCH_DAYS = 120;
 const MAX_OUTPUT = 2400; // characters of JSON per tool result; keeps the 8k model context safe
@@ -282,18 +284,23 @@ function createCalendar({ config, fetchImpl, lookup, allowRemote = () => false, 
     }
     /**
      * Parse and expand in a kit worker: a fresh thread with a capped heap, killed at the deadline.
-     * expand() inside stops a little earlier on its own and reports incomplete. A text that used its
-     * whole time, did not parse or broke the worker is remembered for a few minutes and answered with
-     * its code at once, instead of costing every question the full deadline again.
+     * expand() inside stops a little earlier on its own and reports incomplete. A text that cannot be
+     * read is remembered for a few minutes and answered with its code at once, instead of costing
+     * every question the full deadline again. A parse error is the parser's own answer, so once is
+     * enough; a kill at the full deadline or a broken worker can also come from a busy machine, so
+     * those count only on the second failure in a row of the same text (a success clears the count).
      */
     async function work(input, dl) {
         const key = hash(input.text), t = now();
         const known = bad.get(key);
-        if (known && t - known.at < BAD_FEED_MS) throw new CalendarError(known.code);
+        if (known && t - known.at >= BAD_FEED_MS) bad.delete(key);
+        else if (known && known.strikes >= STRIKES_TO_SKIP) throw new CalendarError(known.code);
         const ms = Math.min(workerDeadlineMs, dl.left() - 200);
         if (ms < MIN_WORKER_MS) throw new CalendarError('timeout');
-        const remember = code => {
-            bad.set(key, { code, at: t });
+        const remember = (code, strikes = 1) => {
+            const before = bad.get(key);
+            bad.delete(key); // re-inserted last: the map drops its oldest entries first
+            bad.set(key, { code, at: t, strikes: (before?.strikes || 0) + strikes });
             while (bad.size > MAX_BAD_FEEDS) bad.delete(bad.keys().next().value);
             return new CalendarError(code);
         };
@@ -304,7 +311,8 @@ function createCalendar({ config, fetchImpl, lookup, allowRemote = () => false, 
             if (error?.code === 'worker-failed') throw remember('invalid-response');
             throw new CalendarError(['timeout', 'aborted'].includes(error?.code) ? 'timeout' : 'invalid-response');
         }
-        if (out?.error) throw remember(out.error);
+        if (out?.error) throw remember(out.error, STRIKES_TO_SKIP);
+        bad.delete(key);
         return out;
     }
     /**
@@ -349,9 +357,14 @@ function createCalendar({ config, fetchImpl, lookup, allowRemote = () => false, 
     }
     const REASONS = { 'not-configured': 'The calendar is not set up on this device.', 'not-private': 'The calendar settings file must be private (chmod 600).', 'invalid-config': 'The calendar settings are invalid.' };
     // A cut-short read must never be spoken as "nothing on".
-    const note = (count, incomplete, empty) => incomplete
-        ? { incomplete: true, note: 'Part of the calendar could not be read, so this may be incomplete. Say so; never say the day is free.' }
-        : count ? {} : { note: empty };
+    // A stale answer (the last copy that could be read) is said to be possibly out of date.
+    const note = (count, incomplete, empty, stale) => {
+        const notes = [];
+        if (incomplete) notes.push('Part of the calendar could not be read, so this may be incomplete. Say so; never say the day is free.');
+        else if (!count) notes.push(empty);
+        if (stale) notes.push(STALE_NOTE);
+        return { ...(incomplete ? { incomplete: true } : {}), ...(stale ? { stale: true } : {}), ...(notes.length ? { note: notes.join(' ') } : {}) };
+    };
     const unavailable = { status: 'unavailable', reason: 'The calendar could not be read.', note: 'Do not guess what is on the calendar.' };
 
     const handlers = {
@@ -362,7 +375,7 @@ function createCalendar({ config, fetchImpl, lookup, allowRemote = () => false, 
             const { events, problems, stale, ok, incomplete } = await gather(cfg, range.from, range.to, dl);
             if (!ok) return { ...unavailable, problems };
             const shown = events.map(e => present(e, cfg.timeZone, { withDay: range.days > 1, now: t, from: range.from }));
-            return { status: 'ok', period: range.label, timeZone: cfg.timeZone, events: shown, ...note(shown.length, incomplete, 'Nothing on the calendar for this period.'), ...(stale ? { stale: true } : {}), ...(problems.length ? { problems } : {}) };
+            return { status: 'ok', period: range.label, timeZone: cfg.timeZone, events: shown, ...note(shown.length, incomplete, 'Nothing on the calendar for this period.', stale), ...(problems.length ? { problems } : {}) };
         },
         async find_calendar_event(cfg, args, dl) {
             const wanted = words(args.query);
@@ -377,7 +390,7 @@ function createCalendar({ config, fetchImpl, lookup, allowRemote = () => false, 
             }).filter(x => x.score > 0);
             const best = Math.max(0, ...scored.map(x => x.score));
             const matches = scored.filter(x => x.score === best).slice(0, 5).map(x => present(x.e, cfg.timeZone, { withDay: true, now: t }));
-            return { status: 'ok', searchedDays: SEARCH_DAYS, timeZone: cfg.timeZone, events: matches, ...note(matches.length, incomplete, 'No upcoming calendar event matches.'), ...(stale ? { stale: true } : {}), ...(problems.length ? { problems } : {}) };
+            return { status: 'ok', searchedDays: SEARCH_DAYS, timeZone: cfg.timeZone, events: matches, ...note(matches.length, incomplete, 'No upcoming calendar event matches.', stale), ...(problems.length ? { problems } : {}) };
         }
     };
 
