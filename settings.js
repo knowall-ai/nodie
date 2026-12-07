@@ -53,9 +53,22 @@ async function loadAnnouncementsWaiting() {
     note.textContent = count > 0 ? `${count} waiting for you.` : '';
 }
 
-/** The background choice only matters while the Christmas look can show. */
-function christmasBackdropRow() { el('christmasBackdropRow').hidden = el('christmasMode').value === 'off'; }
-el('christmasMode').addEventListener('change', christmasBackdropRow);
+/* Theme: the choices and each theme's own options come from lib/themes.js. */
+const themes = window.NodieThemes;
+el('theme').append(...themes.CHOICES.map(id => make('option', { value: id, textContent: id === themes.AUTOMATIC ? 'Automatic (seasonal)' : themes.byId(id).name })));
+el('theme-options').append(...themes.options().map(option => {
+    const select = make('select', { id: option.alias }, ...option.choices.map(choice => make('option', { value: choice.id, textContent: choice.name })));
+    select.dataset.title = option.title;
+    const row = make('div', { className: 'setting-row' }, make('div', { className: 'setting-label' }, make('h3', {}, make('label', { htmlFor: option.alias, textContent: option.title })), make('p', { textContent: option.description })), select);
+    row.dataset.themeOptionOf = option.theme;
+    return row;
+}));
+/** A theme's options show only while it can: chosen, or in its season under Automatic. */
+function themeOptionRows() {
+    const choice = el('theme').value;
+    for (const row of el('theme-options').children) row.hidden = !(choice === row.dataset.themeOptionOf || (choice === themes.AUTOMATIC && themes.byId(row.dataset.themeOptionOf).season));
+}
+el('theme').addEventListener('change', themeOptionRows);
 
 async function load() {
     const config = await api.getConfig();
@@ -65,9 +78,9 @@ async function load() {
     el('curiosityLevel').value = config.CURIOSITY_LEVEL;
     el('avatarEnabled').checked = config.AVATAR_ENABLED;
     el('avatarIdleEnabled').checked = config.AVATAR_IDLE_ENABLED;
-    el('christmasMode').value = config.CHRISTMAS_MODE;
-    el('christmasBackdrop').value = config.CHRISTMAS_BACKDROP;
-    christmasBackdropRow();
+    el('theme').value = config.THEME;
+    for (const option of themes.options()) el(option.alias).value = config[option.key];
+    themeOptionRows();
     loadRooms(config.NODIE_ROOM || '').catch(() => {});
     for (const [id, key] of Object.entries({ assistantName: 'ASSISTANT_NAME', unmuteBackendUrl: 'UNMUTE_BACKEND_URL', voiceModel: 'VOICE_MODEL', globalHotkey: 'GLOBAL_HOTKEY' })) el(id).value = config[key] || '';
     publish('config', config);
@@ -209,7 +222,7 @@ el('cancel').onclick = () => window.close();
 el('save').onclick = async () => {
     el('settings-error').textContent = '';
     el('save').disabled = true;
-    try { await api.saveSettings({ ANNOUNCEMENTS_ENABLED: el('announcementsEnabled').checked, ANNOUNCEMENTS_AWAY: el('announcementsAway').value, CURIOSITY_LEVEL: el('curiosityLevel').value, AVATAR_ENABLED: el('avatarEnabled').checked, AVATAR_IDLE_ENABLED: el('avatarIdleEnabled').checked, CHRISTMAS_MODE: el('christmasMode').value, CHRISTMAS_BACKDROP: el('christmasBackdrop').value, NODIE_ROOM: el('room').value, ASSISTANT_NAME: el('assistantName').value, UNMUTE_BACKEND_URL: el('unmuteBackendUrl').value, VOICE_MODEL: el('voiceModel').value, GLOBAL_HOTKEY: el('globalHotkey').value }); window.close(); }
+    try { await api.saveSettings({ ANNOUNCEMENTS_ENABLED: el('announcementsEnabled').checked, ANNOUNCEMENTS_AWAY: el('announcementsAway').value, CURIOSITY_LEVEL: el('curiosityLevel').value, AVATAR_ENABLED: el('avatarEnabled').checked, AVATAR_IDLE_ENABLED: el('avatarIdleEnabled').checked, THEME: el('theme').value, ...Object.fromEntries(themes.options().map(option => [option.key, el(option.alias).value])), NODIE_ROOM: el('room').value, ASSISTANT_NAME: el('assistantName').value, UNMUTE_BACKEND_URL: el('unmuteBackendUrl').value, VOICE_MODEL: el('voiceModel').value, GLOBAL_HOTKEY: el('globalHotkey').value }); window.close(); }
     catch (err) { error(err); }
     finally { el('save').disabled = false; }
 };

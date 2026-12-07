@@ -15,6 +15,8 @@ const { parsePresence, PresenceGate, followWindow } = require('./lib/presence');
 launch(app, process.argv, start);
 function start() {
     const store = new Store();
+    // The Christmas look (off/on/auto) became the Theme setting: move a saved value across once.
+    try { require('./lib/themes').migrateStore(store); } catch (error) { console.error('Theme setting migration failed:', error.message); }
     const memorySettingsLib=require('./lib/memory-settings');
     const memorySettings=new memorySettingsLib.MemorySettings({store,safeStorage,legacy:new memorySettingsLib.LegacySetupFile({file:()=>env.getConfig('REVERIE_CONFIG_PATH'),server:()=>env.getConfig('REVERIE_CONFIG_SERVER')})});
     // Snapshot the target for this launch; saved changes apply after restart.

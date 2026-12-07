@@ -27,8 +27,6 @@
     }
 
     const CURIOSITY = { off: 'Never', observe: 'Test mode', low: 'Rarely', normal: 'Sometimes', high: 'Often' };
-    // The Christmas look beside Appearance; nothing when it is off.
-    const CHRISTMAS = { on: 'Christmas', auto: 'Christmas (auto)' };
     const RETENTION = { 7: 'a week', 30: 'a month', 0: 'until cleared' };
     const NEEDS_ATTENTION = ['update-recommended', 'security-review'];
     const ONLY = { faces: 'Faces only', voices: 'Voices only' };
@@ -37,14 +35,14 @@
     /**
      * The value shown beside each row of the section list, keyed by section (`sec-<key>` in
      * settings.html) or group. Missing data gives an empty string, never a guess.
-     * @param {{faceOn?:boolean, people?:{enabled:boolean,count:number},
+     * @param {{faceOn?:boolean, theme?:string, people?:{enabled:boolean,count:number},
      *   curiosity?:string, journal?:{enabled:boolean,retentionDays:number}, updates?:number, alerts?:number}} data
      */
     function listStatus(data = {}) {
         const updates = data.updates ? `${plural(data.updates, 'update')}` : '';
         const health = data.alerts ? `${plural(data.alerts, 'thing')} to look at` : '';
         return {
-            appearance: data.faceOn === undefined ? '' : !data.faceOn ? 'Hidden' : CHRISTMAS[data.christmas] ? `Face on · ${CHRISTMAS[data.christmas]}` : 'Face on',
+            appearance: data.faceOn === undefined ? '' : !data.faceOn ? 'Hidden' : data.theme ? `Face on · ${data.theme}` : 'Face on',
             people: recognition(data.people),
             questions: CURIOSITY[data.curiosity] || '',
             privacy: !data.journal ? '' : data.journal.enabled ? `Log on · ${RETENTION[data.journal.retentionDays] || plural(data.journal.retentionDays, 'day')}` : 'Log off',
