@@ -29,7 +29,7 @@ for anchor in ('class SessionConfig(BaseModel):', 'ServerEvent = Union['):
         raise SystemExit('Unsupported Unmute session schema')
 events = events.replace('class SessionConfig(BaseModel):', '''class NodieTurn(BaseEvent[Literal["nodie.turn"]]):
     outcome: Literal["replied", "gated", "merged", "silent"]
-    reason: Literal["addressed", "follow-up", "push-to-talk", "interruption", "merged", "open", "media-unaddressed", "monologue"]
+    reason: Literal["addressed", "follow-up", "push-to-talk", "interruption", "merged", "open", "media-unaddressed", "monologue", "unaddressed-idle"]
     interrupted: bool = False
     tool: bool = False
     latency_ms: int | None = None
@@ -37,9 +37,14 @@ events = events.replace('class SessionConfig(BaseModel):', '''class NodieTurn(Ba
     duration_ms: int = 0
 
 
+class NodieTrim(BaseEvent[Literal["nodie.trim"]]):
+    """Only the first `keep` transcribed words of the open user turn are answered (and kept)."""
+    keep: int
+
+
 class SessionConfig(BaseModel):
     nodie_push_to_talk: bool | None = None''')
-events = events.replace('ServerEvent = Union[', 'ServerEvent = Union[\n    NodieTurn,')
+events = events.replace('ServerEvent = Union[', 'ServerEvent = Union[\n    NodieTurn,\n    NodieTrim,')
 ast.parse(events)
 
 classes = [c for c in tree.body if isinstance(c, ast.ClassDef) and c.name == 'UnmuteHandler']
@@ -110,9 +115,11 @@ tts_loop.body[index + 1:index + 1] = statements('await self._nodie_reply_done()'
 interrupt = method('interrupt_bot')
 if not any(ast.unparse(n) == 'self.output_queue = asyncio.Queue()' for n in interrupt.body):
     raise SystemExit('Unsupported interruption queue reset')
-interrupt.body += statements('await self._nodie_emit_turn(self._nodie_gate.interrupted())')
+# The cancelled reply's tool work is abandoned too, so no extra tool reply follows the next turn.
+interrupt.body += statements('self.tool_executing = False\nself.needs_response_after_tool = False\nawait self._nodie_emit_turn(self._nodie_gate.interrupted())')
 
 response = method('_generate_response_task')
+response.body[:0] = statements('self._nodie_gate.reply_started()')
 tools = one((n for n in ast.walk(response) if isinstance(n, ast.If) and ast.unparse(n.test).startswith('tool_calls')), 'tool execution')
 tools.body[:0] = statements('self._nodie_gate.tool_called()')
 stream = one((n for n in ast.walk(response) if isinstance(n, ast.AsyncFor) and ast.unparse(n.iter) == 'rechunk_to_words(llm.chat_completion(messages))'), 'reply stream')
@@ -192,14 +199,10 @@ async def _nodie_stt_word(self, stt, data):
         else:
             logger.info('STT-based interruption')
             await self.interrupt_bot()
-            if tool:
-                self.tool_executing = False
         for text, start_time in gate.release():
             await self._nodie_user_word(stt, text, start_time)
         return
-    if gate.held:
-        for text, start_time in gate.recent_held(data.start_time, self._nodie_media_playing()):
-            await self._nodie_user_word(stt, text, start_time)
+    gate.release()  # words held over a reply that ended without them qualifying are dropped
     await self._nodie_user_word(stt, data.text, data.start_time)
 
 async def _nodie_end_turn(self):
@@ -211,7 +214,11 @@ async def _nodie_end_turn(self):
     accept, metrics = gate.end_turn(message['content'], self._nodie_media_playing())
     if accept:
         if gate.answer_text is not None:
-            message['content'] = gate.answer_text  # a long merged "fragment" was TV: answer the original
+            # A long merged "fragment" was TV: answer the original only, forget the fragment's words
+            # for speaker attribution, and tell the client to keep only the original's words.
+            message['content'] = gate.answer_text
+            self._nodie_forget_words(gate.dropped)
+            await self.output_queue.put(ora.NodieTrim(keep=gate.answer_keep))
         await self._generate_response()
         return
     # Dropped silently: never sent to the model, and the open user message is emptied.
@@ -231,6 +238,8 @@ async def _nodie_merge(self, base_text):
     await self.quest_manager.remove('tts')
     await self.quest_manager.remove('llm')
     self.bot_started_speaking_time = None
+    self.tool_executing = False
+    self.needs_response_after_tool = False
     history = self.chatbot.chat_history
     if history and history[-1].get('role') == 'assistant':
         history.pop()
@@ -238,8 +247,8 @@ async def _nodie_merge(self, base_text):
 
 async def _nodie_reply_done(self):
     text = self.chatbot.last_message('assistant') or ''
-    more = self.needs_response_after_tool or self.tool_executing
-    await self._nodie_emit_turn(self._nodie_gate.assistant_finished(text, more_coming=more))
+    # The gate also counts replies started vs finished and knows when a tool reply is still due.
+    await self._nodie_emit_turn(self._nodie_gate.assistant_finished(text, more_coming=self.needs_response_after_tool))
 
 def _nodie_reply_words(self, llm, messages):
     from unmute.audio_gate import asks_repeat, guard_reply, previous_reply, turn_context
@@ -248,7 +257,7 @@ def _nodie_reply_words(self, llm, messages):
     spoken = self._nodie_last_spoken()
     spoken_text = self.chatbot.chat_history[spoken]['content'] if spoken is not None else ''
     if gate.pending is not None:
-        messages = turn_context(messages, self._nodie_media_playing(), gate.addressed_turn())
+        messages = turn_context(messages, self._nodie_media_playing(), gate.address_kind())
     def repeated(attempt):
         logger.info('Repeated reply suppressed before speech')
     def silent():

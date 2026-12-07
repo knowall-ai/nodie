@@ -19,7 +19,18 @@ class StreamingTranscript {
     event(data) {
         // The backend dropped this speech (gate: e.g. TV audio; silent: the model judged it not for
         // her): it is never saved.
-        if (data.type === 'nodie.turn' && ['gated', 'silent'].includes(data.outcome)) { this.discard(); return; }
+        if (data.type === 'nodie.turn' && ['gated', 'silent'].includes(data.outcome)) { this.awaitingMerge = false; this.discard(); return; }
+        // A reply that has only just started can be abandoned so that more speech joins the same user
+        // turn (merge): the stop event is followed by nodie.turn "merged". Until then the unsaved user
+        // turn stays open, so a later gate or silence discards all of it.
+        if (this.awaitingMerge) {
+            this.awaitingMerge = false;
+            if (data.type === 'nodie.turn' && data.outcome === 'merged') return;
+            this.finish();
+        }
+        if (data.type === 'unmute.interrupted_by_vad' && this.turn?.role === 'user') { this.awaitingMerge = true; return; }
+        // The backend answers only the first `keep` words of a merged turn (the rest was TV audio).
+        if (data.type === 'nodie.trim') { this.trim(data.keep); return; }
         // A started response may still turn out silent, so the user's words wait for the first
         // spoken word (role change below) or for the response to end.
         if (data.type === 'response.created' && this.turn?.role === 'user') return;
@@ -36,19 +47,30 @@ class StreamingTranscript {
         // Match upstream Chatbot.add_chat_message_delta only for word events.
         const separator = this.wordDeltas && /\S$/.test(this.turn.content) && /^\S/.test(data.delta) ? ' ' : '';
         this.turn.content = (this.turn.content + separator + data.delta).slice(0, 2000);
+        if (role === 'user') { this.turn.cuts ||= []; if (this.turn.cuts.length < 400) this.turn.cuts.push(this.turn.content.length); }
         // Spoken replies are checkpointed as they stream; user speech is saved only once she starts
         // answering it (or the response ends), so gated or silenced speech never reaches disk.
         if (role === 'assistant' && !this.timer) this.timer = setTimeout(() => { this.timer = null; this.save(); }, 500);
     }
     save(target=this.turn) {
         if (!target || !this.epoch) return this.queue;
-        const turn = { ...target, ...(target.words?{words:target.words.map(w=>({...w}))}:{}) }, epoch = this.epoch, revision = this.revision;
+        const { cuts, ...kept } = target;
+        const turn = { ...kept, ...(target.words?{words:target.words.map(w=>({...w}))}:{}) }, epoch = this.epoch, revision = this.revision;
         this.queue = this.queue.then(async () => {
             if (revision !== this.revision) return;
             const result = await this.api.saveTranscript(epoch, turn);
             if (!result.saved && revision === this.revision) this.reset({ epoch: result.epoch });
         }).catch(() => { if (revision === this.revision) this.onError(); });
         return this.queue;
+    }
+    trim(keep) {
+        if (this.turn?.role !== 'user' || !Number.isInteger(keep) || keep < 0) return;
+        const cuts = this.turn.cuts || [];
+        if (keep >= cuts.length) return;
+        if (keep === 0) { this.discard(); return; }
+        this.turn.content = this.turn.content.slice(0, cuts[keep - 1]);
+        this.turn.cuts = cuts.slice(0, keep);
+        if (this.turn.words) this.turn.words = this.turn.words.slice(0, keep);
     }
     discard() {
         if (this.turn?.role !== 'user') return;

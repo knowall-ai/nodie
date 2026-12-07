@@ -93,3 +93,80 @@ test('unattributed words never persist an accompanying name as the speaker',asyn
  s.attribute([{text:'Overlap',start:1,end:1.4,name:'Example',profile:'voice-profile',attribution:'unattributed'}]);await s.finish();
  const word=(await store.load()).turns[0].words[0];assert.equal(word.speaker,null);assert.equal(word.attribution,'unattributed');
 });
+
+// Audio gate merge path (unmute-service/audio_gate.py): a reply abandoned for a merge must not save
+// the user's first part, and a discarded TV fragment must never reach the history file.
+const userWords = (s, text, from = 1) => text.split(' ').forEach((delta, i) => s.event({ type: 'conversation.item.input_audio_transcription.delta', delta, start_time: from + i * 0.3 }));
+const savedTurns = async store => (await new ConversationHistory(store.file).load()).turns.map(x => [x.role, x.content]);
+test('a merged turn that is then silenced or gated leaves nothing on disk', async t => {
+ for (const end of [{ type: 'nodie.turn', outcome: 'silent', reason: 'merged' }, { type: 'nodie.turn', outcome: 'gated', reason: 'monologue' }]) {
+  const { store, transcript: s } = await fixture(t, { wordDeltas: true });
+  userWords(s, 'can you see that');
+  s.event({ type: 'response.created' });
+  s.event({ type: 'unmute.interrupted_by_vad' });
+  s.event({ type: 'nodie.turn', outcome: 'merged', reason: 'merged' });
+  userWords(s, 'over there', 5);
+  s.event({ type: 'response.created' });
+  s.event(end);
+  s.event({ type: 'response.audio.done' });
+  await s.finish();
+  assert.deepEqual(await savedTurns(store), [], end.outcome);
+ }
+});
+test('a merged turn that is answered is saved once, whole', async t => {
+ const { store, transcript: s } = await fixture(t, { wordDeltas: true });
+ userWords(s, "what's the weather like");
+ s.event({ type: 'response.created' });
+ s.event({ type: 'unmute.interrupted_by_vad' });
+ s.event({ type: 'nodie.turn', outcome: 'merged', reason: 'merged' });
+ userWords(s, 'tomorrow?', 5);
+ s.event({ type: 'response.created' });
+ s.event({ type: 'response.text.delta', delta: 'Sunny.' });
+ s.event({ type: 'response.audio.done' });
+ await s.finish();
+ assert.deepEqual(await savedTurns(store), [['user', "what's the weather like tomorrow?"], ['assistant', 'Sunny.']]);
+});
+test('a discarded TV fragment (nodie.trim) is never saved or attributed', async t => {
+ const { store, transcript: s } = await fixture(t, { wordDeltas: true });
+ userWords(s, 'Nodie weather');
+ s.event({ type: 'response.created' });
+ s.event({ type: 'unmute.interrupted_by_vad' });
+ s.event({ type: 'nodie.turn', outcome: 'merged', reason: 'merged' });
+ userWords(s, 'no I told you we are not going there again', 5);
+ s.event({ type: 'nodie.trim', keep: 2 });
+ s.event({ type: 'response.created' });
+ s.event({ type: 'response.text.delta', delta: 'Sunny.' });
+ s.event({ type: 'response.audio.done' });
+ await s.finish();
+ const turns = (await new ConversationHistory(store.file).load()).turns;
+ assert.deepEqual(turns.map(x => [x.role, x.content]), [['user', 'Nodie weather'], ['assistant', 'Sunny.']]);
+ assert.deepEqual(turns[0].words.map(w => w.text), ['Nodie', 'weather']);
+ assert.ok(!JSON.stringify(turns).includes('told'));
+});
+test('a real interruption still saves her partial reply and the earlier user turn', async t => {
+ const { store, transcript: s } = await fixture(t, { wordDeltas: true });
+ userWords(s, 'Nodie tell me a story');
+ s.event({ type: 'response.created' });
+ s.event({ type: 'response.text.delta', delta: 'Once upon' });
+ s.event({ type: 'unmute.interrupted_by_vad' });
+ s.event({ type: 'nodie.turn', outcome: 'replied', reason: 'addressed', interrupted: true });
+ userWords(s, 'Nodie stop', 9);
+ s.event({ type: 'response.created' });
+ s.event({ type: 'response.text.delta', delta: 'Okay.' });
+ s.event({ type: 'response.audio.done' });
+ await s.finish();
+ assert.deepEqual(await savedTurns(store), [['user', 'Nodie tell me a story'], ['assistant', 'Once upon'], ['user', 'Nodie stop'], ['assistant', 'Okay.']]);
+});
+test('an interruption before she spoke keeps the earlier user turn separate', async t => {
+ const { store, transcript: s } = await fixture(t, { wordDeltas: true });
+ userWords(s, 'Nodie what time is it');
+ s.event({ type: 'response.created' });
+ s.event({ type: 'unmute.interrupted_by_vad' });
+ s.event({ type: 'nodie.turn', outcome: 'replied', reason: 'addressed', interrupted: true });
+ userWords(s, 'Nodie never mind', 9);
+ s.event({ type: 'response.created' });
+ s.event({ type: 'response.text.delta', delta: 'Okay.' });
+ s.event({ type: 'response.audio.done' });
+ await s.finish();
+ assert.deepEqual(await savedTurns(store), [['user', 'Nodie what time is it'], ['user', 'Nodie never mind'], ['assistant', 'Okay.']]);
+});
