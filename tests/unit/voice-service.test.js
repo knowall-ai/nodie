@@ -2019,3 +2019,47 @@ test('not woken: "no, don\'t go home" stays negated (push-to-talk), and the wake
         assert.equal(s.calls.converse.length, 2, 'both went to the model, neither ran "go home"');
     } finally { await s.svc.close(); }
 });
+
+// ---- Replies while she is away: a pop-up, and silence over a film --------------------------------
+test('away: a pressed or woken reply is spoken and goes up once as a short pop-up; with video playing it is the pop-up only', async () => {
+    const long = 'It will be sunny and mild tomorrow with a light breeze from the west. Bring sunglasses.';
+    for (const [playing, spoken] of [[false, true], [true, false]]) {
+        const banners = [];
+        const s = await service({ fakes: { converse: async () => ({ reply: long, ...(playing ? { mediaPlaying: true } : {}) }) }, service: { presence: { get: () => 'away', set() {} }, banner: async text => { banners.push(text); return 'shown'; } } });
+        try {
+            const r = await client(s.file, [header('ask'), ...audio(0.5), END]);
+            assert.equal(r.final.reply, long, 'the full reply is still the result');
+            assert.deepEqual(banners, ['It will be sunny and mild tomorrow with a light breeze from the west.'], 'one pop-up, first sentence');
+            assert.equal(r.final.spoken, spoken);
+            assert.equal(s.calls.speak.length, spoken ? 1 : 0, playing ? 'no speech over a video' : 'spoken as well');
+            if (playing) assert.equal(r.final.quiet, true);
+            assert.ok(s.calls.logs.some(l => l.event === 'voice-service.banner' && l.code === 'shown' && l.state === (playing ? 'playing' : 'idle')));
+            assert.ok(!JSON.stringify(s.calls.logs.filter(l => l.event === 'voice-service.banner')).includes('sunny'), 'codes only in the log');
+        } finally { await s.svc.close(); }
+    }
+});
+
+test('a reply pop-up is only for away: on screen there is none; a refused pop-up (Sofa budget) never breaks the reply, and with video she then speaks', async () => {
+    const here = [], s = await service({ service: { presence: { get: () => 'here', set() {} }, banner: async text => { here.push(text); return 'shown'; } } });
+    try {
+        const r = await client(s.file, [header('ask'), ...audio(0.5), END]);
+        assert.equal(r.final.type, 'result'); assert.deepEqual(here, []); assert.equal(s.calls.speak.length, 1);
+    } finally { await s.svc.close(); }
+    for (const banner of [async () => 'rate_limited', async () => { throw new Error('sofa gone'); }, () => { throw new Error('sync'); }]) {
+        const v = await service({ fakes: { converse: async () => ({ reply: 'Sunny.', mediaPlaying: true }) }, service: { presence: { get: () => 'away', set() {} }, banner } });
+        try {
+            const r = await client(v.file, [header('ask'), ...audio(0.5), END]);
+            assert.equal(r.final.type, 'result'); assert.equal(r.final.spoken, true, 'not shown, so spoken as before');
+            assert.ok(v.calls.logs.some(l => l.event === 'voice-service.banner' && l.code !== 'shown'));
+        } finally { await v.svc.close(); }
+    }
+});
+
+test('bannerText: the first sentence, capped at a word with an ellipsis', () => {
+    const { bannerText } = require('../../lib/voice-service');
+    assert.equal(bannerText('Done. The lights are off.'), 'Done.');
+    assert.equal(bannerText('  no full stop here  '), 'no full stop here');
+    const cut = bannerText('word '.repeat(60));
+    assert.ok([...cut].length <= 120 && cut.endsWith('…'), cut);
+});
+
