@@ -151,3 +151,18 @@ html.tv .tv-option.tv-current::after { content: '✓'; color: var(--tv-accent); 
 html.tv #toast { position: fixed; right: 2.4rem; bottom: 4.5rem; z-index: 60; max-width: calc(100vw - 5.2rem); padding: 1rem 1.8rem; border-radius: .9rem; font: 700 1.4rem/1.2 'Inter', system-ui, sans-serif; background: var(--tv-accent); color: #140b02; }
 html.tv #toast[data-kind='error'] { background: #b3261e; color: #fff; }
 html.tv #toast[hidden] { display: none; }
+
+/* Memory on the TV: counts only, large enough to read from the sofa (names stay on the desktop). */
+html.tv .memory-status { display: flex; align-items: center; gap: .8rem; font-size: 1.45rem; font-weight: 650; color: var(--tv-ink); }
+html.tv .memory-status::before { content: ''; width: .9rem; height: .9rem; border-radius: 50%; background: var(--tv-muted); flex-shrink: 0; }
+html.tv .memory-status[data-state='ok']::before { background: #5fbf4a; }
+html.tv .memory-status[data-state='off']::before { background: #e0533d; }
+html.tv .memory-reason { margin: .5rem 0 0 1.7rem; }
+html.tv .memory-stats { display: grid; grid-template-columns: repeat(auto-fill, minmax(8rem, 1fr)); gap: .8rem; margin: 1.2rem 0 1.4rem; }
+html.tv .memory-stats:empty { display: none; }
+html.tv .memory-stat { display: flex; flex-direction: column; min-width: 0; padding: 1rem 1.2rem; border-radius: .9rem; background: rgba(255, 255, 255, 0.06); }
+html.tv .memory-stat strong { font-size: 3.4rem; line-height: 1; letter-spacing: -.05em; color: #fff; }
+html.tv .memory-stat:first-child strong { color: var(--tv-accent); }
+html.tv .memory-stat span { margin-top: .4rem; font-size: 1.2rem; color: var(--tv-muted); }
+html.tv .memory-breakdown p { margin: .5rem 0; font-size: 1.3rem; color: var(--tv-muted); }
+html.tv .memory-breakdown b { color: var(--tv-ink); }

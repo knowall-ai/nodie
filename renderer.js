@@ -504,7 +504,12 @@ Streaming voice trial: the speech transport is Unmute with Qwen. The current loc
             },
         });
         const apply = value => {
-            if (value === 'away') blockedSeen.clear();
+            if (value === 'away') {
+                blockedSeen.clear();
+                // The guided enrolment opens its own camera and microphone; leaving the screen ends it.
+                // Never let a failure here skip setAway(): the devices must go off regardless.
+                try { if (this.enrolment?.active) this.enrolment.close(); } catch (error) { console.error('Enrolment close on away failed:', error); }
+            }
             const changed = value === 'away' ? this.presence.setAway() : value === 'here' ? this.presence.setHere() : false;
             console.log(`👀 Presence ${value}${changed ? '' : ' (no change)'}`);
             this.controls?.update();
@@ -553,6 +558,7 @@ Streaming voice trial: the speech transport is Unmute with Qwen. The current loc
     cleanup() {
         this.setAnnouncementUserSpeaking(false);
         this.announcements?.dispose();
+        clearInterval(this.conversationTimer);
         this.visionContext?.dispose();
         this.controls?.cameraSource?.stop();
         this.localVoice?.cancel();
@@ -704,6 +710,14 @@ Streaming voice trial: the speech transport is Unmute with Qwen. The current loc
         if (isElectron && window.nodie.takeAnnouncement) {
             this.announcements = new window.AnnouncementPlayer(this);
             this.announcements.start();
+        }
+        // While this window's mic is live (Unmute capture, or a local voice turn) and it is on screen, Sofa's voice service answers in-conversation.
+        if (isElectron && window.nodie.reportConversation) {
+            let reported;
+            this.conversationTimer = setInterval(() => {
+                const active = this.localVoice ? this.localVoice.state !== 'idle' : Boolean(this.state.audioCapture && !this.state.isMuted);
+                if (active !== reported) { reported = active; window.nodie.reportConversation(active); }
+            }, 500);
         }
         // Initialize connections
         if (this.localVoice) this.localVoice.initialize().catch(error => this.showNotification(error.message, 'error'));

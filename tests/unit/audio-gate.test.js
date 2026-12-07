@@ -256,3 +256,13 @@ test('remote controls no longer bind Ctrl+Shift+T; push-to-talk stays a renderer
     assert.doesNotMatch(source, /pushToTalk/);
     assert.match(fs.readFileSync('renderer.js', 'utf8'), /nodie_push_to_talk: true/);
 });
+
+test('a Sofa ask (push-to-talk text turn) while media plays is answered even if the model first replies <silent>', async () => {
+    const t = localVoice({ transcripts: ['unused'], replies: (said, body) => /Do not reply <silent>/.test(body.messages[0].content) ? 'That is Bluey.' : '<silent>' });
+    // As lib/voice-service.js calls it for Sofa's mic button.
+    const answer = await t.voice.converse(null, { text: 'what is this', persist: false, speak: false, pushToTalk: true, history: [] });
+    assert.equal(answer.reply, 'That is Bluey.');
+    assert.notEqual(answer.silent, true);
+    assert.match(t.chats[0].messages[0].content, /something is playing on the TV/);
+    assert.ok(!t.logs.some(([event, fields]) => event === 'voice.turn' && ['gated', 'silent'].includes(fields.status)));
+});

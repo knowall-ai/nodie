@@ -9,6 +9,8 @@ contextBridge.exposeInMainWorld('nodie', {
     personOptions:()=>ipcRenderer.invoke('person-options'),
     savePerson:choice=>ipcRenderer.invoke('person-save',choice),
     removePerson:id=>ipcRenderer.invoke('person-remove',id),
+    memoryOverview:refresh=>ipcRenderer.invoke('memory-overview',refresh===true),
+    memorySearch:query=>ipcRenderer.invoke('memory-search',query),
     // Guided enrolment: guidance comes back, never pictures, audio or the stored numbers.
     enrolBegin:mode=>ipcRenderer.invoke('enrol-begin',mode),
     enrolConsent:token=>ipcRenderer.invoke('enrol-consent',token),
@@ -27,7 +29,7 @@ contextBridge.exposeInMainWorld('nodie', {
     proposeRecognitionName:turn=>ipcRenderer.invoke('recognition-propose',turn),
     onRecognitionProposal:callback=>{const listener=(_event,value)=>callback(value);ipcRenderer.on('recognition-proposal',listener);return ()=>ipcRenderer.removeListener('recognition-proposal',listener);},
     cancelRecognition:()=>ipcRenderer.invoke('recognition-cancel'),
-    confirmRecognitionName:(token,accepted)=>ipcRenderer.invoke('recognition-confirm',token,accepted),
+    confirmRecognitionName:(token,accepted,name)=>ipcRenderer.invoke('recognition-confirm',token,accepted,name),
     onDebugEvent:callback=>subscribe('debug-event',callback),
     journalFrame:(image,capturedAt)=>ipcRenderer.invoke('journal-frame',image,capturedAt),
     claimCuriosity:token=>ipcRenderer.invoke('curiosity-claim',token),
@@ -69,6 +71,10 @@ contextBridge.exposeInMainWorld('nodie', {
     takeAnnouncement: busy => ipcRenderer.invoke('announcement-take', busy),
     voiceHealth: () => ipcRenderer.invoke('voice-health'),
     sofaVoiceCommand: text => ipcRenderer.invoke('sofa-voice-command', text),
+    // Tells main whether this window is in a voice conversation, so the Sofa voice service stays out of it.
+    reportConversation: active => ipcRenderer.send('conversation-state', active === true),
+    // Her speaker button, so replies spoken for Sofa (from main) honour a mute.
+    reportSpeakerMuted: muted => ipcRenderer.send('speaker-muted', muted === true),
     nowPlaying: () => ipcRenderer.invoke('now-playing'),
     logTurn: metrics => ipcRenderer.invoke('turn-metrics', metrics),
     voiceTurn: async (audio) => {
@@ -79,6 +85,11 @@ contextBridge.exposeInMainWorld('nodie', {
     renderLipSegment: (audio, trim) => ipcRenderer.invoke('lip-segment', audio, trim),
     cancelLipSync: () => ipcRenderer.invoke('lip-cancel'),
     voiceCancel: () => ipcRenderer.invoke('voice-cancel'),
+    memorySettings:()=>ipcRenderer.invoke('memory-settings'),
+    testMemoryConnection:input=>ipcRenderer.invoke('memory-test',input),
+    memoryRemovalOffer:input=>ipcRenderer.invoke('memory-removal-offer',input),
+    saveMemoryConnection:(input,options)=>ipcRenderer.invoke('memory-save',input,{removeFromFile:options?.removeFromFile===true}),
+    resetMemoryConnection:()=>ipcRenderer.invoke('memory-reset'),
     getConfig: () => ipcRenderer.invoke('get-config'),
     getSystemPrompt: () => ipcRenderer.invoke('get-system-prompt'),
     appVersion: () => ipcRenderer.invoke('app-version'),

@@ -387,7 +387,7 @@ test('enrolment IPC is limited to the avatar window; Settings can only ask it to
     const settingsWindow = window('settings.html'), mainWindow = window('index.html');
     const sender = win => ({ sender: win.webContents, senderFrame: win.webContents.mainFrame });
     const handlers = new Map(), immediate = [];
-    const context = vm.createContext({ settingsWindow, mainWindow, path, pathToFileURL, __dirname: dirname, setImmediate: fn => immediate.push(fn), ipcMain: { handle: (name, handler) => handlers.set(name, handler) }, enrolment: { begin: mode => ({ began: mode }) } });
+    const context = vm.createContext({ settingsWindow, mainWindow, path, pathToFileURL, __dirname: dirname, setImmediate: fn => immediate.push(fn), ipcMain: { handle: (name, handler) => handlers.set(name, handler) }, enrolment: { begin: mode => ({ began: mode }) }, presenceGate: { away: false, mayCapture() { return !this.away; } } });
     vm.runInContext(source.slice(source.indexOf('    const isLocalFrame ='), source.indexOf('    function secureWindow(')), context);
     vm.runInContext(source.split('\n').find(line => line.includes("handleAvatar('enrol-begin'")), context);
     const begin = handlers.get('enrol-begin');
@@ -403,6 +403,10 @@ test('enrolment IPC is limited to the avatar window; Settings can only ask it to
     const open = handlers.get('enrol-open');
     assert.throws(() => open(sender(mainWindow), 'both'), /Untrusted IPC sender/, 'the settings-only flag is set');
     assert.throws(() => open(sender(settingsWindow), 'everyone'), /Invalid enrolment mode/);
+    context.presenceGate.away = true;
+    assert.throws(() => open(sender(settingsWindow), 'both'), /off screen/, 'off screen the guide is refused with a message');
+    assert.equal(mainWindow.sent?.length ?? 0, 0);
+    context.presenceGate.away = false;
     assert.equal(open(sender(settingsWindow), 'both').status, 'opened');
     assert.equal(JSON.stringify(mainWindow.sent), JSON.stringify([['enrolment-open', 'both']]));
     immediate.forEach(fn => fn());

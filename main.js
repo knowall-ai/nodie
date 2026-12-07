@@ -1,4 +1,4 @@
-const { app, BrowserWindow, globalShortcut, Tray, Menu, ipcMain, dialog, Notification, session, shell, powerSaveBlocker } = require('electron');
+const { app, BrowserWindow, globalShortcut, Tray, Menu, ipcMain, dialog, Notification, session, shell, powerSaveBlocker, safeStorage } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
 const { pathToFileURL } = require('node:url');
@@ -15,6 +15,10 @@ const { parsePresence, PresenceGate } = require('./lib/presence');
 launch(app, process.argv, start);
 function start() {
     const store = new Store();
+    const memorySettingsLib=require('./lib/memory-settings');
+    const memorySettings=new memorySettingsLib.MemorySettings({store,safeStorage,legacy:new memorySettingsLib.LegacySetupFile({file:()=>env.getConfig('REVERIE_CONFIG_PATH'),server:()=>env.getConfig('REVERIE_CONFIG_SERVER')})});
+    // Snapshot the target for this launch; saved changes apply after restart.
+    const launchMemory=store.get('reverieConnection');
     const logger = new Logger(path.join(app.getPath('userData'), 'logs'));
     const diagnostics = new Diagnostics({ logger, notify: count => { if (Notification.isSupported()) new Notification({ title: 'Nod.ie: activity needs attention', body: `${count} health/activity signal(s). Open Settings to inspect; these may be expected changes.` }).show(); } });
     const historyStore = new (require('./lib/conversation-history').ConversationHistory)(path.join(require('node:os').homedir(), '.config/nodie/conversations/local.json'));
@@ -30,11 +34,18 @@ function start() {
     // Sofa Launcher's control socket is in this user's runtime dir; only this process opens it.
     // SOFA_SEARCH_ENABLED=false/0/no/off turns off app search on the TV (both voice modes).
     const sofaScreen = new (require('./lib/sofa-screen').SofaScreen)({ logger, searchEnabled: () => require('./lib/sofa-screen').searchSettingEnabled(env.getConfig('SOFA_SEARCH_ENABLED')) });
-    const voice = new LocalVoice({ logger, historyStore, journal, speakerRecognition, sofaScreen, avatarEnabled: () => config().AVATAR_ENABLED, diagnostics: () => diagnostics.status() });
+    // In Unmute mode LOCAL_LLM_MODEL may be unset; the voice service then answers with LLM_MODEL from Ollama.
+    const voiceConfig = (key, fallback = null) => key === 'LOCAL_LLM_MODEL' ? env.getConfig(key) || env.LLM_MODEL || fallback : env.getConfig(key, fallback);
+    const voice = new LocalVoice({ config: voiceConfig, logger, historyStore, journal, speakerRecognition, sofaScreen, avatarEnabled: () => config().AVATAR_ENABLED, diagnostics: () => diagnostics.status() });
+    voice.memoryCredentials=()=>launchMemory?new memorySettingsLib.MemorySettings({store:{get:key=>key==='reverieConnection'?launchMemory:undefined},safeStorage}).credentials():require('./lib/reverie-connection').legacyCredentials(env.getConfig,{passwordFor:credentials=>memorySettings.legacyPassword(credentials)});
     let windowMode;
     const launchFlags = require('./lib/launch-flags');
     // 'compact' | 'fullscreen' (Nod.ie owns full screen) | 'tv' (a TV launcher manages the window).
     const launchMode = launchFlags.windowMode(process.argv);
+    // --background: no window (so no mic, camera or Unmute session) until a launch or the tray shows her.
+    const startInBackground = launchFlags.background(process.argv);
+    // Whether Nod.ie's own window is in a voice conversation (reported by her renderer).
+    let conversationActive = false;
     const keepAwake = launchFlags.displayKeepAwake(powerSaveBlocker, app);
     let mainWindow, pointerTracker, settingsWindow, tray, monitor, dragTimer, dragDeadline, dragMoved = false, updateDrag;
     const stopDrag = () => { updateDrag?.(); clearInterval(dragTimer); clearTimeout(dragDeadline); dragTimer = null; updateDrag = null; return dragMoved; };
@@ -50,6 +61,9 @@ function start() {
     // On screen or not (--presence). Held here so a window reload while away keeps the mic off;
     // presenceGate.mayCapture(source) is the main-process gate (see lib/presence.js).
     const presenceGate = new PresenceGate({ onBlocked: source => logger.write('info', 'presence.blocked', { code: source }) });
+    // A --background start is away (no window, mic or camera) unless it explicitly says --presence=here;
+    // presence is not persisted, so a fresh process would otherwise start 'here'. showMain() sets here.
+    presenceGate.set(launchFlags.initialPresence(process.argv, parsePresence(process.argv)));
     const isLocalFrame = (event, file) => event.senderFrame === event.sender.mainFrame && event.senderFrame.url === pathToFileURL(path.join(__dirname, file)).href;
     const trusted = event => [mainWindow, settingsWindow].some(win => win && !win.isDestroyed() && event.sender === win.webContents) && (isLocalFrame(event, 'index.html') || isLocalFrame(event, 'settings.html'));
     const handle = (channel, callback, settingsOnly = false) => ipcMain.handle(channel, (event, ...args) => {
@@ -97,15 +111,22 @@ function start() {
         globalShortcut.unregisterAll();
         const hotkey = config().GLOBAL_HOTKEY;
         if (hotkey) {
-            try { if (!globalShortcut.register(hotkey, () => mainWindow.webContents.send('toggle-mute'))) console.warn('Mute shortcut unavailable'); }
+            try { if (!globalShortcut.register(hotkey, () => mainWindow?.webContents.send('toggle-mute'))) console.warn('Mute shortcut unavailable'); }
             catch { console.warn('Invalid mute shortcut'); }
         }
-        globalShortcut.register('CommandOrControl+Shift+A', () => mainWindow.show());
+        globalShortcut.register('CommandOrControl+Shift+A', () => showMain());
         globalShortcut.register('CommandOrControl+Shift+Q', () => app.quit());
         windowMode?.syncEscape();
     }
-    handle('window-action', value => windowMode.action(value));
+    handle('window-action', value => windowMode?.action(value));
     handle('get-config', config);
+    // Memory connection: desktop window only. The TV layouts (a shared screen) never get it.
+    const desktopOnly=work=>(...args)=>{if(launchMode!=='compact')throw new Error('Memory connection is only available in Settings on the desktop');return work(...args);};
+    handle('memory-settings',desktopOnly(()=>memorySettings.status()),true);
+    handle('memory-test',desktopOnly(input=>memorySettings.test(input)),true);
+    handle('memory-removal-offer',desktopOnly(input=>memorySettings.offersRemoval(input)),true);
+    handle('memory-save',desktopOnly((input,options)=>memorySettings.save(input,{removeFromFile:options?.removeFromFile===true})),true);
+    handle('memory-reset',desktopOnly(()=>memorySettings.reset()),true);
     handle('app-version', () => app.getVersion());
     handle('open-settings', section => { showSettings(section ?? null); return { status: 'opened' }; });
     // Both full-screen modes get the remote-friendly settings layout; only --tv follows Sofa's look.
@@ -125,9 +146,9 @@ function start() {
     handle('face-cancel', () => faces.cancel());
     handle('face-status', () => faces.store.status(), true);
     handle('face-enabled', enabled => { faces.cancel(); return faces.store.configure(enabled); }, true);
-    handle('face-edit', async (id, name) => identityChange(async()=>{await people.unlink('faces',id);await faces.store.edit(id,name);if(name)recorder.record({source:'face',kind:'name-confirmed',subject:name,uncertain:false});}), true);
-    handle('face-merge', async (source, target) => identityChange(async()=>{await people.unlink('faces',source);return faces.store.merge(source, target);}), true);
-    handle('face-forget', async () => identityChange(async()=>{ faces.cancel();await people.unlink('faces');return faces.store.forget(); }), true);
+    handle('face-edit', async (id, name) => identityChange(async()=>{await unlinkPeople('faces',id);await faces.store.edit(id,name);if(name)recorder.record({source:'face',kind:'name-confirmed',subject:name,uncertain:false});}), true);
+    handle('face-merge', async (source, target) => identityChange(async()=>{await unlinkPeople('faces',source);return faces.store.merge(source, target);}), true);
+    handle('face-forget', async () => identityChange(async()=>{ faces.cancel();await unlinkPeople('faces');return faces.store.forget(); }), true);
     app.on('before-quit', () => faces.cancel());
     const {SceneDelta,CuriosityLedger}=require('./lib/curiosity');
     const sceneDelta=new SceneDelta();
@@ -181,6 +202,29 @@ function start() {
         const fields = require('./lib/audio-gate').turnLogFields(metrics);
         if (fields) logger.write('info', 'voice.turn', fields);
     });
+    // Voice service for Sofa Launcher's mic button and keyboard dictation (docs/SOFA-VOICE.adoc).
+    // Up from launch, even with no window; Nod.ie speaks replies herself from this process.
+    /**
+     * The TV launcher says whether Nod.ie is on screen (a --presence launch, or the voice socket's
+     * presence message): never shows, focuses or starts a window. Repeats are no-ops.
+     */
+    function applyPresence(presence) {
+        if (!presenceGate.set(presence)) return;
+        logger.write('info', `presence.${presence}`);
+        if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('presence', presence);
+    }
+    const voiceService = new (require('./lib/voice-service').VoiceService)({
+        presence: { get: () => presenceGate.value, set: applyPresence },
+        voice, sofaScreen, logger, debug,
+        // Busy while a local voice turn runs, or while she is here with her window on screen and its mic live.
+        // Away, hidden or minimised is never a conversation, even if her mic was left on.
+        // ask/transcribe are not gated on presenceGate.mayCapture: Sofa supplies the audio and her own devices stay closed.
+        isBusy: () => voice.busy ? 'busy' : !presenceGate.away && conversationActive && mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && !mainWindow.isMinimized() ? 'in-conversation' : null,
+        // Her speaker button's state, remembered across launches so a --background start honours it.
+        speakerMuted: () => store.get('speakerMuted') === true,
+        speak: (text, options) => require('./lib/audio-out').speak(text, { ...options, synthesize: (chunk, timeout) => require('./lib/announcement-tts').synthesize(chunk, timeout, { config: (key, fallback) => config()[key] ?? env.getConfig(key, fallback) }) })
+    });
+    voiceService.start().then(file => console.info(`Nod.ie voice service: ${file}`)).catch(() => logger.write('error', 'voice-service.failed', { code: 'start-failed' }));
     handle('voice-turn', async audio => {
         // While the enrolment guide is open, speech is only read as a name: no model turn, no history.
         try { return await voice.converse(audio, { transcribeOnly: Boolean(enrolment.session) }); }
@@ -194,7 +238,11 @@ function start() {
         return result;
     }, true);
 
-    const people=new(require('./lib/person-registry').PersonRegistry)(path.join(require('node:os').homedir(),'.config/nodie/events/person-links.json'));
+    const memoryLinksDir=path.join(app.getPath('userData'),'memory-links');
+    const legacyLinksFile=path.join(require('node:os').homedir(),'.config/nodie/events/person-links.json');
+    // Shared DB connections use separate registries; database IDs are not portable.
+    const people=new(require('./lib/person-registry').PersonRegistry)(launchMemory?path.join(memoryLinksDir,require('./lib/memory-settings').targetKey(launchMemory)+'.json'):legacyLinksFile);
+    const unlinkPeople=(kind,id)=>require('./lib/person-link-registries').unlinkRegistries(memoryLinksDir,legacyLinksFile,kind,id);
     const linkedMemory=require('./unmute-service/linked-people.cjs');
     const memoryOptions=()=>linkedMemory.personOptions(()=>voice.memory());
     voice.linkedRecall=linkedMemory.createLinkedResolver(()=>voice.memory(),()=>people.read());
@@ -211,6 +259,13 @@ function start() {
         return people.save({...choice,memory}, {faces:f.profiles,voices:v.profiles});
     }),true);
     handle('person-remove',id=>people.remove(id),true);
+    // Read-only Memory overview in Settings: counts, latest names and a names-only search.
+    // The TV layouts are a shared screen: they get the counts only (no names, no version).
+    const memoryOverviewLib=require('./lib/memory-overview');
+    const memoryOverview=memoryOverviewLib.createMemoryOverview(()=>voice.memory());
+    const sharedScreen=()=>launchMode!=='compact';
+    handle('memory-overview',refresh=>memoryOverview.overview(refresh===true).then(value=>sharedScreen()?memoryOverviewLib.forSharedScreen(value):value),true);
+    handle('memory-search',query=>sharedScreen()?memoryOverviewLib.SHARED_SCREEN_SEARCH:memoryOverview.search(query),true);
     // Guided face + voice enrolment. Its own short-lived face worker keeps live recognition unblocked.
     let enrolWorker = null;
     // Lights of the room chosen in Settings: turned up for a dark face, always put back afterwards.
@@ -242,6 +297,8 @@ function start() {
     handle('enrol-open', mode => {
         if (!['face', 'voice', 'both'].includes(mode)) throw new Error('Invalid enrolment mode');
         if (!mainWindow || mainWindow.isDestroyed()) throw new Error('Nod.ie is not available');
+        // Off screen the guide could not open the camera or microphone anyway; say so instead of failing silently.
+        if (!presenceGate.mayCapture('enrolment')) throw new Error('Nodie is off screen. Open her from the launcher first, then try again.');
         mainWindow.show(); mainWindow.webContents.send('enrolment-open', mode);
         // Closing Settings hands the remote back to Nod.ie, where the guide is shown.
         setImmediate(() => { if (settingsWindow && !settingsWindow.isDestroyed()) settingsWindow.close(); if (!mainWindow.isDestroyed()) mainWindow.focus(); });
@@ -251,7 +308,7 @@ function start() {
     const recognitionNames=new(require('./lib/recognition-names').RecognitionNames)({faces,voices:{store:speakerRecognition.store,forInterval:(start,end)=>liveSpeakers.forInterval(start,end)},classify:require('./lib/recognition-intent').recognitionIntent({url:env.getConfig('OLLAMA_URL'),model:env.LLM_MODEL||env.getConfig('LOCAL_LLM_MODEL')}),record:event=>recorder.record(event)});
     voice.proposeSpeakerName=async(observation,text,previousAssistant)=>{const proposal=await recognitionNames.proposeLocal(observation,text,previousAssistant);if(proposal.status==='pending')mainWindow?.webContents.send('recognition-proposal',proposal);return proposal;};
     handle('recognition-propose',turn=>recognitionNames.propose(turn));
-    handle('recognition-confirm',(token,accepted)=>recognitionNames.confirm(token,accepted));
+    handle('recognition-confirm',(token,accepted,name)=>recognitionNames.confirm(token,accepted,name));
     handle('recognition-cancel',()=>recognitionNames.cancel());
     handle('speaker-analyse',(audio,interval)=>recorder.capture(()=>liveSpeakers.analyse(audio,interval),result=>{if(!result)return [];debug('Voice recognition',result.speakers.map(s=>s.name&&!s.uncertain?`Possible match: ${s.name}`:'Unknown speaker').join('; '));return result.speakers.map(s=>({source:'voice',kind:s.name&&!s.uncertain?'recognised':'observed',subject:s.name&&!s.uncertain?s.name:'Unknown speaker',uncertain:true}));}));
     handle('speaker-cancel', () => liveSpeakers.cancel());
@@ -259,9 +316,9 @@ function start() {
     app.on('before-quit', () => liveSpeakers.cancel());
     handle('speaker-status', () => speakerRecognition.store.status(), true);
     handle('speaker-enabled', enabled => speakerRecognition.store.configure(enabled), true);
-    handle('speaker-edit', async (id, name) => identityChange(async()=>{await people.unlink('voices',id);await speakerRecognition.store.edit(id,name);if(name)recorder.record({source:'voice',kind:'name-confirmed',subject:name,uncertain:false});}), true);
-    handle('speaker-merge', async (source, target) => identityChange(async()=>{await people.unlink('voices',source);return speakerRecognition.store.merge(source, target);}), true);
-    handle('speaker-forget', async () => identityChange(async()=>{await people.unlink('voices');return speakerRecognition.store.forget();}), true);
+    handle('speaker-edit', async (id, name) => identityChange(async()=>{await unlinkPeople('voices',id);await speakerRecognition.store.edit(id,name);if(name)recorder.record({source:'voice',kind:'name-confirmed',subject:name,uncertain:false});}), true);
+    handle('speaker-merge', async (source, target) => identityChange(async()=>{await unlinkPeople('voices',source);return speakerRecognition.store.merge(source, target);}), true);
+    handle('speaker-forget', async () => identityChange(async()=>{await unlinkPeople('voices');return speakerRecognition.store.forget();}), true);
     handle('voice-cancel', () => {voice.cancel();recognitionNames.cancel();});
     handle('get-system-prompt', () => fs.readFileSync(path.join(__dirname, 'SYSTEM-PROMPT.md'), 'utf8'));
     handle('save-settings', settings => {
@@ -273,7 +330,7 @@ function start() {
             store.set(Object.fromEntries(Object.keys(settings).map(key => [aliases[key], next[key]])));
             stage = 'apply';
             shortcuts();
-            mainWindow.webContents.send('config-changed', next);
+            mainWindow?.webContents.send('config-changed', next);
             logger.write('info', 'settings.saved', { count: Object.keys(settings).length });
             return next;
         } catch (error) {
@@ -285,8 +342,16 @@ function start() {
         if (!trusted(event) || event.sender !== mainWindow?.webContents) return;
         try { pointerTracker?.setRegions(value); } catch { logger.write('warn', 'overlay.invalid-hit-regions'); }
     });
+    ipcMain.on('conversation-state', (event, active) => {
+        if (!trusted(event) || event.sender !== mainWindow?.webContents) return;
+        conversationActive = active === true;
+    });
+    ipcMain.on('speaker-muted', (event, muted) => {
+        if (!trusted(event) || event.sender !== mainWindow?.webContents || typeof muted !== 'boolean') return;
+        if (store.get('speakerMuted') !== muted) store.set('speakerMuted', muted);
+    });
     ipcMain.on('begin-drag', event => {
-        if (!trusted(event) || event.sender !== mainWindow.webContents || dragTimer || windowMode?.isFullscreen() || launchMode === 'tv') return;
+        if (!trusted(event) || event.sender !== mainWindow?.webContents || dragTimer || windowMode?.isFullscreen() || launchMode === 'tv') return;
         const { screen } = require('electron');
         const origin = screen.getCursorScreenPoint();
         const start = mainWindow.getPosition();
@@ -309,7 +374,7 @@ function start() {
         dragTimer = setInterval(updateDrag, 16);
         dragDeadline = setTimeout(stopDrag, 30000);
     });
-    ipcMain.handle('end-drag', event => { if (!trusted(event) || event.sender !== mainWindow.webContents) throw new Error('Untrusted drag'); return stopDrag(); });
+    ipcMain.handle('end-drag', event => { if (!trusted(event) || event.sender !== mainWindow?.webContents) throw new Error('Untrusted drag'); return stopDrag(); });
     handle('security-status', () => monitor.status());
     handle('security-scan', () => monitor.scan(), true);
     handle('security-dismiss', id => monitor.dismiss(id), true);
@@ -340,18 +405,35 @@ function start() {
         // In TV mode the launcher owns the geometry (including screen-in-screen); never save it.
         win.on('moved', () => { if(windowMode.isFullscreen() || launchMode === 'tv')return; const [x, y] = win.getPosition(); store.set('position', { x, y }); });
         win.on('close', event => { if (!app.isQuitting) { event.preventDefault(); win.hide(); } });
-        const menu = Menu.buildFromTemplate([{ label: 'Show Nod.ie', click: () => mainWindow.show() }, { label: 'Settings and security updates', click: () => showSettings() }, { label: 'Reload', click: () => mainWindow.reload() }, { label: 'Developer tools', click: () => mainWindow.webContents.openDevTools({ mode: 'detach' }) }, { type: 'separator' }, { label: 'Quit', click: () => app.quit() }]);
+        const menu = appMenu();
         win.webContents.on('context-menu', () => menu.popup());
+        // A reload or crash ends any conversation until the renderer reports again.
+        win.webContents.on('did-start-loading', () => { conversationActive = false; });
+        if (launchMode === 'tv') win.webContents.on('did-finish-load', sendSofaAppearance);
         return menu;
+    }
+    function appMenu() {
+        return Menu.buildFromTemplate([{ label: 'Show Nod.ie', click: () => showMain() }, { label: 'Settings and security updates', click: () => showSettings() }, { label: 'Reload', click: () => mainWindow?.reload() }, { label: 'Developer tools', click: () => mainWindow?.webContents.openDevTools({ mode: 'detach' }) }, { type: 'separator' }, { label: 'Quit', click: () => app.quit() }]);
+    }
+    /** Show Nod.ie (she is here), creating her window first if she started with --background. */
+    function showMain() {
+        // Showing her is an explicit "here": set it before a new window loads and asks for it.
+        if (presenceGate.set('here')) {
+            logger.write('info', 'presence.here');
+            if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('presence', 'here');
+        }
+        if (!mainWindow || mainWindow.isDestroyed()) createMainWindow();
+        mainWindow.show();
+        return mainWindow;
     }
     // --tv only: paint Sofa Launcher's chosen background and accent (read-only; Sofa owns the file).
     let sofaAppearance = { theme: null, background: null }, sofaWatcher;
+    function sendSofaAppearance() {
+        for (const win of [mainWindow, settingsWindow]) if (win && !win.isDestroyed()) win.webContents.send('sofa-appearance', sofaAppearance);
+    }
     function followSofaAppearance() {
         const sofa = require('./lib/sofa-appearance');
-        const send = () => {
-            for (const win of [mainWindow, settingsWindow]) if (win && !win.isDestroyed()) win.webContents.send('sofa-appearance', sofaAppearance);
-        };
-        mainWindow.webContents.on('did-finish-load', send);
+        const send = sendSofaAppearance;
         sofaWatcher = sofa.watchSofaAppearance(sofa.sofaConfigPath(), next => {
             sofaAppearance = next;
             logger.write('info', 'desktop.sofa-appearance', { status: next.background ?? 'none', stage: next.theme ?? 'none' });
@@ -367,10 +449,10 @@ function start() {
             callback(contents === mainWindow?.webContents && contents.getURL() === pathToFileURL(path.join(__dirname, 'index.html')).href && permission === 'media' && presenceGate.mayCapture('permission'));
         });
         session.defaultSession.setPermissionCheckHandler((contents, permission, _origin, details) => contents === mainWindow?.webContents && permission === 'media' && contents.getURL() === pathToFileURL(path.join(__dirname, 'index.html')).href);
-        const menu = createMainWindow();
+        if (!startInBackground) createMainWindow();
         if (launchMode === 'tv') followSofaAppearance();
         const trayIcon = path.join(__dirname, 'assets/icons/tray.png');
-        if (fs.existsSync(trayIcon)) { tray = new Tray(trayIcon); tray.setToolTip('Nod.ie'); tray.setContextMenu(menu); tray.on('click', () => mainWindow.show()); }
+        if (fs.existsSync(trayIcon)) { tray = new Tray(trayIcon); tray.setToolTip('Nod.ie'); tray.setContextMenu(appMenu()); tray.on('click', () => showMain()); }
         shortcuts();
         monitor = new SecurityMonitor({ stateDir: path.join(app.getPath('userData'), 'security'), onChange: status => { if (settingsWindow && !settingsWindow.isDestroyed()) settingsWindow.webContents.send('security-status-changed', status); }, notify: count => { if (Notification.isSupported()) { const notice = new Notification({ title: 'Nod.ie: updates recommended', body: `${count} container update recommendation(s). Open Settings to review before applying.` }); notice.on('click', () => showSettings()); notice.show(); } } });
         diagnostics.start();
@@ -383,7 +465,7 @@ function start() {
         event.preventDefault();
         if (app.isQuitting) return;
         app.isQuitting = true;
-        stopDrag(); monitor?.stop(); diagnostics.stop(); voice.close().catch(() => {});
+        stopDrag(); monitor?.stop(); diagnostics.stop(); voiceService.close().catch(() => {}); voice.close().catch(() => {});
         mainWindow?.webContents.send('app-will-quit');
         (async () => {
             // enrolment.cancel() ran in an earlier before-quit handler and queued the lights' restore:
@@ -400,19 +482,16 @@ function start() {
         let presence = null;
         try { presence = parsePresence(commandLine, additionalData); }
         catch { logger.write('warn', 'presence.dropped', { code: 'invalid' }); return; }
-        if (presence) {
-            // The TV launcher says whether Nod.ie is on screen: no show/focus, unlike a bare second launch.
-            presenceGate.set(presence);
-            logger.write('info', `presence.${presence}`);
-            if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('presence', presence);
-            return;
-        }
+        if (presence) { applyPresence(presence); return; }
         try {
             const command = parseSay(commandLine, additionalData);
             if (command) { announcements.offer(command.say); return; }
         } catch { logger.write('warn', 'announcement.dropped', { code: 'invalid-text' }); return; }
+        // A launch without --background (Sofa's tile, "open Nod.ie") shows her; Sofa restarting her
+        // with --background while she already runs changes nothing.
+        const show = !launchFlags.background(commandLine);
         void app.whenReady().then(() => launchFlags.applySecondLaunch(commandLine, {
-            window: mainWindow, mode: launchMode, keepAwake,
+            window: show ? showMain() : null, mode: launchMode, keepAwake,
             notify: message => {
                 console.info(message);
                 logger.write('info', 'desktop.window-mode-restart-required');

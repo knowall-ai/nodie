@@ -197,6 +197,26 @@
         <button id="person-save">Save</button>
     </div>
 
+    <div class="section memory-overview" id="sec-memory" data-tv-name="Memory" data-tv-group="advanced">
+        <h2>Memory</h2>
+        <p>What Nodie remembers. You can't change it here: tell Nodie, and she'll update it.</p>
+        <p id="memory-status" class="memory-status" role="status" data-state="checking">Checking…<span id="memory-version" class="memory-detail" data-tv-hide hidden></span></p>
+        <p id="memory-reason" class="memory-reason" hidden></p>
+        <div id="memory-stats" class="memory-stats"></div>
+        <div id="memory-breakdown" class="memory-breakdown"></div>
+        <!-- Names stay off the TV: it is a shared screen. -->
+        <div data-tv-hide>
+            <h3 id="memory-recent-title" hidden>Recently added</h3>
+            <ol id="memory-recent" class="memory-list"></ol>
+            <div id="memory-search-box" class="memory-search" hidden>
+                <label for="memory-search">Find a name</label>
+                <div class="memory-search-row"><input type="text" id="memory-search" maxlength="100" placeholder="A name, place or topic"><button id="memory-search-go">Find</button></div>
+                <p id="memory-search-status" role="status"></p>
+                <ol id="memory-results" class="memory-list"></ol>
+            </div>
+        </div>
+    </div>
+
     <div class="section" id="sec-log" data-tv-name="Activity log entries" data-tv-group="advanced">
         <h2>Activity log entries</h2>
         <p id="journal-count" role="status"></p>
@@ -230,6 +250,19 @@
             </div>
             <input type="text" id="voiceModel" placeholder="Path of the voice to use">
         </div>
+    </div>
+
+    <div class="section" id="sec-brain" data-tv-name="Memory connection" data-tv-group="advanced" data-tv-hide>
+        <h2>Memory connection</h2>
+        <p>Where Nodie keeps her long-term memories. Point several computers at the same place and they share what she remembers.</p>
+        <div class="setting-row"><div class="setting-label"><h3><label for="brain-uri">Address</label></h3><p>Starts with neo4j:// or bolt://, and includes the port.</p></div><input id="brain-uri" type="text" placeholder="neo4j+s://memory.example:7687" maxlength="512" autocomplete="off" spellcheck="false"></div>
+        <div class="setting-row"><div class="setting-label"><h3><label for="brain-database">Database</label></h3></div><input id="brain-database" type="text" maxlength="128" autocomplete="off" spellcheck="false"></div>
+        <div class="setting-row"><div class="setting-label"><h3><label for="brain-username">Username</label></h3></div><input id="brain-username" type="text" maxlength="128" autocomplete="off" spellcheck="false"></div>
+        <div class="setting-row"><div class="setting-label"><h3><label for="brain-password">Password</label></h3><p id="brain-password-help">Kept in this computer's keyring.</p></div><input id="brain-password" type="password" maxlength="4096" autocomplete="new-password"></div>
+        <p id="brain-warning" class="note" role="alert" hidden></p>
+        <div class="brain-actions"><button id="brain-test" type="button">Test</button><button id="brain-save" type="button" class="btn-primary">Save</button><button id="brain-reset" type="button">Go back to the setup file</button></div>
+        <p id="brain-status" role="status" aria-live="polite"></p>
+        <p>Changes take effect when Nodie restarts. This is for her own voice on this computer; the separate voice service keeps its own setup. Conversation history, the activity log and learned voices and faces stay on each computer. Matched people may need matching again after a change.</p>
     </div>
 
     <div class="section" id="sec-shortcut" data-tv-name="Keyboard shortcut" data-tv-group="advanced" data-tv-hide>

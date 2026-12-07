@@ -12,6 +12,7 @@ class AvatarControls {
             this.settings.addEventListener('click', () => window.nodie.openSettings().catch(() => renderer.showNotification('Could not open Settings.', 'error')));
         }
         try { renderer.state.speakerMuted = localStorage.getItem(AvatarControls.speakerStorageKey) === 'true'; } catch { renderer.state.speakerMuted = false; }
+        window.nodie?.reportSpeakerMuted?.(renderer.state.speakerMuted);
         this.mic?.addEventListener('click', () => {
             if (renderer.state.isLoading && !this.microphoneOn()) return;
             if (renderer.presenceUserToggle?.('mic')) return;
@@ -79,6 +80,7 @@ class AvatarControls {
         renderer.state.audioPlayback?.setMuted(muted);
         renderer.streamingLips?.setMuted(muted);
         try { localStorage.setItem(AvatarControls.speakerStorageKey, String(muted)); } catch { /* Still works without persistence. */ }
+        window.nodie?.reportSpeakerMuted?.(muted);
         this.update();
     }
     applyVoiceControls(controls) {
