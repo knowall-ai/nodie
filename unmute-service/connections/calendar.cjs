@@ -6,7 +6,7 @@
 const { defineConnection } = require('./helpers.cjs');
 
 module.exports = defineConnection({
-    id: 'calendar', name: 'Calendar', description: 'Read-only family calendar: what is on today and tomorrow.', doc: 'docs/CALENDAR.adoc',
+    id: 'calendar', order: 45, name: 'Calendar', description: 'Read-only family calendar: what is on today and tomorrow.', doc: 'docs/CALENDAR.adoc',
     fields: [
         { key: 'timeZone', kind: 'text', label: 'Time zone', placeholder: 'Europe/London', help: 'Blank: NODIE_TIMEZONE, else Europe/London.' },
         { key: 'morningSummary', kind: 'time', label: 'Morning summary', help: 'HH:MM to hear today\'s events once each morning; leave out to turn it off.' },

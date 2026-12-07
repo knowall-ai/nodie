@@ -91,12 +91,14 @@ function staticRefusal(value) {
  * accept nothing else, so "already checked" cannot be claimed by passing a lookup function.
  */
 const APPROVALS = new WeakMap();
-function approve(host, addresses) {
+function approve(host, addresses, { httpsOnly = false } = {}) {
     const result = { refusal: null, addresses, lookup: addresses ? pinnedLookup(addresses) : null };
-    APPROVALS.set(result, { host, lookup: result.lookup });
+    // httpsOnly: the host is outside the home network and the check required https for it, so a
+    // later call made with this result over plain http is refused too.
+    APPROVALS.set(result, { host, lookup: result.lookup, httpsOnly });
     return Object.freeze(result);
 }
-/** { host, lookup } for a genuine check result, otherwise null. */
+/** { host, lookup, httpsOnly } for a genuine check result, otherwise null. */
 const approvalOf = checked => (checked && typeof checked === 'object' && APPROVALS.get(checked)) || null;
 
 /**
@@ -163,13 +165,24 @@ function pinnedLookup(addresses) {
  * allowed when every answer is private. { refusal } or a genuine { refusal: null, lookup } where
  * lookup is null for IP literals and localhost (nothing to rebind).
  */
-async function checkedEndpoint(value, { allowRemote = false, lookup } = {}) {
+async function checkedEndpoint(value, { allowRemote = false, lookup, httpsForRemote = false } = {}) {
     let addresses = null;
     const resolve = lookup || defaultLookup;
     const refusal = await endpointRefusal(value, { allowRemote, resolveNames: true, lookup: async host => (addresses = await resolve(host)) });
     if (refusal) return { refusal };
-    let host;
-    try { host = new URL(value).hostname.replace(/^\[|\]$/g, '').toLowerCase(); } catch { return { refusal: 'bad-url' }; }
+    let url, host;
+    try { url = new URL(value); host = url.hostname.replace(/^\[|\]$/g, '').toLowerCase(); } catch { return { refusal: 'bad-url' }; }
+    // httpsForRemote: an address outside the home network (allowed only by the owner's switch) is
+    // used over https only, so a key is never sent in the clear across the internet.
+    if (httpsForRemote && allowRemote && host !== 'localhost') {
+        if (!net.isIP(host) && !addresses) {
+            try { addresses = await resolve(host); } catch { return { refusal: 'dns-failed' }; }
+            if (!Array.isArray(addresses) || !addresses.length || !addresses.every(a => a && typeof a.address === 'string' && net.isIP(a.address))) return { refusal: 'dns-failed' };
+        }
+        const outside = net.isIP(host) ? !privateIp(host) : addresses.some(a => !privateIp(a.address));
+        if (outside && !['https:', 'wss:'].includes(url.protocol)) return { refusal: 'insecure-remote' };
+        return approve(host, addresses, { httpsOnly: outside });
+    }
     return approve(host, addresses);
 }
 

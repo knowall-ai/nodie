@@ -279,6 +279,8 @@ Streaming voice trial: the speech transport is Unmute with Qwen. The current loc
             // Unmute's model has no sofa_screen tool: addressed screen commands are run from the transcript for it.
             if (window.nodie?.sofaScreenAvailable && await window.nodie.sofaScreenAvailable().catch(() => false)) config.SYSTEM_PROMPT += `
 ${window.SofaScreenNote}`;
+            if (window.PhotosNote && window.nodie?.photosAvailable && await window.nodie.photosAvailable().catch(() => false)) config.SYSTEM_PROMPT += `
+${window.PhotosNote}`;
             if (!this.transcript) {
                 this.transcript = new window.StreamingTranscript(window.nodie, () => this.showNotification('Conversation transcript could not be saved.', 'error'), { wordDeltas: true });
                 window.nodie.onHistoryCleared?.(data => this.transcript.reset(data));

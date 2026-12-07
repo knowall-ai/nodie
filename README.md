@@ -25,7 +25,21 @@ The optional CPU voice uses Kokoro and two inference threads. Run `bash scripts/
 - **Conversation** in two voice modes: Unmute realtime streaming, or local push-to-talk/continuous listening with Whisper, Ollama and local speech synthesis. See [Unmute](docs/UNMUTE.adoc) and [installation](docs/INSTALLATION.adoc).
 - **Memory** through Reverie: recall in both modes, bounded confirmed saves in Unmute mode when you ask her by name to remember something, a read-only overview in Settings → Advanced → Memory, and a desktop-only memory connection with the password in the OS keyring. See [memory](docs/MEMORY.adoc).
 - **Camera and recognition** (opt-in): snapshot questions in Unmute mode, local face and voice recognition, and a guided enrolment that learns a face and voice with the remote alone. See [camera and recognition](docs/VISION.adoc).
-- **Skills**: Met Office weather ([weather](docs/WEATHER.adoc)), Home Assistant devices and music in any room ([Home Assistant](docs/HOME-ASSISTANT.adoc)) and doorbell and parcel announcements ([doorbell](docs/DOORBELL.adoc)), the family calendar ([calendar](docs/CALENDAR.adoc), read only), the Jellyfin library, download progress ([downloads](docs/DOWNLOADS.adoc), read only), Sofa now playing, server health, Docker and Bitcoin/Lightning node status (read only).
+- **Skills and integrations** (one line each, alphabetical; add yours on its own line):
+  - Bitcoin Core and Lightning (LND) node status, read only ([connections](docs/CONNECTIONS.adoc))
+  - BTCPay invoices and LNbits wallet balance, read only ([payments](docs/PAYMENTS.adoc))
+  - Docker container status, read only
+  - Doorbell and parcel announcements ([doorbell](docs/DOORBELL.adoc))
+  - Downloads progress, read only ([downloads](docs/DOWNLOADS.adoc))
+  - Family calendar: what's on today and tomorrow, read only ([calendar](docs/CALENDAR.adoc))
+  - Family photo slideshows from Immich, read only ([Immich photos](docs/IMMICH.adoc))
+  - Frigate door cameras: "Someone's at the front door" with a picture, and door history ([Frigate](docs/FRIGATE.adoc))
+  - Home Assistant devices and music in any room ([Home Assistant](docs/HOME-ASSISTANT.adoc))
+  - Jellyfin library, read only
+  - Jellyseerr film and series requests, only after your yes ([Jellyseerr](docs/JELLYSEERR.adoc))
+  - Met Office weather ([weather](docs/WEATHER.adoc))
+  - Server health, read only
+  - Sofa now playing
 - **TV**: `--tv` mode for Sofa Launcher, TV Settings driven by the remote, screen control (open apps and cameras, picture-in-picture, home, search YouTube/Netflix/Prime, watch history and resume; see [TV screen control](docs/SOFA-SCREEN.adoc)), and a voice service for Sofa's Home-screen mic ([Sofa voice service](docs/SOFA-VOICE.adoc)).
 - **Google account** (opt-in): sign in from the sofa with a code (YouTube read-only), then pick which subscribed channels Nodie tells you about. See [Google account](docs/GOOGLE.adoc).
 - **Thinking before answering**: Settings → Advanced → Thinking → _Think before answering_ chooses Never, Automatic (the default) or Always. Thinking first helps her pick the right skill, but can delay her first word by up to about 3 seconds, so Automatic thinks only when a request needs it, and a thinking pass that has not started answering within 3 seconds is dropped for a fast one. Her hidden reasoning is never spoken, saved or logged. See [Unmute](docs/UNMUTE.adoc#think-before-answering).
@@ -46,6 +60,10 @@ Controls need her name at the start of the sentence; ordinary questions do not. 
 | "Will it rain tomorrow?" / "Nodie, turn the lounge lights off" | Weather / Home Assistant, where configured |
 | "Nodie, play some jazz in the kitchen" / "pause the music" | Music through Home Assistant speakers, where allowed |
 | "What's on tomorrow?" / "When's Sam's dentist appointment?" | Calendar (read only), where configured |
+| "Nodie, show photos from last Christmas" / "Nodie, show me pictures of the beach" | Full-screen family photo slideshow from Immich, where configured (Left/Right browse, Back closes) |
+| "Was anyone at the door this afternoon?" / "Who is it?" | Frigate door cameras, where configured |
+| "Nodie, request Dune Part Two" / "What have we requested?" | Jellyseerr: she says the exact title back and requests it only after your yes |
+| "Did that invoice get paid?" / "How much came in today?" | BTCPay / LNbits (read only), where configured |
 
 ## Appearance
 

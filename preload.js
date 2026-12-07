@@ -45,6 +45,8 @@ contextBridge.exposeInMainWorld('nodie', {
     windowAction: action => ipcRenderer.invoke('window-action',action),
     onWindowMode: callback => subscribe('window-mode',callback),
     onPresence: callback => subscribe('presence', callback),
+    // A Frigate door snapshot to show for a few seconds ({image: Uint8Array, place, ms}); never stored by the page.
+    onDoorSnapshot: callback => subscribe('door-snapshot', callback),
     presence: () => ipcRenderer.invoke('presence-get'),
     onSofaAppearance: callback => subscribe('sofa-appearance',callback),
     transcriptSession: () => ipcRenderer.invoke('transcript-session'),
@@ -88,6 +90,13 @@ contextBridge.exposeInMainWorld('nodie', {
     voiceHealth: () => ipcRenderer.invoke('voice-health'),
     sofaVoiceCommand: text => ipcRenderer.invoke('sofa-voice-command', text),
     sofaScreenAvailable: () => ipcRenderer.invoke('sofa-screen-available'),
+    // Photos (Immich): main finds them and keeps the ids and key; the page gets a session token and image bytes only.
+    photoVoiceCommand: text => ipcRenderer.invoke('photo-voice-command', text),
+    photosAvailable: () => ipcRenderer.invoke('photos-available'),
+    photoSlide: (session, index) => ipcRenderer.invoke('photo-slide', session, index),
+    photosStop: session => ipcRenderer.invoke('photos-stop', session),
+    onPhotosShow: callback => subscribe('photos-show', callback),
+    onPhotosStop: callback => subscribe('photos-stop', callback),
     // Tells main whether this window is in a voice conversation, so the Sofa voice service stays out of it.
     reportConversation: active => ipcRenderer.send('conversation-state', active === true),
     // Her speaker button, so replies spoken for Sofa (from main) honour a mute.

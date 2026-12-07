@@ -31,14 +31,22 @@ const defaultFetch = (options = {}) => require('../kit/safe-fetch.cjs').fetchLik
 const statusCode = response => response.status === 401 || response.status === 403 ? 'refused-credentials' : response.status === 429 ? 'quota' : 'bad-reply';
 
 const { FIELD_KINDS, validateFields } = require('../kit/config.cjs');
-const PROBES = Object.freeze(['voice', 'memory', 'tool', 'feed', 'node', 'sofa', 'media', 'youtube']);
-// What the shared Settings form can show. Lists, groups and several instances live in the setup file (settings.extras).
-const FORM_KINDS = Object.freeze(['address', 'url', 'text', 'secret', 'certificate', 'number', 'integer', 'boolean', 'enum', 'time', 'time-range']);
+// 'live': a read-only check the app itself runs (ctx.live[id](signal)), for a connection with no bridge.
+const PROBES = Object.freeze(['voice', 'memory', 'tool', 'feed', 'node', 'sofa', 'media', 'youtube', 'live']);
+// What the shared Settings form can show. A list is one text box, one item per line;
+// groups and several instances live in the setup file (settings.extras).
+const FORM_KINDS = Object.freeze(['address', 'url', 'text', 'secret', 'certificate', 'number', 'integer', 'boolean', 'enum', 'time', 'time-range', 'list']);
+/** A list field's form text (one item per line) as the array validateFields expects; arrays pass through.
+ *  Commas stay inside an item: album and place names often have them. */
+const formList = value => { if (typeof value !== 'string') return value; const items = value.split(/\r?\n/).map(item => item.trim()).filter(Boolean); return items.length ? items : ''; };
+/** How the store keeps a list field: one item per line, the same text the form shows. */
+const listText = value => Array.isArray(value) ? value.map(item => String(item).trim()).filter(Boolean).join('\n') : String(value);
+const fromForm = (fields, input) => input && typeof input === 'object' && !Array.isArray(input) ? Object.fromEntries(Object.entries(input).map(([key, value]) => [key, fields.find(field => field.key === key)?.kind === 'list' ? formList(value) : value])) : input;
 const isFn = value => typeof value === 'function';
 
 // Every key a manifest may use, per section. Anything else is a mistake, refused when the file loads.
 const KEYS = {
-    top: ['id', 'name', 'description', 'doc', 'docSection', 'fields', 'editor', 'status', 'copy', 'bridge', 'local', 'settings'],
+    top: ['id', 'order', 'name', 'description', 'doc', 'docSection', 'fields', 'editor', 'status', 'copy', 'bridge', 'local', 'settings'],
     field: ['key', 'kind', 'label', 'placeholder', 'help', 'required', 'default', 'pattern', 'min', 'max', 'maxLength', 'values', 'protocols', 'query', 'fields'],
     status: {
         tool: ['probe', 'timeoutState', 'localFile', 'validate'],
@@ -46,10 +54,10 @@ const KEYS = {
         node: ['probe', 'timeoutState', 'file', 'freshMs', 'checked'],
         other: ['probe', 'timeoutState']
     },
-    copy: ['feed', 'connected', 'notSetUp', 'unreachable', 'details', 'labels'],
+    copy: ['feed', 'connected', 'notSetUp', 'unreachable', 'details', 'labels', 'results'],
     bridge: ['server', 'entry', 'compose', 'tools', 'prepare', 'serverEntry'],
     local: ['option', 'create', 'topic', 'deep', 'refresh'],
-    settings: ['normalise', 'test', 'setupFile', 'extras', 'remote', 'allowHosts', 'testBeforeSave']
+    settings: ['normalise', 'test', 'setupFile', 'extras', 'remote', 'allowHosts', 'testBeforeSave', 'httpsForRemote']
 };
 
 function checkFields(fields, problem, where = 'fields') {
@@ -78,13 +86,17 @@ const onlyKeys = (value, allowed, where, problem) => {
  * optional, so a connection can start as a status row only and gain a bridge, a local skill or a
  * Settings form later:
  *   id, name, description, doc, docSection   what it is (Settings → Connections shows these)
+ *   order                              where Settings shows it: lower first; none = after, by id
  *   fields [{key, kind, label...}]     the setup it needs, in the kit's field vocabulary
  *                                      (kit/config.cjs); kind 'secret' is kept in the keyring
  *   editor                             a form of its own (memory) instead of the shared editor
  *   status { probe, timeoutState, ... } how lib/connections.js checks it (PROBES; keys per probe).
  *                                      A 'tool' probe needs a bridge, validate(data) and localFile(ctx).
- *   copy { feed, connected, notSetUp, unreachable, details, labels }
- *                                      this row's own words in Settings (modules/settings-copy.js)
+ *   copy { feed, connected, notSetUp, unreachable, details, labels, results }
+ *                                      this row's own words in Settings (modules/settings-copy.js).
+ *                                      results: { code: sentence } for Test and Save (not the status line);
+ *                                      a code listed here is also one its settings.test may throw
+ *                                      (the store keeps it instead of reporting `failed`)
  *   bridge { server, entry, compose, tools(), prepare(getConfig), serverEntry(config, host, options) }
  *                                      the MCP server inside the voice service. prepare returns its
  *                                      one entry or null; the registry files it under `server`.
@@ -100,6 +112,7 @@ function defineConnection(manifest) {
     const problem = message => { throw new Error(`Connection manifest ${manifest?.id || '?'}: ${message}`); };
     onlyKeys(manifest, KEYS.top, 'manifest', problem);
     if (!/^[a-z][a-z0-9-]{1,40}$/.test(manifest.id || '')) problem('id must be kebab-case');
+    if (manifest.order !== undefined && !(Number.isInteger(manifest.order) && manifest.order >= 0 && manifest.order <= 100000)) problem('order must be a whole number (Settings shows lower first)');
     for (const key of ['name', 'description', 'doc', 'docSection', 'editor']) if (manifest[key] !== undefined && typeof manifest[key] !== 'string') problem(`${key} must be text`);
     const fields = manifest.fields || [];
     checkFields(fields, problem);
@@ -114,9 +127,10 @@ function defineConnection(manifest) {
     if (copy !== undefined) {
         if (!status) problem('copy needs a status row');
         onlyKeys(copy, KEYS.copy, 'copy', problem);
-        for (const key of ['details', 'labels']) if (copy[key] !== undefined) {
+        for (const key of ['details', 'labels', 'results']) if (copy[key] !== undefined) {
             onlyKeys(copy[key], Object.keys(copy[key]), key, problem);
             if (Object.values(copy[key]).some(text => typeof text !== 'string')) problem(`copy.${key} must map codes to text`);
+            if (Object.keys(copy[key]).some(code => !/^[a-z][a-z0-9-]{1,39}$/.test(code))) problem(`copy.${key} codes are short lower-case words`);
         }
     }
     if (bridge) {
@@ -139,9 +153,11 @@ function defineConnection(manifest) {
         const unshown = fields.filter(field => !FORM_KINDS.includes(field.kind));
         if (unshown.length) problem(`Settings cannot show ${unshown.map(f => `${f.key} (${f.kind})`).join(', ')}: keep it in the setup file (settings.extras)`);
         if (settings.normalise !== undefined && !isFn(settings.normalise)) problem('settings.normalise must be a function');
+        // https for addresses outside the home network is the default; the only allowed value is an explicit opt-out.
+        if (settings.httpsForRemote !== undefined && settings.httpsForRemote !== false) problem('settings.httpsForRemote can only be false (an explicit opt-out); https is the default');
         // By default the form is checked against the same fields, with the setup file's extras kept.
         shaped = Object.freeze({ ...settings, normalise: settings.normalise || ((input, extras = {}) => {
-            const result = validateFields(fields, input);
+            const result = validateFields(fields, fromForm(fields, input));
             return result.ok ? { ...extras, ...result.value } : fail('invalid');
         }) });
     }
@@ -156,4 +172,4 @@ function checkEntry(id, entry) {
     return entry;
 }
 
-module.exports = { defineConnection, checkEntry, ConnectionError, fail, pick, passes, httpAddress, probe, defaultFetch, statusCode, CONFIG_DIR, TIMEOUT_MS, FIELD_KINDS, FORM_KINDS, PROBES };
+module.exports = { formList, listText, defineConnection, checkEntry, ConnectionError, fail, pick, passes, httpAddress, probe, defaultFetch, statusCode, CONFIG_DIR, TIMEOUT_MS, FIELD_KINDS, FORM_KINDS, PROBES };

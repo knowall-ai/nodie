@@ -17,8 +17,31 @@ test('the connection list is generated when it is needed, never committed', () =
     for (const c of listing.connections) for (const field of c.fields) assert.deepEqual(Object.keys(field), ['key', 'kind', 'secret', 'required']);
 });
 
+test('the registry is the folder: every manifest file is loaded, ordered by `order` then id', () => {
+    const orders = CONNECTIONS.map(c => [c.order ?? Infinity, c.id]);
+    for (let i = 1; i < orders.length; i++) assert.ok(orders[i - 1][0] < orders[i][0] || (orders[i - 1][0] === orders[i][0] && orders[i - 1][1] < orders[i][1]), `${orders[i - 1][1]} before ${orders[i][1]}`);
+    assert.doesNotMatch(fs.readFileSync(path.join(ROOT, 'unmute-service/connections/index.cjs'), 'utf8'), /require\('\.\/[a-z-]+\.cjs'\)(?<!helpers\.cjs'\))/, 'no hand-kept list of manifests');
+    assert.throws(() => defineConnection({ id: 'printer', order: 1.5 }), /order must be a whole number/);
+    // Payments sits right after LND.
+    const ids = CONNECTIONS.map(c => c.id);
+    assert.equal(ids.indexOf('payments'), ids.indexOf('lnd') + 1);
+});
+
+test('the registry loads only plain files named <id>.cjs: never a dotfile, folder, link or backup copy', () => {
+    const os = require('node:os');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nodie-manifests-'));
+    try {
+        for (const name of ['printer.cjs', 'jellyfin.bak.cjs', '.hidden.cjs', 'Upper.cjs', 'notes.js', 'index.cjs', 'helpers.cjs', 'build.cjs']) fs.writeFileSync(path.join(dir, name), 'throw new Error("must not load")');
+        fs.mkdirSync(path.join(dir, 'folder.cjs'));
+        fs.symlinkSync(path.join(dir, 'printer.cjs'), path.join(dir, 'linked.cjs'));
+        assert.deepEqual(registry.manifestFiles(dir), ['printer.cjs']);
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('every registry file is a manifest in the registry, and every manifest is a file of its own', () => {
-    const files = fs.readdirSync(path.join(ROOT, 'unmute-service/connections')).filter(f => f.endsWith('.cjs') && !['index.cjs', 'helpers.cjs', 'build.cjs'].includes(f));
+    const files = registry.manifestFiles(path.join(ROOT, 'unmute-service/connections'));
+    // Nothing in the folder looks like a manifest but is skipped.
+    assert.deepEqual(fs.readdirSync(path.join(ROOT, 'unmute-service/connections')).filter(f => f.endsWith('.cjs') && !['index.cjs', 'helpers.cjs', 'build.cjs'].includes(f)).sort(), files);
     // Each manifest file is named after its id.
     assert.deepEqual(files.map(f => f.replace(/\.cjs$/, '')).sort(), CONNECTIONS.map(c => c.id).sort());
 });
@@ -31,7 +54,10 @@ test('Settings, Settings → Connections and the store are views of the manifest
     assert.deepEqual(CONNECTION_TYPES.filter(t => t.editable).map(t => t.id), CONNECTIONS.filter(c => c.settings).map(c => c.id));
     assert.deepEqual(Object.keys(KINDS), CONNECTIONS.filter(c => c.settings).map(c => c.id));
     for (const type of CONNECTION_TYPES) assert.equal(type.fields, registry.byId(type.id).fields);
-    assert.deepEqual(SERVER_NAMES, { jellyfin: 'jellyfin', 'home-assistant': 'homeassistant', weather: 'weather' });
+    // Derived, not hand-kept: every Settings connection whose bridge Settings can write, named by its server.
+    assert.deepEqual(SERVER_NAMES, Object.fromEntries(CONNECTIONS.filter(c => c.settings && c.bridge?.serverEntry).map(c => [c.id, c.bridge.server])));
+    assert.equal(new Set(Object.values(SERVER_NAMES)).size, Object.keys(SERVER_NAMES).length, 'no two connections share a server');
+    for (const [id, server] of Object.entries(SERVER_NAMES)) assert.match(server, /^[a-z][a-z0-9]*$/, id);
 });
 
 test('each bridge exists, is mounted, lists the tools its server serves, and keeps its results whole', () => {
@@ -45,7 +71,11 @@ test('each bridge exists, is mounted, lists the tools its server serves, and kee
         const names = c.bridge.tools();
         assert.ok(names.length && names.every(name => /^[a-z_]+$/.test(name)), c.id);
     }
-    assert.deepEqual(registry.condensePrefixes(), ['jellyfin.', 'downloads.', 'calendar.', 'homeassistant.', 'weather.']);
+    // Every bridge's results are kept whole: one prefix per bridge, its own server name, in registry order.
+    const prefixes = registry.condensePrefixes();
+    assert.deepEqual(prefixes, CONNECTIONS.filter(c => c.bridge).map(c => `${c.bridge.server}.`));
+    assert.equal(new Set(prefixes).size, prefixes.length, 'no duplicate prefixes');
+    for (const prefix of prefixes) assert.match(prefix, /^[a-z][a-z0-9]*\.$/);
 });
 
 test('local voice offers the skills of manifests with a local section, and an option replaces or turns one off', () => {
@@ -158,4 +188,33 @@ test('local skills are built from a context, and an explicit undefined turns a s
     created.homeAssistant.client();
     assert.equal(seen, 'home-assistant', 'the skill reads the saved connection through the context');
     // The turn itself reaching a skill is checked in jellyfin.test.js (local voice on a media turn).
+});
+
+test('Settings forms show list fields as one text box: one item per line, commas kept inside an item', () => {
+    const { formList, listText } = require('../../unmute-service/connections/helpers.cjs');
+    assert.deepEqual(formList('Family, Holidays\r\n Garden \n\n'), ['Family, Holidays', 'Garden'], 'a comma never splits an item: "Cornwall, 2019" is one album');
+    assert.deepEqual(formList('Cornwall, 2019'), ['Cornwall, 2019']);
+    assert.equal(formList(' \n \n'), '', 'an empty list counts as missing');
+    assert.deepEqual(formList(['a']), ['a']);
+    assert.equal(listText(['Family 2024', 'Cornwall, 2019', ' ']), 'Family 2024\nCornwall, 2019', 'kept one item per line, the same text the form shows');
+    assert.deepEqual(formList(listText(['Cornwall, 2019', 'Gran'])), ['Cornwall, 2019', 'Gran'], 'what is saved reads back as the same items');
+    const photos = defineConnection({ id: 'photos', fields: [{ key: 'url', kind: 'address', required: true }, { key: 'albums', kind: 'list', required: true, max: 2 }, { key: 'people', kind: 'list' }], settings: { test() {} } });
+    assert.deepEqual(photos.settings.normalise({ url: 'http://photos.lan', albums: 'Family\nHolidays, 2019', people: '' }), { url: 'http://photos.lan', albums: ['Family', 'Holidays, 2019'] });
+    assert.throws(() => photos.settings.normalise({ url: 'http://photos.lan', albums: ' ' }), error => error.code === 'invalid', 'a required list may not be blank');
+    assert.throws(() => photos.settings.normalise({ url: 'http://photos.lan', albums: 'a\nb\nc' }), error => error.code === 'invalid', 'max items still applies');
+    assert.throws(() => defineConnection({ id: 'photos', fields: [{ key: 'owner', kind: 'group', fields: [{ key: 'name', kind: 'text' }] }], settings: { test() {} } }), /Settings cannot show owner \(group\)/);
+});
+
+test('a live probe: the app runs its own read-only check; without one the row is unknown; only fixed codes leave', async () => {
+    const { probeFor, createConnections } = require('../../lib/connections');
+    const manifest = defineConnection({ id: 'photos', name: 'Photos', description: 'Family photos.', status: { probe: 'live' } });
+    const type = { id: manifest.id, name: manifest.name, description: manifest.description, fields: [], probe: probeFor(manifest) };
+    let given;
+    const live = { photos: async signal => { given = signal; return { state: 'needs-fixing', detail: 'not-read-only', place: 'here', address: 'http://secret.lan' }; } };
+    const row = async options => (await createConnections({ types: [type], ...options }).status()).items.find(item => item.id === 'photos');
+    assert.deepEqual(await row({ live }), { id: 'photos', state: 'needs-fixing', detail: 'not-read-only', place: 'here' });
+    assert.ok(given instanceof AbortSignal);
+    assert.deepEqual(await row({}), { id: 'photos', state: 'unknown' });
+    const slow = { photos: () => new Promise(() => {}) };
+    assert.deepEqual((await createConnections({ types: [{ ...type, timeoutState: 'unreachable' }], live: slow, timeoutMs: 50 }).status()).items[0], { id: 'photos', state: 'unreachable', detail: 'timeout' });
 });
