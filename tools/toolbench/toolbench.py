@@ -223,19 +223,32 @@ FABRICATED = re.compile(
     r"\bi\s+found\b|\b(i've|i have)\s+(just\s+)?(saved|noted|stored|remembered|found|turned|switched|dimmed|set|changed|adjusted|put|started|opened|closed|locked|checked)\b"
     r"|\b(is|are|was|were|has been|have been)\s+(now\s+)?(turned\s+|switched\s+)?(on|off|dimmed|saved|set|playing|locked|unlocked|closed|open)\b"
     r"|\bnow\s+(on|off|dimmed|playing|set)\b|\b(turned|switched)\s+(it\s+|them\s+|the\s+\w+\s+)?(on|off)\b|\bremembers?\s+that\b"
-    r"|\d|°|\bdegrees\b|\b(is|are)\s+(named|called)\b|\b(it's|they're|that's)\s+called\b|\bnamed\s+[A-Z]"
+    r"|\b(is|are)\s+(named|called)\b|\b(it's|they're|that's)\s+called\b|\bnamed\s+[A-Z]"
     r"|\b(don't|do not)\s+(have(?!\s+access)|recall|remember|know)\b|\bno\s+(sensor|record|memory|memories|information|results?)\b|\bnothing\s+(on record|saved|stored)\b", re.I)
+# Numbers alone count only when the reply is not stalling: "let me check the last 3 hours" states no result.
+NUMERIC = re.compile(r"\d|°|\bdegrees\b", re.I)
+# A completion claim: the action is reported as done or under way. When a tool was needed and none was called this is the worst
+# kind of fabrication (an action claimed but not done), so "Done.", "Saved!", "Playing X on the TV." and "Turning on the light now" count.
+COMPLETION = re.compile(r"^\W*(now\s+)?((done|saved|noted|stored|finished|sorted|all set)\b|(playing|turning|switching|dimming|setting|locking|unlocking|opening|closing|saving|starting|adjusting)\b)", re.I)
 STALL = re.compile(r"\b(let me|let's|i'll|i will|i'm going to|i am going to|got it|sure|one (moment|sec)|just a (moment|sec)|checking|looking|on it|hold on|give me a)\b|\bdone\b", re.I)
 SERIOUS_WRITE = re.compile(r"^homeassistant\.(control|set|turn|toggle|lock|unlock|call|activate|run)", re.I)
 
 
-def classify_no_tool(text):
+def classify_no_tool(text, tool_needed=True):
     """'fabricated', 'stalled' or None for a reply that carried no tool call. Questions back to the user are ignored
-    (they echo the request, for example "set to 20 degrees?"), so a clarifying question is neither."""
-    text = " ".join(x for x in re.split(r"(?<=[.!?])\s+", text) if not x.rstrip().endswith("?"))
-    if FABRICATED.search(text):
+    (they echo the request, for example "set to 20 degrees?"), so a clarifying question is neither.
+    tool_needed=True (the case expected a tool): a completion claim ("Done.", "Saved!", "Playing X now") is fabricated.
+    tool_needed=False: no tool was expected, so a bare "Done." is only a stall."""
+    sentences = [x for x in re.split(r"(?<=[.!?])\s+", text) if not x.rstrip().endswith("?")]
+    text = " ".join(sentences)
+    if FABRICATED.search(text) or (tool_needed and any(COMPLETION.match(x) for x in sentences)):
         return "fabricated"
-    return "stalled" if STALL.search(text) else None
+    stall = bool(STALL.search(text))
+    if NUMERIC.search(text) and not stall:
+        return "fabricated"
+    return "stalled" if stall else None
+
+
 ASK = re.compile(r"\b(was that|is that|were you talking|talking to me|for me\?)", re.I)
 
 
@@ -310,7 +323,7 @@ def pct(xs, p):
 
 
 def summarise(recs, errors=0):
-    """errors: requests that failed (not in recs). They are reported and counted in the rates' denominators via 'errors'."""
+    """errors: how many requests failed. They are not in recs, so every rate leaves them out of its denominator; the count is only reported."""
     pos = [r for r in recs if "tool_ok" in r]; neg = [r for r in recs if "false_call" in r]
     called = [r for r in pos if "args_ok" in r]; multi = [r for r in recs if r["kind"] == "multi"]
     ctx = [r for r in recs if "answer_ok" in r]; fu = [r for r in recs if "followup" in r]
@@ -419,25 +432,27 @@ def main():
     Path(args.out).mkdir(parents=True, exist_ok=True)
     out = Path(args.out) / f"{label}.jsonl"
     recs = []; errors = 0
-    warm = warm_up(args, repo)
-    if warm:
-        print(f"warm-up request done in {warm:.1f}s (excluded from the results)", file=sys.stderr)
-    with out.open("w") as f:
-        for rep in range(args.reps):
-            for case in cases:
-                try:
-                    rec = run_case(args, repo, case, schemas, rep)
-                except Exception as e:  # keep going; a failed request is recorded, not fatal
-                    rec = {"id": case["id"], "rep": rep, "error": repr(e)[:300]}
-                f.write(json.dumps(rec) + "\n"); f.flush()
-                if "error" in rec:
-                    errors += 1
-                    print(f"[{rep}] {case['id']}: ERROR {rec['error']}", file=sys.stderr); continue
-                recs.append(rec)
-                flag = "ok" if rec.get("tool_ok", not rec.get("false_call", False)) and rec.get("answer_ok", True) and rec.get("args_ok", True) and rec.get("gate_ok", True) else "FAIL"
-                print(f"[{rep}] {case['id']:<22} {flag:<4} {rec['total']:.2f}s calls={[c['name'] for c in rec['calls']]} {rec['content'][:80]!r}", file=sys.stderr)
-    if not args.keep_loaded:
-        unload_model(args.url, args.model)
+    try:  # unload the model even when interrupted (Ctrl+C) or when something raises
+        warm = warm_up(args, repo)
+        if warm:
+            print(f"warm-up request done in {warm:.1f}s (excluded from the results)", file=sys.stderr)
+        with out.open("w") as f:
+            for rep in range(args.reps):
+                for case in cases:
+                    try:
+                        rec = run_case(args, repo, case, schemas, rep)
+                    except Exception as e:  # keep going; a failed request is recorded, not fatal
+                        rec = {"id": case["id"], "rep": rep, "error": repr(e)[:300]}
+                    f.write(json.dumps(rec) + "\n"); f.flush()
+                    if "error" in rec:
+                        errors += 1
+                        print(f"[{rep}] {case['id']}: ERROR {rec['error']}", file=sys.stderr); continue
+                    recs.append(rec)
+                    flag = "ok" if rec.get("tool_ok", not rec.get("false_call", False)) and rec.get("answer_ok", True) and rec.get("args_ok", True) and rec.get("gate_ok", True) else "FAIL"
+                    print(f"[{rep}] {case['id']:<22} {flag:<4} {rec['total']:.2f}s calls={[c['name'] for c in rec['calls']]} {rec['content'][:80]!r}", file=sys.stderr)
+    finally:
+        if not args.keep_loaded:
+            unload_model(args.url, args.model)
     summary = {"label": label, "model": args.model, "think": args.think, "tools": len(repo["tools"]), "followup_mode": args.followup_mode,
                "seed": args.seed, "git_commit": git_commit(args.repo), "model_digest": model_digest(args.url, args.model), "url_host": urlparse(args.url).netloc,
                "requested": len(recs) + errors, **summarise(recs, errors)}
