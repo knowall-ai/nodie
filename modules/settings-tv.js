@@ -29,7 +29,7 @@
         });
     // [back button label, rest of the hint]. The button does what the remote's Back does.
     const HINTS = { list: ['Close settings', ''], pane: ['Back to the list', 'Changes apply immediately'] };
-    // Sofa Launcher's remote "back" icon (RemoteIcon.svelte, MIT), so Back looks the same in both apps.
+    // Sofa Launcher's remote "back" icon (github.com/BenGWeeks/sofa-launcher RemoteIcon.svelte, MIT), so Back looks the same in both apps.
     const BACK_ICON = 'M9 4 3 8l6 4M3 8h14q4 0 4 4v5q0 3-3 3h-5';
 
     const make = (tag, props = {}, ...children) => { const node = Object.assign(document.createElement(tag), props); node.append(...children); return node; };
@@ -84,7 +84,7 @@
         hintRest = make('span', { className: 'tv-hint-rest', textContent: HINTS.list[1] });
         // Out of the remote's focus order: on the remote, Back is the key itself.
         const back = make('button', { type: 'button', className: 'tv-back', tabIndex: -1 }, make('span', { className: 'tv-key' }, backIcon()), backLabel);
-        back.addEventListener('click', () => (level === 'pane' ? toList() : window.close()));
+        back.addEventListener('click', () => (overlay ? overlay.cancel() : level === 'pane' ? toList() : window.close()));
         const ok = make('span', { className: 'tv-ok-hint' }, make('span', { className: 'tv-key', textContent: 'OK' }), 'Open');
         hint = make('p', { id: 'tv-hint' }, back, ok, hintRest);
         const shell = make('div', { id: 'tv-shell' }, header, crumb, list, pane, hint);
