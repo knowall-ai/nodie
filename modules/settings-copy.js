@@ -55,24 +55,122 @@
     /** How many containers in a security status need the owner's attention. */
     const updatesWaiting = status => (status?.containers || []).filter(item => NEEDS_ATTENTION.includes(item.status)).length;
 
-    /** Updates: one sentence, the items to act on, the ones that could not be checked, and how many are fine. */
+    /** "just now", "5 minutes ago", then as `when` ("today at 16:00"). */
+    function ago(value, now = Date.now()) {
+        const minutes = Math.floor((now - new Date(value).getTime()) / 60000);
+        if (minutes >= 2 && minutes < 60) return `${minutes} minutes ago`;
+        return when(value, now);
+    }
+
+    /* Updates. The scanner (security/monitor.js) reports the services Nodie runs on; these turn its
+       findings into something a family can read from the sofa. Nothing here shows paths, hosts,
+       digests or the scanner's own reasons, which are written for engineers. */
+    const imageTag = image => { const ref = String(image || ''); if (ref.includes('@')) return null; const colon = ref.lastIndexOf(':'); return colon > ref.lastIndexOf('/') ? ref.slice(colon + 1) : null; };
+    /** "v0.5.1" and "n8n@1.70.2" read as "0.5.1" and "1.70.2"; tags that are not versions ("latest") give null. */
+    const versionOf = tag => { const text = String(tag || '').replace(/^(v|[a-z0-9-]+@)/i, ''); return /^\d+(\.\d+)*([-.][\w.]+)?$/.test(text) ? text : null; };
+    /** The product's name when the scanner knows it ("BTCPay Server"), otherwise a tidied service name ("unmute-backend-1" → "Unmute backend"). */
+    function partName(item = {}) {
+        if (item.title) return item.title;
+        const name = String(item.name || '').replace(/^\//, '').replace(/[-_]\d+$/, '').replace(/[-_]+/g, ' ').trim();
+        return name ? capital(name) : 'A service';
+    }
+    const list = names => names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+
+    /** One card per update: its name, a badge, current → new version when both are known, and one plain line. */
+    function updateCard(item = {}) {
+        const from = versionOf(imageTag(item.image)), to = versionOf(item.latest);
+        const change = from && to && from !== to ? `${from} → ${to}` : null;
+        const security = item.status === 'security-review';
+        const detail = security ? 'Has a known security problem. Update it soon.'
+            : change ? 'A newer version is out.'
+                : `A newer copy is available${to ? ` (latest release ${to})` : ''}.`;
+        return { name: partName(item), badge: security ? 'Security fix' : 'Update', security, change, detail };
+    }
+
+    /**
+     * The Updates screen: a short headline with a tone (for its dot), a detail line, the updates to
+     * act on (security fixes first), and the rest in short lists.
+     */
     function updates(status = {}, now = Date.now()) {
         const items = status.containers || [];
-        const attention = items.filter(item => NEEDS_ATTENTION.includes(item.status));
+        const attention = items.filter(item => NEEDS_ATTENTION.includes(item.status))
+            .sort((a, b) => (b.status === 'security-review') - (a.status === 'security-review'));
         const unknown = items.filter(item => item.status === 'unknown');
-        const current = items.length - attention.length - unknown.length;
-        const checked = status.checkedAt ? ` Last checked ${when(status.checkedAt, now)}.` : '';
-        let headline;
-        if (status.state === 'scanning') headline = 'Checking for updates…';
-        else if (status.state === 'unknown') headline = `Nodie couldn't check for updates.${status.error ? ` ${status.error}` : ''}${checked}`;
-        else if (!status.checkedAt) headline = 'Not checked yet.';
-        else if (attention.length) headline = `${capital(plural(attention.length, 'update'))} to look at.${checked}`;
-        else if (unknown.length) headline = `Nothing to install.${checked}`;
-        else headline = `Everything is up to date.${checked}`;
-        return { headline, attention, unknown, current };
+        // The scanner knows how to check a product it has a title for; a failure there is worth saying.
+        const failed = unknown.filter(item => item.title), unchecked = unknown.filter(item => !item.title);
+        const fine = items.filter(item => !attention.includes(item) && !unknown.includes(item));
+        const current = fine.length;
+        const checked = status.checkedAt ? `Checked ${ago(status.checkedAt, now)}` : '';
+        const every = Number.isFinite(status.intervalHours) ? `Nodie checks every ${plural(status.intervalHours, 'hour')}` : '';
+        let headline, detail, tone;
+        if (status.state === 'scanning') { headline = 'Checking for updates…'; detail = 'This can take a minute.'; tone = 'busy'; }
+        else if (status.state === 'unknown') {
+            headline = "Couldn't check for updates"; tone = 'off';
+            detail = /^Docker\b/.test(status.error || '')
+                ? "Nodie can't reach Docker, which runs her services. Make sure it's running, then choose Check now."
+                : 'Choose Check now to try again. If it keeps happening, check this computer is online.';
+        } else if (!status.checkedAt) { headline = 'Not checked yet'; detail = 'Choose Check now to look for updates.'; tone = 'idle'; }
+        else if (attention.length) {
+            const fixes = attention.filter(item => item.status === 'security-review').length;
+            headline = `${capital(plural(attention.length, 'update'))} available`; tone = fixes ? 'off' : 'warn';
+            detail = [!fixes ? '' : attention.length === 1 ? "It's a security fix" : fixes === 1 ? '1 is a security fix' : `${fixes} are security fixes`, checked].filter(Boolean).join(' · ');
+        } else { headline = 'Everything is up to date'; detail = [checked, every].filter(Boolean).join(' · '); tone = 'ok'; }
+        const named = item => { const version = versionOf(imageTag(item.image)) || versionOf(item.latest); return version && item.status === 'version-current' ? `${partName(item)} ${version}` : partName(item); };
+        const others = [];
+        if (failed.length) others.push(`Couldn't check just now: ${list(failed.map(partName))}. Nodie will try again later.`);
+        if (fine.length) others.push(`Up to date: ${list(fine.map(named))}.`);
+        if (unchecked.length) others.push(`Nodie doesn't check ${unchecked.length === 1 ? 'this' : 'these'} for updates: ${list(unchecked.map(partName))}.`);
+        return { headline, detail, tone, attention, unknown, failed, unchecked, current, others };
     }
-    const UPDATE_LABEL = { 'update-recommended': 'update available', 'security-review': 'needs a security check', unknown: "couldn't be checked" };
-    const updateTitle = item => `${item.name} — ${UPDATE_LABEL[item.status] || item.status}`;
+    const UPDATE_LABEL = { 'update-recommended': 'update available', 'security-review': 'security fix', unknown: "couldn't be checked" };
+    const updateTitle = item => `${partName(item)} — ${UPDATE_LABEL[item.status] || item.status}`;
+
+    const MANUAL = {
+        'new-version': (name, plan) => `Moving ${name}${versionOf(plan.current) && versionOf(plan.latest) ? ` from ${versionOf(plan.current)} to ${versionOf(plan.latest)}` : ' to a new version'} is a bigger change, so it's done with its makers' own update guide.`,
+        managed: name => `${name} has its own way of updating, so it's done with its makers' guide.`,
+        changed: name => `A newer download of ${name} appeared while Nodie was looking. Choose Check now, then look at this update again.`,
+        other: name => `Nodie can't install this one for you, so ${name} is updated with its makers' guide.`
+    };
+    /** What a reviewed plan will do, as a short list of steps instead of the scanner's summary. */
+    function updatePlan(plan = {}) {
+        const name = partName({ title: plan.title, name: plan.name });
+        if (plan.executable) return {
+            heading: `What happens when you install`,
+            intro: '',
+            steps: [`Nodie downloads the newer copy of ${name}.`, `${name} restarts. It's unavailable for a minute or two.`, `Nodie checks ${name} is running again.`],
+            note: "Usually takes a few minutes. Nothing else is restarted. You'll be asked to confirm first.",
+            action: 'Install update'
+        };
+        return {
+            heading: `Update ${name} by hand`,
+            intro: (MANUAL[plan.manual] || MANUAL.other)(name, plan),
+            steps: ["Nodie opens the update guide in your web browser.", 'Follow the steps there. Nodie changes nothing herself.'],
+            note: '',
+            action: 'Open the update guide'
+        };
+    }
+    /** What happened, after Install or Open the update guide. */
+    function updateResult(result = {}, plan = {}) {
+        const name = partName({ title: plan.title, name: plan.name });
+        if (result.status === 'verified') return { tone: 'ok', text: `${name} is updated and running again. It's worth checking it still works as you expect.` };
+        if (result.status === 'cancelled') return { tone: 'idle', text: 'Nothing was changed.' };
+        if (result.status === 'manual') return { tone: 'idle', text: `The update guide for ${name} is open in your web browser. Nothing was changed here.` };
+        return { tone: 'idle', text: 'Finished.' };
+    }
+    /** An update that could not be reviewed or installed: what happened and what to do, never the raw error. */
+    function updateFailure(message, plan = {}) {
+        const text = String(message || ''), name = partName({ title: plan.title, name: plan.name });
+        const sentence = /during preflight/.test(text) ? `${name} changed since you looked, so nothing was installed. Choose Check now, then look again.`
+            : /during pull/.test(text) ? `The download didn't finish, so nothing was installed. ${name} is still running as before. Try again later.`
+                : /during restart/.test(text) ? `${name} didn't start again properly after the update. It may not be running: please check it.`
+                    : /during verification/.test(text) ? `${name} restarted, but Nodie couldn't confirm it's on the new version. Please check it's working.`
+                        : /expired/.test(text) ? 'That was more than 10 minutes ago. Choose See what will change again.'
+                            : /fresh scan|Registry changed|scan again/i.test(text) ? 'The last check is out of date. Choose Check now, then look again.'
+                                : /already in progress/.test(text) ? 'Another update is being installed. Wait for it to finish.'
+                                    : /No current recommendation/.test(text) ? 'This update is no longer waiting. Choose Check now to see the latest.'
+                                        : "The update couldn't be installed. Nothing else was tried.";
+        return { tone: 'off', text: sentence };
+    }
 
     const ALERTS = {
         unhealthy: 'is not responding properly', 'out-of-memory': 'ran out of memory', stopped: 'has stopped',
@@ -116,5 +214,5 @@
     /** "Today at 17:00 — Ben: came into view (not sure)" */
     const journalLine = (event, now = Date.now()) => `${capital(when(event.at, now))} — ${event.subject}: ${EVENTS[event.kind] || event.kind}${event.uncertain ? ' (not sure)' : ''}`;
 
-    return { when, plural, capital, listStatus, updatesWaiting, updates, updateTitle, health, avatarStatus, personName, personLine, linkedLine, journalLine };
+    return { when, ago, plural, capital, listStatus, updatesWaiting, updates, updateTitle, partName, updateCard, updatePlan, updateResult, updateFailure, health, avatarStatus, personName, personLine, linkedLine, journalLine };
 });
