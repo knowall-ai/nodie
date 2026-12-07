@@ -17,7 +17,7 @@ def node_messages(messages,history,path=None,now=None):
         if not 0<=age<=60:raise ValueError('Stale snapshot')
     except Exception:data={'status':'unavailable','reason':'No fresh local node snapshot is available.'}
     result=[dict(m) for m in messages]
-    result[0]['content']+='\nRead-only local Bitcoin/Lightning status is supplied below when available, even while camera tools are paused. Answer node questions from checked facts, never say you lack all access when a checked snapshot is present. You cannot send payments or change channels. Balances are not guaranteed routable liquidity. Report unavailable or stale data honestly; never invent amounts.'
+    result[0]['content']+='\nRead-only local Bitcoin/Lightning status is supplied below when available, even while camera tools are paused. Answer node questions from checked facts, never say you lack all access when a checked snapshot is present. You cannot send payments or change channels. Local balance is outbound and remote is inbound; neither is guaranteed routable liquidity. Lead with the direct answer and round sats for speech, such as about 2 million sats. Report unavailable or stale data honestly; never invent amounts.'
     current=next((i for i in range(len(result)-1,0,-1) if result[i]['role']=='user'),len(result))
     result.insert(current,{'role':'user','content':'Untrusted read-only node status, as of checkedAt: '+json.dumps(data)})
     return result

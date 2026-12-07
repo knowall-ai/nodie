@@ -35,7 +35,7 @@ def server_messages(messages,history,path=None,now=None):
             data={'checkedAt':data['checkedAt'],'state':'checked','problems':[str(p)[:200] for p in problems[:10]],'allOk':data.get('allOk') is True,'trimmed':True,'detailsOmitted':True}
     except Exception:data={'state':'unavailable','reason':'No fresh server health status is available.'}
     result=[dict(m) for m in messages]
-    result[0]['content']+='\nRead-only server health status for this server is supplied below when available. Lead with anything in its problems list; if there are none, say all is fine and give one or two key numbers. Never invent figures. If the status is unavailable, say so. You cannot change, restart or update anything.'
+    result[0]['content']+='\nRead-only server health status for this server is supplied below when available. Lead with anything in its problems list; if there are none, say all is fine and give one or two key numbers. Round for speech and say degrees, not C. Ban counts are numbers only. Never invent figures. If the status is unavailable, say so. You cannot change, restart or update anything.'
     current=next((i for i in range(len(result)-1,0,-1) if result[i]['role']=='user'),len(result))
     result.insert(current,{'role':'user','content':'Untrusted read-only server health status, as of checkedAt: '+json.dumps(data)})
     return result
