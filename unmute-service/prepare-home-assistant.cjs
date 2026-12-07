@@ -20,22 +20,29 @@ function remove(output = path.join(__dirname, 'generated/mcp.json')) {
     fs.chmodSync(output, 0o600);
     return true;
 }
-function prepare({ configPath = path.join(os.homedir(), '.config/nodie/home-assistant.json'), host, output = path.join(__dirname, 'generated/mcp.json') } = {}) {
+const DEFAULT_CONFIG = path.join(os.homedir(), '.config/nodie/home-assistant.json');
+/** The MCP server entry for generated/mcp.json, or null when no private config exists. */
+function homeAssistantMcpServer({ configPath = DEFAULT_CONFIG, host } = {}) {
     const config = loadHomeAssistantConfig(configPath);
-    if (!config) throw new Error(`Create ${configPath} (mode 600) with {"url": "...", "token": "..."} first`);
+    if (!config) return null;
     const url = new URL(config.url);
     if (['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)) url.hostname = host || 'host.docker.internal';
     else if (host) url.hostname = host;
-    let existing = { mcpServers: {} };
-    try { existing = JSON.parse(fs.readFileSync(output, 'utf8')); } catch { /* first server */ }
-    existing.mcpServers = { ...(existing.mcpServers || {}), homeassistant: { command: 'node', args: ['/app/nodie/home-assistant-mcp.cjs'], env: {
+    return { command: 'node', args: ['/app/nodie/home-assistant-mcp.cjs'], env: {
         HA_URL: url.toString().replace(/\/$/, ''), HA_TOKEN: config.token, HA_EXCLUDE: JSON.stringify(config.exclude),
         // Default: expanded by Unmute's MCP manager from the backend's own LLM settings. Empty means
         // every device change is refused (fail closed); override with NODIE_HA_INTENT_LLM_URL/MODEL.
         HA_INTENT_LLM_URL: process.env.NODIE_HA_INTENT_LLM_URL || '${KYUTAI_LLM_URL}', HA_INTENT_LLM_MODEL: process.env.NODIE_HA_INTENT_LLM_MODEL || '${KYUTAI_LLM_MODEL}',
         // Match the conversation's context size so Ollama does not reload the model for the check.
         HA_INTENT_NUM_CTX: '${OLLAMA_NUM_CTX:-8192}'
-    } } };
+    } };
+}
+function prepare({ configPath = DEFAULT_CONFIG, host, output = path.join(__dirname, 'generated/mcp.json') } = {}) {
+    const server = homeAssistantMcpServer({ configPath, host });
+    if (!server) throw new Error(`Create ${configPath} (mode 600) with {"url": "...", "token": "..."} first`);
+    let existing = { mcpServers: {} };
+    try { existing = JSON.parse(fs.readFileSync(output, 'utf8')); } catch { /* first server */ }
+    existing.mcpServers = { ...(existing.mcpServers || {}), homeassistant: server };
     fs.mkdirSync(path.dirname(output), { recursive: true, mode: 0o700 });
     fs.writeFileSync(output, JSON.stringify(existing), { mode: 0o600 });
     fs.chmodSync(output, 0o600);
@@ -47,4 +54,4 @@ if (require.main === module && process.argv[2] === '--remove') {
     try { prepare({ ...(process.argv[2] ? { configPath: path.resolve(process.argv[2]) } : {}), host: process.argv[3] }); console.log('Private Home Assistant configuration prepared.'); }
     catch (error) { console.error(error.code ? `Home Assistant configuration problem: ${error.code}` : error.message); process.exitCode = 1; }
 }
-module.exports = { prepare, remove };
+module.exports = { prepare, remove, homeAssistantMcpServer };

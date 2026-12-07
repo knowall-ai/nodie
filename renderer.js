@@ -324,6 +324,7 @@ Streaming voice trial: the speech transport is Unmute with Qwen. The current loc
                 if(window.DebugStream)this.debugStream ||= new window.DebugStream();
                 this.debugStream?.event(data);
                 this.curiosity?.event(data);
+                if(window.NowPlayingRelay)this.nowPlaying ||= new window.NowPlayingRelay(this);void this.nowPlaying?.event(data);
                 this.recognition?.event(data);
                 this.transcript?.event(data);
                 this.visionContext?.voiceEvent(data);

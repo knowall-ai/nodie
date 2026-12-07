@@ -1,7 +1,7 @@
 {
   "files": {
     "segmentation.onnx": "b9d683988380daa45cade934279c456003a43c48a5b5d6f213b3b3d134b25027",
-    "embedding.onnx": "357a834f702b80161e5b981182c038e18553c1f2ca752ed6cec2052365d4129b"
+    "embedding.onnx": "98daf9bcf1c8abf3db374fec4c27a5eda7c58705bb3f180d057b085a72a88bb5"
   },
   "segmentationArchive": {
     "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-segmentation-models/sherpa-onnx-reverb-diarization-v1.tar.bz2",
