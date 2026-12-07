@@ -1,0 +1,15 @@
+# Optional read-only Lightning node answers in Unmute mode (docs/LIGHTNING.adoc). Apply after
+# compose.override.yml (which mounts the kit). NODIE_LIGHTNING_DIR is the private folder where Nodie
+# serves its socket and per-start token (default ~/.config/nodie/lightning; Nodie creates it 0700).
+# No credentials pass into the container: Nodie reads the node itself.
+services:
+  unmute-backend:
+    volumes:
+      - ${NODIE_UNMUTE_DIR:?}/lightning-tool.cjs:/app/nodie/lightning-tool.cjs:ro
+      - ${NODIE_UNMUTE_DIR:?}/lightning-readonly.cjs:/app/nodie/lightning-readonly.cjs:ro
+      - type: bind
+        source: ${NODIE_LIGHTNING_DIR:?Set NODIE_LIGHTNING_DIR to the folder Nodie serves its Lightning socket in}
+        target: /app/nodie-lightning
+        read_only: true
+        bind:
+          create_host_path: false

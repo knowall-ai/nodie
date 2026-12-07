@@ -21,7 +21,7 @@ function start() {
     const memorySettings=new memorySettingsLib.MemorySettings({store,safeStorage,legacy:new memorySettingsLib.LegacySetupFile({file:()=>env.getConfig('REVERIE_CONFIG_PATH'),server:()=>env.getConfig('REVERIE_CONFIG_SERVER')})});
     // Settings → Connections: connections saved by the owner, secrets in the OS keyring (lib/connection-store.js).
     const unmuteMcpFile=()=>path.join(env.getConfig('NODIE_UNMUTE_DIR')||path.join(__dirname,'unmute-service'),'generated/mcp.json');
-    let onConnectionChange=()=>{},voice=null;
+    let onConnectionChange=()=>{},voice=null,reconcileLightning=async()=>{};
     // One remote switch for every connection: Settings Test, saved connections, local voice and the bridges.
     // Local-network addresses only (LAN names that resolve privately included) unless NODIE_ALLOW_REMOTE_CONNECTIONS=1 (or NODIE_ALLOW_REMOTE_AI=1).
     const remoteConnections=()=>require('./unmute-service/kit/hosts.cjs').allowRemoteConnections(env.getConfig);
@@ -40,13 +40,16 @@ function start() {
     const historyStore = new (require('./lib/conversation-history').ConversationHistory)(path.join(require('node:os').homedir(), '.config/nodie/conversations/local.json'));
     const journal = new (require('./lib/event-journal').EventJournal)(path.join(require('node:os').homedir(), '.config/nodie/events/journal.json'), {timezone:env.getConfig('NODIE_TIMEZONE') || Intl.DateTimeFormat().resolvedOptions().timeZone});
     let identityQueue=Promise.resolve();
-    const identityChange=operation=>{const result=identityQueue.then(operation);identityQueue=result.catch(()=>{});return result;};
+    // Every identity write runs here, one at a time. Away from the desktop, one that changes a "Can hear
+    // money" person's voice samples or links turns their money off (lib/money-guard.js).
+    let moneyGuard=operation=>operation();
+    const identityChange=operation=>{const result=identityQueue.then(()=>moneyGuard(operation));identityQueue=result.catch(()=>{});return result;};
     const debug=(source,text)=>mainWindow?.webContents.send('debug-event',{source,text});
     journal.onEvent=event=>debug('Journal',`${event.source}: ${event.subject} — ${event.kind}${event.uncertain?' (uncertain)':''}`);
     void journal.load().catch(()=>console.warn('Event journal unavailable'));
     const nodeConnections=require('./lib/node-connections');
     // Runtime node status goes through the integration kit: local network only (unless the owner allowed remote connections), pinned, capped.
-    const nodeClients={bitcoin:()=>{const c=savedConfig('bitcoin');return c?nodeConnections.bitcoinClient(c,{allowRemote:remoteConnections()}):null;},lnd:()=>{const c=savedConfig('lnd');try{return c?nodeConnections.lndClient(c,{allowRemote:remoteConnections()}):null;}catch{return null;}}};
+    const nodeClients={bitcoin:()=>{const c=savedConfig('bitcoin');return c?nodeConnections.bitcoinClient(c,{allowRemote:remoteConnections()}):null;},lnd:()=>nodeConnections.savedLndClient({saved:()=>{try{return connectionStore.saved('lnd');}catch{return false;}},config:()=>savedConfig('lnd'),allowRemote:remoteConnections()})};
     const nodePublisher=new(require('./lib/node-status-publisher').NodeStatusPublisher)(path.join(require('node:os').homedir(),'.config/nodie/events/node-status.json'),{snapshot:()=>require('./lib/node-snapshot').nodeSnapshot({clients:nodeClients})});
     nodePublisher.start();app.on('before-quit',()=>nodePublisher.stop());
     const speakerRecognition = new (require('./lib/speaker-recognition').SpeakerRecognition)();
@@ -62,7 +65,8 @@ function start() {
     const voiceConfig = (key, fallback = null) => key === 'THINK_MODE' ? config().THINK_MODE : key === 'LOCAL_LLM_MODEL' ? env.getConfig(key) || env.LLM_MODEL || fallback : env.getConfig(key, fallback);
     // What every connection's local skill is built from (its manifest's local.create): the same
     // configuration, saved connections and remote switches as Settings and the bridges.
-    const connectionContext = { config: voiceConfig, getConfig: env.getConfig, logger, saved: savedConfig, allowRemote: remoteConnections, allowRemoteAi: () => require('./lib/ai-endpoints').allowRemoteAi(env.getConfig) };
+    // people(): the person links (Settings → People), read when a skill asks who may hear money (lib/lightning.js).
+    const connectionContext = { config: voiceConfig, getConfig: env.getConfig, logger, saved: savedConfig, allowRemote: remoteConnections, allowRemoteAi: () => require('./lib/ai-endpoints').allowRemoteAi(env.getConfig), people: () => people.read() };
     // System volume by voice (lib/volume.js, docs/VOLUME.adoc): wpctl, else pactl, on the default sink.
     // VOLUME_MAX caps what she sets (default 100); VOLUME_STEP is the default up/down step (default 5).
     const volume = new (require('./lib/volume').Volume)({ logger, max: () => env.getConfig('VOLUME_MAX'), step: () => env.getConfig('VOLUME_STEP') });
@@ -71,6 +75,7 @@ function start() {
         const entry = voice.skills.find(skill => skill.id === id);
         if (entry?.skill && entry.refresh) entry.refresh(entry.skill);
         if (id === 'bitcoin' || id === 'lnd') void nodePublisher.refresh().catch(() => {});
+        if (id === 'lnd') void reconcileLightning();
     };
     voice.memoryCredentials=()=>launchMemory?new memorySettingsLib.MemorySettings({store:{get:key=>key==='reverieConnection'?launchMemory:undefined},safeStorage}).credentials():require('./lib/reverie-connection').legacyCredentials(env.getConfig,{passwordFor:credentials=>memorySettings.legacyPassword(credentials)});
     let windowMode;
@@ -560,11 +565,13 @@ function start() {
     };
     handle('voice-turn', presenceGate.guard('voice-turn', OFF_SCREEN.voiceTurn, async audio => {
         // While the enrolment guide is open, speech is only read as a name: no model turn, no history.
-        try { return await voice.converse(audio, { transcribeOnly: Boolean(enrolment.session) }); }
+        try { return await voice.converse(audio, { transcribeOnly: Boolean(enrolment.session), desktop: launchMode === 'compact' }); }
         catch (error) { return { failure: require('./lib/voice-error').publicError(error) }; }
     }));
     handle('transcript-session', async () => ({ epoch: (await historyStore.load()).epoch }));
-    handle('transcript-save', (epoch, turn) => historyStore.upsert(epoch, turn));
+    // A reply that followed a Lightning answer with figures is saved as a placeholder (lib/lightning-transcript.js).
+    const lightningTranscript = require('./lib/lightning-transcript').createTranscriptRedactor();
+    handle('transcript-save', (epoch, turn) => historyStore.upsert(epoch, lightningTranscript.redact(turn)));
     handle('clear-history', async () => {
         const result = await voice.clearHistory();
         forgetHeld();
@@ -597,7 +604,12 @@ function start() {
         const [f,v]=await Promise.all([faces.store.status(),speakerRecognition.store.status()]);
         return people.save({...choice,memory}, {faces:f.profiles,voices:v.profiles});
     }),true);
-    handle('person-remove',id=>people.remove(id),true);
+    moneyGuard=require('./lib/money-guard').createMoneyGuard({registries:()=>require('./lib/person-link-registries').retainedRegistries(memoryLinksDir,legacyLinksFile,people),voices:()=>speakerRecognition.store,desktop:()=>launchMode==='compact',
+        log:(code,fields)=>logger.write('warn',`people.${code}`,fields)});
+    handle('person-remove',id=>identityChange(()=>people.remove(id)),true);
+    // "Can hear money" (lightning amounts by voice): desktop only. The TV is a shared screen, so a guest
+    // holding the remote could otherwise allow themselves.
+    handle('person-money',(id,on)=>identityChange(()=>{if(launchMode!=='compact')throw Error('Only on the desktop');if(typeof on!=='boolean')throw Error('Invalid choice');return people.setMoney(id,on);}),true);
     // Settings → People: rename someone everywhere (their face, voice and the link), or forget them.
     const personEdits=require('./lib/person-edits');
     const personStores=()=>({faces:faces.store,voices:speakerRecognition.store,people,unlink:unlinkPeople,record:event=>recorder.record(event)});
@@ -686,11 +698,34 @@ function start() {
         return { status: 'opened' };
     }, true);
     const liveSpeakers = new (require('./lib/live-speakers').LiveSpeakers)(speakerRecognition);
+    // Unmute mode's lightning_summary (docs/LIGHTNING.adoc): the voice service's bridge asks over a Unix socket in
+    // NODIE_LIGHTNING_DIR (default ~/.config/nodie/lightning, mounted by compose.lightning.yml). Nodie reads the node
+    // and decides who hears amounts from her own speaker recognition for that turn. Only while the node is saved.
+    const lightningWindow=require('./lib/lightning-window').createWindowToken();
+    // Her window asks on each Unmute connection (rotating it). A new connection's audio clock starts again, so
+    // earlier recognition is dropped with it (lib/lightning-window.js).
+    handle('lightning-window-token',()=>{liveSpeakers.cancel();return lightningWindow.issue();});
+    const lightningEndpoint=new(require('./lib/lightning-endpoint').LightningEndpoint)({
+        dir:env.getConfig('NODIE_LIGHTNING_DIR')||path.join(require('node:os').homedir(),'.config/nodie/lightning'),
+        lightning:require('./lib/lightning').lightningFor(connectionContext),
+        // Only turns from her own window's connection (its per-connection token): then the desktop exemption, or the
+        // voices in this question's own audio, waiting up to 1.5 s for its last chunk (lib/lightning-window.js, lib/lightning.js).
+        context:require('./lib/lightning-window').createTurnContext({desktopActive:()=>launchMode==='compact'&&conversationActive,token:lightningWindow,read:()=>({observations:liveSpeakers.observations,gaps:liveSpeakers.gaps})}),
+        onAnswer:()=>lightningTranscript.answered(),
+        logger});
+    reconcileLightning=async()=>{
+        try{if(config().VOICE_MODE!=='local'&&savedConfig('lnd'))await lightningEndpoint.start();else await lightningEndpoint.stop();}
+        catch(error){logger.write('warn','lightning.endpoint-failed',{code:error.code==='EADDRINUSE'?'in-use':'start-failed'});}
+    };
+    void reconcileLightning();
+    app.on('before-quit',()=>{void lightningEndpoint.stop();});
     const recognitionNames=new(require('./lib/recognition-names').RecognitionNames)({faces,voices:{store:speakerRecognition.store,forInterval:(start,end)=>liveSpeakers.forInterval(start,end)},classify:require('./lib/recognition-intent').recognitionIntent({url:env.getConfig('OLLAMA_URL'),model:env.LLM_MODEL||env.getConfig('LOCAL_LLM_MODEL'),fetchImpl:llmCalls}),record:event=>recorder.record(event)});
     voice.proposeSpeakerName=async(observation,text,previousAssistant)=>{const proposal=await recognitionNames.proposeLocal(observation,text,previousAssistant);if(proposal.status==='pending')mainWindow?.webContents.send('recognition-proposal',proposal);return proposal;};
     handle('recognition-propose',turn=>recognitionNames.propose(turn));
     handle('recognition-confirm',(token,accepted,name)=>recognitionNames.confirm(token,accepted,name));
     handle('recognition-cancel',()=>recognitionNames.cancel());
+    // A chunk the page skipped (busy) is recorded as a gap (lib/live-speakers.js), so a question in it is never judged on someone else.
+    handle('speaker-gap',interval=>{liveSpeakers.gap(interval);});
     handle('speaker-analyse',presenceGate.guard('speaker-analyse',null,(audio,interval)=>recorder.capture(()=>liveSpeakers.analyse(audio,interval),result=>{if(!result)return [];debug('Voice recognition',result.speakers.map(s=>s.name&&!s.uncertain?`Possible match: ${s.name}`:'Unknown speaker').join('; '));return result.speakers.map(s=>({source:'voice',kind:s.name&&!s.uncertain?'recognised':'observed',subject:s.name&&!s.uncertain?s.name:'Unknown speaker',uncertain:true}));})));
     handle('speaker-cancel', () => liveSpeakers.cancel());
     handle('speaker-live-status', async () => ({ enabled: (await speakerRecognition.store.status()).enabled }));

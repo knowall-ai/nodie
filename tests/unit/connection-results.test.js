@@ -49,9 +49,13 @@ test('the status line never uses Test and Save words: it is the row\'s own detai
             if (!Object.values(row.details || {}).includes(shown.line)) assert.ok(!resultWords.has(shown.line), `${c.id} ${state}/${detail} shows a result sentence`);
         }
     }
-    // The node rows keep the shared status sentence (a result sentence such as "Not saved: that macaroon…" is for Save only).
+    // The node rows never show a Save result sentence (such as "Not saved: that macaroon…") as their status.
     for (const id of ['lnd', 'bitcoin']) {
-        assert.equal(copy.connectionStatus({ id, state: 'needs-fixing', detail: 'not-read-only' }, registry.byId(id).copy).line, 'It is not limited to reading, so Nodie will not use it. Set it up again with read-only access.');
+        // The Lightning row says what to do instead: a connection saved by an earlier build may hold a
+        // pasted admin macaroon, and the fix is a read-only macaroon *path* (docs/LIGHTNING.adoc).
+        assert.equal(copy.connectionStatus({ id, state: 'needs-fixing', detail: 'not-read-only' }, registry.byId(id).copy).line, id === 'lnd'
+            ? 'The saved macaroon can do more than read, so Nodie will not use it. Save the path of a read-only macaroon (see the guide).'
+            : 'It is not limited to reading, so Nodie will not use it. Set it up again with read-only access.');
         assert.equal(copy.connectionStatus({ id, state: 'needs-fixing', detail: 'refused' }, registry.byId(id).copy).line, 'It refused the saved password, key or token.');
     }
 });
