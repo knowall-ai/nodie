@@ -1,3 +1,5 @@
+// Unit-test fakes for the kit's transport are honoured only once this test module is loaded.
+require('../../unmute-service/kit/testing.cjs');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -257,9 +259,15 @@ test('unconfirmed and refused starts are reported honestly', async () => {
 });
 
 test('remote Home Assistant hosts are refused unless the owner opts in', async () => {
-    for (const url of ['https://example.ui.nabu.casa', 'http://8.8.8.8:8123', 'http://10.0.0.1.evil.example', 'http://172.32.0.1:8123', 'http://[2001:db8::1]:8123']) {
+    for (const url of ['http://8.8.8.8:8123', 'http://172.32.0.1:8123', 'http://[2001:db8::1]:8123']) {
         const f = fake(), h = client(f, { url });
         for (const [name, args] of [['play_music', { query: 'jazz' }], ['control_music', { action: 'pause' }], ['get_music_status', {}]]) assert.equal((await run(h, name, args)).status, 'refused', `${url} ${name}`);
+        assert.equal(f.calls.length, 0);
+    }
+    // Names are looked up on every request: one that resolves to a public address is never contacted.
+    for (const url of ['https://example.ui.nabu.casa', 'http://10.0.0.1.evil.example']) {
+        const f = fake(), h = client(f, { url, lookup: async () => [{ address: '93.184.216.34', family: 4 }] });
+        for (const [name, args] of [['play_music', { query: 'jazz' }], ['control_music', { action: 'pause' }], ['get_music_status', {}]]) assert.ok(!['ok', 'playing', 'confirmed'].includes((await run(h, name, args)).status), `${url} ${name}`);
         assert.equal(f.calls.length, 0);
     }
     for (const url of ['http://192.168.1.20:8123', 'http://10.1.2.3', 'http://172.20.0.5', 'http://127.0.0.1:8123', 'http://localhost:8123', 'http://[::1]:8123', 'http://homeassistant.local:8123', 'http://homeassistant:8123', 'http://host.docker.internal:8123', 'http://[fd12::5]:8123'])
@@ -286,7 +294,7 @@ test('MCP bridge: tools appear only with music configured, and changes follow th
     assert.equal((await call(turn, 'control_music', { action: 'pause' })).result.status, 'confirmed'); assert.equal(intents, 1);
     assert.equal((await call({ HA_MUSIC: '' }, 'get_music_status', {})).names.length, 3);
     assert.equal((await call({ HA_MUSIC: '' }, 'get_music_status', {})).result.status, 'not-configured');
-    assert.equal((await call({ HA_URL: 'https://example.ui.nabu.casa' }, 'get_music_status', {})).result.status, 'refused');
+    assert.equal((await call({ HA_URL: 'https://203.0.113.7' }, 'get_music_status', {})).result.status, 'refused');
 });
 
 test('prepare passes the music block and remote opt-in to the private MCP config only', () => {
@@ -308,7 +316,8 @@ test('connection descriptor probe is read-only and reports readiness', async () 
     assert.deepEqual(['id', 'name', 'description', 'fields', 'probe'].filter(k => !d[k]), []);
     assert.deepEqual(await d.probe(client(f, { music: undefined })), { status: 'not-configured' });
     assert.deepEqual(await d.probe(client(f)), { status: 'ready', players: 2 });
-    assert.equal((await d.probe(client(f, { url: 'https://example.ui.nabu.casa' }))).status, 'refused');
+    assert.equal((await d.probe(client(f, { url: 'https://203.0.113.7' }))).status, 'refused');
+    assert.equal((await d.probe(client(f, { url: 'https://example.ui.nabu.casa', lookup: async () => [{ address: '93.184.216.34', family: 4 }] }))).status, 'refused');
     assert.equal((await d.probe(client(fake({ unauthorized: true })))).status, 'unavailable');
     assert.equal(f.writes().length, 0);
 });

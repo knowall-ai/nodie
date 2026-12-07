@@ -33,23 +33,10 @@ const tools = [
 ];
 const NAMES = new Set(tools.map(t => t.name));
 
-// ---- Private-network guard (mirrors lib/ai-endpoints.js; the bridge runs without lib/) ----
-function privateV4(ip) { const [a, b] = ip.split('.').map(Number); return a === 127 || a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168); }
-/** True for loopback, home-network, .local and single-label hosts. Hostnames are not resolved. */
-function privateHost(value) {
-    let host;
-    try { host = new URL(value).hostname.replace(/^\[|\]$/g, '').toLowerCase(); } catch { return false; }
-    if (/^\d+\.\d+\.\d+\.\d+$/.test(host)) return host.split('.').every(n => Number(n) <= 255) && privateV4(host);
-    if (host.includes(':')) {
-        if (host === '::1' || /^fd[0-9a-f]{2}:/.test(host)) return true;
-        const mapped = host.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/);
-        if (mapped) return privateV4(mapped[1]);
-        const hex = host.match(/^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
-        if (hex) { const hi = parseInt(hex[1], 16), lo = parseInt(hex[2], 16); return privateV4(`${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`); }
-        return false;
-    }
-    return host === 'localhost' || host === 'host.docker.internal' || host.endsWith('.local') || !host.includes('.');
-}
+// ---- Private-network guard: the kit's lookup-free check (every request also runs the full one) ----
+const { staticRefusal } = require('./kit/hosts.cjs');
+/** True for loopback, home-network, .local, single-label and Docker host-alias hosts. Hostnames are not resolved. */
+const privateHost = value => !staticRefusal(value);
 
 /** Validate the optional `music` block of the Home Assistant config: {players: [globs], maxVolume}. */
 function validateMusic(music, fail) {
@@ -64,7 +51,8 @@ function validateMusic(music, fail) {
 }
 
 const reason = (status, text) => ({ status, reason: text });
-const mapError = error => error?.code === 'unauthorized' ? reason('unavailable', 'Home Assistant rejected the access token.') : reason('unavailable', 'Home Assistant could not be reached.');
+// A name that resolved to a public address (the kit's check on every request) is refused like a public IP.
+const mapError = error => error?.code === 'remote-host' ? reason('refused', 'Music control only works with a Home Assistant on the home network. Nothing was changed.') : error?.code === 'unauthorized' ? reason('unavailable', 'Home Assistant rejected the access token.') : reason('unavailable', 'Home Assistant could not be reached.');
 
 /** Allowed, controllable players for this request. Returns {error} or {players, entities}. */
 async function candidates(ha, args) {
@@ -126,7 +114,7 @@ async function status(ha, args) {
     return { status: 'ok', players, volumeLimitPercent: ha.music.maxVolume, note: UNTRUSTED };
 }
 
-async function control(ha, args, { authorize }) {
+async function control(ha, args, { authorize, signal }) {
     const found = await candidates(ha, args);
     if (found.error) return found.error;
     const chosen = chooseOne(found.named, found.entities, args);
@@ -140,7 +128,7 @@ async function control(ha, args, { authorize }) {
         if (args.action === 'volume_up' && current >= cap) return { status: 'at-limit', reason: `The volume is already at the safe limit of ${cap} percent. Nothing was changed.`, volumePercent: current };
         value = Math.max(0, Math.min(cap, current + (args.action === 'volume_up' ? VOLUME_STEP : -VOLUME_STEP)));
     }
-    const result = await ha.control({ action: MUSIC_ACTIONS[args.action], target: player.id, ...(value !== undefined ? { value } : {}) }, { authorize: proposal => authorize({ ...proposal, action: requested, value: args.value }), domain: 'media_player' });
+    const result = await ha.control({ action: MUSIC_ACTIONS[args.action], target: player.id, ...(value !== undefined ? { value } : {}) }, { authorize: proposal => authorize({ ...proposal, action: requested, value: args.value }), domain: 'media_player', signal });
     return result;
 }
 
@@ -172,7 +160,7 @@ async function search(ha, player, query, kind, { left, signal }) {
     return { items: [] };
 }
 
-async function play(ha, args, { authorize }) {
+async function play(ha, args, { authorize, signal }) {
     // One budget for everything, started first, so nothing is sent after the caller's tool timeout.
     const deadline = ha.now() + ha.budgetMs, left = () => deadline - ha.now();
     const found = await candidates(ha, args);
@@ -195,7 +183,10 @@ async function play(ha, args, { authorize }) {
     if (!found2.item) return { status: 'no-results', reason: 'Nothing matching was found in the music library. Nothing was changed.' };
     if (left() < 1500) return reason('not-sent', 'Searching took too long, so nothing was changed. Ask the person to try again.');
     const { item } = found2;
+    // The tool host's deadline: once it fires nothing more is sent.
+    if (signal?.aborted) return reason('not-sent', 'Searching took too long, so nothing was changed. Ask the person to try again.');
     const abort2 = new AbortController(), timer2 = setTimeout(() => abort2.abort(), Math.max(0, left()));
+    signal?.addEventListener?.('abort', () => abort2.abort(), { once: true });
     try {
         const level = player.attributes?.volume_level;
         let limited = false;
@@ -216,12 +207,12 @@ async function play(ha, args, { authorize }) {
 }
 
 /** Dispatch one music tool call; errors become short, credential-free status objects. */
-async function run(ha, name, args, { authorize }) {
+async function run(ha, name, args, { authorize, signal }) {
     const problem = validate(name, args ?? {});
     if (problem) return reason('invalid', problem);
     try {
-        if (name === 'play_music') return await play(ha, args, { authorize });
-        if (name === 'control_music') return await control(ha, args, { authorize });
+        if (name === 'play_music') return await play(ha, args, { authorize, signal });
+        if (name === 'control_music') return await control(ha, args, { authorize, signal });
         return await status(ha, args ?? {});
     } catch (error) {
         return { ...mapError(error), ...(name !== 'get_music_status' ? { note: 'The change was not confirmed; do not say it happened.' } : {}) };
@@ -244,7 +235,7 @@ const connectionDescriptor = {
         if (!ha?.music?.players?.length) return { status: 'not-configured' };
         if (!ha.allowRemote && !privateHost(ha.url)) return { status: 'refused' };
         try { return { status: 'ready', players: (await ha.discover({ fresh: true })).filter(e => e.domain === 'media_player' && ha.playerAllowed(e)).length }; }
-        catch (error) { return { status: 'unavailable', code: error?.code || 'unavailable' }; }
+        catch (error) { return error?.code === 'remote-host' ? { status: 'refused' } : { status: 'unavailable', code: error?.code || 'unavailable' }; }
     }
 };
 

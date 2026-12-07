@@ -125,8 +125,9 @@ are no Refresh buttons: a section reloads when it is opened.
 Text fields stay editable: under Sofa Launcher, select the field, open Sofa's menu →
 Keyboard / mic and type (Sofa types into the app in front), then press OK to save. A field is
 saved with OK only: Back, or moving on without OK, discards the edit. In `--fullscreen` without
-Sofa a keyboard is needed for these fields. Desktop-only, and never shown on the TV: Connection
-(voice service address and voice), Memory connection, Keyboard shortcut, the recent names and
+Sofa a keyboard is needed for these fields. Desktop-only, and never shown on the TV: the
+voice service address and voice, and the memory connection fields (both in Connections, whose
+statuses the TV does show; see <<_connections_settings>>), Keyboard shortcut, the recent names and
 name search in Memory, the test-mode curiosity level and the raw diagnostics.
 
 image::settings-memory-tv-list-advanced.png[The Advanced list on the TV,336]
@@ -203,7 +204,8 @@ Settings → Advanced → Announcements → _Spoken announcements_ defaults on a
 Disabled commands and delivery failures are logged without announcement text. Input
 is stripped of C0/C1 control characters, trimmed, then limited to 1–200 Unicode code
 points. One command is admitted per five seconds; up to five wait, oldest first, and
-text identical to one already waiting is dropped. Playback waits for recording/response
+text identical to one already waiting is dropped. Doorbell announcements go ahead of the
+rest, and a full queue drops its oldest ordinary announcement to make room for one. Playback waits for recording/response
 generation/current audio to finish and, while she is on screen, must start within ten
 seconds of receipt, including synthesis; otherwise it is dropped. While she is off screen
 (presence `away`) announcements are not spoken. By default they are shown as a silent pop-up
@@ -220,3 +222,107 @@ shows an in-app notice and, where supported, a desktop notification. Speaker mut
 respected. The command never calls STT, an LLM, memory or conversation history and never
 starts/resumes microphone capture. Existing realtime capture continues but does not
 forward microphone audio during announcement synthesis/playback.
+
+=== New episodes and films (Sonarr and Radarr)
+
+Nod.ie can say when Sonarr has imported a new episode or Radarr a new film, for example
+"A new episode of _Series_ is ready: series 2, episode 3." or "_Film_ (2024) is ready to watch."
+It is off by default and has two switches:
+
+. In `.env`, set `MEDIA_WEBHOOK_SECRET` to a random string of at least 16 characters
+  (for example the output of `openssl rand -hex 24`), and restart Nod.ie. Without it nothing listens.
+. In Settings → Advanced → Announcements, turn on _New episodes and films_. The line under it
+  says whether she is listening, where, and when she last heard from Sonarr or Radarr (never titles).
+
+The listener is in Nod.ie's own process. It accepts only `POST /sonarr` and `POST /radarr`
+with a JSON body of at most 64 KB, carrying the secret either as the password of HTTP Basic
+auth (any user name) or in an `X-Nodie-Secret` header. More than 30 requests a minute with the
+right secret are refused (HTTP 429). Wrong secrets are counted per sending address: after five in
+ten minutes that address gets HTTP 429 for a while, but the right secret from Sonarr or Radarr
+still gets through. Slow or idle connections are closed after 5 seconds without headers, or
+10 seconds for the whole request.
+
+Only imports are announced (event _Download_, not upgrades). Several episodes of one series
+arriving within two minutes become one line ("Three new episodes of _Series_ are ready."), so
+episodes are announced up to two minutes after import; films are announced straight away.
+The same episode or film is not announced twice within an hour. Every line goes through the
+same queue as `--say`: the _Spoken announcements_ switch and the five-second spacing apply,
+and while she is off screen each line goes out as a silent pop-up banner or waits until she is
+back ("While you were away:"), as Settings → _When I'm off screen_ says. Titles come from Sonarr's and
+Radarr's metadata, so they are cleaned (control and formatting characters, markup, at most
+80 characters) and only spoken; they never go to the language model, memory or conversation
+history, and the log records only codes (`media.received`, `media.ignored`, `media.announced`,
+`media.rejected`, with the event type), never titles.
+
+==== Where to listen
+
+[cols="1,2,2",options="header"]
+|===
+|Sonarr/Radarr run... |`MEDIA_WEBHOOK_HOST` |Webhook URL in Sonarr/Radarr
+|on the same computer, not in Docker, or in Docker with `network_mode: host`
+|leave blank (`127.0.0.1`)
+|`http://127.0.0.1:8798/sonarr`
+|in Docker (bridge network) on the same computer
+|the Docker bridge gateway, usually `172.17.0.1` (`ip -4 addr show docker0`)
+|`http://host.docker.internal:8798/sonarr`, with `extra_hosts: ["host.docker.internal:host-gateway"]` on the container (or `http://172.17.0.1:8798/sonarr`)
+|===
+
+Use `/radarr` instead of `/sonarr` for Radarr. Only a loopback or private (10.x, 172.16–31.x,
+192.168.x) address is accepted; Nod.ie never listens on all addresses (`0.0.0.0`). If the
+bridge address is not there yet (Docker starts after Nod.ie), she tries again every minute.
+`MEDIA_WEBHOOK_PORT` changes the port (default 8798).
+
+Firewall: a host firewall that drops incoming traffic by default (for example `ufw`) also drops
+traffic from containers to the host. Allow only the Docker networks to that port, for example
+`sudo ufw allow in from 172.16.0.0/12 to 172.17.0.1 port 8798 proto tcp`. Do not open the port
+to the home network: plain HTTP carries the secret.
+
+==== Sonarr and Radarr settings
+
+In Sonarr (v4) and Radarr (v5): Settings → Connect → + → _Webhook_.
+
+* Name: `Nodie`.
+* Notification triggers: _On Import_ (Sonarr also calls it _On File Import_) only. _On Import
+  Complete_ also works; an episode reported by both is announced once. Leave _On Upgrade_ off
+  (upgrades are ignored anyway).
+* URL: as in the table above, for example `http://host.docker.internal:8798/sonarr`.
+* Method: `POST`.
+* Username: anything, for example `nodie`. Password: the `MEDIA_WEBHOOK_SECRET` value.
+  (Or, on versions with _Headers_, add `X-Nodie-Secret` with the secret and leave the password empty.)
+* Press _Test_. Sonarr/Radarr should show success, and Settings shows "Last heard from Sonarr just
+  now (a test)". While Nod.ie's Settings is open she also says "Sonarr is connected."
+  (at most once every ten minutes); otherwise a test is only recorded, never spoken.
+
+=== New YouTube videos
+
+Nod.ie can say when a channel the family follows posts a video: "New video from _Channel_: _Title_."
+Several new videos in one check become one line ("Three new videos from _Channel_." or "Four new
+videos, from _A_ and _B_."). Lines are at most 140 characters.
+
+Settings → Advanced → Announcements:
+
+* _New YouTube videos_ turns it on (off by default).
+* _Skip Shorts_ (on by default) leaves out videos whose feed link is a `/shorts/` link.
+* _YouTube channels_ lists the channels, each with its own on/off switch and _Remove_ (both work
+  with the remote). To add one, type or paste its channel link (`https://www.youtube.com/channel/UC…`)
+  or channel ID (`UC…`, 24 characters) and choose _Add_. This needs a keyboard: the desktop
+  settings window, or Sofa's on-screen keyboard. `@handles` are not accepted: looking one up means
+  loading the channel page, which YouTube puts behind a cookie-consent redirect in the UK and EU.
+  To find the ID, open the channel, choose its description (_About_) → _Share channel_ →
+  _Copy channel ID_.
+
+No API key or account is used. Every 30 minutes (plus up to five minutes' random delay, and a
+first check about a minute after it is turned on) Nod.ie reads each switched-on channel's public
+feed, `https://www.youtube.com/feeds/videos.xml?channel_id=UC…`, without following redirects,
+with a ten-second timeout and a 1 MB limit. YouTube therefore sees this computer's address
+asking for those feeds. Only videos published after the channel was added (and within the last
+48 hours) are announced, so adding a channel never reads out its back catalogue, and each video
+is announced once. Scheduled premieres and upcoming live streams appear in the feed before they
+can be watched, so an entry with no views yet, or dated in the future, is left for the next
+check and announced once it has views. The feed has no "upcoming" flag, so a brand-new upload
+with no views yet is announced one check later, and a premiere still unwatched after 48 hours is
+not announced. The lines go through the same queue as `--say`: while she is off screen they go
+out as a silent pop-up banner or wait until she is back, per _When I'm off screen_. Titles and channel names are cleaned and only spoken, never sent to the language
+model; the log records codes and counts only (`youtube.checked`, `youtube.ignored`,
+`youtube.failed`, `youtube.channel-added`), never titles or channels. The channel list is kept
+in Nod.ie's settings store with her other settings (it is not secret).

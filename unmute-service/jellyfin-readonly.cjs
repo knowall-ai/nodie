@@ -1,28 +1,20 @@
-/** Read-only Jellyfin MCP stdio bridge for the Unmute backend. Credentials arrive only via the generated private MCP config env. */
-const { Server } = require('@modelcontextprotocol/sdk/server/index.js');
-const { StdioServerTransport } = require('@modelcontextprotocol/sdk/server/stdio.js');
-const { ListToolsRequestSchema, CallToolRequestSchema } = require('@modelcontextprotocol/sdk/types.js');
-const { createJellyfin, configFromEnv, TOOLS } = require('./jellyfin-core.cjs');
+/** Read-only Jellyfin MCP stdio bridge for the Unmute backend, built on the integration kit. Credentials arrive only via the generated private MCP config env. */
+const kit = require('./kit/index.cjs');
+const { createJellyfin, createJellyfinHost, configFromEnv } = require('./jellyfin-core.cjs');
 
 /** Build the MCP handler around an injectable Jellyfin client for transport-level tests. */
 function createJellyfinServer(jellyfin) {
-    const server = new Server({ name: 'nodie-jellyfin-readonly', version: '1.0.0' }, { capabilities: { tools: {} } });
-    server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: TOOLS }));
-    server.setRequestHandler(CallToolRequestSchema, async request => {
-        const result = await jellyfin.call(request.params.name, request.params.arguments ?? {});
-        return { ...(result.status === 'invalid' ? { isError: true } : {}), content: [{ type: 'text', text: JSON.stringify(result) }] };
-    });
-    return server;
+    return kit.createMcpServer(createJellyfinHost(jellyfin), { name: 'nodie-jellyfin-readonly' });
 }
 
 async function run() {
+    // Take the credentials out of the environment first (child processes never inherit them),
+    // then validate lazily so a bad config yields a spoken "not set up" instead of a crashed bridge.
+    const env = kit.takeEnv({ prefix: 'JELLYFIN_' });
+    const allowRemote = kit.allowRemoteFromEnv();
     let cached;
-    // Validate lazily so a bad config yields a spoken "not set up" instead of a crashed bridge.
-    const jellyfin = createJellyfin({ config: () => cached || (cached = configFromEnv()) });
-    const server = createJellyfinServer(jellyfin);
-    const close = () => process.exit(0);
-    process.on('SIGTERM', close); process.on('SIGINT', close); process.stdin.on('end', close);
-    await server.connect(new StdioServerTransport());
+    const jellyfin = createJellyfin({ config: () => cached || (cached = configFromEnv(env)), allowRemote });
+    await kit.serveStdio(createJellyfinServer(jellyfin), { label: 'Read-only Jellyfin bridge' });
 }
-if (require.main === module) run().catch(() => { process.stderr.write('Read-only Jellyfin bridge failed\n'); process.exitCode = 1; });
+if (require.main === module) run();
 module.exports = { createJellyfinServer };

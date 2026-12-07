@@ -40,6 +40,7 @@ services:
       - ${NODIE_UNMUTE_DIR:?}/curiosity_context.py:/app/unmute/curiosity_context.py:ro
       - ${NODIE_UNMUTE_DIR:?}/interruption_context.py:/app/unmute/interruption_context.py:ro
       - ${NODIE_UNMUTE_DIR:?}/audio_gate.py:/app/unmute/audio_gate.py:ro
+      - ${NODIE_UNMUTE_DIR:?}/thinking.py:/app/unmute/thinking.py:ro
       - ${NODIE_UNMUTE_DIR:?}/ollama_warmup.py:/app/unmute/ollama_warmup.py:ro
       - ${NODIE_UNMUTE_DIR:?}/generated/llm_utils.py:/app/unmute/llm/llm_utils.py:ro
       - ${NODIE_UNMUTE_DIR:?}/generated/system_prompt.py:/app/unmute/llm/system_prompt.py:ro
@@ -47,6 +48,8 @@ services:
       - ${NODIE_UNMUTE_DIR:?}/generated/unmute_handler.py:/app/unmute/unmute_handler.py:ro
       - ${NODIE_UNMUTE_DIR:?}/generated/mcp_manager.py:/app/unmute/mcp/mcp_manager.py:ro
       - ${NODIE_UNMUTE_DIR:?}/reverie-bridge.cjs:/app/nodie/reverie-bridge.cjs:ro
+      # The integration kit, mounted once for every bridge (safeFetch, config, envelope, intent, MCP scaffold).
+      - ${NODIE_UNMUTE_DIR:?}/kit:/app/nodie/kit:ro
       - ${NODIE_UNMUTE_DIR:?}/turn-intent.cjs:/app/nodie/turn-intent.cjs:ro
       # Legacy entry point: generated/mcp.json files written before the rename still name it.
       - ${NODIE_UNMUTE_DIR:?}/reverie-readonly.cjs:/app/nodie/reverie-readonly.cjs:ro

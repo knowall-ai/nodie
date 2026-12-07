@@ -1,3 +1,5 @@
+// Unit-test fakes for the kit's transport are honoured only once this test module is loaded.
+require('../../unmute-service/kit/testing.cjs');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -15,7 +17,7 @@ const { LocalVoice } = require('../../lib/local-voice');
 const KEY = 'fakeapikey0123456789abcdef';
 const USER = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
 const ID1 = '11111111111111111111111111111111', ID2 = '22222222222222222222222222222222';
-const cfg = { url: 'http://jellyfin.test:8096', apiKey: KEY, userId: USER };
+const cfg = { url: 'http://192.168.1.20:8096', apiKey: KEY, userId: USER };
 const movie = (Id, Name, extra = {}) => ({ Id, Name, Type: 'Movie', ProductionYear: 2010, ...extra });
 function fakeFetch(routes) {
     const calls = [];
@@ -225,14 +227,15 @@ test('Unmute MCP config is opt-in and routes loopback Jellyfin through the Docke
 
 test('local voice offers Jellyfin tools only when configured and feeds results back for the spoken reply', async t => {
     assert.equal(createJellyfinSkill({ config: () => undefined }), null);
-    const file = privateConfig(t, { url: 'http://jellyfin.test:8096', apiKey: KEY, userId: USER });
+    const file = privateConfig(t, { url: 'http://192.168.1.20:8096', apiKey: KEY, userId: USER });
     const values = { LOCAL_STT_URL: 'http://stt', LOCAL_TTS_URL: 'http://tts', OLLAMA_URL: 'http://llm', LOCAL_LLM_MODEL: 'test-model', JELLYFIN_CONFIG_PATH: file };
     const config = (key, fallback) => values[key] || fallback;
     const wav = Buffer.alloc(44); wav.write('RIFF');
     let chats = 0;
-    const voice = new LocalVoice({ config, nodeSnapshot: async () => ({}), dockerStatus: async () => ({}), fetchImpl: async (url, options) => {
+    // Integration skills use the kit's pinned fetch, never local voice's; the fake reaches them explicitly.
+    const fetchImpl = async (url, options) => {
         if (url.includes('transcriptions')) return Response.json({ text: 'Have we got Inception?' });
-        if (url.startsWith('http://jellyfin.test')) return Response.json({ Items: [movie(ID1, 'Inception')] });
+        if (url.startsWith('http://192.168.1.20')) return Response.json({ Items: [movie(ID1, 'Inception')] });
         if (url.includes('/api/chat')) {
             chats++;
             const body = JSON.parse(options.body);
@@ -248,7 +251,8 @@ test('local voice offers Jellyfin tools only when configured and feeds results b
             return Response.json({ message: { content: "Yes, we've got Inception from 2010." } });
         }
         return new Response(wav);
-    } });
+    };
+    const voice = new LocalVoice({ config, nodeSnapshot: async () => ({}), dockerStatus: async () => ({}), fetchImpl, jellyfin: createJellyfinSkill({ config, fetchImpl }) });
     const result = await voice.converse(new Uint8Array(200));
     assert.equal(result.reply, "Yes, we've got Inception from 2010.");
     assert.equal(chats, 2);
@@ -270,9 +274,10 @@ test('requiresMedia matches media topics and short follow-ups to one, not other 
 test('local voice offers Jellyfin tools only on media turns, keeping other turns small', async () => {
     const config = (k, f) => ({ LOCAL_STT_URL: 'http://stt', LOCAL_TTS_URL: 'http://tts', OLLAMA_URL: 'http://llm', LOCAL_LLM_MODEL: 'test-model' })[k] || f;
     const wav = Buffer.alloc(44); wav.write('RIFF');
-    const jellyfin = { tools: TOOLS.map(t => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.inputSchema } })), handles: name => TOOLS.some(t => t.name === name), call: async () => { called++; return { status: 'ok', items: [] }; } };
+    const jellyfin = { tools: TOOLS.map(t => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.inputSchema } })), handles: name => TOOLS.some(t => t.name === name), call: async (name, args, ctx) => { called++; turns.push(ctx.turn); return { status: 'ok', items: [] }; } };
     const sofaScreen = { available: async () => true, execute: async () => ({ status: 'ok', tiles: [] }) };
     let heard, offered, call, called = 0;
+    const turns = [];
     const voice = new LocalVoice({ config, jellyfin, sofaScreen, nodeSnapshot: async () => ({}), dockerStatus: async () => ({}), nowPlaying: async () => ({ state: 'idle' }), serverHealth: async () => ({}), fetchImpl: async (url, options) => {
         if (url.includes('transcriptions')) return Response.json({ text: heard });
         if (url.includes('/api/chat')) { const body = JSON.parse(options.body); if (!body.tools) return Response.json({ message: { content: 'OK.' } }); offered = body.tools.map(t => t.function.name); return Response.json({ message: { tool_calls: [{ function: call }] } }); }
@@ -284,6 +289,9 @@ test('local voice offers Jellyfin tools only on media turns, keeping other turns
     heard = 'Have we got Inception?'; voice.history = []; call = { name: 'search_library', arguments: { query: 'Inception' } }; await voice.converse(new Uint8Array(200));
     assert.deepEqual(offered, ['get_node_status', 'get_docker_status', 'get_server_health', 'get_now_playing', ...TOOLS.map(t => t.name), 'respond_to_user', 'set_voice_controls', 'sofa_screen']);
     assert.equal(called, 1);
+    // The generic dispatch passes the real turn, in the shape the kit's tool host checks for writes.
+    assert.equal(turns[0].utterance, 'Have we got Inception?');
+    assert.ok(Math.abs(turns[0].at - Date.now() / 1000) < 60 && typeof turns[0].previousUser === 'string');
     heard = 'Is Docker OK?'; voice.history = []; await assert.rejects(voice.converse(new Uint8Array(200)), 'a Jellyfin call on a non-media turn is refused');
     assert.ok(!offered.includes('search_library')); assert.equal(called, 1);
 });

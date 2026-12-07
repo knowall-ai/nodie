@@ -162,11 +162,11 @@ const line = from => { const at = source.indexOf(from); return source.slice(at, 
 test('section list: family sections first, then Advanced as a second list; desktop-only sections are left out', () => {
     const sections = sectionsOfSettings();
     const lists = buildList(sections);
-    assert.deepEqual(lists.root.map(entry => entry.name), ['People', 'Appearance', 'Questions', 'Privacy', 'Advanced']);
+    assert.deepEqual(lists.root.map(entry => entry.name), ['People', 'Appearance', 'Questions', 'Privacy', 'Connections', 'Advanced']);
     assert.deepEqual(lists.root.at(-1), { type: 'group', group: 'advanced', name: 'Advanced', id: 'advanced' });
-    assert.deepEqual(lists.advanced.map(entry => entry.name), ['Name', 'Updates', 'System health', 'Activity log entries', 'Announcements']);
+    assert.deepEqual(lists.advanced.map(entry => entry.name), ['Name', 'Thinking', 'Updates', 'System health', 'Activity log entries', 'Announcements']);
     const listed = [...lists.root, ...lists.advanced].map(entry => entry.name);
-    for (const name of ['Connection', 'Keyboard shortcut', 'Memory connection']) assert.ok(!listed.includes(name), `${name} is for the desktop window only`);
+    for (const name of ['Keyboard shortcut']) assert.ok(!listed.includes(name), `${name} is for the desktop window only`);
     for (const entry of [...lists.root, ...lists.advanced].filter(entry => entry.type === 'section')) assert.equal(sections[entry.index].name, entry.name);
     for (const section of sections) {
         assert.equal(section.name, section.heading, `the list name and the heading of ${section.id} agree`);
@@ -175,8 +175,11 @@ test('section list: family sections first, then Advanced as a second list; deskt
     // Developer-only fields stay off the TV.
     const html = fs.readFileSync('settings.html', 'utf8');
     for (const id of ['unmuteBackendUrl', 'voiceModel', 'globalHotkey']) {
-        const section = html.slice(html.lastIndexOf('<div class="section"', html.indexOf(`id="${id}"`)), html.indexOf(`id="${id}"`));
-        assert.match(section.slice(0, section.indexOf('>')), /data-tv-hide/, `${id} is in a desktop-only section`);
+        // The nearest enclosing element marked data-tv-hide (a whole section, or a block inside one).
+        const before = html.slice(0, html.indexOf(`id="${id}"`));
+        const hidden = before.lastIndexOf('data-tv-hide'), opened = before.lastIndexOf('<div', hidden);
+        const depth = before.slice(opened).split('<div').length - before.slice(opened).split('</div>').length;
+        assert.ok(hidden > 0 && depth > 0, `${id} is inside a desktop-only block`);
     }
     assert.match(html, /<option value="observe" data-tv-hide>/, 'the test-mode curiosity level is not offered on the TV');
 });
