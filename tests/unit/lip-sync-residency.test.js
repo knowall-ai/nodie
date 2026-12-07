@@ -25,7 +25,8 @@ function clock() {
     };
 }
 
-function rig({ mode = 'screen', here = true, corner = false, avatarEnabled = true, managed = true, loaded = false, loadFails = 0 } = {}) {
+function rig({ mode = 'screen', here = true, corner = false, avatarEnabled = true, managed = true, loaded = false, loadFails = 0, idleGapMs = 0 } = {}) {
+    // idleGapMs 0: sequencing tests act on the first idle look; the gap tests ask for the real 2 s.
     const world = { mode, here, corner, avatarEnabled, busy: false };
     const steps = [], logs = [], seen = [];
     const timers = clock();
@@ -39,7 +40,7 @@ function rig({ mode = 'screen', here = true, corner = false, avatarEnabled = tru
     svc.ollama = [];
     const llm = { unload: async () => { steps.push('ollama.unload'); const outcome = svc.ollama.shift() || 'unloaded'; if (outcome === 'throw') throw new Error('down'); return { count: 1, status: outcome }; }, warm: async () => { steps.push('ollama.warm'); }, placement: async () => (svc.placement ? svc.placement() : { sizeMiB: 3321, vramMiB: 3321 }) };
     const residency = new LipSyncResidency({
-        want: () => lipSyncWanted({ configured: true, ...world }), service, llm, busy: () => world.busy, timers,
+        want: () => lipSyncWanted({ configured: true, ...world }), service, llm, busy: () => world.busy, timers, idleGapMs,
         log: (level, event, fields) => logs.push({ level, event, ...fields }),
         onAvailable: value => { seen.push(value); steps.push(`available.${value}`); }
     });
@@ -127,7 +128,7 @@ test('Settings: Off and face off unload at once; Always stays loaded while away'
 });
 
 test('in-flight guard: a long conversation defers the GPU reshuffle (never a 45 s block or a forced reload); it runs in the first real gap', async () => {
-    const h = rig();
+    const h = rig({ idleGapMs: 2000 });
     h.world.busy = true;
     h.residency.start(); await h.timers.advance(120000);
     assert.deepEqual(h.steps, [], 'nothing moves while she is mid-conversation, however long');
@@ -140,7 +141,7 @@ test('in-flight guard: a long conversation defers the GPU reshuffle (never a 45 
     assert.equal(h.steps[0], 'ollama.unload', 'loads in the first 2 s gap');
     assert.ok(h.logs.some(l => l.event === 'lipsync.wait-idle' && l.status === 'idle' && l.stage === 'load'));
 
-    const g = rig({ loaded: true });
+    const g = rig({ loaded: true, idleGapMs: 2000 });
     g.residency.start(); await g.timers.advance(0); g.steps.length = 0;
     g.world.busy = true; g.world.here = false; g.residency.evaluate();
     await g.timers.advance(61000 + 1000);
@@ -315,7 +316,7 @@ test('web app: Always on unless LIP_SYNC_MODE=off; the server reports state and 
     assert.equal(webLipSync({ getConfig: () => undefined }), null, 'not configured: nothing');
     let calls = [];
     const always = make({ LOCAL_LIP_SYNC_URL: 'http://127.0.0.1:8768', OLLAMA_URL: 'http://127.0.0.1:11434' }, calls);
-    for (let i = 0; i < 50 && !always.available; i++) await new Promise(r => setTimeout(r, 10));
+    for (let i = 0; i < 100 && !always.available; i++) await new Promise(r => setTimeout(r, 50)); // after the 2 s idle gap
     assert.equal(always.available, true, 'no presence in the browser: loaded straight away');
     assert.ok(calls.includes('POST /load'));
     always.stop();
@@ -528,4 +529,18 @@ test('fit check: every model that will be unloaded (chat and vision) counts as r
     assert.ok(!g.steps.includes('musetalk.load'));
     assert.equal(g.logs.find(l => l.event === 'lipsync.load').count, 8845 - 6921);
     g.residency.stop();
+});
+
+test('the idle gap starts when the conversation ends: nothing moves for 2 s after it, then the load starts', async () => {
+    const h = rig({ idleGapMs: 2000 });
+    h.world.busy = true;
+    h.residency.start(); await h.timers.advance(30000);
+    h.world.busy = false;
+    await h.timers.advance(1000);
+    assert.deepEqual(h.steps, [], '1 s after the conversation: still waiting');
+    await h.timers.advance(1000);
+    assert.deepEqual(h.steps, [], 'the gap is measured from the first idle observation, not a stale busy time');
+    await h.timers.advance(1000);
+    assert.equal(h.steps[0], 'ollama.unload');
+    h.residency.stop();
 });
