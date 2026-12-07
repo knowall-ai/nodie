@@ -353,3 +353,87 @@ test('renderer hook: Unmute mode forwards the transcript to main; local mode nev
         assert.deepEqual(sent, ['Nodie, open Netflix', 'Nodie, tell me a joke']);
     } finally { delete global.window; }
 });
+
+// ---- Search (Sofa 0.9.12) ------------------------------------------------------------------------
+const REAL_TILES = ['jellyfin:Jellyfin', 'jellyseerr:Jellyseerr', 'netflix:Netflix', 'prime:Prime Video', 'youtube:YouTube', 'homeassistant:Home Assistant', 'nodie:Nod.ie', 'audible:Audible', 'fountain:Fountain', 'tidal:Tidal', 'docker:Docker', 'roblox:Roblox', 'steam-552990:Steam']
+    .map(pair => { const [appId, name] = pair.split(':'); return { appId, name, type: 'app', running: false }; })
+    .concat([{ appId: 'camera-front-door', name: 'Front door', type: 'camera', running: false }]);
+const searchSofa = (handlers = {}) => fakeSofa(sofaWith({ list: () => ({ ok: true, tiles: REAL_TILES, screen: 'home', pip: null }), ...handlers }));
+
+test('search: spoken requests send the user\'s own words to Sofa and confirm them', async () => {
+    const sofa = await searchSofa();
+    try {
+        const screen = new SofaScreen({ file: sofa.file });
+        assert.deepEqual(await screen.voiceCommand('Nodie, search YouTube for peppa pig'), { handled: true, status: 'done', say: 'Searching YouTube for peppa pig.' });
+        assert.equal((await screen.voiceCommand('Nodie, find peppa pig on YouTube please')).say, 'Searching YouTube for peppa pig.');
+        assert.equal((await screen.voiceCommand('Nodie, look up how to draw a cat on Netflix')).say, 'Searching Netflix for how to draw a cat.');
+        assert.equal((await screen.voiceCommand('Nodie, could you search Prime for what we do in the shadows')).say, 'Searching Prime Video for what we do in the shadows.');
+        const long = 'a '.repeat(50).trim();
+        assert.equal((await screen.voiceCommand(`Nodie, search YouTube for ${long}`)).say, 'Searching YouTube.', 'long queries are not read back');
+        assert.deepEqual(sofa.requests.filter(r => r.cmd === 'search').slice(0, 4), [
+            { v: 1, cmd: 'search', appId: 'youtube', query: 'peppa pig' },
+            { v: 1, cmd: 'search', appId: 'youtube', query: 'peppa pig' },
+            { v: 1, cmd: 'search', appId: 'netflix', query: 'how to draw a cat' },
+            { v: 1, cmd: 'search', appId: 'prime', query: 'what we do in the shadows' }
+        ]);
+    } finally { await sofa.close(); }
+});
+
+test('search: unaddressed, negated, reported, non-search apps and Jellyfin reach the model; nothing is sent', async () => {
+    const sofa = await searchSofa();
+    try {
+        const screen = new SofaScreen({ file: sofa.file });
+        for (const text of ['search YouTube for peppa pig', 'She said Nodie search YouTube for peppa pig', "Nodie, don't search YouTube for peppa pig", 'Nodie, if I said search YouTube for x', 'Nodie, "search YouTube for x"', 'Nodie, find peppa pig on Jellyfin', 'Nodie, search Steam for portal', 'Nodie, search Tidal for Adele', 'Nodie, search YoTube for cats', 'Nodie, search YouTube for please', 'Nodie, find my keys'])
+            assert.deepEqual(await screen.voiceCommand(text), { handled: false }, text);
+        assert.equal(sofa.requests.filter(r => r.cmd === 'search').length, 0);
+    } finally { await sofa.close(); }
+    const missing = new SofaScreen({ file: path.join(os.tmpdir(), 'no-such-sofa', 'control.sock') });
+    assert.deepEqual(await missing.voiceCommand('Nodie, search YouTube for peppa pig'), { handled: false }, 'no socket: the model says she cannot control the TV yet');
+});
+
+test('search: Sofa refusals, older Sofa and slow restarts are spoken honestly', async () => {
+    for (const [reply, line] of [
+        [{ ok: false, error: 'invalid' }, "I can't search that app."],
+        [{ ok: false, error: 'invalid', message: 'unknown command: search' }, 'That needs a newer Sofa.'],
+        [{ ok: false, error: 'unknown_command' }, 'That needs a newer Sofa.'],
+        [{ ok: false, error: 'busy' }, LINES.busy],
+        [() => {}, "The TV is still opening that search, so I'm not sure it worked yet."]
+    ]) {
+        const sofa = await searchSofa({ search: () => reply });
+        try { assert.equal((await new SofaScreen({ file: sofa.file, timeoutMs: 150 }).voiceCommand('Nodie, search Netflix for bluey')).say, line); }
+        finally { await sofa.close(); }
+    }
+});
+
+test('search: query validation (printable, trimmed, 1–200 characters)', () => {
+    const { cleanQuery } = require('../../lib/sofa-screen');
+    assert.equal(cleanQuery('  peppa​ pig\n please '), 'peppa pig');
+    assert.equal(cleanQuery('please'), '');
+    assert.equal(cleanQuery('x'.repeat(201)), '');
+    assert.equal(cleanQuery('x'.repeat(200)).length, 200);
+    assert.throws(() => validateArgs({ action: 'search', target: 'YouTube' }), { code: 'invalid-args' });
+    assert.throws(() => validateArgs({ action: 'search', query: 'cats' }), { code: 'invalid-args' });
+    assert.throws(() => validateArgs({ action: 'search', target: 'YouTube', query: '\u0000\u0001' }), { code: 'invalid-args' });
+    assert.deepEqual(validateArgs({ action: 'search', target: 'YouTube', query: 'cats ' }), { action: 'search', target: 'YouTube', query: 'cats' });
+    assert.ok(sofaTool.function.parameters.properties.query);
+});
+
+test('search in local mode: gated, the query must be spoken words, and Jellyfin goes back to the model', async () => {
+    const sofa = await searchSofa();
+    try {
+        const run = async (transcript, call, finalReply = 'Jellyfin search is a separate skill.') => {
+            const intents = [];
+            const { voice, chats } = localTurn({ transcript, call, sofaScreen: new SofaScreen({ file: sofa.file }), sofaIntent: async (text, proposed) => { intents.push(proposed); return true; }, finalReply });
+            return { result: await voice.converse(new Uint8Array(200)), chats, intents };
+        };
+        const ok = await run('Nodie, search YouTube for Peppa Pig please', { action: 'search', target: 'YouTube', query: 'Peppa Pig' });
+        assert.equal(ok.result.reply, 'Searching YouTube for Peppa Pig.');
+        assert.deepEqual(ok.intents, [{ action: 'search', target: 'YouTube', query: 'Peppa Pig' }]);
+        const invented = await run('Nodie, search YouTube for something for the kids', { action: 'search', target: 'YouTube', query: 'Peppa Pig' });
+        assert.equal(invented.result.reply, "I didn't catch what to search for.");
+        const jelly = await run('Nodie, find Bluey on Jellyfin', { action: 'search', target: 'Jellyfin', query: 'Bluey' });
+        assert.equal(jelly.result.reply, 'Jellyfin search is a separate skill.');
+        assert.match(jelly.chats[1].messages.at(-1).content, /Nothing was sent/);
+        assert.deepEqual(sofa.requests.filter(r => r.cmd === 'search'), [{ v: 1, cmd: 'search', appId: 'youtube', query: 'Peppa Pig' }]);
+    } finally { await sofa.close(); }
+});
