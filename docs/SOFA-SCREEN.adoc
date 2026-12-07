@@ -1,6 +1,6 @@
 == TV screen control (Sofa Launcher)
 
-On a TV run by Sofa Launcher, Nod.ie can change what the screen shows: open an app or camera, put one in a corner as picture-in-picture, close it, go to the home screen, search YouTube, Netflix or Prime, and answer "what was I watching?" from Sofa's shared watch history. She does this only through Sofa's private control socket, `$XDG_RUNTIME_DIR/sofa-launcher/control.sock` (directory `0700`, socket `0600`, same user). The socket is opened only by Nod.ie's Electron main process and is never mounted into the Unmute backend. Without the socket the skill is off and such requests go to the model as ordinary conversation.
+On a TV run by Sofa Launcher, Nod.ie can change what the screen shows: open an app or camera, put one in a corner as picture-in-picture, close it, go to the home screen, search YouTube, Netflix or Prime, change the launcher background, and answer "what was I watching?" from Sofa's shared watch history. She does this only through Sofa's private control socket, `$XDG_RUNTIME_DIR/sofa-launcher/control.sock` (directory `0700`, socket `0600`, same user). The socket is opened only by Nod.ie's Electron main process and is never mounted into the Unmute backend. Without the socket the skill is off and such requests go to the model as ordinary conversation.
 
 The code is `lib/sofa-screen.js` (commands, guards and spoken lines) and `lib/watch-history.js` (the watch-history protocol and title cleaning). Tests: `tests/unit/sofa-screen.test.js`, against a fake Sofa socket.
 
@@ -15,6 +15,7 @@ The code is `lib/sofa-screen.js` (commands, guards and spoken lines) and `lib/wa
 |Search (YouTube, Netflix, Prime) |"Nodie, search YouTube for bluey", "Nodie, find bluey on Netflix", "Nodie, look up how to draw a cat on YouTube"
 |Watch history (read only) |"Nodie, what was I watching on YouTube?", "Nodie, what did we watch on Netflix last night?"
 |Put something back on |"Nodie, put it back on", "Nodie, resume the second one", "Nodie, carry on watching <title>", "Nodie, open the one about cats"
+|Launcher background (Sofa 0.9.19+) |"Nodie, change the background to snowy night", "Nodie, make the background nebula", "Nodie, Christmas background", "Nodie, next background", "Nodie, what background is this?", "Nodie, what backgrounds are there?"
 |===
 
 "Sofa Launcher" and its common mishearings ("safe launcher", "so far launcher", "sofa lounger") are read as "the launcher", so "Sofa home" and "open the launcher" go home.
@@ -43,6 +44,33 @@ Watch history needs Sofa 0.9.13 or later, with watch history switched on in Sofa
 * *Titles are untrusted.* Control, zero-width and bidirectional characters, links, markup, `?` and `!` are removed, and each title is cut to about 60 characters. Real titles such as "AC/DC", "50/50" or "E.T." are kept.
 * *Titles stay out of the model and of history.* She speaks the list herself. Conversation history, in memory and on disk, keeps only a title-free note, so titles never reach later model turns, the screen-intent check or Home Assistant authorisation. In local voice mode the model picks an item by reference (`which`: "last", "that", "1" to "3", or the user's own words); an item id supplied by the model is refused.
 * *Privacy.* Logs record codes, stages and counts only, never titles or ids. The list and any pending confirmation live in memory only.
+
+=== Launcher background
+
+Changing the launcher background needs Sofa 0.9.19 or later, which adds the `background` command; an older Sofa gets "This needs a newer Sofa." Like the other screen commands it is handled by the app from the real transcript, with no model turn, in Unmute mode, local voice mode and the voice service (`ask`). It needs her name, or Sofa's mic button.
+
+[source,json]
+----
+{"v":1,"cmd":"background"}
+{"v":1,"cmd":"background","value":"snowy-night"}
+----
+
+The first request reads the current background and the options (`{"ok":true,"value":"<id>","options":[{"id","name"},...]}`); the second sets one (`{"ok":true}`, and Sofa shows a "Nodie: background <Name>" toast). Nod.ie never hard-codes the list: she reads Sofa's options and keeps the list (not the current background, which Sofa's own menu can change) for 60 seconds. She reads again before "next background" and "what background is this?", and always sends a set, even when it looks current.
+
+* *Names.* Spoken words are matched against each option's name and id, allowing small transcription slips. A few shorthands map to an option when Sofa offers it: "snow", "snowy" and "Christmas" mean `snowy-night`; "lights" and "fairy lights" mean `fairy-lights`; "the tree" and "Christmas tree" mean `tree-glow`; "stars" and "space" mean `nebula`. If two options fit ("smoke") she asks "Smoke left or Smoke right?" and a short answer within 20 seconds picks one ("the second one", "smoke right"). A negated answer ("not the first one") never picks the rejected option: she asks "OK, which one then?" once, and a second "no" drops the question. "No", "neither" or "never mind" drop it straight away, and unrelated talk ends it and goes the normal way. No match gets "I can't find a background called X. Try Nebula, Planet or Snowy night." (suggestions from Sofa's own list). A bare "<name> background" with no verb counts only when it names an option; otherwise it goes to the model.
+* *Replies.* "Snowy night it is.", "This is Nebula.", and for the list at most five names ("There's Midnight, Corner glow, Horizon glow, Brand wash, Dot grid and 10 more.").
+* *Option names are untrusted.* They are cut to 40 characters of letters, numbers and simple punctuation, and conversation history keeps only a name-free note ("I changed the TV background."). Logs record stages and codes only.
+* *Not hijacked.* Talk that merely mentions a background ("the background noise is loud", "I like that background", "what's in the background?") is left to the model.
+
+[cols="1,2",options="header"]
+|===
+|Reply |What Nod.ie says
+|`locked` |"The background is locked in Sofa."
+|`rate_limited` |"Give me a moment."
+|`invalid` |"Sofa wouldn't change the background."
+|`{"ok":false,"error":"invalid","message":"Unknown command"}` |"This needs a newer Sofa." (Sofa 0.9.18 or earlier)
+|No socket or an untrusted socket |Nothing is sent; the request goes to the model, as for other screen commands.
+|===
 
 === Pop-up banners for announcements
 
