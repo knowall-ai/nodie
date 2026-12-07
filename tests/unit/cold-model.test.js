@@ -89,3 +89,19 @@ test('production-shaped push ask: lights with no room are matched by name, and t
         assert.match(sent[0].messages[0].content, /pressed a push-to-talk button/);
     }
 });
+
+test('a room is reported only when the whole room name is in the request', async () => {
+    const ha = require('../../unmute-service/home-assistant.cjs');
+    for (const [rows, areas, target, expected] of [
+        [[['light.living_lamp', 'Living Lamp']], { 'light.living_lamp': 'Dining Room' }, 'living room lights', 'name'],
+        [[['light.lamp', 'Lamp']], { 'light.lamp': 'Living Room' }, 'living room lights', 'room'],
+        [[['light.lounge_lamp', 'Lounge Lamp']], {}, 'lounge lights', 'name']
+    ]) {
+        const fake = fakeHomeAssistant(rows, areas);
+        let shown;
+        const client = new ha.HomeAssistant({ url: 'http://127.0.0.1:8123', token: 'synthetic-token-abcdefghijklmnopqrstuvwxyz', fetchImpl: fake.fetchImpl, sleep: async () => {} });
+        const result = await client.control({ action: 'turn_off', target, all: true }, { authorize: async proposal => { shown = proposal; return false; } });
+        assert.equal(result.status, 'not-authorized', target);
+        assert.equal(shown.requested.matchedBy, expected, `${target} in ${JSON.stringify(areas)}`);
+    }
+});

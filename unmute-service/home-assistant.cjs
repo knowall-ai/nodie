@@ -413,13 +413,14 @@ function bounded(result, max = 3500) {
 
 /**
  * How the devices were found, for the intent check: 'room' when the request names a room they are assigned
- * to, otherwise 'name' (their own names match; for example the requested room has no devices assigned to
+ * to (the whole room name is in the request), otherwise 'name' (their own names match; for example the requested room has no devices assigned to
  * it in Home Assistant, as when lights are not put in any area). Then a request for a room's lights may find
  * one device or devices with no room, and the check is told so instead of reading it as the wrong devices.
  */
 function matchedBy(devices, { target, area }) {
     const asked = new Set(tokens(`${area || ''} ${target || ''}`));
-    return devices.length && devices.every(e => e.area && tokens(e.area).some(t => asked.has(t))) ? 'room' : 'name';
+    // The whole room name must be in the request: "Dining Room" is not the room in "living room lights".
+    return devices.length && devices.every(e => { const room = tokens(e.area || ''); return room.length > 0 && room.every(t => asked.has(t)); }) ? 'room' : 'name';
 }
 // Device kinds as the intent check sees them ("Sofa (light, Lounge)").
 const KINDS = { light: 'light', switch: 'switch', fan: 'fan', climate: 'heating', media_player: 'media player', cover: 'blind or curtain', scene: 'scene' };
