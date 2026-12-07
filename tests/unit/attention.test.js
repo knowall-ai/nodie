@@ -237,7 +237,7 @@ test('Unmute mode: main passes attention to screen and photo commands; her page 
     assert.match(main, /photoCommand\(text, \{ addressed: await attentionAddressed\(heard\) \}\)/);
     assert.match(main, /attention\.addressed\(\{ mediaPlaying: await mediaPlayingNow\(\), at: Date\.now\(\) - since \}\)/);
     assert.match(renderer, /nodie_attention: \['on-screen', 'window'\]\.includes\(this\.attentionState\)/);
-    assert.match(renderer, /response\.audio\.done'\) window\.nodie\?\.attentionReplied/);
+    assert.match(renderer, /if \(this\.replyAudible\) window\.nodie\?\.attentionReplied/);
     const adapter = fs.readFileSync('unmute-service/prepare-audio-gate.py', 'utf8');
     assert.match(adapter, /nodie_attention: Literal\["on-screen", "window", "off"\] \| None = None/);
     assert.match(adapter, /allow_clarify=gate\.may_clarify\(\)/);
@@ -307,4 +307,36 @@ test('Unmute: her page sends how long ago the turn began, so main judges the win
         } finally { Date.now = realNow; }
         assert.deepEqual(sent, [{ text: 'open Netflix', heard: { sinceMs: 6500 } }]);
     } finally { delete global.window; }
+});
+
+test('Unmute: a suppressed (<silent>) reply opens no follow-up window; a spoken one does', async () => {
+    const vm = require('node:vm');
+    let replied = 0;
+    const context = { window: { addEventListener() {}, nodie: { logTurn: async () => {}, attentionReplied: () => { replied++; } } }, document: { readyState: 'loading', addEventListener() {} }, console: { debug() {}, log() {}, error() {}, warn() {} }, module: { exports: {} }, setTimeout, clearTimeout };
+    vm.runInNewContext(fs.readFileSync('renderer.js', 'utf8'), context);
+    const renderer = context.module.exports;
+    const send = async data => { try { await renderer.handleRealtimeMessage(data); } catch { /* playback is not available here */ } };
+    // The gate suppresses the reply: a silent turn, then audio.done with no speech.
+    await send({ type: 'response.created' });
+    await send({ type: 'nodie.turn', outcome: 'silent', reason: 'open' });
+    await send({ type: 'response.audio.done' });
+    assert.equal(replied, 0);
+    // No audio at all before audio.done is silent too.
+    await send({ type: 'response.created' });
+    await send({ type: 'response.audio.done' });
+    assert.equal(replied, 0);
+    // A spoken reply.
+    await send({ type: 'response.created' });
+    await send({ type: 'response.audio.delta', delta: 'AAAA' });
+    await send({ type: 'response.audio.done' });
+    assert.equal(replied, 1);
+});
+
+test('refusal: only a whole "That wasn\'t for me" is a refusal, never "That wasn\'t for me to decide, but ..."', async () => {
+    assert.equal(isRefusal("That wasn't for me to decide, but it looks like rain."), false);
+    assert.equal(isRefusal("That wasn't for me to decide"), false);
+    assert.ok(isRefusal("That wasn't for me."));
+    assert.ok(isRefusal('Sorry, that was not meant for me'));
+    const t = local({ transcript: 'what about tomorrow', attention: fixed('off'), reply: "That wasn't for me to decide, but it looks like rain." });
+    assert.equal((await t.voice.converse(new Uint8Array(200))).reply, "That wasn't for me to decide, but it looks like rain.");
 });

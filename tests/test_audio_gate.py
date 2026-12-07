@@ -350,6 +350,16 @@ class AttentionTests(unittest.TestCase):
         silent = []
         self.assertEqual(collect(gate_module.guard_reply(make, [], '', on_silent=lambda: silent.append(1))), [])
         self.assertEqual(silent, [1])
+        # A legitimate answer that starts like one is spoken in full, never regenerated.
+        for answer in ("That wasn't for me to decide, but rain is likely.", "It wasn't for me to say, honestly."):
+            make, calls = stream_of(answer)
+            self.assertEqual(''.join(collect(gate_module.guard_reply(make, [], '', allow_silence=False))), answer)
+            self.assertEqual(len(calls), 1, answer)
+        for bare in ("That wasn't for me.", 'That was not for me', 'Sorry, that was not meant for me.'):
+            self.assertTrue(gate_module.is_refusal(bare), bare)
+            make, calls = stream_of(bare, 'The blue one.')
+            self.assertEqual(''.join(collect(gate_module.guard_reply(make, [], '', allow_silence=False))), 'The blue one.')
+        self.assertFalse(gate_module.is_refusal("That wasn't for me to decide"))
         make, _ = stream_of('It is sunny today.')
         self.assertEqual(''.join(collect(gate_module.guard_reply(make, [], ''))), 'It is sunny today.')
         # A turn she kept silent on, then "It is for you. Can you ...": addressed.

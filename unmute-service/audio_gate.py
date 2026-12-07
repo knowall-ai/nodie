@@ -101,7 +101,8 @@ ASKS_REPEAT = re.compile(r"\b(?:again|repeat|pardon|come again|what did you say|
 CLARIFY = re.compile(r"\b(?:for me|to me)\b|\bme\s*\?\s*$", re.I)
 CLARIFY_MAX_WORDS = 8
 # "That wasn't for me.": the model's spoken refusal is never spoken; it becomes silence (REFUSAL in lib/audio-gate.js).
-REFUSAL = re.compile(r"^\W*(?:sorry\W+)?(?:that|this|it)(?:'s|\s+is|\s+was)(?:n't|\s+not)\s+(?:meant\s+)?for me\b", re.I)
+# Only the whole reply (or a whole first sentence, while streaming): "That wasn't for me to decide, but ..." is an answer.
+REFUSAL = re.compile(r"^\W*(?:sorry\W+)?(?:that|this|it)(?:'s|\s+is|\s+was)(?:n't|\s+not)\s+(?:meant\s+)?for me\W*$", re.I)
 REFUSAL_MAX_WORDS = 10
 REFUSAL_STARTS = frozenset('sorry that this it'.split())
 # "Yes", "It is for you": soon after her "Was that for me?" or a turn she kept silent on, this addresses her.
@@ -733,7 +734,8 @@ async def guard_reply(make_stream, messages, previous, on_repeat=None, on_silent
                     maybe_clarify = (first in CLARIFY_STARTS and len(words_of(text)) <= CLARIFY_MAX_WORDS
                                      and not re.search(r'[.?!]\s*\S', text))
                 if maybe_refusal:
-                    if is_refusal(text) and re.search(r'\bfor me\W*$', text):
+                    # A refusal only once its sentence is complete ("That wasn't for me."); "... for me to decide" is not.
+                    if is_refusal(text) and re.search(r'[.!?]\s*$', text):
                         outcome = 'silent'
                         break
                     maybe_refusal = could_be_refusal(text)

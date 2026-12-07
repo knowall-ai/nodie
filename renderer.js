@@ -342,8 +342,11 @@ ${window.PhotosNote}`;
                 await this.playbackStopping;
                 if (data.type === 'input_audio_buffer.speech_started') this.setAnnouncementUserSpeaking(true);
                 if (['input_audio_buffer.speech_stopped', 'response.done', 'error'].includes(data.type)) this.setAnnouncementUserSpeaking(false);
-                // She finished speaking a reply: the on-screen follow-up window starts (lib/attention.js).
-                if (data.type === 'response.audio.done') window.nodie?.attentionReplied?.();
+                // She finished speaking a reply: the on-screen follow-up window starts (lib/attention.js). Only a
+                // reply that produced speech counts: the audio gate also ends a suppressed (<silent>) reply with audio.done.
+                if (data.type === 'response.created' || (data.type === 'nodie.turn' && ['gated', 'silent'].includes(data.outcome))) this.replyAudible = false;
+                if (data.type === 'response.audio.delta' && data.delta) this.replyAudible = true;
+                if (data.type === 'response.audio.done') { if (this.replyAudible) window.nodie?.attentionReplied?.(); this.replyAudible = false; }
                 if(['input_audio_buffer.speech_started','conversation.item.input_audio_transcription.delta','response.created','response.audio.delta'].includes(data.type)){this.lastUserSpeech=Date.now();if(!this.lastJournalCancel||Date.now()-this.lastJournalCancel>=1000){this.lastJournalCancel=Date.now();window.nodie?.cancelJournal?.().catch(()=>{});}}
                 // Guided enrolment pauses the conversation: read-aloud phrases and the spoken name are
                 // not requests, so replies are dropped and only the guide sees the transcript.
