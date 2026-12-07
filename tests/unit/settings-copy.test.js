@@ -79,15 +79,19 @@ test('updates: a short headline with a tone, what to act on first, and the rest 
     assert.equal(docker.detail, "Nodie can't reach Docker, which runs her services. Make sure it's running, then choose Check now.");
     const other = copy.updates({ state: 'unknown', error: 'ENOENT: /home/someone/.config/x', checkedAt: at(7, 16) }, now);
     assert.doesNotMatch(other.detail, /ENOENT|home/, 'raw errors (which can name paths) are never shown');
-    assert.equal(copy.updateTitle(containers[2]), 'BTCPay Server — security fix');
 });
 
 test('update cards: product names and versions, not service names or the scanner\'s reasons', () => {
     assert.equal(copy.partName({ name: 'unmute-backend-1' }), 'Unmute backend');
-    assert.equal(copy.partName({ name: '/musetalk_1' }), 'Musetalk');
+    assert.equal(copy.partName({ name: '/musetalk_1' }), 'MuseTalk', 'proper product casing');
+    assert.equal(copy.partName({ name: 'nodie-lnbits-extra-2' }), 'Nodie LNbits extra');
     assert.equal(copy.partName({ name: 'btcpayserver_btcpayserver_1', title: 'BTCPay Server' }), 'BTCPay Server');
     assert.deepEqual(copy.updateCard({ title: 'Ollama', image: 'ollama/ollama:0.4.7', latest: 'v0.5.1', status: 'update-recommended' }),
-        { name: 'Ollama', badge: 'Update', security: false, change: '0.4.7 → 0.5.1', detail: 'A newer version is out.' });
+        { name: 'Ollama', badge: 'New version', security: false, change: '0.4.7 → 0.5.1', detail: 'A newer version is out. Moving to it is done by hand.' });
+    // A newer build of the pinned 0.4.7 tag, with 0.5.1 also out: what can be installed is the copy, not the jump.
+    assert.deepEqual(copy.updateCard({ title: 'Ollama', image: 'ollama/ollama:0.4.7', latest: 'v0.5.1', digestMatches: false, status: 'update-recommended' }),
+        { name: 'Ollama', badge: 'Update', security: false, change: '0.4.7 (newer copy)', detail: 'A newer copy of 0.4.7 is ready to install. Version 0.5.1 is also out; moving to it is done by hand.' });
+    assert.equal(copy.updateCard({ title: 'Ollama', image: 'ollama/ollama:0.5.1', latest: 'v0.5.1', digestMatches: false, status: 'update-recommended' }).detail, 'A newer copy of 0.5.1 is ready to install.');
     assert.deepEqual(copy.updateCard({ title: 'n8n', image: 'n8nio/n8n:latest', latest: 'n8n@1.70.2', status: 'update-recommended' }),
         { name: 'n8n', badge: 'Update', security: false, change: null, detail: 'A newer copy is available (latest release 1.70.2).' });
     const fix = copy.updateCard({ title: 'BTCPay Server', image: 'registry.example:5000/btcpayserver/btcpayserver:2.4.1', latest: 'v2.4.2', status: 'security-review' });
@@ -109,6 +113,30 @@ test('update plans: numbered steps, what restarts and how long, and one action',
     assert.match(copy.updatePlan({ title: 'BTCPay Server', executable: false, manual: 'managed' }).intro, /^BTCPay Server has its own way of updating/);
     assert.match(copy.updatePlan({ name: 'lnbits', executable: false, manual: 'changed' }).intro, /Choose Check now/);
     assert.match(copy.updatePlan({ name: 'lnbits', executable: false }).intro, /can't install this one/);
+    assert.equal(install.intro, '', 'a floating tag has no version to jump');
+
+});
+
+test('installing a newer copy of a pinned version never promises the newer version', () => {
+    const plan = { title: 'Ollama', name: 'ollama', current: '0.4.7', latest: 'v0.5.1', executable: true };
+    const words = copy.updatePlan(plan);
+    assert.equal(words.intro, "This installs a newer copy of Ollama 0.4.7. It doesn't move it to 0.5.1: that's done by hand with its makers' guide.");
+    assert.equal(words.steps[0], 'Nodie downloads the newest copy of Ollama 0.4.7.');
+    assert.equal(words.action, 'Install newer copy of 0.4.7');
+    assert.doesNotMatch([...words.steps, words.action].join(' '), /0\.5\.1/, 'no step or button mentions the version it will not install');
+    assert.equal(copy.updateResult({ status: 'verified' }, plan).text, "Ollama 0.4.7 is refreshed and running again. It's still on 0.4.7: moving to 0.5.1 is done by hand with its makers' guide.");
+    assert.equal(copy.updatePlan({ ...plan, current: '0.5.1' }).action, 'Install update', 'same version: an ordinary install');
+});
+
+test('two services of the same product are told apart', () => {
+    const summary = copy.updates({ state: 'checked', checkedAt: at(7, 16), containers: [
+        { id: 'a', name: 'lnd-mainnet', title: 'LND', image: 'lightninglabs/lnd:v0.18.0', latest: 'v0.18.3', status: 'update-recommended' },
+        { id: 'b', name: 'lnd_testnet_1', title: 'LND', image: 'lightninglabs/lnd:v0.18.0', latest: 'v0.18.3', status: 'update-recommended' },
+        { id: 'c', name: 'ollama', title: 'Ollama', image: 'ollama/ollama:0.5.1', latest: 'v0.5.1', status: 'version-current' }
+    ] }, now);
+    assert.deepEqual(summary.attention.map(item => copy.updateCard(item).name), ['LND (lnd mainnet)', 'LND (lnd testnet)']);
+    assert.deepEqual(summary.others, ['Up to date: Ollama 0.5.1.'], 'a single product keeps its plain name');
+    assert.equal(copy.updatePlan({ title: 'LND', displayName: 'LND (lnd testnet)', executable: true }).steps[1], "LND (lnd testnet) restarts. It's unavailable for a minute or two.");
 });
 
 test('update results and failures say what happened and what to do', () => {
@@ -119,6 +147,8 @@ test('update results and failures say what happened and what to do', () => {
     const failure = phase => copy.updateFailure(`Update failed during ${phase}. Inspect the service; no automatic rollback was attempted. Docker pull failed or timed out.`, plan).text;
     assert.equal(failure('pull'), "The download didn't finish, so nothing was installed. n8n is still running as before. Try again later.");
     assert.match(failure('preflight'), /nothing was installed/);
+    assert.equal(copy.updateFailure('Update failed during pull. Inspect the service; no automatic rollback was attempted. Compose configuration changed during download', plan).text,
+        "n8n's setup changed since you looked, so nothing was installed. Choose Check now, then look again.", 'not "the download didn\'t finish"');
     assert.match(failure('restart'), /may not be running/);
     assert.match(failure('verification'), /couldn't confirm/);
     assert.match(copy.updateFailure('Update plan expired; review again', plan).text, /See what will change again/);

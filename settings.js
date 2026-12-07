@@ -131,7 +131,8 @@ function render(status) {
 async function reviewUpdate(item, card) {
     showResult();
     try {
-        const plan = await api.reviewUpdate(item.id);
+        // The card's name goes with the plan, so two services of the same product stay told apart.
+        const plan = { ...await api.reviewUpdate(item.id), displayName: item.displayName };
         if (planFor) closePlan();
         currentPlan = plan; planFor = item.id;
         const words = copy.updatePlan(plan);
