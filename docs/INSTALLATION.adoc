@@ -234,15 +234,19 @@ It is off by default and has two switches:
 
 The listener is in Nod.ie's own process. It accepts only `POST /sonarr` and `POST /radarr`
 with a JSON body of at most 64 KB, carrying the secret either as the password of HTTP Basic
-auth (any user name) or in an `X-Nodie-Secret` header. More than 30 requests a minute, or
-five wrong secrets in ten minutes, are refused for a while (HTTP 429).
+auth (any user name) or in an `X-Nodie-Secret` header. More than 30 requests a minute with the
+right secret are refused (HTTP 429). Wrong secrets are counted per sending address: after five in
+ten minutes that address gets HTTP 429 for a while, but the right secret from Sonarr or Radarr
+still gets through. Slow or idle connections are closed after 5 seconds without headers, or
+10 seconds for the whole request.
 
 Only imports are announced (event _Download_, not upgrades). Several episodes of one series
 arriving within two minutes become one line ("Three new episodes of _Series_ are ready."), so
 episodes are announced up to two minutes after import; films are announced straight away.
 The same episode or film is not announced twice within an hour. Every line goes through the
-same queue as `--say`: the _Spoken announcements_ switch, the five-second spacing, holding
-while she is off screen and "While you were away:" all apply. Titles come from Sonarr's and
+same queue as `--say`: the _Spoken announcements_ switch and the five-second spacing apply,
+and while she is off screen each line goes out as a silent pop-up banner or waits until she is
+back ("While you were away:"), as Settings → _When I'm off screen_ says. Titles come from Sonarr's and
 Radarr's metadata, so they are cleaned (control and formatting characters, markup, at most
 80 characters) and only spoken; they never go to the language model, memory or conversation
 history, and the log records only codes (`media.received`, `media.ignored`, `media.announced`,

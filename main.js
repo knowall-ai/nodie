@@ -67,7 +67,7 @@ function start() {
     });
     // New episodes and films from Sonarr/Radarr (lib/media-announcements.js): off by default; listens only
     // while Settings → Announcements → New episodes and films is on and MEDIA_WEBHOOK_SECRET is set.
-    // Lines go through announcements.offer(), so presence holding, dedupe and the switch above all apply.
+    // Lines go through announcements.offer(), so the switch above, dedupe and the off-screen banner or hold all apply.
     const media = require('./lib/media-announcements');
     const mediaLog = (event, fields) => logger.write('info', event, fields);
     const spokenMedia = new media.SpokenDelivery({ announcements, log: mediaLog });
@@ -79,6 +79,8 @@ function start() {
         deliver: item => spokenMedia.deliver(item),
         // A Sonarr/Radarr "Test" is spoken only while Settings is open (someone is setting it up).
         wantsTest: () => Boolean(settingsWindow && !settingsWindow.isDestroyed()),
+        // Turning the setting off also drops lines not yet handed to the queue.
+        onStop: () => spokenMedia.clear(),
         log: mediaLog
     });
     void mediaHook.reconcile().catch(() => logger.write('error', 'media.listen-failed', { code: 'start-failed' }));

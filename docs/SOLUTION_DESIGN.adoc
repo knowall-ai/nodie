@@ -181,9 +181,9 @@ and episode numbers, film title and year) and `episodeLine` / `filmLine` produce
 hour, then hands `{ source, kind, count, text }` to a delivery function. `MediaWebhook` is the
 optional listener. Delivery today is `SpokenDelivery`, which spaces lines to the announcement
 queue's five-second admission (`Announcements.admitIn()`) and calls `offer()`, so the queue's
-switch, presence holding and lead-in apply unchanged. A later path (for example a silent banner
-through Sofa Launcher while she is away) can take the same items without touching the parsing
-or wording.
+switch and lead-in apply unchanged, and while she is away each line goes out as a silent Sofa
+banner or is held, per `ANNOUNCEMENTS_AWAY`. Turning the setting off clears lines still waiting
+in `SpokenDelivery` as well as unsent batches.
 
 The listener is in-process (Node `http`, no dependency) rather than a companion service: it is
 small, shares the queue directly and starts and stops with the setting. It runs only when the
@@ -192,8 +192,10 @@ persisted, default-off `MEDIA_ANNOUNCEMENTS_ENABLED` setting is on and `MEDIA_WE
 loopback unless `MEDIA_WEBHOOK_HOST` names a private IPv4 address; wildcards and public
 addresses are refused. Secrets are compared as SHA-256 digests with `timingSafeEqual`.
 Bodies over 64 KB (declared or streamed), non-JSON, wrong methods and unknown paths are
-refused; 30 requests a minute, and five authentication failures in ten minutes, are the limits.
-Header and request timeouts are short and connections are capped.
+refused. The secret is checked before any limit: wrong secrets are limited to five in ten
+minutes per remote address, so they cannot lock out the right one, and authenticated requests to
+30 a minute. Header (5 s) and request (10 s) timeouts are checked every second
+(`connectionsCheckingInterval`, which Node otherwise sets to 30 s) and connections are capped at eight.
 
 The wording is fixed, deterministic text rather than composed by the model: the titles come
 from outside metadata and must never reach the model as instructions, and the line is a plain
