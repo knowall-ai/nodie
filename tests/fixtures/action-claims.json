@@ -369,6 +369,14 @@
     [
       "Nodie, open YouTube",
       "It's on the TV now."
+    ],
+    [
+      "Turn the lights on",
+      "If the lights are on, you can switch them off at the wall."
+    ],
+    [
+      "Nodie, turn the lounge lamp off",
+      "Check whether the lounge lamp is off."
     ]
   ]
 }

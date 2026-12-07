@@ -208,6 +208,7 @@ test('intent check: earlier turns are sent only after her own clarifying questio
     await check('Nodie, turn on the lounge light', 'Which one do you mean: Hue Play L or Hue Play R?');
     assert.equal(seen[1].previousUserUtterance, 'Nodie, turn on the lounge light'); assert.match(seen[1].previousAssistantMessage, /Which one/, 'a clarifying question is (clause b)');
     assert.deepEqual(ha.intentTurn({ utterance: 'x', previousUser: 'a', previousAssistant: 'Did you mean the lamp?" ' }).previousUser, 'a');
+    assert.equal(ha.intentTurn({ utterance: 'The corner one', previousUser: 'Nodie, lamp off', previousAssistant: 'Which lamp did you mean? There are two in the lounge.' }).previousUser, 'Nodie, lamp off', 'a question before a statement still counts');
     assert.equal(ha.intentTurn(undefined), undefined);
 });
 
