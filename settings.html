@@ -155,6 +155,100 @@
         </div>
     </div>
 
+    <!-- Connections: every integration, what it is for, and an honest status (lib/connections.js).
+         Rows are keyed by data-connection = the manifest id (unmute-service/connections). Voice and
+         memory have forms of their own here; settings.js builds every other row from its manifest
+         and fills the pill and line.
+         Statuses are checked again whenever the section opens. Only the address fields can be changed. -->
+    <div class="section" id="sec-connections" data-tv-name="Connections">
+        <h2>Connections</h2>
+        <p>What Nodie is connected to, and what each one is for. She checks again each time you open this.</p>
+        <p id="connections-checked" class="note" role="status">Checking…</p>
+        <!-- Unmute only: saved connections reach the voice service when sent (generated/mcp.json) and it restarts. -->
+        <div id="connections-apply-box" class="setting-row" hidden>
+            <div class="setting-label">
+                <h3>Send your changes to the voice service</h3>
+                <p>Connections you save here reach the voice service when you send them to it, then restart it. Nodie never restarts it by herself.</p>
+                <p id="connections-apply-result" role="status" hidden></p>
+            </div>
+            <button id="connections-apply" type="button">Send to the voice service</button>
+        </div>
+        <ul id="connections-list" class="connections">
+        <li class="connection" data-connection="voice">
+            <div class="connection-head"><h3>Voice service</h3><span class="connection-pill" data-tone="unknown">Checking…</span></div>
+            <p class="connection-desc">Hears you, thinks of a reply and speaks it.</p>
+            <p class="connection-line" role="status"></p>
+            <p class="connection-how">How to set up: see <code>docs/UNMUTE.adoc</code> in Nodie's folder.</p>
+            <div class="connection-fields" data-tv-hide>
+                <div class="setting-row">
+                    <div class="setting-label">
+                        <h3><label for="unmuteBackendUrl">Voice service address</label></h3>
+                        <p>Where Nodie's voice service runs. Only change this if you set it up yourself.</p>
+                    </div>
+                    <input type="url" id="unmuteBackendUrl" placeholder="ws://localhost:3000">
+                </div>
+                <div class="setting-row">
+                    <div class="setting-label">
+                        <h3><label for="voiceModel">Voice</label></h3>
+                        <p>The voice Nodie speaks with.</p>
+                    </div>
+                    <input type="text" id="voiceModel" placeholder="Path of the voice to use">
+                </div>
+            </div>
+        </li>
+        <li class="connection" data-connection="memory">
+            <div class="connection-head"><h3>Memory</h3><span class="connection-pill" data-tone="unknown">Checking…</span></div>
+            <p class="connection-desc">Where Nodie keeps what she remembers about you.</p>
+            <p class="connection-line" role="status"></p>
+            <p class="connection-how">How to set up: see <code>docs/MEMORY.adoc</code> in Nodie's folder.</p>
+            <!-- Memory connection: desktop only (its IPC refuses the TV layouts). Credentials use
+                 dedicated Settings-only IPC, never public configuration. -->
+            <div class="connection-fields" id="sec-brain" data-tv-hide>
+                <p>Point several computers at the same place and they share what she remembers.</p>
+                <div class="setting-row"><div class="setting-label"><h3><label for="brain-uri">Address</label></h3><p>Starts with neo4j:// or bolt://, and includes the port.</p></div><input id="brain-uri" type="text" placeholder="neo4j+s://memory.example:7687" maxlength="512" autocomplete="off" spellcheck="false"></div>
+                <div class="setting-row"><div class="setting-label"><h3><label for="brain-database">Database</label></h3></div><input id="brain-database" type="text" maxlength="128" autocomplete="off" spellcheck="false"></div>
+                <div class="setting-row"><div class="setting-label"><h3><label for="brain-username">Username</label></h3></div><input id="brain-username" type="text" maxlength="128" autocomplete="off" spellcheck="false"></div>
+                <div class="setting-row"><div class="setting-label"><h3><label for="brain-password">Password</label></h3><p id="brain-password-help">Kept in this computer's keyring.</p></div><input id="brain-password" type="password" maxlength="4096" autocomplete="new-password"></div>
+                <p id="brain-warning" class="note" role="alert" hidden></p>
+                <div class="brain-actions"><button id="brain-test" type="button">Test</button><button id="brain-save" type="button" class="btn-primary">Save</button><button id="brain-reset" type="button">Go back to the setup file</button></div>
+                <p id="brain-status" role="status" aria-live="polite"></p>
+                <p>Changes take effect when Nodie restarts. This is for her own voice on this computer; the separate voice service keeps its own setup. Conversation history, the activity log and learned voices and faces stay on each computer. People linked to memories may need linking again after a change.</p>
+            </div>
+        </li>
+        </ul>
+    </div>
+
+    <!-- Google account: device-flow sign-in (modules/google-settings.js, lib/google-account.js).
+         Self-contained so it can move into a Connections list later. -->
+    <div class="section google-account" id="sec-google" data-tv-name="Google account">
+        <h2>Google account</h2>
+        <p>Sign in with Google and Nodie can tell you when channels you subscribe to on YouTube post new videos.</p>
+        <p class="google-privacy">Nodie only reads your list of YouTube subscriptions. She can't see your history, post, or change anything.</p>
+        <p id="google-status" class="google-status" role="status" aria-live="polite" data-state="checking">Checking…</p>
+        <p id="google-message" class="note" role="alert" hidden></p>
+        <div id="google-device" class="google-device" hidden>
+            <p class="google-step">On your phone or computer, go to</p>
+            <p id="google-url" class="google-url"></p>
+            <p class="google-step">and enter this code</p>
+            <p id="google-code" class="google-code" aria-live="polite"></p>
+            <p id="google-expiry" class="google-expiry"></p>
+        </div>
+        <div class="google-actions">
+            <button id="google-sign-in" type="button" class="btn-primary" hidden>Sign in</button>
+            <button id="google-cancel" type="button" hidden>Cancel</button>
+            <button id="google-fetch" type="button" hidden>Choose channels</button>
+            <button id="google-sign-out" type="button" hidden>Sign out</button>
+        </div>
+        <div id="google-channels" class="google-channels" hidden>
+            <h3>Channels Nodie tells you about</h3>
+            <p id="google-channels-status" role="status"></p>
+            <label class="google-channel google-all"><input type="checkbox" id="google-all"><span>All channels</span></label>
+            <div id="google-channel-list" class="google-channel-list"></div>
+            <button id="google-save" type="button" class="btn-primary">Save channels</button>
+        </div>
+        <p id="google-followed" class="google-followed" hidden></p>
+    </div>
+
     <p class="group-heading">Advanced</p>
 
     <div class="section" id="sec-name" data-tv-name="Name" data-tv-group="advanced">
@@ -165,6 +259,21 @@
                 <p>What you call her.</p>
             </div>
             <input type="text" id="assistantName" placeholder="Nod.ie">
+        </div>
+    </div>
+
+    <div class="section" id="sec-thinking" data-tv-name="Thinking" data-tv-group="advanced">
+        <h2>Thinking</h2>
+        <div class="setting-row">
+            <div class="setting-label">
+                <h3><label for="thinkMode">Think before answering</label></h3>
+                <p>Thinking first helps Nodie choose the right thing to do, like switching a light or looking up what she remembers, but she takes a few seconds longer to reply. Automatic thinks only when a request needs it.</p>
+            </div>
+            <select id="thinkMode" data-title="Think before answering">
+                <option value="never">Never (quickest replies)</option>
+                <option value="auto">Automatic (when a request needs it)</option>
+                <option value="always">Always (a few seconds slower)</option>
+            </select>
         </div>
     </div>
 
@@ -289,37 +398,6 @@
         <p id="youtube-status" role="status"></p>
     </div>
 
-    <div class="section" id="sec-connection" data-tv-name="Connection" data-tv-group="advanced" data-tv-hide>
-        <h2>Connection</h2>
-        <div class="setting-row">
-            <div class="setting-label">
-                <h3><label for="unmuteBackendUrl">Voice service address</label></h3>
-                <p>Where Nodie's voice service runs. Only change this if you set it up yourself.</p>
-            </div>
-            <input type="url" id="unmuteBackendUrl" placeholder="ws://localhost:3000">
-        </div>
-        <div class="setting-row">
-            <div class="setting-label">
-                <h3><label for="voiceModel">Voice</label></h3>
-                <p>The voice Nodie speaks with.</p>
-            </div>
-            <input type="text" id="voiceModel" placeholder="Path of the voice to use">
-        </div>
-    </div>
-
-    <div class="section" id="sec-brain" data-tv-name="Memory connection" data-tv-group="advanced" data-tv-hide>
-        <h2>Memory connection</h2>
-        <p>Where Nodie keeps her long-term memories. Point several computers at the same place and they share what she remembers.</p>
-        <div class="setting-row"><div class="setting-label"><h3><label for="brain-uri">Address</label></h3><p>Starts with neo4j:// or bolt://, and includes the port.</p></div><input id="brain-uri" type="text" placeholder="neo4j+s://memory.example:7687" maxlength="512" autocomplete="off" spellcheck="false"></div>
-        <div class="setting-row"><div class="setting-label"><h3><label for="brain-database">Database</label></h3></div><input id="brain-database" type="text" maxlength="128" autocomplete="off" spellcheck="false"></div>
-        <div class="setting-row"><div class="setting-label"><h3><label for="brain-username">Username</label></h3></div><input id="brain-username" type="text" maxlength="128" autocomplete="off" spellcheck="false"></div>
-        <div class="setting-row"><div class="setting-label"><h3><label for="brain-password">Password</label></h3><p id="brain-password-help">Kept in this computer's keyring.</p></div><input id="brain-password" type="password" maxlength="4096" autocomplete="new-password"></div>
-        <p id="brain-warning" class="note" role="alert" hidden></p>
-        <div class="brain-actions"><button id="brain-test" type="button">Test</button><button id="brain-save" type="button" class="btn-primary">Save</button><button id="brain-reset" type="button">Go back to the setup file</button></div>
-        <p id="brain-status" role="status" aria-live="polite"></p>
-        <p>Changes take effect when Nodie restarts. This is for her own voice on this computer; the separate voice service keeps its own setup. Conversation history, the activity log and learned voices and faces stay on each computer. People linked to memories may need linking again after a change.</p>
-    </div>
-
     <div class="section" id="sec-shortcut" data-tv-name="Keyboard shortcut" data-tv-group="advanced" data-tv-hide>
         <h2>Keyboard shortcut</h2>
         <div class="setting-row">
@@ -340,6 +418,7 @@
     <script src="lib/themes.js"></script>
     <script src="modules/settings-copy.js"></script>
     <script src="settings.js"></script>
+    <script src="modules/google-settings.js"></script>
     <script src="modules/settings-remote.js"></script>
     <script src="modules/spatial-nav.js"></script>
     <script src="modules/tv-settings-nav.js"></script>

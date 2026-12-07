@@ -1,3 +1,5 @@
+// Unit-test fakes for the kit's transport are honoured only once this test module is loaded.
+require('../../unmute-service/kit/testing.cjs');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
@@ -42,7 +44,7 @@ function fakeHome({ fail = () => false } = {}) {
         else { s.state = 'on'; const { entity_id, ...data } = body; Object.assign(s.attributes, data); if (data.color_temp_kelvin) s.attributes.color_mode = 'color_temp'; else if (data.xy_color) s.attributes.color_mode = 'xy'; }
         return reply(200, []);
     };
-    const ha = new HomeAssistant({ url: 'http://ha.test:8123', token: TOKEN, exclude: ['light.lounge_secret'], fetchImpl });
+    const ha = new HomeAssistant({ url: 'http://192.168.1.21:8123', token: TOKEN, exclude: ['light.lounge_secret'], fetchImpl });
     return { ha, states, calls, state: id => { const s = states.find(s => s.entity_id === id); return { state: s.state, brightness: s.attributes.brightness, mode: s.attributes.color_mode, kelvin: s.attributes.color_temp_kelvin, xy: s.attributes.xy_color }; } };
 }
 async function setup(t, { room = 'lounge', home = fakeHome() } = {}) {
@@ -91,7 +93,7 @@ test('room lights: no room, no Home Assistant, an empty room or an unreachable h
     assert.equal(throwing.lights.available(), false);
     const empty = await setup(t, { room: 'Attic' });
     assert.equal(await empty.lights.brighten(), 'none'); assert.equal(empty.home.calls.length, 0); assert.equal(fsSync.existsSync(empty.file), false);
-    const down = await setup(t); down.options.client = () => new HomeAssistant({ url: 'http://ha.test:8123', token: TOKEN, fetchImpl: async () => { throw new Error('offline'); } });
+    const down = await setup(t); down.options.client = () => new HomeAssistant({ url: 'http://192.168.1.21:8123', token: TOKEN, fetchImpl: async () => { throw new Error('offline'); } });
     assert.equal(await down.lights.brighten(), 'none'); assert.equal(down.lights.pending, false);
     assert.deepEqual(await down.lights.rooms(), { configured: true, rooms: [], unreachable: true });
     const all = await setup(t);
@@ -260,7 +262,7 @@ test('the room is a setting: stored, validated, offered in Settings and wired to
     assert.match(main, /handle\('room-options', async \(\) => \(\{ \.\.\.\(await roomLights\.rooms\(\)\), room: config\(\)\.NODIE_ROOM \|\| '' \}\), true\);/, 'Settings only');
     assert.match(main, /void roomLights\.recover\(\);/);
     assert.match(main, /roomLights\.pending \? Promise\.race\(\[roomLights\.restore\(\), new Promise\(resolve => setTimeout\(resolve, 6000\)\)\]\)/, 'quitting waits, briefly, for the lights');
-    assert.match(main, /client: \(\) => voice\.homeAssistant\.client\(\)/, 'the Home Assistant skill\'s own client and private config');
+    assert.match(main, /client: \(\) => voice\.homeAssistant\?\.client\(\)/, 'the Home Assistant skill\'s own client and private config');
     const worker = fsSync.readFileSync('recognition/face_frame.py', 'utf8');
     assert.match(worker, /light = \{'brightness': round\(float\(gray\.mean\(\)\), 1\), 'contrast': round\(float\(gray\.std\(\)\), 1\)\}/);
 });

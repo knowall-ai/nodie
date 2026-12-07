@@ -19,6 +19,20 @@ function start() {
     try { require('./lib/themes').migrateStore(store); } catch (error) { console.error('Theme setting migration failed:', error.message); }
     const memorySettingsLib=require('./lib/memory-settings');
     const memorySettings=new memorySettingsLib.MemorySettings({store,safeStorage,legacy:new memorySettingsLib.LegacySetupFile({file:()=>env.getConfig('REVERIE_CONFIG_PATH'),server:()=>env.getConfig('REVERIE_CONFIG_SERVER')})});
+    // Settings → Connections: connections saved by the owner, secrets in the OS keyring (lib/connection-store.js).
+    const unmuteMcpFile=()=>path.join(env.getConfig('NODIE_UNMUTE_DIR')||path.join(__dirname,'unmute-service'),'generated/mcp.json');
+    let onConnectionChange=()=>{},voice=null;
+    // One remote switch for every connection: Settings Test, saved connections, local voice and the bridges.
+    // Local-network addresses only (LAN names that resolve privately included) unless NODIE_ALLOW_REMOTE_CONNECTIONS=1 (or NODIE_ALLOW_REMOTE_AI=1).
+    const remoteConnections=()=>require('./unmute-service/kit/hosts.cjs').allowRemoteConnections(env.getConfig);
+    const connectionStore=new(require('./lib/connection-store').ConnectionStore)({store,safeStorage,mcpFile:unmuteMcpFile,
+        allowRemote:remoteConnections,allowRemoteAi:()=>require('./lib/ai-endpoints').allowRemoteAi(env.getConfig),
+        voiceMode:()=>config().VOICE_MODE==='local'?'local':'unmute',
+        // Local voice builds a connection's skill at start-up: one that had no setup then needs a restart.
+        restartNeeded:id=>Boolean(voice?.skills.some(entry=>entry.id===id&&!entry.skill)),
+        onChange:id=>onConnectionChange(id)});
+    const savedConfig=id=>{try{return connectionStore.saved(id)?connectionStore.config(id):null;}catch{return null;}};
+    require('./lib/weather').useSavedWeather(()=>savedConfig('weather'));
     // Snapshot the target for this launch; saved changes apply after restart.
     const launchMemory=store.get('reverieConnection');
     const logger = new Logger(path.join(app.getPath('userData'), 'logs'));
@@ -30,15 +44,27 @@ function start() {
     const debug=(source,text)=>mainWindow?.webContents.send('debug-event',{source,text});
     journal.onEvent=event=>debug('Journal',`${event.source}: ${event.subject} — ${event.kind}${event.uncertain?' (uncertain)':''}`);
     void journal.load().catch(()=>console.warn('Event journal unavailable'));
-    const nodePublisher=new(require('./lib/node-status-publisher').NodeStatusPublisher)(path.join(require('node:os').homedir(),'.config/nodie/events/node-status.json'));
+    const nodeConnections=require('./lib/node-connections');
+    // Runtime node status goes through the integration kit: local network only (unless the owner allowed remote connections), pinned, capped.
+    const nodeClients={bitcoin:()=>{const c=savedConfig('bitcoin');return c?nodeConnections.bitcoinClient(c,{allowRemote:remoteConnections()}):null;},lnd:()=>{const c=savedConfig('lnd');try{return c?nodeConnections.lndClient(c,{allowRemote:remoteConnections()}):null;}catch{return null;}}};
+    const nodePublisher=new(require('./lib/node-status-publisher').NodeStatusPublisher)(path.join(require('node:os').homedir(),'.config/nodie/events/node-status.json'),{snapshot:()=>require('./lib/node-snapshot').nodeSnapshot({clients:nodeClients})});
     nodePublisher.start();app.on('before-quit',()=>nodePublisher.stop());
     const speakerRecognition = new (require('./lib/speaker-recognition').SpeakerRecognition)();
     // Sofa Launcher's control socket is in this user's runtime dir; only this process opens it.
     // SOFA_SEARCH_ENABLED=false/0/no/off turns off app search on the TV (both voice modes).
     const sofaScreen = new (require('./lib/sofa-screen').SofaScreen)({ logger, searchEnabled: () => require('./lib/sofa-screen').searchSettingEnabled(env.getConfig('SOFA_SEARCH_ENABLED')) });
     // In Unmute mode LOCAL_LLM_MODEL may be unset; the voice service then answers with LLM_MODEL from Ollama.
-    const voiceConfig = (key, fallback = null) => key === 'LOCAL_LLM_MODEL' ? env.getConfig(key) || env.LLM_MODEL || fallback : env.getConfig(key, fallback);
-    const voice = new LocalVoice({ config: voiceConfig, logger, historyStore, journal, speakerRecognition, sofaScreen, avatarEnabled: () => config().AVATAR_ENABLED, diagnostics: () => diagnostics.status() });
+    // THINK_MODE is a stored setting (Settings → Advanced → Thinking); config() is read when a turn runs.
+    const voiceConfig = (key, fallback = null) => key === 'THINK_MODE' ? config().THINK_MODE : key === 'LOCAL_LLM_MODEL' ? env.getConfig(key) || env.LLM_MODEL || fallback : env.getConfig(key, fallback);
+    // What every connection's local skill is built from (its manifest's local.create): the same
+    // configuration, saved connections and remote switches as Settings and the bridges.
+    const connectionContext = { config: voiceConfig, getConfig: env.getConfig, logger, saved: savedConfig, allowRemote: remoteConnections, allowRemoteAi: () => require('./lib/ai-endpoints').allowRemoteAi(env.getConfig) };
+    voice = new LocalVoice({ config: voiceConfig, logger, historyStore, journal, speakerRecognition, sofaScreen, connections: connectionContext, avatarEnabled: () => config().AVATAR_ENABLED, diagnostics: () => diagnostics.status() });
+    onConnectionChange = id => {
+        const entry = voice.skills.find(skill => skill.id === id);
+        if (entry?.skill && entry.refresh) entry.refresh(entry.skill);
+        if (id === 'bitcoin' || id === 'lnd') void nodePublisher.refresh().catch(() => {});
+    };
     voice.memoryCredentials=()=>launchMemory?new memorySettingsLib.MemorySettings({store:{get:key=>key==='reverieConnection'?launchMemory:undefined},safeStorage}).credentials():require('./lib/reverie-connection').legacyCredentials(env.getConfig,{passwordFor:credentials=>memorySettings.legacyPassword(credentials)});
     let windowMode;
     const launchFlags = require('./lib/launch-flags');
@@ -182,6 +208,26 @@ function start() {
     handle('memory-removal-offer',desktopOnly(input=>memorySettings.offersRemoval(input)),true);
     handle('memory-save',desktopOnly((input,options)=>memorySettings.save(input,{removeFromFile:options?.removeFromFile===true})),true);
     handle('memory-reset',desktopOnly(()=>memorySettings.reset()),true);
+    // Google account (Settings only, TV and desktop): device-flow sign-in, YouTube read-only.
+    // Tokens stay in this process (lib/google-account.js); Settings gets status() and channel
+    // ids/titles only. Client id/secret: GOOGLE_OAUTH_CLIENT_ID / _SECRET (docs/GOOGLE.adoc).
+    const google = new (require('./lib/google-account').GoogleAccount)({
+        store, safeStorage,
+        clientId: () => env.getConfig('GOOGLE_OAUTH_CLIENT_ID'), clientSecret: () => env.getConfig('GOOGLE_OAUTH_CLIENT_SECRET'),
+        log: (event, code) => logger.write('info', event, { code }),
+        onChange: status => { if (settingsWindow && !settingsWindow.isDestroyed()) settingsWindow.webContents.send('google-status', status); }
+    });
+    const followedChannels = new (require('./lib/youtube-channels').FollowedChannels)({ store });
+    handle('google-status', () => google.status(), true);
+    handle('google-sign-in', () => google.startSignIn(), true);
+    handle('google-cancel', () => google.cancelSignIn(), true);
+    handle('google-sign-out', () => google.signOut(), true);
+    handle('google-subscriptions', () => google.subscriptions(), true);
+    // Named apart from the YouTube announcer's own channel handlers (lib/youtube-announcements.js).
+    handle('google-followed-channels', () => followedChannels.list(), true);
+    // The announcer starts or stops polling straight away (as youtube-remove / youtube-enable do).
+    handle('google-follow-channels', (shown, ticked) => { const list = followedChannels.choose(shown, ticked); youtube.reconcile(); return list; }, true);
+    app.on('before-quit', () => google.cancelSignIn({ quiet: true }));
     handle('app-version', () => app.getVersion());
     handle('open-settings', section => { showSettings(section ?? null); return { status: 'opened' }; });
     // Both full-screen modes get the remote-friendly settings layout; only --tv follows Sofa's look.
@@ -244,12 +290,11 @@ function start() {
         announce: doorAnnounce, logger, vision,
         here: () => !presenceGate.away && Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible()),
         show: ({ image, place, ms }) => mainWindow?.webContents.send('door-snapshot', { image, place, ms }),
-        allowRemote: () => require('./lib/ai-endpoints').allowRemoteAi(env.getConfig)
+        allowRemote: remoteConnections
     });
     void frigate.start().catch(() => logger.write('warn', 'frigate.config', { code: 'start-failed' }));
     app.on('before-quit', () => frigate.stop());
     voice.door = frigate;
-    voice.frigate = require('./lib/frigate').createFrigateSkill({ allowRemote: () => require('./lib/ai-endpoints').allowRemoteAi(env.getConfig) });
     handle('vision-analyse', presenceGate.guard('vision-analyse', OFF_SCREEN.vision, image => vision.analyse(image)));
     handle('vision-cancel', () => vision.cancel());
     app.on('before-quit', () => vision.cancel());
@@ -399,10 +444,37 @@ function start() {
     // People rows: how many memories are linked to each matched person. Counts only, so the TV may show them too.
     handle('memory-person-counts',async()=>memoryOverview.personCounts((await people.read()).people.filter(p=>p.memory).map(p=>({personId:p.id,memory:p.memory}))),true);
     handle('memory-search',query=>sharedScreen()?memoryOverviewLib.SHARED_SCREEN_SEARCH:memoryOverview.search(query),true);
+    // Settings → Connections: one read-only, time-limited check per integration (lib/connections.js).
+    // Fixed status codes only, so it is the same on the TV (a shared screen) as on the desktop.
+    const connections=require('./lib/connections').createConnections({
+        mode:()=>config().VOICE_MODE==='local'?'local':'unmute',
+        backendUrl:()=>config().UNMUTE_BACKEND_URL,
+        localHealth:()=>voice.health(),
+        memory:()=>memoryOverview.overview(true),
+        sofaAvailable:()=>sofaScreen.available(),
+        mediaStatus:()=>mediaHook.status(),
+        youtubeHealth:()=>youtube.health(),
+        voiceServiceRunning:()=>Boolean(voiceService.server),
+        getConfig:env.getConfig,
+        // Written by unmute-service/prepare-*.cjs and by connectionStore.apply(); only its server names are read.
+        mcpFile:unmuteMcpFile,
+        saved:id=>connectionStore.saved(id),pendingApply:id=>connectionStore.pendingApply(id),check:id=>connectionStore.check(id)
+    });
+    handle('connections-status',()=>connections.status(),true);
+    // Add, change, test and remove a connection. Secrets go in and are never sent back (only "saved").
+    // Every row comes from its manifest: name, description, setup doc, its own status words and, for editable ones, the form.
+    const connectionTypes=require('./lib/connections').CONNECTION_TYPES.map(type=>({id:type.id,name:type.name,description:type.description,doc:type.doc,docSection:type.docSection||null,copy:type.copy,editable:Boolean(type.editable),
+        fields:type.editable?type.fields.map(({key,kind,label,placeholder,help,required,values,min,max})=>({key,kind,label,placeholder,help,required:Boolean(required),...(values?{values}:{}),...(min!==undefined?{min}:{}),...(max!==undefined?{max}:{})})):[]}));
+    handle('connection-types',()=>connectionTypes,true);
+    handle('connection-settings',id=>connectionStore.settings(String(id)),true);
+    handle('connection-test',(id,input)=>connectionStore.test(String(id),input),true);
+    handle('connection-save',(id,input)=>connectionStore.save(String(id),input),true);
+    handle('connection-remove',id=>connectionStore.remove(String(id)),true);
+    handle('connections-apply',()=>connectionStore.apply(),true);
     // Guided face + voice enrolment. Its own short-lived face worker keeps live recognition unblocked.
     let enrolWorker = null;
     // Lights of the room chosen in Settings: turned up for a dark face, always put back afterwards.
-    const roomLights = new (require('./lib/enrolment-lights').RoomLights)({ client: () => voice.homeAssistant.client(), room: () => config().NODIE_ROOM || '', logger });
+    const roomLights = new (require('./lib/enrolment-lights').RoomLights)({ client: () => voice.homeAssistant?.client() || null, room: () => config().NODIE_ROOM || '', logger });
     // A crash or kill during the face step left lights changed: put them back now.
     void roomLights.recover();
     handle('room-options', async () => ({ ...(await roomLights.rooms()), room: config().NODIE_ROOM || '' }), true);

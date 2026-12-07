@@ -5,7 +5,7 @@ const fsp = require('node:fs/promises');
 const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
-const { VoiceService, FrameDecoder, encodeFrame, jsonFrame, KIND, voiceSocketPath } = require('../../lib/voice-service');
+const { VoiceService, FrameDecoder, encodeFrame, jsonFrame, KIND, LIMITS, voiceSocketPath } = require('../../lib/voice-service');
 const { parseCommand, SofaScreen } = require('../../lib/sofa-screen');
 const { LocalVoice } = require('../../lib/local-voice');
 const audioOut = require('../../lib/audio-out');
@@ -26,17 +26,18 @@ function audio(seconds = 0.5, amplitude = 4000) {
     return frames;
 }
 /** Connect, send frames (optionally with pauses), collect server frames until the server closes. */
-function client(file, frames = [], { pause = 0, closeAfter } = {}) {
+function client(file, frames = [], { pause = 0, closeAfter, strict = false } = {}) {
     return new Promise((resolve, reject) => {
         const socket = net.createConnection({ path: file });
-        const decoder = new FrameDecoder({ json: 1 << 20, audioFrame: 0 }), messages = [];
+        // strict: decode as Sofa does, refusing any JSON frame over the agreed 4096 bytes.
+        const decoder = new FrameDecoder({ json: strict ? LIMITS.json : 1 << 20, audioFrame: 0 }), messages = [], arrivals = [];
         socket.on('connect', async () => {
             for (const frame of frames) { if (socket.destroyed) return; socket.write(frame); if (pause) await new Promise(r => setTimeout(r, pause)); }
             if (closeAfter !== undefined) setTimeout(() => socket.destroy(), closeAfter);
         });
-        socket.on('data', chunk => { for (const f of decoder.push(chunk)) messages.push(f.message); });
+        socket.on('data', chunk => { let frames; try { frames = decoder.push(chunk); } catch (error) { socket.destroy(); reject(error); return; } for (const f of frames) { messages.push(f.message); arrivals.push(Date.now()); } });
         socket.on('error', reject);
-        socket.on('close', () => resolve({ messages, final: messages.at(-1), statuses: messages.filter(m => m.type === 'status') }));
+        socket.on('close', () => resolve({ messages, arrivals, final: messages.at(-1), statuses: messages.filter(m => m.type === 'status') }));
     });
 }
 function fakes({ transcript = 'what is the weather tomorrow', sofa = { handled: false }, reply = 'Sunny and mild tomorrow.', transcribe, converse } = {}) {
@@ -1146,4 +1147,103 @@ test('no partial once the line has gone quiet (300 ms); aborted partials are log
         assert.ok(logged.some(l => l.status === 'aborted' && typeof l.durationMs === 'number'), JSON.stringify(logged));
         assert.ok(logged.every(l => Object.keys(l).every(k => ['event', 'level', 'status', 'durationMs', 'at'].includes(k))), 'codes and durations only');
     } finally { await slow.svc.close(); }
+});
+
+// ---- Outgoing JSON frames fit 4096 bytes; the status ticker never goes quiet ------------------------
+test('truncateBytes cuts by UTF-8 bytes with an ellipsis, never splitting a character or grapheme', () => {
+    const { truncateBytes } = require('../../lib/voice-service');
+    assert.equal(truncateBytes('short', 100), 'short');
+    for (const text of ['a'.repeat(5000), '日本語のテキスト'.repeat(400), '😀'.repeat(2000), '👨‍👩‍👧‍👦 family '.repeat(300), 'e\u0301'.repeat(3000)]) {
+        for (const max of [10, 101, 1500, 3000]) {
+            const out = truncateBytes(text, max);
+            assert.ok(Buffer.byteLength(out) <= max, `${max}: ${Buffer.byteLength(out)}`);
+            assert.ok(out.endsWith('…'));
+            assert.equal(Buffer.from(out, 'utf8').toString('utf8'), out, 'no lone surrogates');
+            assert.ok(text.startsWith(out.slice(0, -1).trimEnd()), 'a prefix of the original');
+        }
+    }
+    // A family emoji (one grapheme of 25 bytes) is kept whole or dropped whole.
+    const family = '👨‍👩‍👧‍👦';
+    assert.equal(truncateBytes(family + family, 30), family + '…');
+    assert.equal(truncateBytes(family + family, 20), '…');
+    // Combining accents stay with their letter.
+    assert.ok(!truncateBytes('e\u0301'.repeat(100), 50).slice(0, -1).endsWith('e'));
+});
+
+test('capMessage: every frame fits 4096 bytes, shrinking the largest text even for odd messages; never throws', () => {
+    const { capMessage, LIMITS } = require('../../lib/voice-service');
+    const huge = '"\\\u0001😀日'.repeat(3000);
+    for (const message of [
+        { type: 'result', transcript: huge, reply: huge, action: { kind: 'sofa', action: 'open', status: huge }, spoken: true },
+        { type: 'result', text: huge, final: true },
+        { type: 'status', state: 'speaking', level: 0.5, caption: huge },
+        { type: 'error', code: 'failed', message: huge },
+        { type: 'pong', v: 1, busy: false, caps: ['ask'], other: huge }
+    ]) {
+        const body = capMessage(message);
+        assert.ok(Buffer.byteLength(body) <= LIMITS.json, `${message.type}: ${Buffer.byteLength(body)}`);
+        const parsed = JSON.parse(body);
+        assert.equal(parsed.type, message.type);
+    }
+    assert.equal(capMessage({ type: 'pong', v: 1 }), JSON.stringify({ type: 'pong', v: 1 }), 'small frames unchanged');
+});
+
+test('a huge multi-byte transcript and reply reach the client in frames Sofa accepts (≤4096 bytes)', async () => {
+    const transcript = '請打開網飛，'.repeat(800), reply = 'Here you go 😀🎬 '.repeat(800);
+    const s = await service({ fakes: { transcript, reply } });
+    try {
+        const r = await client(s.file, [header('ask'), ...audio(0.5), END], { strict: true });
+        assert.equal(r.final.type, 'result');
+        assert.ok(r.final.reply.endsWith('…') && reply.startsWith(r.final.reply.slice(0, -1).trimEnd()));
+        assert.ok(r.final.transcript.endsWith('…') && transcript.startsWith(r.final.transcript.slice(0, -1).trimEnd()));
+        assert.ok(r.statuses.some(m => m.state === 'speaking' && m.caption.endsWith('…')));
+        const dictation = await client(s.file, [header('transcribe'), ...audio(0.5), END], { strict: true });
+        assert.ok(Buffer.byteLength(JSON.stringify(dictation.final)) <= 4096 && dictation.final.text.endsWith('…'));
+        // The full reply is still what she speaks.
+        assert.equal(s.calls.speak.at(-1), reply);
+    } finally { await s.svc.close(); }
+});
+
+test('the status ticker keeps running through slow transcription, thinking and speaking (no gap over 1 s)', async () => {
+    const slow = ms => new Promise(r => setTimeout(r, ms));
+    const s = await service({ fakes: { transcribe: async () => { await slow(1500); return 'what is the weather'; }, converse: async () => { await slow(1500); return { reply: 'Sunny.' }; } } });
+    s.svc.speak = async (text, { level }) => { level(0.4); await slow(1500); };
+    try {
+        const r = await client(s.file, [header('ask'), ...audio(0.5), END], { strict: true });
+        assert.equal(r.final.type, 'result');
+        const states = new Set(r.statuses.map(m => m.state));
+        for (const state of ['listening', 'thinking', 'speaking']) assert.ok(states.has(state), state);
+        let worst = 0;
+        for (let i = 1; i < r.arrivals.length; i++) worst = Math.max(worst, r.arrivals[i] - r.arrivals[i - 1]);
+        assert.ok(worst < 1000, `largest gap between frames: ${worst} ms`);
+        assert.ok(r.statuses.length > 100, `about 30 Hz over 4.5 s: ${r.statuses.length}`);
+    } finally { await s.svc.close(); }
+});
+
+test('frame cap follow-ups: lazy truncation, encoded-byte shrinking, caption capped once', () => {
+    const { truncateBytes, capMessage, VoiceService } = require('../../lib/voice-service');
+    // Lazy: a 20 MB string is cut to 100 bytes without segmenting all of it.
+    const huge = '日本語😀'.repeat(2_000_000), started = Date.now();
+    assert.ok(Buffer.byteLength(truncateBytes(huge, 100)) <= 100);
+    assert.ok(Date.now() - started < 500, `took ${Date.now() - started} ms`);
+    // Heavily escaped text (each \u0001 is 6 bytes in JSON) shrinks to real text plus "…", using most of the frame.
+    for (const escaped of ['\u0001'.repeat(5000), '"\\'.repeat(4000), '\u0001😀"'.repeat(2000)]) {
+        const body = capMessage({ type: 'result', text: 'short', final: true, other: escaped });
+        const parsed = JSON.parse(body);
+        assert.ok(Buffer.byteLength(body) <= 4096, `${Buffer.byteLength(body)}`);
+        assert.ok(parsed.other.endsWith('…') && parsed.other.length > 1, 'shortened, not emptied');
+        assert.ok(escaped.startsWith(parsed.other.slice(0, -1)));
+        assert.ok(Buffer.byteLength(body) > 3500, `room used: ${Buffer.byteLength(body)}`);
+    }
+    // Captions are capped once, when set; the ticker then only re-sends the stored caption.
+    const svc = new VoiceService({ file: '/nonexistent/voice.sock' });
+    const written = [];
+    const session = { phase: 'working', level: 0, socket: { writableNeedDrain: false, destroyed: false, write: frame => written.push(frame) } };
+    svc.setState(session, 'speaking', 'Here you go 😀 '.repeat(1000));
+    assert.ok(Buffer.byteLength(session.caption) <= 1500 && session.caption.endsWith('…'));
+    const stored = session.caption;
+    svc.status(session); svc.status(session);
+    assert.equal(session.caption, stored);
+    assert.ok(written.every(frame => frame.length - 5 <= 4096));
+    assert.equal(JSON.parse(written.at(-1).subarray(5)).caption, stored);
 });

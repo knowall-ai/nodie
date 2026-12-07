@@ -27,6 +27,7 @@
     }
 
     const CURIOSITY = { off: 'Never', observe: 'Test mode', low: 'Rarely', normal: 'Sometimes', high: 'Often' };
+    const THINKING = { never: 'Never', auto: 'Automatic', always: 'Always' };
     const RETENTION = { 7: 'a week', 30: 'a month', 0: 'until cleared' };
     const NEEDS_ATTENTION = ['update-recommended', 'security-review'];
     const ONLY = { faces: 'Faces only', voices: 'Voices only' };
@@ -36,8 +37,10 @@
      * The value shown beside each row of the section list, keyed by section (`sec-<key>` in
      * settings.html) or group. Missing data gives an empty string, never a guess.
      * @param {{faceOn?:boolean, theme?:string, people?:{enabled:boolean,count:number},
-     *   curiosity?:string, journal?:{enabled:boolean,retentionDays:number}, updates?:number, alerts?:number}} data
+     *   curiosity?:string, thinking?:string, journal?:{enabled:boolean,retentionDays:number}, updates?:number, alerts?:number}} data
      */
+    // Settings → Google account (modules/google-settings.js), by sign-in state.
+    const GOOGLE = { 'signed-in': 'Signed in', 'signed-out': 'Not signed in', waiting: 'Waiting for the code', unconfigured: 'Not set up' };
     function listStatus(data = {}) {
         const updates = data.updates ? `${plural(data.updates, 'update')}` : '';
         const health = data.alerts ? `${plural(data.alerts, 'thing')} to look at` : '';
@@ -45,11 +48,111 @@
             appearance: data.faceOn === undefined ? '' : !data.faceOn ? 'Hidden' : data.theme ? `Face on · ${data.theme}` : 'Face on',
             people: recognition(data.people),
             questions: CURIOSITY[data.curiosity] || '',
+            thinking: THINKING[data.thinking] || '',
             privacy: !data.journal ? '' : data.journal.enabled ? `Log on · ${RETENTION[data.journal.retentionDays] || plural(data.journal.retentionDays, 'day')}` : 'Log off',
             memory: data.memory === undefined ? '' : data.memory === null ? "Can't reach" : `${data.memory.toLocaleString()} ${data.memory === 1 ? 'memory' : 'memories'}`,
+            connections: connectionsSummary(data.connections),
+            google: GOOGLE[data.google] || '',
             updates, health,
             advanced: updates || health
         };
+    }
+
+    /* Connections (lib/connections.js): fixed status codes in, plain words out. Nothing here can
+       show an address, a key or a host name: the codes carry none. */
+    const CONNECTION_LABELS = { connected: 'Connected', 'set-up': 'Set up', 'not-set-up': 'Not set up', unreachable: "Can't reach", 'needs-fixing': 'Needs fixing', stale: 'Out of date', unknown: "Can't check from here", coming: 'Coming soon', checking: 'Checking…' };
+    const CONNECTION_TONES = { connected: 'ok', 'set-up': 'ok', 'not-set-up': 'off', unreachable: 'warn', 'needs-fixing': 'warn', stale: 'warn', unknown: 'unknown', coming: 'off', checking: 'unknown' };
+    const DETAIL_LINES = {
+        timeout: "It didn't answer in time.",
+        'not-ready': "It answered, but says it isn't ready yet.",
+        'no-health': "Something answered at that address, but it didn't say whether it's ready.",
+        'bad-address': "The voice service address doesn't look right.",
+        'not-private': 'Its setup file can be read by other people on this computer. Make it private (chmod 600).',
+        invalid: "Its setup file can't be read. Set it up again.",
+        'not-applied': "The voice service hasn't been given this setup yet. Choose “Send to the voice service”, then restart the voice service.",
+        refused: 'It refused the saved password, key or token.',
+        'not-read-only': 'It is not limited to reading, so Nodie will not use it. Set it up again with read-only access.',
+        locked: "The saved key can't be unlocked on this computer. Enter it again.",
+        'no-server-config': "The voice service keeps this setup itself, and Nodie can't see it from here.",
+        'local-partial': "Some of the voice parts on this computer aren't answering.",
+        'cant-listen': "It can't start listening on this computer. Nodie tries again every minute."
+    };
+    const duration = minutes => minutes < 60 ? plural(minutes, 'minute') : minutes < 2880 ? plural(Math.round(minutes / 60), 'hour') : plural(Math.round(minutes / 1440), 'day');
+    /**
+     * { label, tone: ok|warn|off|unknown, line } for one connection's status. `row` is the
+     * connection's own words from its manifest (`copy`: feed, connected, notSetUp, unreachable,
+     * details, labels), sent with the connection types; these lines are the shared rest.
+     */
+    function connectionStatus(item = {}, row = {}) {
+        const state = CONNECTION_LABELS[item.state] ? item.state : 'unknown', feed = row.feed === true;
+        const own = (row.details || {})[item.detail];
+        let label = (row.labels || {})[item.detail] || CONNECTION_LABELS[state], line;
+        if (typeof own === 'string') line = own;
+        else if (state === 'unreachable' && row.unreachable) line = row.unreachable;
+        else if (state === 'connected') {
+            const live = !feed || item.detail === 'live';
+            if (!live) label = 'Up to date';
+            line = !live ? 'Updated in the last few minutes.' : row.connected || (item.place === 'here' ? 'Running on this computer.' : 'Answering now.');
+        } else if (state === 'set-up') line = item.place === 'here' ? 'Its setup is on this computer. This shows it is set up, not that it answers.' : 'Set up on this server. This shows it is set up, not that it answers.';
+        else if (state === 'not-set-up') line = row.notSetUp || 'Not set up yet.';
+        else if (state === 'stale') line = Number.isInteger(item.minutes) ? `Last updated ${duration(item.minutes)} ago, so the job that sends it may have stopped.` : 'Not updated recently.';
+        else if (state === 'unreachable') line = DETAIL_LINES[item.detail] || "It isn't answering. It may be switched off.";
+        else if (state === 'coming') line = 'Not available yet.';
+        else if (state === 'checking') line = '';
+        else line = DETAIL_LINES[item.detail] || (state === 'unknown' ? "Nodie couldn't check this." : 'Something is wrong with its setup.');
+        return { label, tone: CONNECTION_TONES[state], line };
+    }
+    /* Results of Test, Save, Remove and "Send to the voice service" (lib/connection-store.js codes). */
+    const RESULTS = {
+        ok: ['ok', 'It works.'], saved: ['ok', 'Saved.'], removed: ['ok', 'Removed.'], 'not-saved': ['off', 'Nothing was saved for this.'],
+        applied: ['ok', 'The voice service has been given your connections.'],
+        invalid: ['warn', "Something here doesn't look right. Check each field."],
+        'missing-secret': ['warn', 'Fill in every field, including the key or password.'],
+        'address-changed': ['warn', 'The address has changed, so enter the key or password again. A saved one is only used for the address it was saved with.'],
+        'not-allowed': ['warn', "Nodie won't make that call: it only reads."],
+        'rpc-error': ['warn', 'The node answered with an error. Check that it has finished starting.'],
+        failed: ['warn', "That didn't work. Try again."],
+        'no-keyring': ['warn', "This computer has no keyring Nodie can use, so keys and passwords can't be saved here."],
+        locked: ['warn', "The saved key can't be unlocked on this computer. Enter it again."],
+        'remote-host': ['warn', 'That address is not on your home network. Nodie only connects to computers at home.'],
+        unreachable: ['warn', "Nodie couldn't reach it. Check the address and that it is switched on."],
+        timeout: ['warn', "It didn't answer in time."],
+        'refused-credentials': ['warn', 'It refused the key, token or password.'],
+        quota: ['warn', "The day's allowance of requests is used up. Try again tomorrow."],
+        'bad-reply': ['warn', "Something answered, but not in the way Nodie expected. Check the address."],
+        tls: ['warn', "The node's certificate doesn't match. Paste its tls.cert again."],
+        'not-restricted': ['warn', 'Not saved: this RPC user can do more than read. Limit it with rpcwhitelist in bitcoin.conf (see the guide), restart the node and try again.'],
+        'not-whitelisted': ['warn', "The node refused a reading call. Add Nodie's calls to the rpcwhitelist line (see the guide)."],
+        'not-read-only': ['warn', 'Not saved: that macaroon can do more than read. Use readonly.macaroon.'],
+        'bad-macaroon': ['warn', "That doesn't look like a macaroon. Paste readonly.macaroon as hex."],
+        'bad-certificate': ['warn', 'Paste the whole certificate, from -----BEGIN CERTIFICATE----- to -----END CERTIFICATE-----.'],
+        'no-server-config': ['warn', "The voice service's setup isn't on this computer, so Nodie can't give it these connections."]
+    };
+    /** { tone, text } for one result; "restart" adds the step that applies it, "remote" a warning. */
+    function connectionResult(result = {}) {
+        const [tone, text] = RESULTS[result.code] || ['warn', "That didn't work. Try again."];
+        const parts = [text];
+        if (result.warning === 'remote') parts.push('This address is outside your home network.');
+        if (result.restartService) parts.push('Restart the voice service to apply them.');
+        else if (result.send) parts.push('Then choose “Send to the voice service” and restart the voice service to apply it.');
+        else if (result.restartNodie) parts.push('Restart Nodie to start using it.');
+        return { tone, text: parts.join(' ') };
+    }
+
+    /**
+     * Asked before Remove. With the voice service, the key is also in its config (generated/mcp.json)
+     * and stays there until the next Send.
+     */
+    const connectionRemoveQuestion = voiceService => voiceService
+        ? "Remove this connection? Nodie stops using it and deletes its saved key here. The key stays in the voice service's config until you next Send."
+        : 'Remove this connection? Nodie stops using it and deletes its saved key.';
+    /** The value beside "Connections" in the TV list: what needs looking at, else how many work. */
+    function connectionsSummary(items) {
+        if (!Array.isArray(items)) return '';
+        const attention = items.filter(item => ['unreachable', 'needs-fixing', 'stale'].includes(item.state)).length;
+        if (attention) return `${plural(attention, 'thing')} to look at`;
+        const working = items.filter(item => ['connected', 'set-up'].includes(item.state)).length;
+        return working ? `${working} set up` : '';
     }
 
     /** How many containers in a security status need the owner's attention. */
@@ -309,5 +412,5 @@
         }
     }
 
-    return { when, ago, plural, capital, listStatus, mediaStatus, updatesWaiting, updates, partName, updateCard, updatePlan, updateResult, updateFailure, health, avatarStatus, personName, personLine, linkedLine, peopleRows, memoryCount, personSummary, peopleStatus, journalLine };
+    return { when, ago, plural, capital, listStatus, connectionStatus, connectionsSummary, connectionResult, connectionRemoveQuestion, mediaStatus, updatesWaiting, updates, partName, updateCard, updatePlan, updateResult, updateFailure, health, avatarStatus, personName, personLine, linkedLine, peopleRows, memoryCount, personSummary, peopleStatus, journalLine };
 });

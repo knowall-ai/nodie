@@ -40,7 +40,7 @@
 
     const make = (tag, props = {}, ...children) => { const node = Object.assign(document.createElement(tag), props); node.append(...children); return node; };
     // Settings saved one key at a time (the main process validates a partial patch).
-    const CONFIG = { announcementsEnabled: 'ANNOUNCEMENTS_ENABLED', announcementsAway: 'ANNOUNCEMENTS_AWAY', mediaAnnouncementsEnabled: 'MEDIA_ANNOUNCEMENTS_ENABLED', youtubeAnnouncementsEnabled: 'YOUTUBE_ANNOUNCEMENTS_ENABLED', youtubeSkipShorts: 'YOUTUBE_SKIP_SHORTS', avatarEnabled: 'AVATAR_ENABLED', avatarIdleEnabled: 'AVATAR_IDLE_ENABLED', theme: 'THEME', ...Object.fromEntries((window.NodieThemes?.options() || []).map(option => [option.alias, option.key])), curiosityLevel: 'CURIOSITY_LEVEL', room: 'NODIE_ROOM', assistantName: 'ASSISTANT_NAME', unmuteBackendUrl: 'UNMUTE_BACKEND_URL', voiceModel: 'VOICE_MODEL', globalHotkey: 'GLOBAL_HOTKEY' };
+    const CONFIG = { announcementsEnabled: 'ANNOUNCEMENTS_ENABLED', announcementsAway: 'ANNOUNCEMENTS_AWAY', mediaAnnouncementsEnabled: 'MEDIA_ANNOUNCEMENTS_ENABLED', youtubeAnnouncementsEnabled: 'YOUTUBE_ANNOUNCEMENTS_ENABLED', youtubeSkipShorts: 'YOUTUBE_SKIP_SHORTS', avatarEnabled: 'AVATAR_ENABLED', avatarIdleEnabled: 'AVATAR_IDLE_ENABLED', theme: 'THEME', ...Object.fromEntries((window.NodieThemes?.options() || []).map(option => [option.alias, option.key])), curiosityLevel: 'CURIOSITY_LEVEL', thinkMode: 'THINK_MODE', room: 'NODIE_ROOM', assistantName: 'ASSISTANT_NAME', unmuteBackendUrl: 'UNMUTE_BACKEND_URL', voiceModel: 'VOICE_MODEL', globalHotkey: 'GLOBAL_HOTKEY' };
 
     // `lists` are the section lists (root and one per group); `list` names the one on screen and
     // `cursor` the focused row in it; `active` is the opened section.
@@ -181,9 +181,12 @@
             theme: data.config && window.NodieThemes ? window.NodieThemes.label(value('theme').value) : undefined,
             people: data.people && { enabled: Boolean(data.people.enabled), only: data.people.only || null, count: data.people.count || 0 },
             curiosity: data.config ? value('curiosityLevel').value : undefined,
+            thinking: data.config ? value('thinkMode').value : undefined,
             journal: data.journal && { enabled: Boolean(data.journal.enabled), retentionDays: data.journal.retentionDays },
             updates: copy.updatesWaiting(data.security), alerts: (data.diagnostics?.alerts || []).length,
-            memory: data.memory === undefined ? undefined : data.memory?.status === 'connected' ? data.memory.total : null
+            memory: data.memory === undefined ? undefined : data.memory?.status === 'connected' ? data.memory.total : null,
+            connections: data.connections || undefined,
+            google: data.google?.state
         });
         for (const entries of Object.values(lists)) for (const entry of entries) entry.value.textContent = status[String(entry.id || '').replace(/^sec-/, '')] || '';
     }
