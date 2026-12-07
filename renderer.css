@@ -368,8 +368,9 @@ body.fullscreen #avatar-controls #control-fullscreen, body.fullscreen #avatar-co
     body.fullscreen #control-debug { display:none; }
 }
 /* Fullscreen diagnostics use existing signals, with no extra inference. */
-#control-debug,#debug-stream { display:none; }
-body.fullscreen #control-debug { display:block;position:fixed;right:24px;top:20px;z-index:120;padding:7px 12px;border:1px solid #8994a2;border-radius:8px;background:#202a35;color:#fff;cursor:pointer; }
+#debug-stream { display:none; }
+/* Debug is a round control in the bottom row, only on the full-screen (TV) layout. */
+body:not(.fullscreen) #control-debug { display:none; }
 body.fullscreen #debug-stream:not([hidden]) { display:block;position:fixed;left:20px;top:20px;bottom:92px;width:min(30vw,380px);min-width:180px;overflow:auto;text-align:left;color:#d6e0eb;background:#10151b99;border-radius:8px;padding:12px;box-sizing:border-box;font:12px/1.5 ui-monospace,monospace;z-index:1; }
 #debug-lines { padding:0;list-style:none;overflow-wrap:anywhere; }
 #debug-lines li { padding:5px 0;border-bottom:1px solid #ffffff14; }
@@ -379,13 +380,12 @@ body.fullscreen #circle,body.fullscreen #avatar-controls { pointer-events:auto; 
 #recognition-confirm { position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:min(240px,calc(100vw - 32px));box-sizing:border-box;z-index:130;padding:12px;border:1px solid #f5a623;border-radius:8px;background:#202a35;color:#fff;font:12px/1.5 system-ui,sans-serif;text-align:center; }
 #recognition-confirm[hidden] { display:none; }
 #recognition-confirm span { display:block;overflow-wrap:anywhere;margin:0 0 8px;max-height:72px;overflow:auto; }
-#recognition-confirm button,#debug-clear,#control-debug { box-sizing:border-box;min-height:32px;padding:4px 12px;border:1px solid #a97630;border-radius:8px;background:#202a35;color:#f5c77e;font:12px/1.5 system-ui,sans-serif;cursor:pointer; }
+#recognition-confirm button,#debug-clear { box-sizing:border-box;min-height:32px;padding:4px 12px;border:1px solid #a97630;border-radius:8px;background:#202a35;color:#f5c77e;font:12px/1.5 system-ui,sans-serif;cursor:pointer; }
 #recognition-confirm button { min-width:80px;margin:0; }
 #recognition-confirm button+button { margin-left:8px; }
 #recognition-confirm button:hover,#debug-clear:hover { background:#36414d; }
-#recognition-confirm button:focus-visible,#debug-clear:focus-visible,#control-debug:focus-visible { outline:2px solid #f5a623;outline-offset:2px; }
+#recognition-confirm button:focus-visible,#debug-clear:focus-visible { outline:2px solid #f5a623;outline-offset:2px; }
 body.fullscreen #recognition-confirm { top:auto;bottom:88px;transform:translateX(-50%);width:min(360px,calc(100vw - 48px)); }
-body.fullscreen #control-debug { top:24px;right:24px;min-height:32px;padding:4px 12px;border-color:#a97630;color:#f5c77e;background:#202a35; }
 body.fullscreen #debug-stream:not([hidden]) { left:24px;top:24px;bottom:88px; }
 #debug-lines { margin:8px 0 0;padding:0; }
 #debug-lines li { padding:8px 0; }
@@ -399,10 +399,12 @@ body.fullscreen #debug-stream:not([hidden]) { left:24px;top:24px;bottom:88px; }
 #debug-stream::-webkit-scrollbar-corner { background:transparent; }
 @media (forced-colors:active) { #debug-stream { scrollbar-color:auto; } }
 
-/* Remote focus for the Debug toggle and the debug log, readable across a room. The state is
-   in the label ("Debug on"/"Debug off") and aria-pressed, not colour alone. */
-body.fullscreen #control-debug[aria-pressed="true"] { background:#f5c77e; color:#17120a; border:2px solid #fff; font-weight:700; }
-body.fullscreen #control-debug:focus, body.fullscreen #debug-clear:focus {
+/* The round Debug control shows "on" by inverting (dark fill, light bug); its label ("Debug on"/
+   "Debug off", shown on focus) and aria-pressed carry the state too, not colour alone.
+   Remote focus for the debug log stays readable across a room. */
+body.fullscreen #control-debug[aria-pressed="true"] { background:#291507; border-color:#fff; }
+body.fullscreen #control-debug[aria-pressed="true"] img { filter:invert(1); }
+body.fullscreen #debug-clear:focus {
     outline:5px solid #fff; outline-offset:5px; font-size:18px; padding:8px 18px; font-weight:700;
     box-shadow:0 0 0 11px var(--focus-halo), 0 0 32px 12px var(--focus-glow);
 }
