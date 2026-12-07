@@ -73,15 +73,48 @@
 
     /** Opens the microphone for a capture site with its `base` constraints, adjusted for the device. */
     async function open(base, { mediaDevices = root.navigator?.mediaDevices, choice = savedChoice() } = {}) {
-        const plan = constraints(base, await list(mediaDevices), choice);
+        let plan = constraints(base, await list(mediaDevices), choice), stream;
         if (plan.missing) console.info('🎤 The chosen microphone is not connected; using the system default');
         try {
-            return await mediaDevices.getUserMedia({ audio: plan.audio, video: false });
+            stream = await mediaDevices.getUserMedia({ audio: plan.audio, video: false });
         } catch (error) {
             // Unplugged between the list and the request: the system default rather than no microphone.
             if (!plan.chosen || !['OverconstrainedError', 'NotFoundError'].includes(error?.name)) throw error;
-            const fallback = constraints(base, await list(mediaDevices), '');
-            return mediaDevices.getUserMedia({ audio: fallback.audio, video: false });
+            plan = constraints(base, await list(mediaDevices), '');
+            stream = await mediaDevices.getUserMedia({ audio: plan.audio, video: false });
+        }
+        return correct(stream, plan.audio, mediaDevices);
+    }
+
+    const processingOn = audio => ['echoCancellation', 'autoGainControl', 'noiseSuppression'].some(key => audio[key] !== false);
+    const processingOff = settings => settings.echoCancellation === false && settings.autoGainControl !== true && settings.noiseSuppression !== true;
+
+    /**
+     * Until the first permission grant the device list has no names, so the echo-cancel node cannot be
+     * recognised before opening. Once open, the names exist: if the stream turns out to be on the
+     * echo-cancel node with the browser's processing on, turn it off on the track, or failing that
+     * reopen once with it off. Never more than one reopen; a replaced stream is always stopped.
+     */
+    async function correct(stream, audio, mediaDevices) {
+        const track = stream?.getAudioTracks?.()[0];
+        if (!track || !processingOn(audio)) return stream;
+        const settings = track.getSettings?.() || {};
+        const devices = await list(mediaDevices);
+        const byId = settings.deviceId && devices.find(device => device.deviceId === settings.deviceId && real(device));
+        const device = byId || (settings.deviceId === 'default' || !settings.deviceId ? systemDefault(devices) : null);
+        if (!isEchoCancel(device) && !isEchoCancel({ label: track.label })) return stream;
+        const wanted = { ...audio, ...PROCESSED };
+        console.info('🎤 On the echo-cancelled microphone: turning the browser\'s own processing off');
+        try {
+            await track.applyConstraints(wanted);
+            if (processingOff(track.getSettings?.() || {})) return stream;
+        } catch { /* not changeable on a live track: reopen below */ }
+        stream.getTracks().forEach(each => each.stop());
+        try {
+            return await mediaDevices.getUserMedia({ audio: wanted, video: false });
+        } catch {
+            // Could not reopen with it off: as before rather than no microphone.
+            return mediaDevices.getUserMedia({ audio, video: false });
         }
     }
 

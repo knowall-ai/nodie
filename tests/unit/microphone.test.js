@@ -182,3 +182,70 @@ test('a microphone that vanishes mid-conversation is reopened on what is there n
     } finally { globalThis.window = saved; }
     assert.match(fs.readFileSync('renderer.js', 'utf8'), /capture\.onDeviceLost = \(\) => \{ if \(this\.state\.audioCapture !== capture\) return;[^\n]*this\.stopMicrophone\(\); void this\.startMicrophone\(\); \};/);
 });
+
+/*
+ * First capture of a session: before the permission grant the list has no names, so the echo-cancel
+ * default is only recognisable once the stream is open. open() then turns the browser processing off.
+ */
+function firstGrant({ label = 'Echo-cancelled microphone (Kinect)', deviceId = 'default', apply = 'works' } = {}) {
+    let granted = false;
+    const log = { opened: [], applied: [], stopped: 0 };
+    const named = [input('default', `Default - ${label}`), input('dev1', label), USB];
+    const unnamed = named.map(device => ({ ...device, deviceId: '', label: '' }));
+    const makeStream = audio => {
+        const settings = { deviceId, echoCancellation: audio.echoCancellation, autoGainControl: audio.autoGainControl, noiseSuppression: audio.noiseSuppression };
+        const track = {
+            label, stopped: false,
+            stop() { if (!this.stopped) { this.stopped = true; log.stopped++; } },
+            getSettings: () => ({ ...settings }),
+            applyConstraints: async wanted => {
+                log.applied.push(wanted);
+                if (apply === 'throws') throw Object.assign(new Error('not supported'), { name: 'OverconstrainedError' });
+                if (apply === 'works') Object.assign(settings, { echoCancellation: wanted.echoCancellation, autoGainControl: wanted.autoGainControl, noiseSuppression: wanted.noiseSuppression });
+            },
+        };
+        return { track, getTracks: () => [track], getAudioTracks: () => [track] };
+    };
+    const mediaDevices = {
+        enumerateDevices: async () => granted ? named : unnamed,
+        getUserMedia: async ({ audio }) => { granted = true; log.opened.push(audio); const stream = makeStream(audio); log.last = stream; return stream; },
+    };
+    return { mediaDevices, log };
+}
+
+test('first grant, unnamed list: the echo-cancel default is recognised once open and its processing turned off on the track', async () => {
+    const { mediaDevices, log } = firstGrant();
+    const stream = await mic.open(CONVERSATION, { mediaDevices, choice: '' });
+    assert.deepEqual(log.opened, [CONVERSATION], 'opened with today\'s request, since nothing was named yet');
+    assert.deepEqual(log.applied, [{ ...CONVERSATION, echoCancellation: false, autoGainControl: false, noiseSuppression: false }]);
+    assert.equal(log.stopped, 0, 'the same stream is kept');
+    assert.deepEqual(stream.track.getSettings(), { deviceId: 'default', echoCancellation: false, autoGainControl: false, noiseSuppression: false });
+});
+
+test('first grant: when the track cannot change (throws, or ignores it) the stream is reopened once and the first is stopped', async () => {
+    for (const apply of ['throws', 'ignored']) {
+        const { mediaDevices, log } = firstGrant({ apply, deviceId: 'dev1' });
+        const stream = await mic.open(LOCAL, { mediaDevices, choice: '' });
+        assert.equal(log.opened.length, 2, apply);
+        assert.deepEqual(log.opened[1], { ...LOCAL, echoCancellation: false, autoGainControl: false, noiseSuppression: false });
+        assert.equal(log.stopped, 1, `${apply}: the first stream is stopped, never leaked`);
+        assert.equal(stream, log.last); assert.equal(stream.track.stopped, false);
+        assert.equal(log.applied.length, 1, 'no loop: the reopened stream is not corrected again');
+    }
+});
+
+test('first grant on any other microphone: the stream is left exactly as opened', async () => {
+    const { mediaDevices, log } = firstGrant({ label: 'USB Audio Microphone' });
+    const stream = await mic.open(CONVERSATION, { mediaDevices, choice: '' });
+    assert.deepEqual(log.opened, [CONVERSATION]);
+    assert.deepEqual(log.applied, []); assert.equal(log.stopped, 0);
+    assert.equal(stream.track.getSettings().echoCancellation, true);
+});
+
+test('already opened without processing (names known): nothing more is done', async () => {
+    const { mediaDevices, log } = firstGrant();
+    await mediaDevices.getUserMedia({ audio: {} }); log.opened.length = 0; log.stopped = 0; // the grant happened earlier
+    await mic.open(CONVERSATION, { mediaDevices, choice: '' });
+    assert.deepEqual(log.opened, [{ ...CONVERSATION, echoCancellation: false, autoGainControl: false }]);
+    assert.deepEqual(log.applied, []);
+});
