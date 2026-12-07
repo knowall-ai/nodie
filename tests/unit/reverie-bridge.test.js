@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const {valid,bounded,tool} = require('../../unmute-service/reverie-readonly.cjs');
+const {valid,bounded,tool} = require('../../unmute-service/reverie-bridge.cjs');
 test('read-only bridge rejects extra arguments, blank searches and oversized queries',()=>{
     assert.equal(tool.name,'search_memories');
     assert.equal(valid({query:'person name'}),true);
@@ -17,7 +17,7 @@ const {Client}=require('@modelcontextprotocol/sdk/client/index.js');
 const {Server}=require('@modelcontextprotocol/sdk/server/index.js');
 const {InMemoryTransport}=require('@modelcontextprotocol/sdk/inMemory.js');
 const {CallToolRequestSchema}=require('@modelcontextprotocol/sdk/types.js');
-const {createMemoryServer}=require('../../unmute-service/reverie-readonly.cjs');
+const {createMemoryServer}=require('../../unmute-service/reverie-bridge.cjs');
 async function linked(server){const client=new Client({name:'test',version:'1'});const [a,b]=InMemoryTransport.createLinkedPair();await server.connect(b);await client.connect(a);return {client,async close(){await client.close();await server.close()}};}
 test('actual MCP handler trims queries, fixes search limits and converts upstream failures',async()=>{
  let failed=false,seen;

@@ -87,7 +87,11 @@ class InterruptionTest(unittest.TestCase):
             removed.append(name)
         async def delta(text, role):
             self.history[-1]['content'] += text
+        async def emit_turn(metrics):
+            pass
+        # The audio-gate adapter (if prepared) also records the interruption in its metrics.
         handler = types.SimpleNamespace(_nodie_interruption=self.state,
+                  _nodie_gate=types.SimpleNamespace(interrupted=lambda: None), _nodie_emit_turn=emit_turn,
                   chatbot=types.SimpleNamespace(chat_history=self.history, conversation_state=lambda: 'bot_speaking'),
                   add_chat_message_delta=delta, _clear_queue=None,
                   quest_manager=types.SimpleNamespace(remove=remove))

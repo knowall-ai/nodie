@@ -10,8 +10,8 @@ const { SecurityMonitor } = require('./security/monitor');
 const { Logger } = require('./lib/logger');
 const { Diagnostics } = require('./lib/diagnostics');
 const { dragPosition } = require('./lib/window-drag');
-const { launch, parseSay, Announcements } = require('./lib/announcements');
-const { parsePresence, PresenceGate } = require('./lib/presence');
+const { launch, parseSay, Announcements, holdMinutes } = require('./lib/announcements');
+const { parsePresence, PresenceGate, followWindow } = require('./lib/presence');
 launch(app, process.argv, start);
 function start() {
     const store = new Store();
@@ -52,15 +52,22 @@ function start() {
     const config = () => normalize({ ...env, ...Object.fromEntries(Object.entries(aliases).map(([key, alias]) => [key, store.get(alias) ?? env[key]])) });
     const announcements = new Announcements({
         enabled: () => config().ANNOUNCEMENTS_ENABLED,
+        // Off screen (presence away): held, not spoken, until she is back on screen (lib/announcements.js).
+        away: () => presenceGate.away,
+        holdMs: holdMinutes(env.getConfig('ANNOUNCEMENTS_HOLD_MINUTES')) * 60000,
         synthesize: (text, timeout) => require('./lib/announcement-tts').synthesize(text, timeout, { config: (key, fallback) => config()[key] ?? env.getConfig(key, fallback) }),
         log: code => {
             logger.write('info', 'announcement.dropped', { code });
             if (code === 'unavailable' && Notification.isSupported()) new Notification({ title: 'Nod.ie', body: 'Announcement unavailable: speech backend could not be reached.' }).show();
         }
     });
-    // On screen or not (--presence). Held here so a window reload while away keeps the mic off;
-    // presenceGate.mayCapture(source) is the main-process gate (see lib/presence.js).
-    const presenceGate = new PresenceGate({ onBlocked: source => logger.write('info', 'presence.blocked', { code: source }) });
+    // On screen or not: the launcher (--presence) and her own window (followWindow). Held here so a
+    // window reload while away keeps the mic off; presenceGate.mayCapture(source) is the
+    // main-process gate and presenceGate.guard() drops audio/frames from the page while away (see
+    // lib/presence.js). No window yet counts as hidden, so it starts away until her window shows.
+    const presenceGate = new PresenceGate({ onBlocked: source => logger.write('info', 'presence.blocked', { code: source }), onDropped: source => logger.write('info', 'capture.dropped', { code: source }) });
+    // Re-evaluates the window's reason (set by followWindow in createMainWindow).
+    let syncWindowPresence = () => {};
     // A --background start is away (no window, mic or camera) unless it explicitly says --presence=here;
     // presence is not persisted, so a fresh process would otherwise start 'here'. showMain() sets here.
     presenceGate.set(launchFlags.initialPresence(process.argv, parsePresence(process.argv)));
@@ -139,10 +146,13 @@ function start() {
     handle('lip-cancel', () => streamLips.cancel());
     app.on('before-quit', () => streamLips.cancel());
 
+    // Audio and frames from the page while she is away are dropped (presenceGate.guard): the page's
+    // own gate should never send them, so this is the backstop for a renderer lifecycle bug.
+    const OFF_SCREEN = Object.freeze({ faces: { state: 'off-screen', faces: [] }, vision: { state: 'off-screen' }, enrolment: { state: 'off-screen' }, voiceTurn: { failure: { error: 'Nod.ie is off screen.', code: 'off-screen', status: 409 } } });
     const vision = new (require('./lib/vision-analysis').VisionAnalysis)({ url: env.getConfig('OLLAMA_URL', 'http://127.0.0.1:11434'), model: env.getConfig('LOCAL_VISION_MODEL', env.LLM_MODEL || 'nodie-qwen3.5:9b') });
     const faces = new (require('./lib/face-recognition').FaceRecognition)();
     const recorder=new(require('./lib/journal-recorder').JournalRecorder)(journal,debug);
-    handle('face-analyse',image=>recorder.capture(()=>faces.analyse(image),result=>{debug('Face',result.state==='ready'?result.faces.map(f=>f.name?`Possible match: ${f.name}`:'Unknown person').join('; ')||'No usable face':result.state);return result.state==='ready'?result.faces.map(f=>({source:'face',kind:f.name?'recognised':'observed',subject:f.name||'Unknown person',uncertain:true})):[];}));
+    handle('face-analyse',presenceGate.guard('face-analyse',OFF_SCREEN.faces,image=>recorder.capture(()=>faces.analyse(image),result=>{debug('Face',result.state==='ready'?result.faces.map(f=>f.name?`Possible match: ${f.name}`:'Unknown person').join('; ')||'No usable face':result.state);return result.state==='ready'?result.faces.map(f=>({source:'face',kind:f.name?'recognised':'observed',subject:f.name||'Unknown person',uncertain:true})):[];})));
     handle('face-cancel', () => faces.cancel());
     handle('face-status', () => faces.store.status(), true);
     handle('face-enabled', enabled => { faces.cancel(); return faces.store.configure(enabled); }, true);
@@ -173,19 +183,20 @@ function start() {
     });
     handle('curiosity-outcome',(token,outcome)=>curiosityLedger.outcome(token,outcome));
     const journalVision=new(require('./lib/journal-vision').JournalVision)({journal,publish:debug,onScene:observeCuriosity,vision:new(require('./lib/vision-analysis').VisionAnalysis)({url:env.getConfig('OLLAMA_URL','http://127.0.0.1:11434'),model:env.getConfig('LOCAL_VISION_MODEL',env.LLM_MODEL||'nodie-qwen3.5:9b'),timeoutMs:3000})});
-    handle('journal-frame',(image,capturedAt)=>journalVision.analyse(image,capturedAt));
+    handle('journal-frame',presenceGate.guard('journal-frame',null,(image,capturedAt)=>journalVision.analyse(image,capturedAt)));
     handle('journal-cancel',reset=>{journalVision.cancel(reset===true);if(reset===true){sceneDelta.reset();curiosityCandidate=null;}});
     handle('journal-list',()=>journal.load(),true);
     handle('journal-enabled',value=>{journalVision.cancel(true);return journal.enabled(value);},true);
     handle('journal-retention',days=>journal.configure(days),true);
     handle('journal-clear',async()=>{journalVision.cancel(true);sceneDelta.reset();curiosityCandidate=null;await curiosityLedger.clear();return journal.clear();},true);
     app.on('before-quit',()=>journalVision.cancel());
-    handle('vision-analyse' , image => vision.analyse(image));
+    handle('vision-analyse', presenceGate.guard('vision-analyse', OFF_SCREEN.vision, image => vision.analyse(image)));
     handle('vision-cancel', () => vision.cancel());
     app.on('before-quit', () => vision.cancel());
     handle('presence-get', () => presenceGate.value);
     handle('announcement-pending', () => announcements.hasPending());
     handle('announcement-take', busy => announcements.take(busy));
+    handle('announcement-waiting', () => announcements.waiting(), true);
     handle('voice-health', () => voice.health());
     // Unmute mode: the renderer forwards each real speech transcript; main parses, gates on direct
     // address and executes it here. The backend container never sees the Sofa socket.
@@ -197,6 +208,11 @@ function start() {
         catch { return result; }
     });
     handle('now-playing', () => require('./lib/now-playing').readNowPlaying());
+    // Unmute mode: text-free per-turn metrics from the backend audio gate (outcome, reason, flags, counts).
+    handle('turn-metrics', metrics => {
+        const fields = require('./lib/audio-gate').turnLogFields(metrics);
+        if (fields) logger.write('info', 'voice.turn', fields);
+    });
     // Voice service for Sofa Launcher's mic button and keyboard dictation (docs/SOFA-VOICE.adoc).
     // Up from launch, even with no window; Nod.ie speaks replies herself from this process.
     /**
@@ -205,11 +221,28 @@ function start() {
      */
     function applyPresence(presence) {
         if (!presenceGate.set(presence)) return;
-        logger.write('info', `presence.${presence}`);
-        if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('presence', presence);
+        // 'here' with no visible window is held: no microphone until her window is shown.
+        if (presenceGate.held) logger.write('info', 'presence.held', { code: 'window-hidden' });
     }
+    // Every change of the result (launcher or window) is logged and told to her page.
+    presenceGate.onChange = (value, reason) => {
+        logger.write('info', `presence.${value}`, { code: reason });
+        if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('presence', value);
+    };
     const voiceService = new (require('./lib/voice-service').VoiceService)({
         presence: { get: () => presenceGate.value, set: applyPresence },
+        // Audio and transcripts go only to services on this machine or the home network, unless NODIE_ALLOW_REMOTE_AI=1.
+        endpointCheck: async type => {
+            const { endpointRefusal, allowRemoteAi } = require('./lib/ai-endpoints');
+            const tts = config().VOICE_MODE === 'local' ? env.getConfig('LOCAL_TTS_URL') : env.getConfig('KYUTAI_TTS_URL', 'ws://127.0.0.1:8089');
+            for (const url of [voiceConfig('LOCAL_STT_URL'), ...(type === 'ask' ? [voiceConfig('OLLAMA_URL'), tts] : [])]) {
+                const code = await endpointRefusal(url, { allowRemote: allowRemoteAi(env.getConfig) });
+                if (code) return code;
+            }
+            return null;
+        },
+        // Partial captions while listening re-run transcription about every 1.2 s: off unless NODIE_VOICE_PARTIALS=1.
+        partials: ['1', 'true', 'yes'].includes(String(env.getConfig('NODIE_VOICE_PARTIALS') || '').toLowerCase()),
         voice, sofaScreen, logger, debug,
         // Busy while a local voice turn runs, or while she is here with her window on screen and its mic live.
         // Away, hidden or minimised is never a conversation, even if her mic was left on.
@@ -220,11 +253,11 @@ function start() {
         speak: (text, options) => require('./lib/audio-out').speak(text, { ...options, synthesize: (chunk, timeout) => require('./lib/announcement-tts').synthesize(chunk, timeout, { config: (key, fallback) => config()[key] ?? env.getConfig(key, fallback) }) })
     });
     voiceService.start().then(file => console.info(`Nod.ie voice service: ${file}`)).catch(() => logger.write('error', 'voice-service.failed', { code: 'start-failed' }));
-    handle('voice-turn', async audio => {
+    handle('voice-turn', presenceGate.guard('voice-turn', OFF_SCREEN.voiceTurn, async audio => {
         // While the enrolment guide is open, speech is only read as a name: no model turn, no history.
         try { return await voice.converse(audio, { transcribeOnly: Boolean(enrolment.session) }); }
         catch (error) { return { failure: require('./lib/voice-error').publicError(error) }; }
-    });
+    }));
     handle('transcript-session', async () => ({ epoch: (await historyStore.load()).epoch }));
     handle('transcript-save', (epoch, turn) => historyStore.upsert(epoch, turn));
     handle('clear-history', async () => {
@@ -279,8 +312,8 @@ function start() {
     });
     handleAvatar('enrol-begin', mode => enrolment.begin(mode));
     handleAvatar('enrol-consent', token => enrolment.consent(token));
-    handleAvatar('enrol-face-frame', (token, image) => enrolment.faceFrame(token, image));
-    handleAvatar('enrol-voice-clip', (token, audio) => enrolment.voiceClip(token, audio));
+    handleAvatar('enrol-face-frame', presenceGate.guard('enrol-face-frame', OFF_SCREEN.enrolment, (token, image) => enrolment.faceFrame(token, image)));
+    handleAvatar('enrol-voice-clip', presenceGate.guard('enrol-voice-clip', OFF_SCREEN.enrolment, (token, audio) => enrolment.voiceClip(token, audio)));
     handleAvatar('enrol-skip', (token, kind) => enrolment.skip(token, kind));
     handleAvatar('enrol-suggest', token => enrolment.suggest(token));
     handleAvatar('enrol-check', (token, name) => enrolment.check(token, name));
@@ -292,9 +325,10 @@ function start() {
     handle('enrol-open', mode => {
         if (!['face', 'voice', 'both'].includes(mode)) throw new Error('Invalid enrolment mode');
         if (!mainWindow || mainWindow.isDestroyed()) throw new Error('Nod.ie is not available');
-        // Off screen the guide could not open the camera or microphone anyway; say so instead of failing silently.
-        if (!presenceGate.mayCapture('enrolment')) throw new Error('Nodie is off screen. Open her from the launcher first, then try again.');
-        mainWindow.show(); mainWindow.webContents.send('enrolment-open', mode);
+        // Off screen (the launcher says away) the guide could not open the camera or microphone; say so
+        // instead of failing silently. A hidden window is shown first, which makes her here again.
+        if (presenceGate.launcher === 'away') { presenceGate.mayCapture('enrolment'); throw new Error('Nodie is off screen. Open her from the launcher first, then try again.'); }
+        mainWindow.show(); syncWindowPresence(); mainWindow.webContents.send('enrolment-open', mode);
         // Closing Settings hands the remote back to Nod.ie, where the guide is shown.
         setImmediate(() => { if (settingsWindow && !settingsWindow.isDestroyed()) settingsWindow.close(); if (!mainWindow.isDestroyed()) mainWindow.focus(); });
         return { status: 'opened' };
@@ -305,7 +339,7 @@ function start() {
     handle('recognition-propose',turn=>recognitionNames.propose(turn));
     handle('recognition-confirm',(token,accepted,name)=>recognitionNames.confirm(token,accepted,name));
     handle('recognition-cancel',()=>recognitionNames.cancel());
-    handle('speaker-analyse',(audio,interval)=>recorder.capture(()=>liveSpeakers.analyse(audio,interval),result=>{if(!result)return [];debug('Voice recognition',result.speakers.map(s=>s.name&&!s.uncertain?`Possible match: ${s.name}`:'Unknown speaker').join('; '));return result.speakers.map(s=>({source:'voice',kind:s.name&&!s.uncertain?'recognised':'observed',subject:s.name&&!s.uncertain?s.name:'Unknown speaker',uncertain:true}));}));
+    handle('speaker-analyse',presenceGate.guard('speaker-analyse',null,(audio,interval)=>recorder.capture(()=>liveSpeakers.analyse(audio,interval),result=>{if(!result)return [];debug('Voice recognition',result.speakers.map(s=>s.name&&!s.uncertain?`Possible match: ${s.name}`:'Unknown speaker').join('; '));return result.speakers.map(s=>({source:'voice',kind:s.name&&!s.uncertain?'recognised':'observed',subject:s.name&&!s.uncertain?s.name:'Unknown speaker',uncertain:true}));})));
     handle('speaker-cancel', () => liveSpeakers.cancel());
     handle('speaker-live-status', async () => ({ enabled: (await speakerRecognition.store.status()).enabled }));
     app.on('before-quit', () => liveSpeakers.cancel());
@@ -388,6 +422,8 @@ function start() {
         const input = require('./lib/window-hit-test');
         pointerTracker = process.platform === 'linux' && process.env.DISPLAY ? input.nativeInputRegion(mainWindow, logger) : input.trackPointer(mainWindow, require('electron').screen, () => Boolean(dragTimer));
         const win = mainWindow;
+        // Hidden, minimised, closed to the tray or destroyed is away, whatever the launcher says.
+        syncWindowPresence = followWindow(presenceGate, win);
         // A reload or crash of the avatar window ends any guided enrolment: its samples are dropped.
         for (const gone of ['did-navigate', 'render-process-gone', 'destroyed']) win.webContents.on(gone, () => enrolment.cancel());
         windowMode=require('./lib/window-controls').windowControls(win,pointerTracker,globalShortcut,{mode:launchMode,screen:require('electron').screen});
@@ -412,13 +448,11 @@ function start() {
     }
     /** Show Nod.ie (she is here), creating her window first if she started with --background. */
     function showMain() {
-        // Showing her is an explicit "here": set it before a new window loads and asks for it.
-        if (presenceGate.set('here')) {
-            logger.write('info', 'presence.here');
-            if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('presence', 'here');
-        }
+        // Showing her is an explicit "here" from the launcher; the window's reason follows the show.
+        presenceGate.set('here');
         if (!mainWindow || mainWindow.isDestroyed()) createMainWindow();
         mainWindow.show();
+        syncWindowPresence();
         return mainWindow;
     }
     // --tv only: paint Sofa Launcher's chosen background and accent (read-only; Sofa owns the file).
@@ -443,7 +477,7 @@ function start() {
             // Backstop for the presence gate: no microphone or camera while Nod.ie is off screen.
             callback(contents === mainWindow?.webContents && contents.getURL() === pathToFileURL(path.join(__dirname, 'index.html')).href && permission === 'media' && presenceGate.mayCapture('permission'));
         });
-        session.defaultSession.setPermissionCheckHandler((contents, permission, _origin, details) => contents === mainWindow?.webContents && permission === 'media' && contents.getURL() === pathToFileURL(path.join(__dirname, 'index.html')).href);
+        session.defaultSession.setPermissionCheckHandler((contents, permission, _origin, details) => contents === mainWindow?.webContents && permission === 'media' && contents.getURL() === pathToFileURL(path.join(__dirname, 'index.html')).href && !presenceGate.away);
         if (!startInBackground) createMainWindow();
         if (launchMode === 'tv') followSofaAppearance();
         const trayIcon = path.join(__dirname, 'assets/icons/tray.png');

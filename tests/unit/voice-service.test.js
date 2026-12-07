@@ -129,7 +129,7 @@ test('header: v1 only, unknown fields and other audio formats refused; ping answ
         assert.equal((await client(s.file, [header('ask', { rate: 48000 })])).final.code, 'invalid');
         assert.equal((await client(s.file, [header('ask', { format: 'f32le' })])).final.code, 'invalid');
         assert.equal((await client(s.file, audio(0.1))).final.code, 'invalid', 'audio before a header');
-        assert.deepEqual((await client(s.file, [header('ping')])).final, { type: 'pong', v: 1, busy: false });
+        assert.deepEqual((await client(s.file, [header('ping')])).final, { type: 'pong', v: 1, busy: false, caps: ['ask', 'transcribe', 'presence', 'endpoint', 'wake'] });
         const bad = await client(s.file, [header('ask'), jsonFrame({ type: 'hello' })]);
         assert.equal(bad.final.type, 'error'); assert.equal(bad.final.code, 'invalid'); assert.equal(typeof bad.final.message, 'string');
     } finally { await s.svc.close(); }
@@ -155,11 +155,15 @@ test('one request at a time: a second request is busy, ping reports busy; her ow
 });
 
 // ---- Limits and timeouts ---------------------------------------------------------------------
-test('limits: more than 30 s of audio is too-long; under 0.2 s is no-speech without calling the services', async () => {
+test('limits: listening ends at the 15 s endpoint cap; under 0.2 s is no-speech without calling the services', async () => {
     const s = await service();
     try {
+        // A 31 s stream of quiet audio: the server ends listening at 15 s (audio time) and ignores the rest.
         const long = await client(s.file, [header('transcribe'), ...audio(31, 100)]);
-        assert.equal(long.final.code, 'too-long');
+        assert.ok(long.statuses.some(m => m.state === 'endpoint'));
+        assert.equal(long.final.type, 'result');
+        assert.equal(Buffer.from(s.calls.transcribe[0].wav).readUInt32LE(40), 15 * 32000, 'only the first 15 s are transcribed');
+        s.calls.transcribe.length = 0;
         const short = await client(s.file, [header('ask'), ...audio(0.1), END]);
         assert.equal(short.final.code, 'no-speech');
         assert.equal(s.calls.transcribe.length, 0);
@@ -216,7 +220,7 @@ test('ask → answer: not a screen command, so the local voice pipeline answers 
     try {
         const r = await client(s.file, [header('ask'), ...audio(0.8), END]);
         assert.deepEqual(r.final, { type: 'result', transcript: 'what is the weather tomorrow', reply: 'Sunny and mild tomorrow.', spoken: true });
-        assert.deepEqual(s.calls.converse[0], { audioIn: null, options: { text: 'what is the weather tomorrow', persist: false, speak: false, pushToTalk: true, history: [] } });
+        assert.deepEqual(s.calls.converse[0], { audioIn: null, options: { text: 'what is the weather tomorrow', persist: false, speak: false, pushToTalk: true, controls: false, history: [] } });
         assert.deepEqual(s.calls.debug, [['Heard', 'what is the weather tomorrow'], ['Said', 'Sunny and mild tomorrow.']]);
     } finally { await s.svc.close(); }
 });
@@ -569,8 +573,8 @@ test('second launches: presence-only (with or without --background) never shows 
     const app = Object.assign(new EventEmitter(), { whenReady: () => Promise.resolve() });
     const presenceGate = new PresenceGate(); presenceGate.set('away');
     const sent = [], created = [];
-    const mainWindow = { isDestroyed: () => false, shown: 0, show() { this.shown++; }, isMinimized: () => false, focus() {}, webContents: { send: (...args) => sent.push(args) } };
-    const context = { app, parsePresence, parseSay, presenceGate, mainWindow, launchMode: 'tv', keepAwake: () => {}, launchFlags, logger: { write() {} }, announcements: { offer() {} }, Notification: { isSupported: () => false }, console, createMainWindow: () => created.push(1) };
+    const mainWindow = { isDestroyed: () => false, shown: 0, visible: false, show() { this.shown++; this.visible = true; }, isMinimized: () => false, focus() {}, webContents: { send: (...args) => sent.push(args) } };
+    const context = { app, parsePresence, parseSay, presenceGate, mainWindow, launchMode: 'tv', keepAwake: () => {}, launchFlags, logger: { write() {} }, announcements: { offer() {} }, Notification: { isSupported: () => false }, console, createMainWindow: () => created.push(1), syncWindowPresence: () => presenceGate.setWindow(mainWindow.visible) };
     vm.runInNewContext(show + source.slice(source.indexOf('    /**\n     * The TV launcher says whether Nod.ie is on screen'), source.indexOf("    const voiceService = new")) + handler, context);
     app.emit('second-instance', {}, ['nodie', '--presence=here'], '.', { presence: 'here' });
     app.emit('second-instance', {}, ['nodie', '--tv', '--background', '--presence=away'], '.', { presence: 'away' });
@@ -647,14 +651,15 @@ test('a player that fails partway is reported, not replayed from the start on th
 
 // ---- Presence over the voice socket ----------------------------------------------------------------
 /** The real applyPresence from main.js, with a window that must never be shown or focused. */
-function mainPresence() {
+function mainPresence({ hiddenWindow = false } = {}) {
     const vm = require('node:vm');
     const { PresenceGate } = require('../../lib/presence');
     const source = fs.readFileSync('main.js', 'utf8');
     const apply = source.slice(source.indexOf('    /**\n     * The TV launcher says whether Nod.ie is on screen'), source.indexOf('    const voiceService = new'));
     const sent = [], logs = [];
     const mainWindow = { isDestroyed: () => false, webContents: { send: (...args) => sent.push(args) }, show: () => assert.fail('presence showed the window'), focus: () => assert.fail('presence focused the window') };
-    const context = { presenceGate: new PresenceGate(), mainWindow, logger: { write: (...args) => logs.push(args) } };
+    // Her window is on screen (lib/presence.js followWindow); hiddenWindow: it is not.
+    const context = { presenceGate: new PresenceGate({ visible: !hiddenWindow }), mainWindow, logger: { write: (...args) => logs.push(args) } };
     vm.runInNewContext(apply + '\nthis.applyPresence = applyPresence;', context);
     return { gate: context.presenceGate, sent, logs, presence: { get: () => context.presenceGate.value, set: context.applyPresence } };
 }
@@ -671,9 +676,23 @@ test('presence over voice.sock: applied like a --presence launch, renderer told,
         assert.deepEqual((await client(s.file, [jsonFrame({ v: 1, type: 'presence', value: 'away' })])).final, { type: 'ok', presence: 'away' });
         assert.deepEqual(m.sent, [['presence', 'away']]);
         assert.equal(m.logs.filter(l => l[1] === 'presence.away').length, 1);
-        assert.deepEqual((await client(s.file, [header('ping')])).final, { type: 'pong', v: 1, busy: false, presence: 'away' });
+        assert.deepEqual((await client(s.file, [header('ping')])).final, { type: 'pong', v: 1, busy: false, presence: 'away', caps: ['ask', 'transcribe', 'presence', 'endpoint', 'wake'] });
         assert.deepEqual((await client(s.file, [jsonFrame({ v: 1, type: 'presence', value: 'here' })])).final, { type: 'ok', presence: 'here' });
         assert.deepEqual(m.sent, [['presence', 'away'], ['presence', 'here']]);
+    } finally { await s.svc.close(); }
+});
+
+test('presence over voice.sock: here while no window is visible is held, not applied; the reply says away', async () => {
+    const m = mainPresence({ hiddenWindow: true });
+    const s = await service({ service: { presence: m.presence } });
+    try {
+        assert.deepEqual((await client(s.file, [jsonFrame({ v: 1, type: 'presence', value: 'away' })])).final, { type: 'ok', presence: 'away' });
+        assert.deepEqual((await client(s.file, [jsonFrame({ v: 1, type: 'presence', value: 'here' })])).final, { type: 'ok', presence: 'away' });
+        assert.equal(m.gate.value, 'away'); assert.equal(m.gate.launcher, 'here');
+        assert.deepEqual(m.sent, [], 'the renderer is never told here while she is hidden');
+        assert.ok(m.logs.some(l => l[1] === 'presence.held'));
+        m.gate.setWindow(true);
+        assert.deepEqual(m.sent, [['presence', 'here']], 'showing her applies the held here');
     } finally { await s.svc.close(); }
 });
 
@@ -705,4 +724,140 @@ test('presence over voice.sock is allowed while an ask is in progress and does n
         assert.equal(result.final.reply, 'Sunny and mild tomorrow.');
         assert.equal(m.gate.value, 'away');
     } finally { await s.svc.close(); }
+});
+
+// ---- v2: source, endpointing, caps, speaking bound, partials, endpoint guard ------------------------
+test('(a) source: push is the default and needs no name; wake needs her name and keeps every room guard', async () => {
+    const s = await service({ fakes: { transcript: 'open Netflix', sofa: (text, options) => options.addressed || /^nodie/i.test(text) ? { handled: true, action: 'open', status: 'done', say: 'Opening Netflix.' } : { handled: false } } });
+    try {
+        const push = await client(s.file, [header('ask'), ...audio(0.5), END]);
+        assert.equal(push.final.action.action, 'open');
+        assert.deepEqual(s.calls.sofa.at(-1).options, { addressed: true });
+        const explicit = await client(s.file, [header('ask', { source: 'push' }), ...audio(0.5), END]);
+        assert.equal(explicit.final.type, 'result');
+        // Wake without her name: refused before any command or model turn.
+        const wake = await client(s.file, [header('ask', { source: 'wake' }), ...audio(0.5), END]);
+        assert.equal(wake.final.code, 'not-addressed');
+        assert.equal(s.calls.sofa.length, 2); assert.equal(s.calls.converse.length, 0);
+        s.svc.voice.transcribe = async () => 'Nodie, what is the weather';
+        s.svc.sofaScreen = { voiceCommand: async (text, options) => { s.calls.sofa.push({ text, options }); return { handled: false }; } };
+        const named = await client(s.file, [header('ask', { source: 'wake' }), ...audio(0.5), END]);
+        assert.equal(named.final.type, 'result');
+        assert.deepEqual(s.calls.sofa.at(-1).options, { addressed: false }, 'wake commands go through the normal name-required parser');
+        assert.equal(s.calls.converse.at(-1).options.pushToTalk, false);
+        assert.equal(s.calls.converse.at(-1).options.controls, false);
+        for (const bad of [header('ask', { source: 'remote' }), header('transcribe', { source: 'push' })]) assert.equal((await client(s.file, [bad])).final.code, 'invalid');
+    } finally { await s.svc.close(); }
+});
+
+test('(a) wake audio passes the audio-gate hook first (for #121); push audio never does', async () => {
+    const gated = [];
+    const s = await service({ fakes: { transcript: 'Nodie, open Netflix' }, service: { audioGate: async (pcm, options) => { gated.push({ bytes: pcm.length, ...options }); return { allowed: false, code: 'tv-audio' }; } } });
+    try {
+        const r = await client(s.file, [header('ask', { source: 'wake' }), ...audio(0.5), END]);
+        assert.equal(r.final.code, 'ignored');
+        assert.deepEqual(gated, [{ bytes: 16000, source: 'wake' }]);
+        assert.equal(s.calls.transcribe.length, 0, 'gated audio is never transcribed');
+        await client(s.file, [header('ask'), ...audio(0.5), END]);
+        assert.equal(gated.length, 1);
+    } finally { await s.svc.close(); }
+});
+
+test('(b) endpointing: speech then 0.8 s of quiet ends listening without end; later end and audio are ignored', async () => {
+    const s = await service();
+    try {
+        // 0.6 s of speech, then 1 s of silence, then a late end and more audio, all sent at once.
+        const r = await client(s.file, [header('ask'), ...audio(0.6), ...audio(1, 0), END, ...audio(0.5)]);
+        const states = r.statuses.map(m => m.state).filter((v, i, a) => v !== a[i - 1]);
+        assert.deepEqual(states.slice(0, 3), ['listening', 'endpoint', 'thinking']);
+        assert.equal(r.final.type, 'result', 'the late end and audio caused no error');
+        // Endpointed at about 0.6 s speech + 0.8 s quiet: the late audio is not transcribed.
+        const seconds = Buffer.from(s.calls.transcribe[0].wav).readUInt32LE(40) / 32000;
+        assert.ok(seconds >= 1.3 && seconds <= 1.6, `transcribed ${seconds} s`);
+        // Without trailing quiet, nothing endpoints: an explicit end still works as before.
+        const plain = await client(s.file, [header('ask'), ...audio(0.6), END]);
+        assert.ok(!plain.statuses.some(m => m.state === 'endpoint'));
+        assert.equal(plain.final.type, 'result');
+        // Endpointing never waits for the client: no end is sent at all here.
+        const noEnd = await client(s.file, [header('transcribe'), ...audio(0.6), ...audio(1, 0)]);
+        assert.equal(noEnd.final.type, 'result');
+    } finally { await s.svc.close(); }
+});
+
+test('(c) pong lists only the capabilities this build has; partials only when enabled', async () => {
+    const off = await service();
+    const on = await service({ service: { partials: true } });
+    try {
+        assert.deepEqual((await client(off.file, [header('ping')])).final.caps, ['ask', 'transcribe', 'presence', 'endpoint', 'wake']);
+        assert.deepEqual((await client(on.file, [header('ping')])).final.caps, ['ask', 'transcribe', 'presence', 'endpoint', 'wake', 'partials']);
+    } finally { await off.svc.close(); await on.svc.close(); }
+});
+
+test('(d) the 60 s cap covers listening and thinking; speaking has its own bound by reply length', async () => {
+    let aborted = false;
+    const s = await service({ service: { timeouts: { askMs: 150, speakBaseMs: 60, speakCharsPerSec: 1000 } } });
+    try {
+        // Speaking for 300 ms runs past askMs (150 ms) but within its own bound (60 ms + 400 chars at 1000/s = 460 ms).
+        s.svc.voice.converse = async () => ({ reply: 'x'.repeat(400) });
+        s.svc.speak = (_t, { signal }) => new Promise(resolve => { const t = setTimeout(resolve, 300); signal.addEventListener('abort', () => { clearTimeout(t); aborted = true; resolve(); }); });
+        const long = await client(s.file, [header('ask'), ...audio(0.5), END]);
+        assert.equal(long.final.type, 'result'); assert.equal(long.final.spoken, true); assert.equal(aborted, false);
+        // A short reply gets a short bound: speech is stopped and the reply still comes back, unspoken.
+        s.svc.voice.converse = async () => ({ reply: 'Hi.' });
+        const short = await client(s.file, [header('ask'), ...audio(0.5), END]);
+        assert.equal(short.final.reply, 'Hi.'); assert.equal(short.final.spoken, false); assert.equal(aborted, true);
+        assert.ok(s.calls.logs.some(l => l.code === 'speech-timeout'));
+        // Thinking past askMs is still a timeout.
+        s.svc.voice.converse = () => new Promise(() => {});
+        assert.equal((await client(s.file, [header('ask'), ...audio(0.5), END])).final.code, 'timeout');
+    } finally { await s.svc.close(); }
+    const { TIMEOUTS } = require('../../lib/voice-service');
+    assert.equal(Math.min(TIMEOUTS.speakMaxMs, TIMEOUTS.speakBaseMs + 240 / TIMEOUTS.speakCharsPerSec * 1000), 30000, '240 chars: 10 s + 20 s');
+    assert.equal(Math.min(TIMEOUTS.speakMaxMs, TIMEOUTS.speakBaseMs + 5000 / TIMEOUTS.speakCharsPerSec * 1000), 120000, 'capped at 120 s');
+});
+
+test('(e) partial captions (opt-in): re-transcribed while listening, marked partial, superseded by the final', async () => {
+    let calls = 0;
+    const s = await service({ service: { partials: true, timeouts: { partialMs: 60 } }, fakes: { transcribe: async (wav, { signal }) => { calls++; await new Promise(r => setTimeout(r, 10)); if (signal.aborted) throw Error('aborted'); return `heard ${Buffer.from(wav).readUInt32LE(40)} bytes`; } } });
+    try {
+        const r = await client(s.file, [header('transcribe'), ...audio(0.3), ...audio(0.3), ...audio(0.3), END], { pause: 100 });
+        const partials = r.statuses.filter(m => m.partial);
+        assert.ok(partials.length >= 2, `partials: ${partials.length}`);
+        assert.ok(partials.every(m => m.state === 'listening' && /^heard \d+ bytes$/.test(m.caption)));
+        assert.ok(!r.statuses.some(m => m.partial && m.state !== 'listening'), 'thinking frames are never partial');
+        assert.equal(r.final.text, 'heard 28800 bytes', 'the final transcript covers all the audio');
+        assert.ok(calls >= 3);
+        assert.ok(s.calls.logs.some(l => l.event === 'voice-service.partial' && typeof l.durationMs === 'number'), 'partial latency is logged');
+    } finally { await s.svc.close(); }
+    const off = await service();
+    try {
+        const r = await client(off.file, [header('transcribe'), ...audio(0.3), ...audio(0.3), END], { pause: 100 });
+        assert.ok(!r.statuses.some(m => m.partial)); assert.equal(off.calls.transcribe.length, 1, 'off by default: one transcription');
+    } finally { await off.svc.close(); }
+});
+
+test('(f) endpoint guard: loopback and home-network services only, unless NODIE_ALLOW_REMOTE_AI=1', async () => {
+    const { endpointRefusal, allowRemoteAi } = require('../../lib/ai-endpoints');
+    const lookup = async host => ({ whisper: [{ address: '192.168.1.20' }], 'gpu.local': [{ address: 'fd12:3456::1' }], mixed: [{ address: '10.0.0.2' }, { address: '8.8.8.8' }] })[host] || Promise.reject(Error('ENOTFOUND'));
+    for (const url of ['http://127.0.0.1:8100', 'http://localhost:11434', 'http://[::1]:8100', 'http://10.1.2.3', 'http://172.16.0.1', 'http://172.31.255.255', 'http://192.168.0.10:8089', 'ws://192.168.0.10:8089', 'http://[fd00::5]:80', 'http://[::ffff:10.0.0.1]', 'http://whisper:8100', 'http://gpu.local:11434'])
+        assert.equal(await endpointRefusal(url, { lookup }), null, url);
+    for (const [url, code] of [['https://api.openai.com/v1', 'remote-host'], ['http://8.8.8.8', 'remote-host'], ['http://172.32.0.1', 'remote-host'], ['http://169.254.1.1', 'remote-host'], ['http://[2001:db8::1]', 'remote-host'], ['http://stt.example.com', 'remote-host'], ['http://mixed', 'remote-host'], ['http://nowhere', 'dns-failed'], ['ftp://127.0.0.1', 'bad-url'], ['not a url', 'bad-url'], [null, 'not-configured']])
+        assert.equal(await endpointRefusal(url, { lookup }), code, String(url));
+    assert.equal(await endpointRefusal('https://api.openai.com/v1', { allowRemote: true }), null);
+    assert.equal(allowRemoteAi(() => '1'), true); assert.equal(allowRemoteAi(() => null), false);
+    // The service refuses with unavailable before any audio is transcribed, and logs only the code.
+    const s = await service({ service: { partials: true, timeouts: { partialMs: 20 }, endpointCheck: async () => 'remote-host' } });
+    try {
+        const r = await client(s.file, [header('ask'), ...audio(0.5), END]);
+        assert.equal(r.final.code, 'unavailable');
+        assert.equal(s.calls.transcribe.length, 0);
+        assert.ok(s.calls.logs.some(l => l.event === 'voice-service.endpoint-refused' && l.code === 'remote-host'));
+        assert.doesNotMatch(JSON.stringify(s.calls.logs), /http|openai/);
+    } finally { await s.svc.close(); }
+});
+
+test('(f) main checks the STT URL for transcribe and STT, Ollama and TTS for ask', () => {
+    const source = fs.readFileSync('main.js', 'utf8');
+    assert.match(source, /for \(const url of \[voiceConfig\('LOCAL_STT_URL'\), \.\.\.\(type === 'ask' \? \[voiceConfig\('OLLAMA_URL'\), tts\] : \[\]\)\]\)/);
+    assert.match(source, /allowRemote: allowRemoteAi\(env\.getConfig\)/);
 });

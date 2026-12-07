@@ -4,6 +4,7 @@ const { EventEmitter } = require('node:events');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const { applySecondLaunch, displayKeepAwake } = require('../../lib/launch-flags');
+const { PresenceGate, followWindow } = require('../../lib/presence');
 
 // Exercise the actual main-process factory without starting Electron or services.
 // launchMode is 'compact' (no flag), 'fullscreen' (--fullscreen: Nod.ie owns full screen)
@@ -17,6 +18,7 @@ function desktop(launchMode = 'compact', platform = 'linux') {
     const settingsWindow = { setParentWindow(win) { this.parent = win; } };
     const context = vm.createContext({
         launchMode, mainWindow: null, pointerTracker: null, windowMode: null, settingsWindow,
+        presenceGate: new PresenceGate(), followWindow, syncWindowPresence: () => {},
         process: { platform, env: {} }, app: {}, logger: {}, dragTimer: null,
         stopDrag() {}, store: { get() {}, set(key, value) { saved.push([key, value]); } }, showSettings() {},
         globalShortcut: { register: (key, fn) => keys.set(key, fn), unregister: key => keys.delete(key) },
@@ -47,7 +49,8 @@ function desktop(launchMode = 'compact', platform = 'linux') {
                     if (value) { this.bounds = { ...display }; this.emit('resize'); this.emit('enter-full-screen'); } else this.emit('leave-full-screen');
                 },
                 isFullScreen() { return this.nativeFull; },
-                isVisible() { return this.visible; }, isFocused() { return this.focused ?? true; }, isDestroyed() { return this.destroyed; }, isMinimized() { return false; },
+                isVisible() { return this.visible; }, isFocused() { return this.focused ?? true; }, isDestroyed() { return this.destroyed; }, isMinimized() { return Boolean(this.minimized); },
+                minimize() { this.minimized = true; this.emit('minimize'); }, restore() { this.minimized = false; this.emit('restore'); },
                 show() { this.visible = true; this.emit('show'); }, hide() { this.visible = false; this.emit('hide'); }, focus() { this.focused = true; },
                 destroy() { assert.fail('Mode changes must never destroy the window'); }
             });
@@ -237,4 +240,59 @@ test('tray menu and notification open plain Settings, never passing Electron obj
     const source = require('node:fs').readFileSync('main.js', 'utf8');
     assert.doesNotMatch(source, /click:\s*showSettings\b/, 'tray item must not pass its MenuItem as a section');
     assert.doesNotMatch(source, /\.on\('click',\s*showSettings\)/, 'notification click must not pass its event as a section');
+});
+
+// ---- Presence follows her own window (privacy: no live mic or camera when she is not visible) -------
+test('her own window decides presence too: hidden, minimised, tray or destroyed is away; showing her re-evaluates', () => {
+    for (const mode of ['compact', 'fullscreen', 'tv']) {
+        const d = desktop(mode);
+        const gate = d.context.presenceGate, told = [];
+        gate.onChange = value => told.push(value);
+        assert.equal(gate.value, 'away', `${mode}: no window yet is away (fail closed)`);
+        d.create();
+        const win = d.windows[0];
+        assert.equal(gate.value, 'here', `${mode}: a visible window with the launcher here is here`);
+        win.hide();
+        assert.equal(gate.value, 'away', `${mode}: hidden (tray) is away`);
+        win.show();
+        assert.equal(gate.value, 'here', `${mode}: shown again is here`);
+        win.minimize();
+        assert.equal(gate.value, 'away', `${mode}: minimised is away`);
+        win.restore();
+        assert.equal(gate.value, 'here', `${mode}: restored is here`);
+        assert.deepEqual(told, ['here', 'away', 'here', 'away', 'here'], `${mode}: told on every effective change, once each`);
+        win.emit('closed');
+        assert.equal(gate.value, 'away', `${mode}: a destroyed window is away`);
+    }
+});
+
+test('launcher and window are two reasons: either one being away is away; a launcher here behind a hidden window is held', () => {
+    const d = desktop('tv'); d.create();
+    const gate = d.context.presenceGate, win = d.windows[0], told = [];
+    gate.onChange = value => told.push(value);
+    gate.set('away');
+    win.hide(); win.show();
+    assert.equal(gate.value, 'away', 'showing the window never overrides the launcher saying away');
+    win.hide();
+    gate.set('here');
+    assert.equal(gate.value, 'away', 'launcher here while hidden does not reopen the microphone');
+    assert.equal(gate.held, true);
+    win.show();
+    assert.equal(gate.value, 'here', 'the held here applies once she is visible');
+    assert.deepEqual(told, ['away', 'here']);
+});
+
+test('the tray action and closing the window both leave her away (compact)', () => {
+    const d = desktop('compact'); d.create();
+    const gate = d.context.presenceGate, win = d.windows[0];
+    d.context.windowMode.action('tray');
+    assert.equal(gate.value, 'away', 'the spoken "hide to the tray" is away');
+    d.context.windowMode.action('show');
+    assert.equal(gate.value, 'here');
+    d.context.app.isQuitting = false;
+    win.emit('close', { preventDefault() {} });
+    assert.equal(win.visible, false, 'closing hides to the tray');
+    assert.equal(gate.value, 'away', 'closed to the tray is away');
+    d.context.showMain();
+    assert.equal(gate.value, 'here', 'showing her from the tray is here');
 });

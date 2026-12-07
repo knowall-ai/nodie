@@ -207,7 +207,8 @@ test('the guide is hard to trip over: focus, timers, microphone, playback and co
     // Main: reload or crash of the avatar window drops the session; local speech is only transcribed.
     assert.match(main, /for \(const gone of \['did-navigate', 'render-process-gone', 'destroyed'\]\) win\.webContents\.on\(gone, \(\) => enrolment\.cancel\(\)\);/);
     assert.match(main, /voice\.converse\(audio, \{ transcribeOnly: Boolean\(enrolment\.session\) \}\)/);
-    assert.match(fs.readFileSync('lib/local-voice.js', 'utf8'), /if \(transcribeOnly\) return \{ transcript: text, silent: true \};\n\s+const \[speakerObservation, memory\]/, 'no speaker analysis, memory, model turn, reply or history');
+    const localVoiceSource = fs.readFileSync('lib/local-voice.js', 'utf8'), transcribeOnlyAt = localVoiceSource.indexOf('if (transcribeOnly) return { transcript: text, silent: true };');
+    assert.ok(transcribeOnlyAt > 0 && ['this.speakerRecognition?.analyse(', 'this.recall(text)', 'localTurnGate('].every(step => localVoiceSource.indexOf(step) > transcribeOnlyAt), 'no speaker analysis, memory, audio gate, model turn, reply or history');
 });
 
 test('the walk-away timer closes the guide; a key press restarts it', async () => {
