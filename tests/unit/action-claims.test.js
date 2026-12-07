@@ -134,6 +134,24 @@ test('a confirmed change from a write tool lets the reply stand', async () => {
     assert.deepEqual(done.runs, []);
 });
 
+/** A volume fake: reads are "Volume 40%", changes "Volume 50%"; the fast parser never takes the turn. */
+const volumeFake = (applied = []) => ({ voiceCommand: async () => ({ handled: false }), apply: async request => { applied.push(request.action); return request.action === 'get' ? { status: 'ok', say: 'Volume 40%' } : { status: 'done', say: 'Volume 50%' }; } });
+const volumeCall = args => ({ message: { content: '', tool_calls: [{ function: { name: 'set_volume', arguments: args } }] } });
+
+test('set_volume: a confirmed change is acting, a read is the verified line, a refused change still gets the guard', async () => {
+    const applied = [];
+    const up = voiceWith([volumeCall({ action: 'up' })], { volume: volumeFake(applied) });
+    const changed = await turn(up.voice, 'Nodie, turn it up');
+    assert.equal(changed.reply, 'Volume 50%');
+    assert.deepEqual(up.runs, []);
+    const read = voiceWith([volumeCall({ action: 'get' })], { volume: volumeFake(applied) });
+    assert.equal((await turn(read.voice, 'Nodie, what is the volume?')).reply, 'Volume 40%');
+    // Not addressed by name: the change is refused, so "I've turned the volume up." is not true.
+    const refused = voiceWith([volumeCall({ action: 'up' }), { message: { content: "I've turned the volume up." } }], { volume: volumeFake(applied) });
+    assert.equal((await turn(refused.voice, 'turn the volume up please')).reply, NOT_DONE);
+    assert.deepEqual(applied, ['up', 'get'], 'the refused change never ran');
+});
+
 test('a claim-like reply to a question that asked for nothing is left alone (general advice, descriptions)', async () => {
     for (const [ask, reply] of [['What helps concentration?', 'Playing chess improves concentration.'], ['How can we save energy?', 'Turning off unused lights saves energy.'], ["What's on?", 'Bluey is now playing on the TV.'], ['How was the match?', 'Done and dusted, a great win.']]) {
         const { voice, runs } = voiceWith([said(reply)]);
