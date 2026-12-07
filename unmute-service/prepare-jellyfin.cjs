@@ -9,7 +9,9 @@ const { loadConfig } = require('./jellyfin-core.cjs');
 function jellyfinMcpServers(getConfig) {
     const file = getConfig('JELLYFIN_CONFIG_PATH');
     if (!file) return {};
-    const config = loadConfig(file);
+    let config;
+    try { config = loadConfig(file); }
+    catch (error) { throw new Error(`Jellyfin credentials at JELLYFIN_CONFIG_PATH could not be used (${error.code || 'unreadable'}; need a chmod-600 JSON file with url and apiKey); fix or unset it. mcp.json was not changed.`); }
     const url = new URL(config.url);
     if (['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)) url.hostname = getConfig('JELLYFIN_DOCKER_HOST', 'host.docker.internal');
     const env = { JELLYFIN_URL: url.toString().replace(/\/$/, ''), JELLYFIN_API_KEY: config.apiKey, ...(config.userId ? { JELLYFIN_USER_ID: config.userId } : {}) };

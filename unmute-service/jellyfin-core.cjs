@@ -50,7 +50,7 @@ function configFromEnv(env = process.env) {
 
 function clean(value, max) {
     if (value == null) return undefined;
-    const text = String(value).replace(/[\u0000-\u001f\u007f<>]/g, ' ').replace(/\s+/g, ' ').trim();
+    const text = String(value).replace(/[\u0000-\u001f\u007f<>]/g, ' ').replace(/[​-‏‪-‮⁦-⁩﻿]/g, '').replace(/\s+/g, ' ').trim();
     if (!text) return undefined;
     return text.length > max ? text.slice(0, max - 1).trimEnd() + '…' : text;
 }
@@ -92,33 +92,42 @@ function bounded(result) {
 }
 
 const text = (max, description) => ({ type: 'string', minLength: 1, maxLength: max, ...(description ? { description } : {}) });
+const TYPE = { type: 'string', enum: ['movie', 'series', 'episode', 'music', 'any'] };
 const TOOLS = [
-    { name: 'search_library', description: 'Search our Jellyfin media library ("have we got Inception?") by title words, actor or other person, genre or year, optionally limited to movies, series, episodes or music. Read-only. An empty result means no match in the library.', inputSchema: { type: 'object', properties: { query: text(100, 'Title or keywords'), person: text(80, 'Actor, director or other person'), genre: text(40), year: { type: 'integer', minimum: 1880, maximum: 2100 }, type: { type: 'string', enum: ['movie', 'series', 'episode', 'music', 'any'] } }, additionalProperties: false } },
-    { name: 'recently_added', description: 'List what was recently added to our Jellyfin library, optionally only movies, series, episodes or music. Read-only.', inputSchema: { type: 'object', properties: { type: { type: 'string', enum: ['movie', 'series', 'episode', 'music', 'any'] } }, additionalProperties: false } },
-    { name: 'watch_history', description: 'Jellyfin viewing activity for the configured household user. list "continue" = partly watched items to resume; list "last" = most recently finished items ("what did we watch last?"). Read-only.', inputSchema: { type: 'object', properties: { list: { type: 'string', enum: ['continue', 'last'] } }, required: ['list'], additionalProperties: false } },
-    { name: 'media_details', description: 'Details of one Jellyfin item: year, runtime, rating, short overview and top cast. Pass itemId from an earlier result, or a title.', inputSchema: { type: 'object', properties: { itemId: { type: 'string', pattern: '^[0-9a-fA-F-]{32,36}$' }, title: text(100) }, additionalProperties: false } },
-    { name: 'play_media', description: 'Use when someone asks to play or watch something from Jellyfin. Finds the item and prepares a hand-off only: you cannot start playback yet. Say it will be playable via Sofa later; never claim it is playing.', inputSchema: { type: 'object', properties: { itemId: { type: 'string', pattern: '^[0-9a-fA-F-]{32,36}$' }, title: text(100) }, additionalProperties: false } }
+    { name: 'search_library', description: 'Search our Jellyfin media library ("have we got Inception?", "what films have we got?") by title words, actor or other person, genre, year and/or type. Read-only. An empty result means no match; total is the library-wide count of matches.', inputSchema: { type: 'object', properties: { query: text(100, 'Title or keywords'), person: text(80, 'Actor, director or other person'), genre: text(40), year: { type: 'integer', minimum: 1880, maximum: 2100 }, type: TYPE }, additionalProperties: false } },
+    { name: 'media_lists', description: 'Jellyfin lists. list "recent" = recently added to the library (optional type); "continue" = partly watched items to resume; "last" = most recently finished ("what did we watch last?"). Read-only.', inputSchema: { type: 'object', properties: { list: { type: 'string', enum: ['recent', 'continue', 'last'] }, type: TYPE }, required: ['list'], additionalProperties: false } },
+    { name: 'media_details', description: 'Details of one Jellyfin item by title: year, runtime, rating, short overview and top cast.', inputSchema: { type: 'object', properties: { title: text(100) }, required: ['title'], additionalProperties: false } },
+    { name: 'play_media', description: 'Use when someone asks to play or watch something from Jellyfin. Finds the title and prepares a hand-off only: you cannot start playback yet. Say it will be playable via Sofa later; never claim it is playing.', inputSchema: { type: 'object', properties: { title: text(100) }, required: ['title'], additionalProperties: false } }
 ];
 const TOOL_NAMES = new Set(TOOLS.map(t => t.name));
 
-/** Strict argument validation mirroring the JSON schemas (models sometimes send extras). */
+/** Tolerate small-model habits before strict validation: drop null/blank optional fields, accept a "2010" year. */
+function normaliseArgs(args) {
+    if (!args || typeof args !== 'object' || Array.isArray(args)) return args;
+    const out = {};
+    for (const [key, value] of Object.entries(args)) {
+        if (value === null || value === undefined || (typeof value === 'string' && !value.trim())) continue;
+        out[key] = key === 'year' && typeof value === 'string' && /^\d{4}$/.test(value.trim()) ? Number(value.trim()) : value;
+    }
+    return out;
+}
+
+/** Strict argument validation mirroring the JSON schemas; unknown and inherited keys are rejected. */
 function validArgs(name, args) {
     const tool = TOOLS.find(t => t.name === name);
     if (!tool || !args || typeof args !== 'object' || Array.isArray(args)) return false;
     const props = tool.inputSchema.properties;
-    for (const [key, value] of Object.entries(args)) {
-        const schema = props[key];
-        if (!schema) return false;
+    for (const key of Reflect.ownKeys(args)) {
+        if (typeof key !== 'string' || !Object.hasOwn(props, key)) return false;
+        const schema = props[key], value = args[key];
         if (schema.type === 'integer' && (!Number.isInteger(value) || value < schema.minimum || value > schema.maximum)) return false;
         if (schema.type === 'string') {
             if (typeof value !== 'string' || !value.trim() || value.length > (schema.maxLength || 100)) return false;
             if (schema.enum && !schema.enum.includes(value)) return false;
-            if (schema.pattern && !(new RegExp(schema.pattern).test(value) && ID.test(normaliseId(value)))) return false;
         }
     }
-    for (const key of tool.inputSchema.required || []) if (!(key in args)) return false;
-    if (name === 'search_library' && !['query', 'person', 'genre', 'year'].some(k => k in args)) return false;
-    if (['media_details', 'play_media'].includes(name) && !('itemId' in args) && !('title' in args)) return false;
+    for (const key of tool.inputSchema.required || []) if (!Object.hasOwn(args, key)) return false;
+    if (name === 'search_library' && !['query', 'person', 'genre', 'year', 'type'].some(k => Object.hasOwn(args, k))) return false;
     return true;
 }
 
@@ -161,21 +170,18 @@ function createJellyfin({ config, fetchImpl = fetch, timeoutMs = 4000, onHandoff
     const items = data => (Array.isArray(data) ? data : Array.isArray(data?.Items) ? data.Items : []).map(summary).filter(Boolean);
     const typesFor = type => (TYPES[type] || ALL_TYPES).join(',');
 
-    async function find(cfg, args, limit, signal) {
+    async function find(cfg, args, limit, signal, withTotal = false) {
         const params = { Recursive: true, IncludeItemTypes: typesFor(args.type), Limit: limit, Fields: 'ProductionYear', EnableImages: false, userId: cfg.userId,
             searchTerm: args.query?.trim(), person: args.person?.trim(), genres: args.genre?.trim(), years: args.year };
         if (!params.searchTerm) Object.assign(params, { SortBy: 'SortName', SortOrder: 'Ascending' });
-        return items(await request(cfg, '/Items', params, signal));
+        const data = await request(cfg, '/Items', params, signal);
+        return withTotal ? { results: items(data), total: data?.TotalRecordCount } : items(data);
     }
     async function detailRecord(cfg, id, signal) {
         const data = await request(cfg, '/Items', { ids: id, Fields: 'ProductionYear,Overview,People,Genres,CommunityRating,OfficialRating', EnableImages: false, userId: cfg.userId }, signal);
         return Array.isArray(data?.Items) ? data.Items[0] : undefined;
     }
     async function resolve(cfg, args, signal) {
-        if (args.itemId) {
-            const raw = await detailRecord(cfg, normaliseId(args.itemId), signal);
-            return { item: summary(raw), raw };
-        }
         const found = await find(cfg, { query: args.title }, 5, signal);
         const wanted = args.title.trim().toLowerCase();
         const exact = found.filter(i => i.name.toLowerCase() === wanted);
@@ -186,17 +192,18 @@ function createJellyfin({ config, fetchImpl = fetch, timeoutMs = 4000, onHandoff
 
     const handlers = {
         async search_library(cfg, args, signal) {
-            const results = await find(cfg, args, 6, signal);
-            return { status: 'ok', results, ...(results.length ? {} : { note: 'No matching items in the library.' }) };
+            const { results, total } = await find(cfg, args, 6, signal, true);
+            return { status: 'ok', ...(Number.isInteger(total) ? { total } : {}), results, ...(results.length ? {} : { note: 'No matching items in the library.' }) };
         },
-        async recently_added(cfg, args, signal) {
+        async recent(cfg, args, signal) {
             const common = { IncludeItemTypes: typesFor(args.type), Limit: 6, Fields: 'ProductionYear', EnableImages: false };
             const data = cfg.userId
                 ? await firstRoute(cfg, [['/Items/Latest', { ...common, userId: cfg.userId, GroupItems: true }], [`/Users/${cfg.userId}/Items/Latest`, { ...common, GroupItems: true }]], signal)
                 : await request(cfg, '/Items', { ...common, Recursive: true, SortBy: 'DateCreated', SortOrder: 'Descending' }, signal);
-            return { status: 'ok', results: items(data).slice(0, 6) };
+            return { status: 'ok', list: 'recent', results: items(data).slice(0, 6) };
         },
-        async watch_history(cfg, args, signal) {
+        async media_lists(cfg, args, signal) {
+            if (args.list === 'recent') return handlers.recent(cfg, args, signal);
             if (!cfg.userId) return { status: 'not-configured', reason: 'No Jellyfin user is configured, so viewing history is unavailable.' };
             const common = { Limit: 5, Fields: 'ProductionYear', EnableImages: false, Recursive: true, IncludeItemTypes: 'Movie,Episode' };
             const data = args.list === 'continue'
@@ -206,9 +213,9 @@ function createJellyfin({ config, fetchImpl = fetch, timeoutMs = 4000, onHandoff
             return { status: 'ok', list: args.list, results, ...(results.length ? {} : { note: args.list === 'continue' ? 'Nothing is partly watched.' : 'No watched items recorded.' }) };
         },
         async media_details(cfg, args, signal) {
-            const { item, raw, alternatives } = await resolve(cfg, args, signal);
+            const { item, alternatives } = await resolve(cfg, args, signal);
             if (!item) return { status: 'ok', item: null, note: 'No matching item in the library.' };
-            const full = raw || await detailRecord(cfg, item.id, signal) || {};
+            const full = await detailRecord(cfg, item.id, signal) || {};
             const detail = { ...item };
             if (Number.isFinite(full.RunTimeTicks) && full.RunTimeTicks > 0) detail.runtimeMinutes = Math.round(full.RunTimeTicks / 600_000_000);
             if (typeof full.CommunityRating === 'number') detail.rating = Math.round(full.CommunityRating * 10) / 10;
@@ -232,7 +239,8 @@ function createJellyfin({ config, fetchImpl = fetch, timeoutMs = 4000, onHandoff
     const REASONS = { 'not-configured': 'Jellyfin is not set up on this device.', 'not-private': 'Jellyfin credentials file must be private (chmod 600).', 'invalid-config': 'Jellyfin settings are invalid.', auth: 'Jellyfin rejected the API key.', 'not-found': 'Jellyfin does not support this request.' };
     /** Run one tool. Always resolves to a bounded, untrusted-framed object; never throws or leaks the key. */
     async function call(name, args, { signal } = {}) {
-        if (!TOOL_NAMES.has(name) || !validArgs(name, args)) return bounded({ status: 'invalid', reason: 'Unsupported Jellyfin request.' });
+        args = normaliseArgs(args);
+        if (!TOOL_NAMES.has(name) || !validArgs(name, args)) return bounded({ status: 'invalid', reason: 'Unsupported Jellyfin request.', note: 'Do not guess what is in the library.' });
         try {
             const cfg = settings();
             return bounded(await handlers[name](cfg, args, signal));
@@ -244,4 +252,4 @@ function createJellyfin({ config, fetchImpl = fetch, timeoutMs = 4000, onHandoff
     return { call, tools: TOOLS, handles: name => TOOL_NAMES.has(name) };
 }
 
-module.exports = { DEFAULT_CONFIG_PATH, TOOLS, TRUST, MAX_OUTPUT, JellyfinError, createJellyfin, loadConfig, configFromEnv, validConfig, validArgs, summary, overview, bounded, playbackHandoff };
+module.exports = { DEFAULT_CONFIG_PATH, TOOLS, TRUST, MAX_OUTPUT, JellyfinError, createJellyfin, loadConfig, configFromEnv, validConfig, validArgs, normaliseArgs, summary, overview, bounded, playbackHandoff };

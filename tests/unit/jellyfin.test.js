@@ -5,7 +5,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { privateTempDir } = require('../helpers/private-file.cjs');
 const core = require('../../unmute-service/jellyfin-core.cjs');
-const { createJellyfin, loadConfig, configFromEnv, validArgs, TOOLS, MAX_OUTPUT } = core;
+const { createJellyfin, loadConfig, configFromEnv, validArgs, normaliseArgs, TOOLS, MAX_OUTPUT } = core;
 const { createJellyfinServer } = require('../../unmute-service/jellyfin-readonly.cjs');
 const { jellyfinMcpServers } = require('../../unmute-service/prepare-jellyfin.cjs');
 const { createJellyfinSkill } = require('../../lib/jellyfin');
@@ -48,16 +48,40 @@ test('config must be owner-only, well formed and is never echoed in errors', t =
     assert.equal(configFromEnv({ JELLYFIN_URL: 'http://host.docker.internal:8096', JELLYFIN_API_KEY: KEY }).url, 'http://host.docker.internal:8096');
 });
 
-test('arguments are validated strictly against the tool schemas', () => {
-    assert.deepEqual(TOOLS.map(t => t.name), ['search_library', 'recently_added', 'watch_history', 'media_details', 'play_media']);
+test('arguments are validated strictly against the tool schemas, including inherited keys', () => {
+    assert.deepEqual(TOOLS.map(t => t.name), ['search_library', 'media_lists', 'media_details', 'play_media']);
+    assert.ok(TOOLS.every(t => !('itemId' in t.inputSchema.properties)));
     assert.equal(validArgs('search_library', { query: 'Inception' }), true);
     assert.equal(validArgs('search_library', { person: 'Jane Example', type: 'movie', year: 2010 }), true);
+    assert.equal(validArgs('search_library', { type: 'movie' }), true);
     for (const args of [{}, { query: '' }, { query: 'x'.repeat(101) }, { query: 'x', delete: true }, { year: '2010' }, { query: 'x', type: 'book' }, null, []]) assert.equal(validArgs('search_library', args), false);
-    assert.equal(validArgs('watch_history', {}), false);
-    assert.equal(validArgs('watch_history', { list: 'continue' }), true);
+    for (const key of ['constructor', 'toString', 'hasOwnProperty']) assert.equal(validArgs('search_library', { query: 'x', [key]: 1 }), false, key);
+    assert.equal(validArgs('search_library', JSON.parse('{"query":"x","__proto__":{"polluted":1}}')), false);
+    assert.equal(validArgs('media_lists', {}), false);
+    assert.equal(validArgs('media_lists', { list: 'recent', type: 'movie' }), true);
     assert.equal(validArgs('play_media', {}), false);
-    assert.equal(validArgs('play_media', { itemId: '../Users' }), false);
-    assert.equal(validArgs('play_media', { itemId: ID1 }), true);
+    assert.equal(validArgs('play_media', { itemId: '11111111111111111111111111111111' }), false);
+    assert.equal(validArgs('play_media', { title: 'Inception' }), true);
+});
+
+test('small-model argument habits are normalised before validation, unknown keys still rejected', async () => {
+    assert.deepEqual(normaliseArgs({ year: '2010' }), { year: 2010 });
+    assert.deepEqual(normaliseArgs({ query: 'Inception', person: '', genre: '  ', type: 'any' }), { query: 'Inception', type: 'any' });
+    assert.deepEqual(normaliseArgs({ query: 'x', year: null }), { query: 'x' });
+    assert.deepEqual(normaliseArgs({ title: 'Inception', itemId: '' }), { title: 'Inception' });
+    assert.deepEqual(normaliseArgs({ year: '20100' }), { year: '20100' });
+    const { impl, calls } = fakeFetch([['/Items', { TotalRecordCount: 243, Items: [movie(ID1, 'Inception')] }]]);
+    const jellyfin = createJellyfin({ config: cfg, fetchImpl: impl });
+    for (const args of [{ year: '2010' }, { query: 'Inception', person: '', genre: '', type: 'any' }, { query: 'x', year: null }])
+        assert.equal((await jellyfin.call('search_library', args)).status, 'ok', JSON.stringify(args));
+    assert.equal(calls[0].url.searchParams.get('years'), '2010');
+    assert.equal((await jellyfin.call('media_details', { title: 'Inception', itemId: '' })).status, 'ok');
+    const films = await jellyfin.call('search_library', { type: 'movie' });
+    assert.equal(films.total, 243);
+    assert.equal(calls.at(-1).url.searchParams.get('IncludeItemTypes'), 'Movie');
+    const invalid = await jellyfin.call('search_library', { query: 'x', sql: '' + 'drop' });
+    assert.equal(invalid.status, 'invalid');
+    assert.match(invalid.note, /Do not guess what is in the library/);
 });
 
 test('search sends the key only in the Authorization header and returns short untrusted results', async () => {
@@ -89,29 +113,31 @@ test('results stay within the voice context budget and sanitise injected markup'
     assert.ok(JSON.stringify(result).length <= MAX_OUTPUT);
     assert.equal(result.truncated, true);
     assert.ok(result.results.every(r => !/[<>]/.test(r.name) && r.name.length <= 120));
+    const bidi = await createJellyfin({ config: cfg, fetchImpl: fakeFetch([['/Items', { Items: [movie(ID1, 'Evil\u202eTitle\u200b')] }]]).impl }).call('search_library', { query: 'x' });
+    assert.equal(bidi.results[0].name, 'EvilTitle');
 });
 
 test('recently added uses the per-user Latest route and falls back across Jellyfin versions', async () => {
     const latest = fakeFetch([[`/Users/${USER}/Items/Latest`, [movie(ID1, 'New Film')]]]);
-    const result = await createJellyfin({ config: cfg, fetchImpl: latest.impl }).call('recently_added', { type: 'movie' });
+    const result = await createJellyfin({ config: cfg, fetchImpl: latest.impl }).call('media_lists', { list: 'recent', type: 'movie' });
     assert.deepEqual(latest.calls.map(c => c.url.pathname), ['/Items/Latest', `/Users/${USER}/Items/Latest`]);
     assert.equal(result.results[0].name, 'New Film');
     const noUser = fakeFetch([['/Items', { Items: [movie(ID1, 'Added')] }]]);
-    await createJellyfin({ config: { ...cfg, userId: undefined }, fetchImpl: noUser.impl }).call('recently_added', {});
+    await createJellyfin({ config: { ...cfg, userId: undefined }, fetchImpl: noUser.impl }).call('media_lists', { list: 'recent' });
     assert.equal(noUser.calls[0].url.searchParams.get('SortBy'), 'DateCreated');
 });
 
 test('watch history needs a configured user and reports continue-watching and last-watched', async () => {
-    const noUser = await createJellyfin({ config: { ...cfg, userId: undefined }, fetchImpl: async () => { throw new Error('should not fetch'); } }).call('watch_history', { list: 'last' });
+    const noUser = await createJellyfin({ config: { ...cfg, userId: undefined }, fetchImpl: async () => { throw new Error('should not fetch'); } }).call('media_lists', { list: 'last' });
     assert.equal(noUser.status, 'not-configured');
     const { impl, calls } = fakeFetch([
         [`/Users/${USER}/Items/Resume`, { Items: [movie(ID1, 'Half Watched', { UserData: { PlayedPercentage: 42.4 } })] }],
         [`/Users/${USER}/Items`, { Items: [] }]
     ]);
     const jellyfin = createJellyfin({ config: cfg, fetchImpl: impl });
-    const resume = await jellyfin.call('watch_history', { list: 'continue' });
+    const resume = await jellyfin.call('media_lists', { list: 'continue' });
     assert.deepEqual(resume.results, [{ id: ID1, name: 'Half Watched', type: 'movie', year: 2010, percentWatched: 42 }]);
-    const last = await jellyfin.call('watch_history', { list: 'last' });
+    const last = await jellyfin.call('media_lists', { list: 'last' });
     assert.equal(calls[1].url.searchParams.get('SortBy'), 'DatePlayed');
     assert.equal(calls[1].url.searchParams.get('Filters'), 'IsPlayed');
     assert.equal(last.note, 'No watched items recorded.');
@@ -129,7 +155,6 @@ test('details give year, runtime, rating, trimmed overview and top five cast', a
     assert.deepEqual(result.item.genres, ['Action', 'Sci-Fi', 'Thriller']);
     assert.ok(result.item.overview.length <= 281);
     assert.equal(result.alternatives, undefined);
-    await jellyfin.call('media_details', { itemId: ID1 });
     assert.equal(calls.at(-1).url.searchParams.get('ids'), ID1);
 });
 
@@ -150,12 +175,16 @@ test('play returns a Sofa hand-off suggestion and never controls playback', asyn
 test('failures become short spoken-safe states without leaking the key', async () => {
     const auth = await createJellyfin({ config: cfg, fetchImpl: async () => new Response('', { status: 401 }) }).call('search_library', { query: 'x' });
     assert.equal(auth.reason, 'Jellyfin rejected the API key.');
-    const down = await createJellyfin({ config: cfg, fetchImpl: async () => { throw new Error(`connect ECONNREFUSED ${KEY}`); } }).call('recently_added', {});
+    const down = await createJellyfin({ config: cfg, fetchImpl: async () => { throw new Error(`connect ECONNREFUSED ${KEY}`); } }).call('media_lists', { list: 'recent' });
     assert.equal(down.status, 'unavailable');
-    const missing = await createJellyfin({ config: () => loadConfig('/nonexistent/jellyfin.json'), fetchImpl: fetch }).call('recently_added', {});
+    const missing = await createJellyfin({ config: () => loadConfig('/nonexistent/jellyfin.json'), fetchImpl: fetch }).call('media_lists', { list: 'recent' });
     assert.equal(missing.reason, 'Jellyfin is not set up on this device.');
     for (const r of [auth, down, missing]) assert.ok(!JSON.stringify(r).includes(KEY));
     assert.equal((await createJellyfin({ config: cfg }).call('delete_item', {})).status, 'invalid');
+    const huge = await createJellyfin({ config: cfg, fetchImpl: async () => new Response('x'.repeat(2_000_001)) }).call('search_library', { query: 'x' });
+    assert.equal(huge.status, 'unavailable');
+    const redirected = await createJellyfin({ config: cfg, fetchImpl: async (_url, options) => { assert.equal(options.redirect, 'error'); throw new TypeError('redirect mode is error'); } }).call('search_library', { query: 'x' });
+    assert.equal(redirected.status, 'unavailable');
 });
 
 test('MCP bridge lists the read-only tools and returns bounded JSON text', async () => {
@@ -183,6 +212,7 @@ test('Unmute MCP config is opt-in and routes loopback Jellyfin through the Docke
     assert.deepEqual(jellyfin, { command: 'node', args: ['/app/nodie/jellyfin-readonly.cjs'], env: { JELLYFIN_URL: 'http://host.docker.internal:8096', JELLYFIN_API_KEY: KEY, JELLYFIN_USER_ID: USER } });
     settings.JELLYFIN_DOCKER_HOST = 'jellyfin';
     assert.equal(jellyfinMcpServers((k, d) => settings[k] ?? d).jellyfin.env.JELLYFIN_URL, 'http://jellyfin:8096');
+    if (process.platform !== 'win32') { fs.chmodSync(file, 0o644); assert.throws(() => jellyfinMcpServers((k, d) => settings[k] ?? d), e => /Jellyfin credentials/.test(e.message) && /not-private/.test(e.message) && !e.message.includes(KEY)); }
 });
 
 test('local voice offers Jellyfin tools only when configured and feeds results back for the spoken reply', async t => {
