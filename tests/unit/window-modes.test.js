@@ -178,7 +178,7 @@ test('repeated second launches retain the renderer and a single blocker in every
 // showSettings(): the desktop window is unchanged; the full-screen modes get a right-hand side panel.
 function settings(launchMode) {
     const source = fs.readFileSync(require.resolve('../../main'), 'utf8');
-    const factory = source.slice(source.indexOf('    function showSettings()'), source.indexOf('    function shortcuts()'));
+    const factory = source.slice(source.indexOf('    // Sections Nod.ie may open Settings at'), source.indexOf('    function shortcuts()'));
     // Nod.ie full screen on the second of two 4K displays.
     const displays = [{ workArea: { x: 0, y: 0, width: 3840, height: 2100 } }, { workArea: { x: 3840, y: 0, width: 3840, height: 2160 } }];
     const matched = [], created = [];

@@ -69,13 +69,15 @@ test('settings presentation IPC restricts the sender and returns a whitelisted l
     const sender = win => ({ sender: win.webContents, senderFrame: win.webContents.mainFrame });
     for (const launchMode of ['compact', 'fullscreen', 'tv']) {
         const handlers = new Map();
-        const context = vm.createContext({ launchMode, sofaAppearance: { theme: null, background: null }, settingsWindow, mainWindow, path, pathToFileURL, __dirname: dirname, ipcMain: { handle: (name, handler) => handlers.set(name, handler) } });
+        const context = vm.createContext({ pendingSettingsSection: launchMode === 'tv' ? 'faces' : null, launchMode, sofaAppearance: { theme: null, background: null }, settingsWindow, mainWindow, path, pathToFileURL, __dirname: dirname, ipcMain: { handle: (name, handler) => handlers.set(name, handler) } });
         vm.runInContext(source.slice(source.indexOf('    const isLocalFrame ='), source.indexOf('    function secureWindow(')), context);
         vm.runInContext(source.split('\n').find(line => line.includes("handle('settings-presentation'")), context);
         const handler = handlers.get('settings-presentation');
         const result = handler(sender(settingsWindow));
         assert.equal(result.layout, launchMode === 'compact' ? 'desktop' : 'tv');
         assert.equal(result.panel, launchMode !== 'compact', 'full-screen modes show settings as a side panel');
+        assert.equal(result.section, launchMode === 'tv' ? 'faces' : null, 'a pending section is handed over once');
+        assert.equal(handler(sender(settingsWindow)).section, null, 'and then cleared');
         assert.throws(() => handler(sender(mainWindow)), /Untrusted IPC sender/);
         assert.throws(() => handler({ ...sender(settingsWindow), senderFrame: { url: 'https://example.com' } }), /Untrusted IPC sender/);
     }

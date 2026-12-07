@@ -57,8 +57,16 @@ function start() {
         win.loadFile(file);
         return win;
     }
-    function showSettings() {
-        if (settingsWindow && !settingsWindow.isDestroyed()) return settingsWindow.focus();
+    // Sections Nod.ie may open Settings at (her spoken "add my voice/face" command).
+    const SETTINGS_SECTIONS = ['voices', 'faces'];
+    let pendingSettingsSection = null;
+    function showSettings(section = null) {
+        if (section !== null && !SETTINGS_SECTIONS.includes(section)) throw new Error('Unknown settings section');
+        if (settingsWindow && !settingsWindow.isDestroyed()) {
+            if (section) settingsWindow.webContents.send('settings-section', section);
+            return settingsWindow.focus();
+        }
+        pendingSettingsSection = section;
         const tv = launchMode !== 'compact';
         // Full-screen modes: a right-hand side panel on Nod.ie's display (Sofa's detail-panel look),
         // not a second full-screen window, so she stays visible. As her child (transient) window it
@@ -86,9 +94,9 @@ function start() {
     }
     handle('window-action', value => windowMode.action(value));
     handle('get-config', config);
-    handle('open-settings', () => { showSettings(); return { status: 'opened' }; });
+    handle('open-settings', section => { showSettings(section ?? null); return { status: 'opened' }; });
     // Both full-screen modes get the remote-friendly settings layout; only --tv follows Sofa's look.
-    handle('settings-presentation', () => ({ layout: launchMode === 'compact' ? 'desktop' : 'tv', panel: launchMode !== 'compact', sofa: launchMode === 'tv' ? sofaAppearance : null }), true);
+    handle('settings-presentation', () => { const section = pendingSettingsSection; pendingSettingsSection = null; return { layout: launchMode === 'compact' ? 'desktop' : 'tv', panel: launchMode !== 'compact', sofa: launchMode === 'tv' ? sofaAppearance : null, section }; }, true);
     handle('diagnostics-status', () => diagnostics.status());
     const streamLips = new (require('./lib/streaming-lip-sync').StreamingLipSync)({ url: env.getConfig('LOCAL_LIP_SYNC_URL'), enabled: () => config().AVATAR_ENABLED });
     handle('lip-segment', (audio, trim) => streamLips.render(audio, undefined, trim));

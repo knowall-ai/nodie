@@ -13,6 +13,9 @@ function addressedIntent(text) {
     if(/^(?:(?:exit|leave|close|come out of) full ?screen(?: mode)?|(?:go|switch|return) (?:back )?to (?:the )?(?:small|compact|floating|windowed)(?: mode| view| avatar)?|make yourself smaller|shrink yourself)$/.test(request))return 'restore';
     if(/^(?:(?:go|enter|switch to|open in) full ?screen(?: mode)?|(?:maximi[sz]e|expand)(?: yourself)?|fill (?:the |my )?screen|make yourself (?:bigger|full ?screen))$/.test(request))return 'fullscreen';
     if(/^(?:minimi[sz]e(?: yourself)?|hide(?: yourself)?|(?:go|move) (?:to|into) (?:the )?(?:system )?tray)$/.test(request))return 'tray';
+    if(/^(?:open|show)(?: me)?(?: (?:your|the))? settings$/.test(request))return 'settings';
+    if(/^(?:(?:add|create|set up|enrol+|register)(?: (?:a|my|me a))? (?:voice|speaker)(?: profile)?|(?:learn|remember) (?:my|what i sound like|how i sound)(?: voice)?|open (?:the )?(?:people|voice|voices|speaker)(?: settings)?|add me)$/.test(request))return 'settings-voices';
+    if(/^(?:(?:add|create|set up|enrol+|register)(?: (?:a|my|me a))? face(?: profile)?|(?:learn|remember) (?:my face|what i look like)|open (?:the )?faces?(?: settings)?)$/.test(request))return 'settings-faces';
     if(/^(?:open(?: yourself)?|show yourself|come back|reappear|bring yourself back)$/.test(request))return 'show';
     return null;
 }
@@ -27,6 +30,10 @@ class SpokenControls {
         const intent=addressedIntent(text);if(!intent)return false;
         const r=this.renderer;
         if(intent==='speaker-off'||intent==='speaker-on')r.controls.setSpeakerMuted(intent==='speaker-off');
+        else if(intent.startsWith('settings')){
+            if(!window.nodie?.openSettings)return false;
+            await window.nodie.openSettings(intent==='settings'?null:intent.slice('settings-'.length));
+        }
         else if(intent==='mic-off'){
             if(r.localVoice){r.localVoice.listeningEnabled=false;r.localVoice.releaseMicrophone();}
             else {r.state.isMuted=true;r.stopMicrophone();}

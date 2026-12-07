@@ -76,6 +76,14 @@
         decorate(presentation);
         show(0);
         items[0].focus();
+        // Opened by voice ("Nodie, add my voice"): go straight into that section.
+        const SECTION_TITLES = { voices: 'People', faces: 'People — faces' };
+        const openAt = key => {
+            const index = sections.findIndex(section => section.querySelector('h2')?.textContent.trim() === SECTION_TITLES[key]);
+            if (index >= 0) { show(index); enterSection(); }
+        };
+        if (presentation.section) openAt(presentation.section);
+        api.onSettingsSection?.(openAt);
         document.addEventListener('keydown', onKey, true);
         document.addEventListener('click', guard, true);
         document.addEventListener('focusin', event => { if (sections[active]?.contains(event.target)) lastInPane = event.target; });
