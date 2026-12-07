@@ -5,6 +5,11 @@ with each new turn. A lightning_summary answer was given only to someone allowed
 every later turn its tool result and the reply that followed are replaced by a placeholder, and a
 rule says amounts from earlier turns must not be repeated without a fresh lightning_summary call
 (which checks who is asking again). The current turn's own result is kept, so it can be answered.
+
+It runs on the raw chat history, before Unmute's preprocessing merges neighbouring messages of the same
+role (a tool call with no text leaves the question and its result side by side), via
+opener_context.preprocessed; and again on the merged messages (prepare-backend.py), which then finds
+nothing left to remove.
 """
 import re
 
@@ -40,6 +45,6 @@ def lightning_messages(messages):
             redacting = True
         elif redacting and message.get('role') == 'assistant' and isinstance(message.get('content'), str) and message['content'].strip():
             message['content'] = REPLY_PLACEHOLDER
-    if result and result[0].get('role') == 'system' and isinstance(result[0].get('content'), str):
+    if result and result[0].get('role') == 'system' and isinstance(result[0].get('content'), str) and RULE not in result[0]['content']:
         result[0]['content'] += RULE
     return result

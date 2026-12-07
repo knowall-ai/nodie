@@ -46,4 +46,30 @@ class LightningContextTests(unittest.TestCase):
         override=(Path(__file__).resolve().parents[1]/'unmute-service/compose.override.yml').read_text()
         self.assertIn('lightning_context.py:/app/unmute/lightning_context.py:ro',override)
 
+    def test_the_real_pipeline_redacts_before_preprocessing_merges_the_result_into_the_question(self):
+        # Upstream preprocessing drops the empty tool-call message, so the question and its result are
+        # neighbouring user messages and merge into one; then the reply, or with a silent reply the next question.
+        import sys
+        sys.path.insert(0,str(Path(__file__).resolve().parent))
+        try:
+            import test_opener_context as fixtures
+        finally:
+            sys.path.pop(0)
+        for reply in ('You have 1,400,321 sats confirmed on chain.',''):
+            history=self.owner_turn()[:4]+[{'role':'assistant','content':reply},{'role':'user','content':'Repeat that'}]
+            merged=fixtures.upstream_preprocess(history)
+            self.assertTrue(any('1400321' in m['content'] for m in merged),'the merge this guards against')
+            self.assertTrue(any(m['content'].startswith('Nodie') and 'TOOL RESULT' in m['content'] for m in merged),'merged into the question')
+            self.assertEqual(m.lightning_messages(merged),merged,'after the merge the filter alone cannot see it')
+            out=fixtures.opener.preprocessed(fixtures.Chatbot(history))
+            out=m.lightning_messages(out)
+            text=json.dumps(out)
+            self.assertNotIn('1400321',text,reply);self.assertNotIn('1,400,321',text,reply)
+            self.assertEqual(text.count('Lightning amounts (balances'),1,'the rule once')
+            self.assertIn('Repeat that',text)
+            self.assertEqual(history[3]['content'],self.owner_turn()[3]['content'],'the chat history itself is unchanged')
+        # The current turn's own result is kept through the same pipeline.
+        out=fixtures.opener.preprocessed(fixtures.Chatbot(self.owner_turn()[:4]))
+        self.assertIn('1400321',json.dumps(out))
+
 if __name__=='__main__':unittest.main()
