@@ -36,9 +36,10 @@
         let next = null;
         if (memory && memory.to === current && nav.opposite(memory.key) === key && list.includes(memory.from)) next = memory.from;
         else {
-            // Sideways moves never land on a scroll region that contains the current control.
+            // Sideways moves never land on a scroll region that contains the current control, and
+            // from a scroll region they leave it rather than land on a control inside it.
             const sideways = key === 'ArrowLeft' || key === 'ArrowRight';
-            const others = list.filter(el => el !== current && !(sideways && el.contains?.(current)));
+            const others = list.filter(el => el !== current && !(sideways && (el.contains?.(current) || (scrollable(current) && current.contains?.(el)))));
             next = nav.nearest(rect(current), others.map(el => ({ el, rect: rect(el) })), key)?.el || null;
             const target = group(next);
             if (next && target && target !== group(current)) next = list.find(el => group(el) === target) || next;

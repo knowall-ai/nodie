@@ -29,7 +29,7 @@ function setup(options) {
     vm.runInNewContext(fs.readFileSync('modules/debug-stream.js', 'utf8'), context);
     const { DebugStream } = context.module.exports;
     const stream = new DebugStream(options);
-    const row = index => { const li = ids['debug-lines'].children.at(index); return { li, source: li.find('debug-source').textContent, time: li.find('debug-time').textContent, tag: li.find('debug-level'), text: li.find('debug-text').textContent, json: li.find('debug-json')?.textContent }; };
+    const row = index => { const li = ids['debug-lines'].children.at(index); return { li, source: li.find('debug-source').textContent, time: li.find('debug-time').textContent, tag: li.find('debug-level'), text: li.find('debug-text').textContent }; };
     return { DebugStream, stream, ids, row, feed: event => feed(event), tick: ms => { now += ms; }, on: () => ids['control-debug'].listeners.click() };
 }
 
@@ -76,15 +76,23 @@ test('problems are tagged in words: from an explicit level, or read from the sou
     assert.equal(DebugStream.level('Heard', 'it failed with an error'), '', 'spoken words are not a problem report');
     assert.equal(DebugStream.level('Journal', 'calendar: Dentist — reminder (uncertain)'), '');
     assert.equal(DebugStream.level('Net', 'reconnecting in 2 s'), 'warn');
+    assert.equal(DebugStream.level('Warning', 'first audio was late'), 'warn');
+    stream.add('Camera', 'Camera unavailable', { level: 'info' });
+    assert.equal(row(3).li.dataset.level, undefined, "an explicit 'info' switches guessing off");
 });
 
-test('a JSON payload is set apart from the words and re-spaced so it wraps between values', () => {
-    const { DebugStream, stream, row, on } = setup(); on();
-    stream.add('Tool', 'get_weather {"location":"Dublin, IE","hourly":[{"t":"13:00"}],"ok":true}');
-    assert.equal(row(0).li.find('debug-text').text, 'get_weather');
-    assert.equal(row(0).json, '{"location": "Dublin, IE", "hourly": [{"t": "13:00"}], "ok": true}');
-    assert.deepEqual([...DebugStream.split('speaker [Ben] said {not json')], ['speaker [Ben] said {not json', '']);
-    assert.deepEqual([...DebugStream.split('plain words')], ['plain words', '']);
+test('ordinary text is not read as a problem', () => {
+    const { DebugStream } = setup();
+    for (const text of ['0 errors, 0 failures', 'no errors', 'run was error-free', 'Slow cooker left on', 'warning sign on the gate', 'Slow: seen at the door', 'Reconnected'])
+        assert.equal(DebugStream.level('Journal', text), '', text);
+    assert.equal(DebugStream.level('Journal', 'no errors but the upload failed'), 'error');
+});
+
+test('text is shown as it arrives: nothing is parsed or restyled as a payload', () => {
+    const { stream, row, on } = setup(); on();
+    stream.add('Journal', 'calendar: {Dentist} [uncertain] <img onerror=x>');
+    assert.equal(row(0).text, 'calendar: {Dentist} [uncertain] <img onerror=x>');
+    assert.equal(row(0).li.find('debug-text').children.length, 0);
 });
 
 test('the log follows the newest row unless it has focus; Clear empties it; old rows are dropped', () => {
@@ -105,5 +113,11 @@ test('the panel markup keeps what remote navigation and the module rely on', () 
     assert.match(html, /<aside id="debug-stream" aria-label="Live debug stream" tabindex="-1" data-remote-scroll hidden>/);
     assert.match(html, /<button id="debug-clear" type="button" aria-label="Clear debug stream">Clear<\/button>/);
     assert.match(html, /<ol id="debug-lines"><\/ol>/, 'no whitespace inside, so the :empty state shows');
-    assert.match(html, /id="debug-count"/);
+    assert.match(html, /<span id="debug-count">0 events<\/span><\/footer>/);
+    const css = fs.readFileSync('renderer.css', 'utf8');
+    for (const id of ['debug-clear', 'debug-stream']) {
+        const rule = css.match(new RegExp(`body\\.fullscreen #${id}:focus \\{([^}]*)\\}`))[1];
+        assert.match(rule, /outline:\.2em solid #fff/, 'one bold white border');
+        assert.doesNotMatch(rule, /box-shadow/, 'no halo or glow rings');
+    }
 });

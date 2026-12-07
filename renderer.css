@@ -405,9 +405,9 @@ body.fullscreen #debug-stream:not([hidden]) {
 #debug-state::after { content:'Live'; }
 #debug-stream:focus #debug-state { color:#ffc857; }
 #debug-stream:focus #debug-state::after { content:'Paused'; }
-#debug-count { margin-left:auto; font-size:.78em; color:#9aa7b8; font-variant-numeric:tabular-nums; white-space:nowrap; }
+#debug-count { margin-left:auto; font-variant-numeric:tabular-nums; white-space:nowrap; }
 #debug-clear {
-    flex:none; box-sizing:border-box; padding:.3em 1em; border:1px solid #ffffff33; border-radius:.45em;
+    flex:none; margin-left:auto; box-sizing:border-box; padding:.3em 1em; border:1px solid #ffffff33; border-radius:.45em;
     background:#222a38; color:#fff; font:600 .85em/1.4 system-ui, sans-serif; cursor:pointer;
 }
 #debug-clear:hover { background:#2f3a4d; }
@@ -422,7 +422,6 @@ body.fullscreen #debug-stream:not([hidden]) {
 .debug-level { padding:.14em .5em; font-size:.68em; letter-spacing:.06em; text-transform:uppercase; }
 .debug-time { margin-left:auto; font:.76em/1 ui-monospace, monospace; font-variant-numeric:tabular-nums; color:#9aa7b8; white-space:nowrap; }
 .debug-text { overflow-wrap:anywhere; }
-.debug-json { display:block; margin-top:.35em; padding:.35em .6em; border-radius:.35em; background:#ffffff0d; color:#b5cdea; font:.8em/1.45 ui-monospace, monospace; }
 /* Problems stand out by a coloured edge, a tint and a worded tag, not colour alone. */
 #debug-lines li[data-level="error"] { border-left-color:#ff6b6b; background:#ff6b6b1a; }
 #debug-lines li[data-level="error"] .debug-source { color:#ffb4ab; }
@@ -437,8 +436,13 @@ body.fullscreen #debug-stream:not([hidden]) {
 #debug-hints span { display:inline-flex; align-items:center; white-space:nowrap; }
 #debug-hints kbd { margin-right:.4em; padding:.12em .5em; background:#222a38; color:#fff; font:inherit; font-weight:700; }
 #debug-hints kbd + kbd { margin-left:-.15em; }
-/* The arrow chips light up when there is more to read that way; with nothing to scroll the hint goes. */
+/* Hints show only while they are true: Scroll while the log has focus and can scroll (the arrow
+   chips light up when there is more to read that way), Back while Back closes Debug (focus in the
+   log or on the Debug button). The event count keeps the bar from ever being empty. */
 #debug-hints span:first-child kbd { color:#ffffff59; }
+#debug-stream:not(:focus) #debug-hints span:first-child { display:none; }
+#debug-hints span:nth-child(2) { display:none; }
+#debug-stream:focus-within #debug-hints span:nth-child(2), body:has(#control-debug:focus) #debug-hints span:nth-child(2) { display:inline-flex; }
 #debug-stream[data-above="true"] #debug-hints span:first-child kbd:first-child, #debug-stream[data-below="true"] #debug-hints span:first-child kbd + kbd { color:#17120a; background:#f7931a; }
 #debug-stream:not([data-above="true"]):not([data-below="true"]) #debug-hints span:first-child { display:none; }
 #debug-stream[data-above="true"] #debug-header { box-shadow:0 .5em .7em -.35em #000d; }
@@ -456,16 +460,10 @@ body.fullscreen #debug-stream:not([hidden]) {
    "Debug off", shown on focus) and aria-pressed carry the state too, not colour alone. */
 body.fullscreen #control-debug[aria-pressed="true"] { background:#291507; border-color:#fff; }
 body.fullscreen #control-debug[aria-pressed="true"] img { filter:invert(1); }
-/* Remote focus, as on the round controls: white ring and accent halo. Nothing changes size, so
-   the log does not reflow when focus arrives. */
-body.fullscreen #debug-clear:focus {
-    background:#f7931a; border-color:#f7931a; color:#17120a;
-    outline:.14em solid #fff; outline-offset:.14em; box-shadow:0 0 0 .5em var(--focus-halo);
-}
-body.fullscreen #debug-stream:focus {
-    outline:.2em solid #fff; outline-offset:0;
-    box-shadow:0 0 0 .5em var(--focus-halo), 0 0 1.6em .5em var(--focus-glow);
-}
+/* Remote focus, as on the round controls: one bold white border, no halo or glow rings. Nothing
+   changes size, so the log does not reflow when focus arrives. */
+body.fullscreen #debug-clear:focus { background:#f7931a; border-color:#f7931a; color:#17120a; outline:.2em solid #fff; outline-offset:.14em; }
+body.fullscreen #debug-stream:focus { outline:.2em solid #fff; outline-offset:0; }
 
 /* Subtle version number, bottom right, full-screen (TV) layout only, like Sofa's footer. */
 #app-version { display: none; }

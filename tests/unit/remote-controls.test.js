@@ -105,6 +105,9 @@ test('Up from the bottom row lands on the debug log even when Clear (top right o
     assert.equal(nav.nearest(settings.rect, [{ el: panel, rect: panel.rect }, { el: clear, rect: clear.rect }], 'ArrowUp').el, clear, 'geometry alone would pick Clear');
     settings.focus(); press('ArrowUp'); assert.equal(document.activeElement, panel);
     press('ArrowUp'); assert.equal(document.activeElement, clear, 'Up at the top of the log still reaches Clear');
+    panel.focus(); press('ArrowRight');
+    assert.notEqual(document.activeElement, clear, 'Right from the log leaves it, not to Clear inside it');
+    assert.equal(document.activeElement.parent?.id, 'avatar-controls');
 });
 
 test('the debug log scrolls with Up/Down, then focus moves on; Back switches Debug off', () => {
