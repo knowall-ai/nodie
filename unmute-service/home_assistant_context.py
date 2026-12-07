@@ -1,8 +1,9 @@
 """Home Assistant turn context for the Unmute backend.
 
 Publishes the real transcribed turn (from chat history, never model output) to the environment
-inherited by the per-call Home Assistant MCP bridge, which uses it for its fail-closed intent
-check. Adds a short device-control policy when Home Assistant is configured and the turn is
+inherited by the per-call MCP bridges. The Home Assistant bridge (device control) and the Reverie
+bridge (save_memory) both use it for their fail-closed intent checks (turn-intent.cjs), so it is
+published whether or not Home Assistant is configured. Adds a short device-control policy when Home Assistant is configured and the turn is
 about the home. Single-household
 backend: concurrent sessions would share the latest turn, which only makes the check stricter
 for the other session's request.
