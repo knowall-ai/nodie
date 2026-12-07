@@ -50,7 +50,7 @@ Settings → Appearance controls how Nodie looks:
 
 - **Show Nodie's face**: her portrait, with lips that move when she talks (see [lip sync](docs/LIP_SYNC.adoc)).
 - **Blink and move when quiet**: short blinks, glances and tilts while she listens (see [idle motion](docs/IDLE_MOTION.adoc)).
-- **Christmas look**: Off, On, or Automatic (on from 1 to 31 December, by this computer's date). Nodie wears a Santa hat; full screen, she gets a wintry background. **Christmas background** chooses between *Falling snow* (gentle flakes over the usual backdrop, including Sofa's) and *Snowy evening by the tree* (a dim room by a lit tree, with snow outside the window). Changing it takes effect at once and does not interrupt a conversation.
+- **Theme**: *Standard* (her usual look), *Christmas*, or *Automatic*, which picks a seasonal theme while it is in season (Christmas from 1 to 31 December, by this computer's date) and Standard otherwise. In the Christmas theme Nodie wears a Santa hat, and full screen she gets a wintry background. **Christmas background**, shown only when Christmas can appear, chooses between *Falling snow* (gentle flakes over the usual backdrop, including Sofa's) and *Snowy evening by the tree* (a dim room by a lit tree, with snow outside the window). Changing the theme takes effect at once and does not interrupt a conversation.
 
 The hat is a separate picture layered over her face, so speech and lip sync work exactly as usual; it follows her head during idle glances and tilts. In the small floating window it is cropped by her circle; full screen it sits above it. Snow falls only while Nodie fills the screen: it stops while she is off screen, in Sofa's screen-in-screen corner, and when the system asks for reduced motion.
 
@@ -58,7 +58,22 @@ The hat is a separate picture layered over her face, so speech and lip sync work
 |---|---|
 | ![Nodie in a Santa hat, with snow falling behind her](docs/images/christmas-snow.png) | ![Nodie in a Santa hat in front of a dim room with a lit Christmas tree](docs/images/christmas-scene.png) |
 
-![Settings → Appearance on the TV, with the Christmas look set to Automatic](docs/images/christmas-settings.png)
+![Settings → Appearance on the TV, with the theme set to Automatic and the Christmas background below it](docs/images/theme-settings.png)
+
+### Adding a theme
+
+A theme is data, a stylesheet and pictures. Add an entry to `THEMES` in `lib/themes.js` with these fields:
+- `id` and `name`.
+- Optionally a `season` (`['MM-DD', 'MM-DD']`, which may wrap the new year) for Automatic.
+- Optionally `headwear`: a picture worn above her face, with its box and contact shadow. It follows her head during idle motion.
+- Optionally `particles`: how many fall on the full screen.
+- Optionally `options`: its own choices, each a stored setting shown under Theme only for that theme.
+
+Then:
+1. Put its rules in `themes/<id>.css`, scoped by `body[data-theme="<id>"]`. Each option is also set as `data-theme-<option>` on the body. The stylesheet is loaded only while the theme shows.
+2. Put its pictures in `assets/<id>/`.
+
+Settings, the TV section list, validation, web mode and Automatic all pick the new theme up from the registry. Settings saved before themes existed (*Christmas look*: Off / On / Automatic) are moved to Standard / Christmas / Automatic on first start.
 
 ## Announcements from local apps
 
