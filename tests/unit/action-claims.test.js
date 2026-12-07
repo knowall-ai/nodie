@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { claimsAction, looksLikeRequest, NOT_DONE, CANT_YET } = require('../../lib/action-claims');
+const { claimsAction, looksLikeRequest, confirmedChange, NOT_DONE, CANT_YET } = require('../../lib/action-claims');
 const { LocalVoice } = require('../../lib/local-voice');
 const corpus = require('../fixtures/action-claims.json');
 
@@ -103,6 +103,35 @@ test('a list alone does not count as acting: a claim after it is re-routed or re
     assert.deepEqual(sofa.executed, ['list'], 'nothing opened');
     assert.deepEqual(sofa.runs, ['Nodie, open YouTube'], 'the fast runner was tried');
     assert.equal(result.reply, NOT_DONE);
+});
+
+test('confirmedChange: only a write tool whose result confirms the change', () => {
+    assert.equal(confirmedChange('control_home_device', JSON.stringify({ status: 'confirmed' })), true);
+    assert.equal(confirmedChange('homeassistant.play_music', { status: 'confirmed' }), true);
+    assert.equal(confirmedChange('request_media', { status: 'requested' }), true);
+    assert.equal(confirmedChange('control_home_device', { status: 'mixed', results: [{ outcome: 'confirmed' }, { outcome: 'failed' }] }), true);
+    for (const status of ['failed', 'unconfirmed', 'pending', 'not-authorized', 'unavailable', 'invalid']) assert.equal(confirmedChange('control_home_device', { status }), false, status);
+    assert.equal(confirmedChange('search_media', { status: 'ok' }), false, 'a search changes nothing');
+    assert.equal(confirmedChange('play_media', { status: 'handoff-pending' }), false, 'a hand-off plays nothing');
+    assert.equal(confirmedChange('control_home_device', 'not json'), false);
+});
+
+/** A skill fake: one tool whose result is `out`. */
+const skill = (name, out) => ({ tools: [{ type: 'function', function: { name, parameters: { type: 'object' } } }], handles: n => n === name, call: async () => JSON.stringify(out) });
+const toolThenSay = (name, reply) => [{ message: { content: '', tool_calls: [{ function: { name, arguments: {} } }] } }, { message: { content: reply } }];
+
+test('a read-only or failed skill call does not count as acting: a claim after it is still caught', async () => {
+    const search = voiceWith(toolThenSay('search_media', 'Playing it now.'), { jellyfin: skill('search_media', { status: 'ok', results: [{ name: 'Bluey' }] }) });
+    assert.equal((await turn(search.voice, 'Nodie, play Bluey')).reply, NOT_DONE);
+    const failed = voiceWith(toolThenSay('control_home_device', "I've turned the lights off."), { homeAssistant: skill('control_home_device', { status: 'failed' }) });
+    assert.equal((await turn(failed.voice, 'Nodie, turn the kitchen lights off')).reply, NOT_DONE);
+});
+
+test('a confirmed change from a write tool lets the reply stand', async () => {
+    const done = voiceWith(toolThenSay('control_home_device', "I've turned the lights off."), { homeAssistant: skill('control_home_device', { status: 'confirmed' }) });
+    const result = await turn(done.voice, 'Nodie, turn the kitchen lights off');
+    assert.equal(result.reply, "I've turned the lights off.");
+    assert.deepEqual(done.runs, []);
 });
 
 test('a claim-like reply to a question that asked for nothing is left alone (general advice, descriptions)', async () => {

@@ -11,9 +11,9 @@ no tool, the claim was not true: it is replaced with an honest line before anyth
 honest_stream() wraps the reply stream (prepare-action-claims.py installs it around VLLMStream.chat_completion):
   - a reply to a tool result passes through untouched (the tool's result is what it reports);
   - a tool call passes through with anything held before it;
-  - text is held only until its first sentence that is more than an acknowledgement: no claim releases it
-    and the rest streams as it comes; a claim holds the reply to its end, and if no tool call follows, the
-    whole reply is replaced with NOT_DONE (tools were offered) or CANT_YET (none were).
+  - every sentence is checked: one that ends without a claim is released at once (an acknowledgement waits
+    for the sentence after it); a claim holds the rest of the reply to its end, and if no tool call follows,
+    it is replaced with NOT_DONE (tools were offered) or CANT_YET (none were). Sentences already spoken stay.
 Patterns and the shared corpus (tests/fixtures/action-claims.json) are identical to lib/action-claims.js.
 The only log line is the code-only `nodie.action_claim code=replaced`.
 """
@@ -44,7 +44,7 @@ _SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
 
 NOT_DONE = "Sorry, I didn't manage to do that, so nothing has changed."
 CANT_YET = "I can't do that from here yet."
-# Chunks to read for a first sentence before judging what has come so far, and to hold a claim for a tool call.
+# Chunks of one unfinished sentence to read before judging what has come so far, and to hold a claim for a tool call.
 FIRST_SENTENCE_CHUNKS = 25
 CLAIM_HOLD_CHUNKS = 400
 
@@ -88,14 +88,9 @@ def request_of(messages):
     return content.strip()
 
 
-def _verdict(text, final):
-    """'claim' or 'clear' from the first sentence that is more than an acknowledgement, or None while undecided."""
-    parts = _SENTENCE_END.split(straight(text))
-    for sentence in parts if final else parts[:-1]:
-        if not _LEAD.sub('', sentence, count=1).strip(' .!,'):
-            continue  # only "Sure!" / "Okay." so far
-        return 'claim' if sentence_claims(sentence) else 'clear'
-    return None
+def _ack_only(sentence):
+    """Nothing but an acknowledgement ("Sure!", "Okay.")."""
+    return not _LEAD.sub('', straight(sentence), count=1).strip(' .!,')
 
 
 async def _close(stream):
@@ -109,37 +104,55 @@ async def _close(stream):
 
 async def honest_stream(stream, follow_up=False, tools=None, requested=True):
     """The reply stream with an action claim made without a tool replaced by an honest line (see module doc).
-    requested: the user's turn looked like a request (looks_like_request); otherwise nothing is checked."""
+    requested: the user's turn looked like a request (looks_like_request); otherwise nothing is checked.
+    Every sentence is checked: each one that ends without a claim is released at once (an acknowledgement waits
+    for the sentence after it), so "Great question. Opening YouTube now." is caught at its second sentence."""
     if follow_up or not requested:
         async for item in stream:
             yield item
         return
-    held, text, verdict, chunks = [], '', None, 0
+    pending, checked, claimed, chunks, spoken = '', 0, False, 0, ''
     async for item in stream:
         if not isinstance(item, str):
-            for h in held:
-                yield h
+            # A tool call: whatever was held (a lead-in, even a claim) goes with it.
+            if pending:
+                yield pending
             yield item
             async for rest in stream:
                 yield rest
             return
-        held.append(item)
-        text, chunks = text + item, chunks + 1
-        if verdict == 'claim':
+        pending, chunks = pending + item, chunks + 1
+        if claimed:
             if chunks >= CLAIM_HOLD_CHUNKS:
                 break
             continue
-        verdict = _verdict(text, chunks >= FIRST_SENTENCE_CHUNKS)
-        if verdict == 'clear':
-            for h in held:
-                yield h
-            async for rest in stream:
-                yield rest
-            return
-    if verdict == 'claim' or claims_action(text):
+        # Check each sentence that has ended since the last look; release up to the last one that is not
+        # only an acknowledgement.
+        safe = None
+        for end in _SENTENCE_END.finditer(pending, checked):
+            sentence = pending[checked:end.start()]
+            if sentence_claims(sentence):
+                claimed = True
+                break
+            checked = end.end()
+            if not _ack_only(sentence):
+                safe = checked
+        if not claimed and chunks >= FIRST_SENTENCE_CHUNKS and checked < len(pending):
+            # A long sentence still running: judge what has come so far.
+            if sentence_claims(pending[checked:]):
+                claimed = True
+            elif not _ack_only(pending[checked:]):
+                safe = len(pending)
+        if not claimed and safe:
+            spoken = pending[:safe]
+            yield spoken
+            pending, checked, chunks = pending[safe:], 0, 0
+    if not claimed and pending[checked:].strip() and sentence_claims(pending[checked:]):
+        claimed = True
+    if claimed:
         await _close(stream)
         _log.info('nodie.action_claim code=replaced')
-        yield NOT_DONE if tools else CANT_YET
+        yield (' ' if spoken and not spoken[-1].isspace() else '') + (NOT_DONE if tools else CANT_YET)
         return
-    for h in held:
-        yield h
+    if pending:
+        yield pending

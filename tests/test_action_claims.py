@@ -43,6 +43,11 @@ def filtered(items, **options):
     return asyncio.run(go())
 
 
+def said(items, **options):
+    """The text that would be spoken (chunks may be regrouped by sentence)."""
+    return ''.join(x for x in filtered(items, **options) if isinstance(x, str))
+
+
 class CorpusTests(unittest.TestCase):
     def test_shared_corpus(self):
         for text in CORPUS['claims']:
@@ -75,16 +80,27 @@ class StreamTests(unittest.TestCase):
         self.assertEqual(filtered(['Opening YouTube'], tools=TOOLS), [claims.NOT_DONE])
         self.assertEqual(filtered(['Done.'], tools=TOOLS), [claims.NOT_DONE])
 
+    def test_every_sentence_is_checked_not_only_the_first(self):
+        # The corpus case: a safe first sentence is spoken, the claim after it is not.
+        self.assertEqual(said(['Great question.', ' Opening', ' YouTube now.'], tools=TOOLS), 'Great question. ' + claims.NOT_DONE)
+        self.assertEqual(said(['It is Thursday. ', "I've opened YouTube."], tools=TOOLS), 'It is Thursday. ' + claims.NOT_DONE)
+        self.assertEqual(said(['Sure! ', 'Opening YouTube now.'], tools=TOOLS), claims.NOT_DONE, 'an acknowledgement waits for the next sentence')
+        for text in CORPUS['claims']:
+            self.assertNotIn(text.split('. ')[-1].strip(), said([text], tools=TOOLS), text)
+        for text in CORPUS['notClaims']:
+            self.assertEqual(said([text], tools=TOOLS), text, text)
+
     def test_claim_with_a_tool_call_or_after_a_tool_result_is_kept(self):
         call = Chunk()
         self.assertEqual(filtered(['Sure, opening YouTube.', call], tools=TOOLS), ['Sure, opening YouTube.', call])
+        self.assertEqual(filtered(['It is Thursday. ', 'Opening it now.', call], tools=TOOLS), ['It is Thursday. ', 'Opening it now.', call])
         self.assertEqual(filtered([call, 'Opening it.'], tools=TOOLS), [call, 'Opening it.'])
         self.assertEqual(filtered(['The lights', ' are now off.'], tools=TOOLS, follow_up=True), ['The lights', ' are now off.'])
 
     def test_normal_chat_streams_untouched(self):
         for items in (['It is', ' Thursday.', ' Anything else?'], ['Bluey is playing', ' on the TV.'], ['Shall I open YouTube?'],
                       ["I can't open apps", ' on the TV yet.'], ['<silent>'], ['Sure!', ' What would you like?']):
-            self.assertEqual(filtered(items, tools=TOOLS), items, items)
+            self.assertEqual(said(items, tools=TOOLS), ''.join(items), items)
 
     def test_a_turn_that_asked_for_nothing_is_not_checked(self):
         for items in (['Playing chess', ' improves concentration.'], ['Done.'], ['Sure, opening YouTube.']):
@@ -106,8 +122,8 @@ class StreamTests(unittest.TestCase):
             await out.aclose()
             return first, seen
         first, seen = asyncio.run(go())
-        self.assertEqual(first, 'It is Thursday.')
-        self.assertEqual(seen, ['It is Thursday.', ' And sunny'], 'held only until the first sentence ended')
+        self.assertEqual(first, 'It is Thursday. ')
+        self.assertEqual(seen, ['It is Thursday.', ' And sunny'], 'each sentence is released once the next one starts')
 
 
 STAND_IN = '''class VLLMStream:
