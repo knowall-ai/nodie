@@ -11,7 +11,7 @@ class WebSocketHandler {
                 clearTimeout(this.timeout);
                 if (generation !== this.generation || this.closed) return;
                 this.attempt = 0;
-                this.send({ type: 'session.update', session: { model: this.config.LLM_MODEL, voice: this.config.VOICE_MODEL, allow_recording: false, instructions: { type: 'constant', text: this.config.SYSTEM_PROMPT } } });
+                this.send({ type: 'session.update', session: { model: this.config.LLM_MODEL, voice: this.config.VOICE_MODEL, allow_recording: false, instructions: { type: 'constant', text: this.config.SYSTEM_PROMPT }, ...(this.config.THINK_MODE ? { nodie_think: this.config.THINK_MODE } : {}) } });
                 this.callbacks.onConnect?.();
             };
             ws.onmessage = event => {

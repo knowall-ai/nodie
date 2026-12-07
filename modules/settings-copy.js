@@ -27,6 +27,7 @@
     }
 
     const CURIOSITY = { off: 'Never', observe: 'Test mode', low: 'Rarely', normal: 'Sometimes', high: 'Often' };
+    const THINKING = { never: 'Never', auto: 'Automatic', always: 'Always' };
     const RETENTION = { 7: 'a week', 30: 'a month', 0: 'until cleared' };
     const NEEDS_ATTENTION = ['update-recommended', 'security-review'];
     const ONLY = { faces: 'Faces only', voices: 'Voices only' };
@@ -36,7 +37,7 @@
      * The value shown beside each row of the section list, keyed by section (`sec-<key>` in
      * settings.html) or group. Missing data gives an empty string, never a guess.
      * @param {{faceOn?:boolean, theme?:string, people?:{enabled:boolean,count:number},
-     *   curiosity?:string, journal?:{enabled:boolean,retentionDays:number}, updates?:number, alerts?:number}} data
+     *   curiosity?:string, thinking?:string, journal?:{enabled:boolean,retentionDays:number}, updates?:number, alerts?:number}} data
      */
     // Settings → Google account (modules/google-settings.js), by sign-in state.
     const GOOGLE = { 'signed-in': 'Signed in', 'signed-out': 'Not signed in', waiting: 'Waiting for the code', unconfigured: 'Not set up' };
@@ -47,6 +48,7 @@
             appearance: data.faceOn === undefined ? '' : !data.faceOn ? 'Hidden' : data.theme ? `Face on · ${data.theme}` : 'Face on',
             people: recognition(data.people),
             questions: CURIOSITY[data.curiosity] || '',
+            thinking: THINKING[data.thinking] || '',
             privacy: !data.journal ? '' : data.journal.enabled ? `Log on · ${RETENTION[data.journal.retentionDays] || plural(data.journal.retentionDays, 'day')}` : 'Log off',
             memory: data.memory === undefined ? '' : data.memory === null ? "Can't reach" : `${data.memory.toLocaleString()} ${data.memory === 1 ? 'memory' : 'memories'}`,
             connections: connectionsSummary(data.connections),
