@@ -409,3 +409,14 @@ test('local voice: set_volume changes need push-to-talk or her real name first, 
     assert.equal((await voice.converse(null, { text, pushToTalk: true, speak: false, persist: false })).reply, 'Volume 45%');
     assert.equal(changes(), 1);
 });
+
+test('wpctl/pactl run in the C locale, so their English output parses on any desktop language', async () => {
+    const { execRunner } = require('../../lib/volume');
+    const saved = { LC_ALL: process.env.LC_ALL, LANG: process.env.LANG };
+    process.env.LC_ALL = 'de_DE.UTF-8'; process.env.LANG = 'de_DE.UTF-8';
+    try {
+        // A harmless child (node itself) reports the locale it was given; nothing touches the real volume.
+        const out = await execRunner(process.execPath, ['-e', 'process.stdout.write(`${process.env.LC_ALL} ${process.env.LANG} ${Boolean(process.env.PATH)}`)']);
+        assert.equal(out, 'C C true');
+    } finally { for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; } }
+});
