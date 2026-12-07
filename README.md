@@ -24,7 +24,7 @@ The optional CPU voice uses Kokoro and two inference threads. Run `bash scripts/
 
 - **Conversation** in two voice modes: Unmute realtime streaming, or local push-to-talk/continuous listening with Whisper, Ollama and local speech synthesis. See [Unmute](docs/UNMUTE.adoc) and [installation](docs/INSTALLATION.adoc).
 - **Memory** through Reverie: recall in both modes, bounded confirmed saves in Unmute mode when you ask her by name to remember something, a read-only overview in Settings → Advanced → Memory, and a desktop-only memory connection with the password in the OS keyring. See [memory](docs/MEMORY.adoc).
-- **Camera and recognition** (opt-in): snapshot questions in Unmute mode, local face and voice recognition, and a guided enrolment that learns a face and voice with the remote alone. See [camera and recognition](docs/VISION.adoc).
+- **Camera and recognition**: the camera is on while she is on screen, like the mic, recognising faces only (Settings → Privacy turns that off); snapshot questions in Unmute mode when you turn the camera on yourself, local face and voice recognition, and a guided enrolment that learns a face and voice with the remote alone. See [camera and recognition](docs/VISION.adoc).
 - **Skills and integrations** (one line each, alphabetical; add yours on its own line):
   - Bitcoin Core and Lightning (LND) node status, read only ([connections](docs/CONNECTIONS.adoc))
   - BTCPay invoices and LNbits wallet balance, read only ([payments](docs/PAYMENTS.adoc))
@@ -150,6 +150,7 @@ Like `--say`, it forwards to the running instance without opening, showing or fo
 - Window occlusion (another window drawn on top of hers) cannot be detected by Electron on Linux, so it is not a reason; on the TV the launcher covers it with `away`.
 - An `away` that arrives during start-up, before the microphone has opened, keeps it closed; `here` then opens it.
 - While away, only `here` reopens the microphone or camera. Curiosity holds back, `--say` announcements wait until she is back (and never listen), and the page's media permission requests are refused. Switching the mic or camera while away (button, mute shortcut) changes what `here` turns back on, not the device.
+- **Camera on when she is on screen** (Settings → Privacy, on by default): the camera comes on with her, recognising faces only, and goes off when she is away *or* in Sofa's screen-in-screen corner (stricter than the mic, which stays on in the corner). Switched off by hand, it stays off until she next comes on screen. See [docs/VISION.adoc](docs/VISION.adoc).
 - **One gate for new features.** Anything that would open Nod.ie's own microphone or camera (enrolment, curiosity, ...) asks first and does nothing on `false`: `presenceGate.mayCapture('<source>')` in the main process, or `NodieRenderer.mayCapture('mic' | 'camera', '<source>')` in the page. See `lib/presence.js`.
 - Guided enrolment obeys the gate: `away` closes an open guide and its camera and microphone, and the guide will not start while she is off screen (Settings shows "Nodie is off screen. Open her from the launcher first, then try again.").
 - The Sofa voice service (`ask`, `transcribe`; see [docs/SOFA-VOICE.adoc](docs/SOFA-VOICE.adoc)) is not gated: Sofa supplies the audio from its own push-to-talk mic and Nod.ie's devices stay closed. While away she is never `in-conversation`.

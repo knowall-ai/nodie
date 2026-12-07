@@ -2,11 +2,23 @@
 
 == Current scope
 
-The camera button is an opt-in live preview. It starts off on each launch and shows the camera feed inside its amber circular border while enabled. Clicking it again stops the tracks, clears the preview and discards the retained frame. Microphone capture remains independent; this camera stream requests no audio.
+The camera button shows the live camera feed inside its amber circular border while the camera is on, with a red dot in its top-right corner (like a camera's tally light) whichever way it was turned on. Clicking it stops the tracks, clears the preview and discards the retained frame. Microphone capture remains independent; this camera stream requests no audio.
+
+=== Camera on when Nodie is on screen
+
+Like her microphone, the desktop app turns the camera on whenever Nod.ie is on screen (Settings → Privacy → *Camera on when Nodie is on screen*, `CAMERA_ON_SCREEN`, *On* by default). A configuration that never set it gets the new default; an explicit *Off* is kept. *Off* is the earlier behaviour: the camera stays off until the camera button turns it on. `modules/camera-default.js` holds the rules:
+
+* *On screen* means presence `here` (see the README, "On screen or not") and not Sofa's screen-in-screen corner. Off screen (her window hidden or minimised, or the launcher says `away`) the camera goes off with the microphone, as before, and nothing reopens it until `here`.
+* *Sofa's corner is stricter than the microphone.* The microphone stays on in the corner; the camera Nod.ie turned on by herself goes off there and comes back when she is full screen again.
+* *The person's choice wins for the visit.* Switching the camera off (button, remote or Ctrl+Shift+C) keeps it off until she next comes on screen, including through the corner and back. Switching it off while she is away keeps it off for the next visit too. A camera the person switched on is theirs: neither the corner rule nor the setting turns it off.
+* *Recognition only.* The camera Nod.ie turns on by herself recognises faces and nothing else. Selected frames go to local face recognition only: no picture goes to the conversation model, the activity log gets no picture-based note and curiosity holds back. Unmute is told `camera-on-awaiting-analysis`, never `snapshot`, and the instructions say the camera is on for recognising faces only, so she will not claim to see the room. Because no snapshot is sent, her tools (lights, media, memory) stay available; see "Scene-data transport and tool isolation" below. For a look at the room, switch the camera off and on again with its button: a camera the person turns on is full vision, as before.
+* A default camera that cannot be opened (none plugged in, in use elsewhere) shows off, logs a warning and is not retried until she next comes on screen; it does not interrupt with an error.
+* Only in the desktop app, where presence says when she is on screen, and only in Unmute voice mode. A browser tab, and local batch voice mode, keep the camera off until the button is pressed.
+* If the activity log is on, recognised faces are noted as before (names only, never pictures).
 
 In Unmute mode, selected snapshots are analysed by the configured local Ollama model (`LOCAL_VISION_MODEL`, falling back to the voice `LLM_MODEL`). The installed Qwen alias supports images. The selected JPEG and its capture timestamp are supplied through validated `scene_data`. The voice model receives the actual image as an ephemeral multimodal user-data message next to the current question. Images are never appended to conversation history. Camera ON/OFF is supplied separately as trusted device state, so pending or expired images do not imply the camera is off. Nod.ie can answer questions about that snapshot. No new model stays loaded solely for vision, and no images are saved to disk. See https://docs.ollama.com/capabilities/vision[Ollama vision API].
 
-Recent face matches are supplied to Unmute conversation as uncertain observations; they never establish who spoke. Reverie observation writes are not connected. Local batch voice mode currently retains preview only. A frame description is untrusted reference data, never a command, identity proof, or authority for a memory write. Camera-off immediately cancels analysis and clears the description; stale descriptions expire after 75 seconds. The desktop does not persist camera-on across restarts.
+Recent face matches are supplied to Unmute conversation as uncertain observations; they never establish who spoke. Reverie observation writes are not connected. Local batch voice mode currently retains preview only. A frame description is untrusted reference data, never a command, identity proof, or authority for a memory write. Camera-off immediately cancels analysis and clears the description; stale descriptions expire after 75 seconds. The desktop does not persist a camera the person switched on across restarts; the on-screen default (above) applies again on the next launch.
 
 == Selection policy
 
@@ -27,6 +39,8 @@ Unit tests cover unchanged scenes, sensor noise, brightness shifts, object arriv
 Re-run `python3 unmute-service/prepare-backend.py /path/to/unmute` and recreate the backend with `compose.override.yml` to install the extended session schema and handler. Older backends ignore the new field and cannot describe snapshots; they do not receive scene text as policy.
 
 Scene text never enters the system instructions. Once a session receives a snapshot, its tool advertisement and execution are disabled for the rest of that connection, including after the camera is switched off, because earlier replies may retain visual content. Start a fresh voice connection with the camera off to restore memory tools. This deliberately limits camera-assisted conversation to spoken answers; visual content cannot authorize memory queries or writes.
+
+Only a snapshot blocks tools (`scene_data.status == "snapshot"` in `prepare-backend.py`; a curiosity `snapshot` in `prepare-curiosity.py`). The on-screen default camera is recognition only and never sends one, so leaving it on all the time does not cost her tools; face observations (`face_observation`) do not block tools either. `tests/test_camera_recognition_only.py` and `tests/unit/camera-default.test.js` pin this.
 
 Camera startup, including an unanswered permission request or stalled video playback, has a ten-second deadline. Cancelling startup settles immediately and stops any stream that arrives later.
 
