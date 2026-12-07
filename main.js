@@ -799,6 +799,7 @@ function start() {
     ipcMain.on('voice-activity', (event, active) => {
         if (!trusted(event) || event.sender !== mainWindow?.webContents) return;
         rendererTurnActive = active === true;
+        lipResidency?.sampleBusy();
     });
     ipcMain.on('speaker-muted', (event, muted) => {
         if (!trusted(event) || event.sender !== mainWindow?.webContents || typeof muted !== 'boolean') return;

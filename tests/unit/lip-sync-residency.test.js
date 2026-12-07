@@ -544,3 +544,31 @@ test('the idle gap starts when the conversation ends: nothing moves for 2 s afte
     assert.equal(h.steps[0], 'ollama.unload');
     h.residency.stop();
 });
+
+test('a conversation while lip sync is on is seen: after she leaves, the chat-model reload waits 2 s from the first idle sample', async () => {
+    const h = rig({ idleGapMs: 2000 });
+    h.residency.start(); await h.timers.advance(15000); // the load used the gap at 2 s
+    assert.equal(h.residency.available, true);
+    h.world.here = false; h.residency.evaluate(); h.steps.length = 0; // unload due at 75 s
+    await h.timers.advance(1000);
+    h.world.busy = true; // a conversation; only the health polls look at it
+    await h.timers.advance(59500);
+    h.world.busy = false; // ends at 75.5 s, while MuseTalk unloads (75-76 s)
+    await h.timers.advance(500); // the reload takes the first idle sample at 76 s
+    assert.deepEqual(h.steps, ['available.false', 'musetalk.unload'], 'no stale gap from the load or before the conversation');
+    await h.timers.advance(1500);
+    assert.deepEqual(h.steps, ['available.false', 'musetalk.unload'], 'still inside the fresh 2 s');
+    await h.timers.advance(1000);
+    assert.deepEqual(h.steps, ['available.false', 'musetalk.unload', 'ollama.unload', 'ollama.warm'], 'reloaded once 2 s of quiet were observed');
+    h.residency.stop();
+});
+
+test('each transition needs its own gap: a gap used by one step is not reused by the next', async () => {
+    const h = rig({ idleGapMs: 2000, here: false }); // nothing queued of its own
+    h.residency.start();
+    assert.equal(h.residency.idleNow('load'), false);
+    await h.timers.advance(2000);
+    assert.equal(h.residency.idleNow('load'), true);
+    assert.equal(h.residency.idleNow('reload'), false, 'consumed');
+    h.residency.stop();
+});
