@@ -17,7 +17,7 @@ fs.mkdirSync(path.dirname(output), { recursive: true, mode: 0o700 });
 const mcpServers = { reverie: { command: 'node', args: ['/app/nodie/reverie-readonly.cjs'], env } };
 // Met Office weather skill: optional; the key stays in this private generated file and the server's environment only.
 const weather = require('./weather.cjs').readConfigFile(require('node:path').join(require('node:os').homedir(), '.config/nodie/weather.json'));
-if (weather.state === 'ok') mcpServers.weather = { command: 'node', args: ['/app/nodie/weather-mcp.cjs'], env: { WEATHER_API_KEY: weather.config.apiKey, WEATHER_LATITUDE: String(weather.config.latitude), WEATHER_LONGITUDE: String(weather.config.longitude), WEATHER_TIMEZONE: weather.config.timeZone, WEATHER_DAILY_LIMIT: String(weather.config.dailyCallLimit), ...(weather.config.placeName ? { WEATHER_PLACE: weather.config.placeName } : {}) } };
+if (weather.state === 'ok') mcpServers.weather = { command: 'node', args: ['/app/nodie/weather-mcp.cjs'], env: { WEATHER_API_KEY: weather.config.apiKey, WEATHER_LATITUDE: String(weather.config.latitude), WEATHER_LONGITUDE: String(weather.config.longitude), WEATHER_TIMEZONE: weather.config.timeZone, WEATHER_DAILY_LIMIT: String(weather.config.dailyCallLimit), WEATHER_CACHE_MINUTES: String(weather.config.cacheMs / 60000), ...(weather.config.placeName ? { WEATHER_PLACE: weather.config.placeName } : {}) } };
 else if (weather.state !== 'missing') console.log(`Weather skill skipped: ~/.config/nodie/weather.json is ${weather.state === 'insecure' ? 'readable by other users (chmod 600 it)' : 'invalid'}.`);
 fs.writeFileSync(output, JSON.stringify({ mcpServers }), { mode: 0o600 });
 fs.chmodSync(output, 0o600);

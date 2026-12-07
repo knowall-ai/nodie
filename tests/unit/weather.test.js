@@ -13,10 +13,12 @@ const { assertPrivateFile, privateTempDir } = require('../helpers/private-file.c
 const NOW = Date.parse('2026-12-07T10:20:00Z');
 const KEY = 'synthetic-test-key-0123456789abcdef';
 const CONFIG = { apiKey: KEY, latitude: 51.8, longitude: -0.35, placeName: 'Testville' };
-const hour = (iso, extra = {}) => ({ time: iso, screenTemperature: 8, maxScreenAirTemp: 8.4, minScreenAirTemp: 7.6, feelsLikeTemperature: 5, windSpeed10m: 4.47, windDirectionFrom10m: 225, windGustSpeed10m: 8.94, significantWeatherCode: 7, probOfPrecipitation: 20, uvIndex: 1, totalPrecipAmount: 0, ...extra });
+const hour = (iso, extra = {}) => ({ time: iso, screenTemperature: 8, maxScreenAirTemp: 8.4, minScreenAirTemp: 7.6, feelsLikeTemperature: 5, windSpeed10m: 4.47, windDirectionFrom10m: 225, windGustSpeed10m: 8.94, max10mWindGust: 8.94, significantWeatherCode: 7, probOfPrecipitation: 20, uvIndex: 1, totalPrecipAmount: 0, totalSnowAmount: 0, precipitationRate: 0, mslp: 101200, visibility: 20000, screenRelativeHumidity: 88.5, screenDewPointTemperature: 6.1, ...extra });
+// Hourly field names as returned by the live API (verified 2026-12-07 by the coordinator).
+const LIVE_HOURLY_FIELDS = ['feelsLikeTemperature', 'max10mWindGust', 'maxScreenAirTemp', 'minScreenAirTemp', 'mslp', 'precipitationRate', 'probOfPrecipitation', 'screenDewPointTemperature', 'screenRelativeHumidity', 'screenTemperature', 'significantWeatherCode', 'time', 'totalPrecipAmount', 'totalSnowAmount', 'uvIndex', 'visibility', 'windDirectionFrom10m', 'windGustSpeed10m', 'windSpeed10m'];
 function hourlyBody() {
     const series = [];
-    for (let i = 0; i < 48; i++) {
+    for (let i = 0; i < 49; i++) {
         const t = new Date(Date.parse('2026-12-07T10:00:00Z') + i * 3600000).toISOString().replace(':00.000Z', 'Z');
         const h = new Date(t).getUTCHours(), d = new Date(t).getUTCDate();
         series.push(hour(t, d === 7 && h === 15 ? { significantWeatherCode: 15, probOfPrecipitation: 80, screenTemperature: 11 } : d === 7 && h >= 18 || d === 8 && h < 7 ? { screenTemperature: -1.6, feelsLikeTemperature: -4.2, significantWeatherCode: 0, probOfPrecipitation: 5, uvIndex: 0 } : {}));
@@ -44,7 +46,7 @@ const service = (opts = {}) => { let now = opts.now ?? NOW; const s = new Weathe
 
 test('config validation rejects incomplete or unsafe values and clamps cache/limits', () => {
     const ok = normalizeConfig({ ...CONFIG, cacheMinutes: 5, dailyCallLimit: 99999 });
-    assert.equal(ok.cacheMs, 15 * 60000); assert.equal(ok.dailyCallLimit, 10000); assert.equal(ok.timeZone, 'Europe/London');
+    assert.equal(ok.cacheMs, 15 * 60000); assert.equal(ok.dailyCallLimit, 10000); assert.equal(ok.timeZone, 'Europe/London'); assert.equal(normalizeConfig(CONFIG).dailyCallLimit, 170);
     for (const bad of [null, [], {}, { ...CONFIG, apiKey: 'short' }, { ...CONFIG, apiKey: KEY + ' x' }, { ...CONFIG, latitude: 91 }, { ...CONFIG, longitude: 'abc' }, { ...CONFIG, latitude: '' }, { ...CONFIG, timeZone: 'Not/AZone' }]) assert.equal(normalizeConfig(bad), null);
     assert.equal(normalizeConfig({ ...CONFIG, placeName: 'Home\n<script>' + 'x'.repeat(100) }).placeName.length <= 60, true);
     assert.doesNotMatch(normalizeConfig({ ...CONFIG, placeName: 'Home <script>' }).placeName, /[<>]/);
@@ -60,10 +62,15 @@ test('weather.json must be private, present and valid', t => {
     assert.equal(readConfigFile(file).state, 'invalid');
     if (process.platform !== 'win32') { fs.writeFileSync(file, JSON.stringify(CONFIG)); fs.chmodSync(file, 0o644); assert.equal(readConfigFile(file).state, 'insecure'); }
 });
+test('synthetic hourly fixture matches the live API field set and step count', () => {
+    const series = hourlyBody().features[0].properties.timeSeries;
+    assert.equal(series.length, 49);
+    assert.deepEqual(Object.keys(series[1]).sort(), LIVE_HOURLY_FIELDS);
+});
 test('parsing keeps only bounded known numeric fields from untrusted responses', () => {
     const body = hourlyBody(); body.features[0].properties.timeSeries[1].screenTemperature = 999; body.features[0].properties.timeSeries[2].significantWeatherCode = 'rm -rf';
     const parsed = parseForecast(body, 'hourly');
-    assert.equal(parsed.entries.length, 48); assert.equal(parsed.entries[0].injected, undefined); assert.equal(parsed.entries[0].totalPrecipAmount, undefined);
+    assert.equal(parsed.entries.length, 49); assert.equal(parsed.entries[0].injected, undefined); assert.equal(parsed.entries[0].totalPrecipAmount, undefined);
     assert.equal(parsed.entries[1].screenTemperature, null); assert.equal(parsed.entries[2].significantWeatherCode, null);
     assert.doesNotMatch(parsed.locationName, /[<>]/);
     assert.throws(() => parseForecast({ features: [] }, 'hourly')); assert.throws(() => parseForecast({ features: [{ properties: { timeSeries: [{ time: 'nope' }] } }] }, 'daily'));
@@ -95,6 +102,7 @@ test('forecast calls the documented endpoint with the apikey header and caches r
     const url = new URL(fetchImpl.calls[0].url);
     assert.equal(url.origin + url.pathname, API_BASE + 'hourly'); assert.equal(url.searchParams.get('latitude'), '51.8'); assert.equal(url.searchParams.get('longitude'), '-0.35');
     assert.equal(fetchImpl.calls[0].options.headers.apikey, KEY);
+    for (const call of fetchImpl.calls) assert.ok(!call.url.includes(KEY) && !call.url.toLowerCase().includes('apikey'), 'key only travels in the header');
     assert.ok(!JSON.stringify(first).includes(KEY));
     await s.forecast('today'); await s.forecast('tonight');
     assert.equal(fetchImpl.calls.length, 1, 'hourly periods share one cached call');
@@ -165,10 +173,15 @@ test('MCP bridge lists one read-only tool, validates arguments and reads config 
     } finally { await client.close(); await server.close(); }
     assert.equal(configFromEnv({ WEATHER_API_KEY: KEY, WEATHER_LATITUDE: '51.8', WEATHER_LONGITUDE: '-0.35', WEATHER_PLACE: 'Testville' }).config.placeName, 'Testville');
     assert.equal(configFromEnv({}).state, 'missing');
+    assert.equal(configFromEnv({ WEATHER_API_KEY: KEY, WEATHER_LATITUDE: '51.8', WEATHER_LONGITUDE: '-0.35', WEATHER_CACHE_MINUTES: '30' }).config.cacheMs, 30 * 60000);
 });
 test('weather topic detection offers the tool only on weather turns and short follow-ups', () => {
     for (const text of ["What's the weather like?", 'Will it rain tomorrow?', 'Do I need an umbrella?', 'Is it windy out?', 'How cold is it tonight?', 'Any snow this weekend?', 'What is the forecast?']) assert.equal(requiresWeather(text), true, text);
-    for (const text of ['Close the window', 'That was a mistake', 'Is Docker OK?', 'Hello Nodie', 'Open settings']) assert.equal(requiresWeather(text), false, text);
+    for (const text of ['Is it cloudy?', 'Is it hot?', 'Will it be cold?', 'Will it be nice out tomorrow?', 'nice out tomorrow', "What's it like outside?", 'Is it humid?']) assert.equal(requiresWeather(text), true, text);
+    const chain = [{ role: 'user', content: 'Will it rain today?' }, { role: 'assistant', content: 'Probably not.' }, { role: 'user', content: 'What about tomorrow?' }, { role: 'assistant', content: 'Light rain.' }];
+    assert.equal(requiresWeather('And Sunday?', chain), true, 'second chained follow-up');
+    assert.equal(requiresWeather('And Sunday?', [{ role: 'user', content: 'Is Docker OK?' }, { role: 'user', content: 'What about tomorrow?' }]), false);
+    for (const text of ['Is it running?', 'Is Lightning up?', 'Close the window', 'That was a mistake', 'Is Docker OK?', 'Hello Nodie', 'Open settings']) assert.equal(requiresWeather(text), false, text);
     assert.equal(requiresWeather('What about tomorrow?', [{ role: 'user', content: 'Is it going to rain today?' }]), true);
     assert.equal(requiresWeather('What about tomorrow?', [{ role: 'user', content: 'Check the containers' }]), false);
 });
@@ -187,7 +200,7 @@ test('prepare-memory adds a private weather MCP server only for a private, valid
     fs.writeFileSync(weatherFile, JSON.stringify(CONFIG), { mode: 0o600 });
     const out = run(); assert.ok(!out.includes(KEY));
     const weather = generated().weather;
-    assert.deepEqual(weather.args, ['/app/nodie/weather-mcp.cjs']); assert.equal(weather.env.WEATHER_API_KEY, KEY); assert.equal(weather.env.WEATHER_PLACE, 'Testville');
+    assert.deepEqual(weather.args, ['/app/nodie/weather-mcp.cjs']); assert.equal(weather.env.WEATHER_API_KEY, KEY); assert.equal(weather.env.WEATHER_PLACE, 'Testville'); assert.equal(weather.env.WEATHER_CACHE_MINUTES, '20');
     assertPrivateFile(path.join(work, 'generated/mcp.json'));
     if (process.platform !== 'win32') { fs.chmodSync(weatherFile, 0o644); assert.match(run(), /chmod 600/); assert.equal(generated().weather, undefined); }
 });
@@ -213,4 +226,17 @@ test('local voice offers the weather tool only on weather turns and frames resul
     assert.ok(!offered.includes('get_weather_forecast')); assert.deepEqual(asked, ['tomorrow']);
     voice.fetch = async url => url.includes('transcriptions') ? Response.json({ text: 'Is it windy?' }) : Response.json({ message: { tool_calls: [{ function: { name: 'get_weather_forecast', arguments: { when: 'now', url: 'x' } } }] } });
     await assert.rejects(voice.converse(new Uint8Array(200))); assert.deepEqual(asked, ['tomorrow']);
+});
+test('auth backoff is tied to a key fingerprint, never the key, so a corrected key works at once', async t => {
+    const dir = privateTempDir(path.join(os.tmpdir(), 'nodie-weather-auth-'));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const cacheFile = path.join(dir, 'weather.json');
+    let key = 'wrong-synthetic-key-0123456789abcd', status = 401;
+    const fetchImpl = fakeFetch({ status: () => status });
+    const make = () => new WeatherService({ loadConfig: async () => ({ state: 'ok', config: normalizeConfig({ ...CONFIG, apiKey: key }) }), fetchImpl, now: () => NOW + 60000, cacheFile });
+    assert.equal((await make().forecast('now')).status, 'unavailable');
+    const saved = fs.readFileSync(cacheFile, 'utf8'); assert.ok(!saved.includes(key)); assert.match(JSON.parse(saved).backoffFor, /^[0-9a-f]{16}$/);
+    assert.equal((await make().forecast('now')).status, 'unavailable'); assert.equal(fetchImpl.calls.length, 1, 'same bad key stays backed off across restarts');
+    key = KEY; status = 200;
+    assert.equal((await make().forecast('now')).status, 'ok'); assert.equal(fetchImpl.calls.length, 2, 'fixed key is tried immediately');
 });

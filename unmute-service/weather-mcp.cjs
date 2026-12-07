@@ -18,7 +18,7 @@ function createWeatherServer(service) {
 }
 /** Configuration arrives only through the private generated MCP config's environment. */
 function configFromEnv(env = process.env) {
-    const config = normalizeConfig({ apiKey: env.WEATHER_API_KEY, latitude: env.WEATHER_LATITUDE, longitude: env.WEATHER_LONGITUDE, placeName: env.WEATHER_PLACE, timeZone: env.WEATHER_TIMEZONE, dailyCallLimit: env.WEATHER_DAILY_LIMIT || undefined });
+    const config = normalizeConfig({ apiKey: env.WEATHER_API_KEY, latitude: env.WEATHER_LATITUDE, longitude: env.WEATHER_LONGITUDE, placeName: env.WEATHER_PLACE, timeZone: env.WEATHER_TIMEZONE, cacheMinutes: env.WEATHER_CACHE_MINUTES || undefined, dailyCallLimit: env.WEATHER_DAILY_LIMIT || undefined });
     return config ? { state: 'ok', config } : { state: 'missing' };
 }
 async function run() {

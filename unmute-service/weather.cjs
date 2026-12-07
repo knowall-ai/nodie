@@ -4,6 +4,7 @@
  * Read-only. The API key is only ever sent in the `apikey` request header: never returned,
  * cached, logged or included in errors. Output is a short, bounded, spoken-style summary.
  */
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -28,7 +29,7 @@ const WEATHER_WORDS = {
 // Higher = more noteworthy, so a brief heavy shower is not lost behind "cloudy".
 const SEVERITY = { 30: 9, 28: 9, 29: 9, 27: 8, 25: 8, 26: 8, 24: 7, 22: 7, 23: 7, 21: 6, 19: 6, 20: 6, 18: 6, 16: 6, 17: 6, 15: 5, 13: 5, 14: 5, 12: 3, 9: 3, 10: 3, 11: 2, '-1': 1, 6: 2, 5: 1 };
 
-const HOURLY_FIELDS = { screenTemperature: [-80, 60], feelsLikeTemperature: [-90, 70], windSpeed10m: [0, 120], windGustSpeed10m: [0, 150], windDirectionFrom10m: [0, 360], significantWeatherCode: [-1, 30], probOfPrecipitation: [0, 100], uvIndex: [0, 20] };
+const HOURLY_FIELDS = { screenTemperature: [-80, 60], feelsLikeTemperature: [-90, 70], windSpeed10m: [0, 120], windGustSpeed10m: [0, 150], max10mWindGust: [0, 150], windDirectionFrom10m: [0, 360], significantWeatherCode: [-1, 30], probOfPrecipitation: [0, 100], uvIndex: [0, 20] };
 const DAILY_FIELDS = { dayMaxScreenTemperature: [-80, 60], nightMinScreenTemperature: [-80, 60], dayMaxFeelsLikeTemp: [-90, 70], nightMinFeelsLikeTemp: [-90, 70], daySignificantWeatherCode: [-1, 30], nightSignificantWeatherCode: [-1, 30], dayProbabilityOfPrecipitation: [0, 100], nightProbabilityOfPrecipitation: [0, 100], midday10MWindSpeed: [0, 120], midday10MWindGust: [0, 150], midnight10MWindGust: [0, 150], maxUvIndex: [0, 20] };
 
 const unavailable = () => ({ status: 'unavailable', message: 'The Met Office forecast is unavailable right now. Do not guess the weather.' });
@@ -45,12 +46,12 @@ function normalizeConfig(raw) {
     if (typeof raw.timeZone === 'string' && raw.timeZone) {
         try { new Intl.DateTimeFormat('en-GB', { timeZone: raw.timeZone }); timeZone = raw.timeZone; } catch { return null; }
     }
-    const minutes = Number(raw.cacheMinutes ?? 20), limit = Number(raw.dailyCallLimit ?? 300);
+    const minutes = Number(raw.cacheMinutes ?? 20), limit = Number(raw.dailyCallLimit ?? 170);
     return {
         apiKey, latitude: Math.round(latitude * 10000) / 10000, longitude: Math.round(longitude * 10000) / 10000, timeZone,
         placeName: cleanName(raw.placeName),
         cacheMs: Math.min(30, Math.max(15, Number.isFinite(minutes) ? minutes : 20)) * 60000,
-        dailyCallLimit: Math.min(10000, Math.max(1, Number.isFinite(limit) ? Math.floor(limit) : 300))
+        dailyCallLimit: Math.min(10000, Math.max(1, Number.isFinite(limit) ? Math.floor(limit) : 170))
     };
 }
 function cleanName(value) {
@@ -131,7 +132,7 @@ function summariseHours(hours, label, timeZone, { night = false } = {}) {
     const feels = min(hours, 'feelsLikeTemperature'); if (feels !== null && lo !== null && round(feels) < round(lo)) parts.push(`feeling as low as ${degrees(feels)}`);
     const rain = max(hours, 'probOfPrecipitation');
     if (rain !== null) { const peak = rain >= 30 ? hours.find(h => h.probOfPrecipitation === rain) : null; parts.push(rainPhrase(rain, peak ? `, most likely around ${clock(peak.time, timeZone)}` : '')); }
-    const wind = max(hours, 'windSpeed10m'), gust = max(hours, 'windGustSpeed10m');
+    const wind = max(hours, 'windSpeed10m'), gusts = [max(hours, 'windGustSpeed10m'), max(hours, 'max10mWindGust')].filter(v => v !== null), gust = gusts.length ? Math.max(...gusts) : null;
     if (wind !== null) parts.push(`wind up to ${mph(wind)} mph${gust !== null ? `, gusts up to ${mph(gust)} mph` : ''}`);
     const uv = max(hours, 'uvIndex'); if (!night && uv !== null && uv >= 1) parts.push(`UV ${uvWord(uv)}`);
     return `${label}: ${parts.join('; ')}.`;
@@ -199,7 +200,7 @@ function summarise(when, { hourly, daily }, { now, timeZone, place }) {
 class WeatherService {
     constructor({ loadConfig, fetchImpl = globalThis.fetch, now = () => Date.now(), cacheFile = null } = {}) {
         this.loadConfig = loadConfig; this.fetch = fetchImpl; this.now = now; this.cacheFile = cacheFile;
-        this.cache = {}; this.budget = { day: '', count: 0 }; this.backoffUntil = 0; this.inflight = new Map(); this.loaded = false; this.location = '';
+        this.cache = {}; this.budget = { day: '', count: 0 }; this.backoffUntil = 0; this.backoffFor = ''; this.inflight = new Map(); this.loaded = false; this.location = '';
     }
     readCache() {
         if (this.loaded || !this.cacheFile) { this.loaded = true; return; }
@@ -209,7 +210,7 @@ class WeatherService {
             const saved = JSON.parse(fs.readFileSync(this.cacheFile, 'utf8'));
             if (saved?.version !== 1) return;
             if (typeof saved.budget?.day === 'string' && Number.isSafeInteger(saved.budget.count)) this.budget = { day: saved.budget.day, count: saved.budget.count };
-            if (Number.isFinite(saved.backoffUntil)) this.backoffUntil = Math.min(saved.backoffUntil, this.now() + 3600000);
+            if (Number.isFinite(saved.backoffUntil) && typeof saved.backoffFor === 'string') { this.backoffUntil = Math.min(saved.backoffUntil, this.now() + 3600000); this.backoffFor = saved.backoffFor; }
             this.location = typeof saved.location === 'string' ? saved.location : '';
             for (const product of ['hourly', 'daily']) {
                 const item = saved.cache?.[product];
@@ -222,7 +223,7 @@ class WeatherService {
         try {
             fs.mkdirSync(path.dirname(this.cacheFile), { recursive: true, mode: 0o700 });
             const tmp = `${this.cacheFile}.${process.pid}.tmp`;
-            fs.writeFileSync(tmp, JSON.stringify({ version: 1, location: this.location, budget: this.budget, backoffUntil: this.backoffUntil, cache: this.cache }), { mode: 0o600 });
+            fs.writeFileSync(tmp, JSON.stringify({ version: 1, location: this.location, budget: this.budget, backoffUntil: this.backoffUntil, backoffFor: this.backoffFor, cache: this.cache }), { mode: 0o600 });
             fs.renameSync(tmp, this.cacheFile);
         } catch { /* The cache is an optimisation; never fail a forecast because of it. */ }
     }
@@ -230,6 +231,9 @@ class WeatherService {
         this.readCache();
         const location = `${config.latitude},${config.longitude}`;
         if (this.location !== location) { this.cache = {}; this.location = location; }
+        // A short one-way fingerprint (never the key) so a corrected key or location clears any backoff.
+        const fingerprint = crypto.createHash('sha256').update(`nodie-weather\0${config.apiKey}\0${location}`).digest('hex').slice(0, 16);
+        if (this.backoffFor !== fingerprint) { this.backoffUntil = 0; this.backoffFor = fingerprint; }
         const now = this.now(), cached = this.cache[product];
         if (cached && now - cached.fetchedAt < config.cacheMs && now >= cached.fetchedAt - 60000) return { data: cached.data, stale: false };
         const fallback = () => cached && now - cached.fetchedAt < MAX_STALE_MS ? { data: cached.data, stale: true, ageMinutes: Math.round((now - cached.fetchedAt) / 60000) } : null;
