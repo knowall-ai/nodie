@@ -57,7 +57,7 @@ Reverie 0.5.2 does not expose a completion flag for empty semantic searches. The
 Settings → Advanced → _Memory_ shows what Nodie remembers, read only, on the TV and the desktop. There is no edit or delete: people are told to ask Nodie to change a memory.
 
 * A status line: "39 memories", "Nothing remembered yet." or "Nodie can't reach her memory right now." with a plain reason (not set up, settings file missing or unreadable, not answering, too slow). The Advanced list row shows the count or "Can't reach".
-* Large numbers for the three largest kinds and for the links between memories, then the full breakdown by kind and by link type.
+* Large numbers for the three largest kinds and for the links between memories, then the breakdown by link type, and a _Browse_ list with one row per kind ("7 people", "12 films"). Each row opens that kind of memory (see <<Browsing memory>>).
 * *Desktop only:* the five most recently added names with kind and age, a _Find a name_ box showing the top five matches, and the memory service version. The TV is a shared screen, so names never go there: the block is marked `data-tv-hide`, and the main process also sends the TV layouts counts only and refuses name search from them.
 
 It uses the main process's existing Reverie client, the same connection as desktop local voice, and only Reverie's read-only tools: `memory_stats` (falling back to `list_memory_labels` on older Reverie servers) and `search_memories`. The renderer never sends a query language. The reply holds counts, names, kinds and times only, with no notes, credentials, addresses or error text. Output is bounded (12 kinds, 8 link types, 5 names, 5 matches, names cut to 80 characters), each call times out after 5 seconds, and results are cached for 30 seconds; opening the section bypasses the cache. The section reloads when it is opened on the TV, or when the desktop window regains focus. The code is `lib/memory-overview.js`.
@@ -65,6 +65,30 @@ It uses the main process's existing Reverie client, the same connection as deskt
 image::settings-memory-tv-rich.png[Memory on the TV: counts only,336]
 
 image::settings-memory-desktop.png[Memory on the desktop, with recent names and a name search]
+
+=== Browsing memory
+
+Settings → Memory → _Browse_ lets you walk through what Nodie remembers, read only:
+
+* *A kind* ("7 people") lists those memories by name, 20 at a time (_Next 20_ / _Previous 20_, with "21–27 of 27"). Each row shows the name, a short description (its `description`, `summary`, `role`, `relationship`, `type` or `notes`) and when it was last updated.
+* *A memory* opens its own page: its kind and when it was added and updated, what Nodie knows about it (its properties, such as notes, cut to 600 characters each and at most 24, without embeddings or housekeeping fields), and what it is linked to, grouped by kind of link and direction: "Parent of", "Has pet", "Likes film" from this memory, and "Has pet Biscuit" for links into it. Each group shows its first five; _See all N_ opens the whole group, 20 at a time.
+* *Every linked memory* opens in turn, so you can keep going: Memory › People › Maya Fern › Likes film › The Matrix.
+* *Breadcrumbs* above the title say where you are. *Back* goes up one level and returns focus to the row you chose: the remote's Back key on the TV (the TV layout asks the explorer first, through `NodieSettingsUi.paneBack`, and only leaves Memory from the top); the _Back_ button, Escape or Alt+Left on the desktop, where each breadcrumb is also a link back to that level.
+* On the desktop, _Find a name_ matches and a person's _See what Nodie remembers_ (Settings → People) open that memory's page.
+
+*The TV is a shared screen.* Counts and the _Browse_ rows show there, but names do not until the owner chooses a kind and answers "Show memory names on the TV?" with _Show names_ (_Keep hidden_ is focused). The main process enforces this: until then its explorer IPC answers "hidden" with no names, and it hides them again when Settings closes. Recently added names and _Find a name_ stay desktop only.
+
+*Read only.* Nothing here changes a memory; there is no _Forget_, because Nodie has no existing permission flow for deleting a Reverie memory from Settings. Ask Nodie to change or forget something.
+
+How it reads: `lib/memory-explorer.js` in the main process sends six fixed, parameterised queries through Reverie's `query_memories` tool, which runs them in a read transaction behind Reverie's own read-only Cypher guard (a unit test runs every query through that guard). Settings sends only a kind (a plain identifier), a numeric memory id, a link type and a page number, each validated first; it never sends a query. Archived memories are left out. Each call times out after 5 seconds, and failures show a plain reason, never error text. The Settings side is `modules/memory-explorer.js` (navigation state and drawing, tested in `tests/unit/memory-explorer-ui.test.js`).
+
+[cols="1,1",frame=none,grid=none]
+|===
+a|image::memory-explorer-desktop-overview.png[Memory on the desktop: Browse rows under the counts,360]
+a|image::memory-explorer-desktop-person.png[A person's page: facts, then links grouped by kind,360]
+a|image::memory-explorer-tv-ask.png[TV: asking before names go on the shared screen,300]
+a|image::memory-explorer-tv-person.png[TV: a person's page, remote-navigable,300]
+|===
 
 == Managing recognised people
 

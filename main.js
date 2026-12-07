@@ -169,6 +169,9 @@ function start() {
     // Older spoken names for People ("open faces", "open voices"): voices and faces are one section now.
     const SETTINGS_SECTION_ALIASES = { voices: 'people', faces: 'people' };
     let pendingSettingsSection = null;
+    // TV layouts (a shared screen): memory names are shown only after the owner asks, and only
+    // until this Settings window closes (Settings → Memory → browse).
+    let memoryNamesOnTv = false;
     function showSettings(section = null) {
         if (section !== null && Object.hasOwn(SETTINGS_SECTION_ALIASES, section)) section = SETTINGS_SECTION_ALIASES[section];
         if (section !== null && !SETTINGS_SECTIONS.includes(section)) throw new Error('Unknown settings section');
@@ -187,6 +190,7 @@ function start() {
         settingsWindow.once('ready-to-show', () => { settingsWindow?.show(); settingsWindow?.focus(); });
         settingsWindow.on('closed', () => {
             settingsWindow = null;
+            memoryNamesOnTv = false;
             // The remote goes back to Nod.ie, not to whatever the window manager picks.
             if (panel && mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible()) mainWindow.focus();
         });
@@ -499,6 +503,16 @@ function start() {
     // People rows: how many memories are linked to each matched person. Counts only, so the TV may show them too.
     handle('memory-person-counts',async()=>memoryOverview.personCounts((await people.read()).people.filter(p=>p.memory).map(p=>({personId:p.id,memory:p.memory}))),true);
     handle('memory-search',query=>sharedScreen()?memoryOverviewLib.SHARED_SCREEN_SEARCH:memoryOverview.search(query),true);
+    // Browsing memory (Settings → Memory): read-only, through Reverie's read-only query tool with
+    // fixed queries (lib/memory-explorer.js). On the shared TV screen it answers only after the owner
+    // chose to show names there; that choice lasts until Settings closes.
+    const memoryExplorer=require('./lib/memory-explorer').createMemoryExplorer(()=>voice.memory());
+    const NAMES_HIDDEN=Object.freeze({status:'hidden',reason:'Memory names are hidden on the TV.'});
+    const explorerRead=work=>(...args)=>sharedScreen()&&!memoryNamesOnTv?NAMES_HIDDEN:work(...args);
+    handle('memory-names-on-tv',()=>{if(sharedScreen())memoryNamesOnTv=true;return {shown:true};},true);
+    handle('memory-list',explorerRead((label,page)=>memoryExplorer.list(label,page)),true);
+    handle('memory-entity',explorerRead(id=>memoryExplorer.entity(id)),true);
+    handle('memory-related',explorerRead((id,type,outgoing,page)=>memoryExplorer.related(id,type,outgoing,page)),true);
     // Settings → Connections: one read-only, time-limited check per integration (lib/connections.js).
     // Fixed status codes only, so it is the same on the TV (a shared screen) as on the desktop.
     // Frigate's row in Unmute mode: was the voice service given the door cameras? (lib/frigate.js)

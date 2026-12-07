@@ -136,7 +136,8 @@ test('search returns names only, bounded, and validates input', async () => {
     const overview = createMemoryOverview(async () => client);
     const found = await overview.search(`  ${'q'.repeat(300)}  `);
     assert.equal(found.matches.length, 5);
-    assert.deepEqual(found.matches[0], { name: 'Match 0', label: 'Place' });
+    assert.deepEqual(Object.keys(found.matches[0]).sort(), ['id', 'label', 'name'], 'name, kind and the id to open it in the explorer');
+    assert.equal(found.matches[0].name, 'Match 0'); assert.equal(found.matches[0].label, 'Place');
     const call = client.calls.at(-1);
     assert.equal(call.arguments.query.length, 100);
     assert.equal(call.arguments.search_mode, 'keyword');
