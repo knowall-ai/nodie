@@ -36,7 +36,7 @@ async function fakeHa({ token = TOKEN, onConnect, subscribeFails = false, noPong
     return server;
 }
 
-function harness({ url, config, now = () => Date.parse('2026-12-07T12:00:00'), announce, extra = {} }) {
+function harness({ url, config, now = () => Date.parse('2026-12-07T12:00:00Z'), announce, extra = {} }) {
     const announced = [], logs = [], timers = [];
     const watcher = new DoorbellWatcher({
         load: () => ({ url, token: TOKEN, ...parseDoorbellBlock(config || block()) }),
@@ -186,10 +186,12 @@ test('a doorbell press and a Frigate person event inside 30 s give one announcem
     let now = 1_000_000; const dedupe = new DoorDedupe({ now: () => now });
     const spoken = [];
     const announcements = new Announcements({ enabled: () => true, synthesize: async () => Buffer.alloc(0), now: () => now });
-    const announce = (text, key) => (key && !dedupe.claim(key) ? false : (spoken.push(text), announcements.offer(text)));
+    const offer = announcements.offer.bind(announcements);
+    announcements.offer = (text, options) => { const ok = offer(text, options); if (ok) spoken.push(text); return ok; };
+    const announce = createDoorAnnouncer(announcements, dedupe);
     const h = harness({ url: ha.url, announce, now: () => now }); t.after(() => h.watcher.stop());
     h.watcher.start(); await until(() => ha.subId);
-    announce('Someone is at the door', 'front-door');      // Frigate side, same shared key
+    announce('Someone is at the door', 'front-door', { urgent: true });      // Frigate side, same shared key
     now += 10000; ha.trigger(BELL, 'a', 'b'); await wait(60);
     assert.deepEqual(spoken, ['Someone is at the door']);
     now += 70000; ha.trigger(BELL, 'b', 'c'); await until(() => spoken.length === 2);
@@ -281,10 +283,13 @@ test('urgent offers skip only the 5 s limit', () => {
 });
 
 test('an event entity\'s first press after startup (unknown to a timestamp) counts; other unknowns do not', () => {
-    assert.equal(isEvent('doorbell', 'unknown', '2026-12-07T12:00:00.123+00:00', 'event'), true);
-    assert.equal(isEvent('doorbell', 'unknown', 'on', 'event'), false);
+    const now = Date.parse('2026-12-07T12:00:30Z');
+    assert.equal(isEvent('doorbell', 'unknown', '2026-12-07T12:00:00.123+00:00', 'event', now), true);
+    assert.equal(isEvent('doorbell', 'unknown', '2026-12-07T09:00:00+00:00', 'event', now), false, 'old press restored after a restart');
+    assert.equal(isEvent('doorbell', '2026-12-06T09:00:00+00:00', '2026-12-07T09:00:00+00:00', 'event', now), false);
+    assert.equal(isEvent('doorbell', 'unknown', 'on', 'event', now), false);
     assert.equal(isEvent('doorbell', 'unknown', '2026-12-07T12:00:00+00:00', 'sensor'), false);
-    assert.equal(isEvent('doorbell', 'unavailable', '2026-12-07T12:00:00+00:00', 'event'), false);
+    assert.equal(isEvent('doorbell', 'unavailable', '2026-12-07T12:00:00+00:00', 'event', now), false);
     assert.equal(isEvent('parcel', 'unknown', '2026-12-07T12:00:00+00:00', 'event'), false);
 });
 
@@ -376,4 +381,18 @@ test('the module can only ever send auth, subscribe_trigger and ping', () => {
     const source = fs.readFileSync(path.join(__dirname, '../../lib/doorbell.js'), 'utf8');
     assert.deepEqual([...new Set([...source.matchAll(/(?:send|stringify)\((?:\{[^}]*?)type: '([a-z_]+)'/g)].map(m => m[1]))].sort(), ['auth', 'ping', 'subscribe_trigger']);
     assert.doesNotMatch(source, /call_service|fetch\(|api\/services/);
+});
+
+test('doorbell.config is logged once per distinct state, not on every attempt', async () => {
+    let state = null;
+    const h = harness({ url: 'http://127.0.0.1:1', extra: { load: () => { if (state === 'bad') throw Object.assign(new Error('x'), { code: 'config-invalid' }); return null; } } });
+    h.watcher.start();
+    const count = () => h.logs.filter(l => l.event === 'doorbell.config').map(l => l.code);
+    await until(() => h.timers.length === 1); h.timers[0].fn();
+    await until(() => h.timers.length === 2); h.timers[1].fn();
+    await until(() => h.timers.length === 3);
+    assert.deepEqual(count(), ['not-configured']);
+    state = 'bad'; h.timers[2].fn(); await until(() => h.timers.length === 4);
+    assert.deepEqual(count(), ['not-configured', 'config-invalid']);
+    h.watcher.stop();
 });
