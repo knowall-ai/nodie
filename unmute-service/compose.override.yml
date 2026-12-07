@@ -32,6 +32,8 @@ services:
       - ${NODIE_UNMUTE_DIR:?}/linked-people.cjs:/app/nodie/linked-people.cjs:ro
       - ${NODIE_UNMUTE_DIR:?}/node_context.py:/app/unmute/node_context.py:ro
       - ${NODIE_UNMUTE_DIR:?}/docker_context.py:/app/unmute/docker_context.py:ro
+      - ${NODIE_UNMUTE_DIR:?}/now_playing_context.py:/app/unmute/now_playing_context.py:ro
+      - ${NODIE_UNMUTE_DIR:?}/server_context.py:/app/unmute/server_context.py:ro
       - ${NODIE_UNMUTE_DIR:?}/journal_context.py:/app/unmute/journal_context.py:ro
       - ${NODIE_UNMUTE_DIR:?}/scene_context.py:/app/unmute/scene_context.py:ro
       - ${NODIE_UNMUTE_DIR:?}/curiosity_context.py:/app/unmute/curiosity_context.py:ro
@@ -43,4 +45,6 @@ services:
       - ${NODIE_UNMUTE_DIR:?}/generated/unmute_handler.py:/app/unmute/unmute_handler.py:ro
       - ${NODIE_UNMUTE_DIR:?}/generated/mcp_manager.py:/app/unmute/mcp/mcp_manager.py:ro
       - ${NODIE_UNMUTE_DIR:?}/reverie-readonly.cjs:/app/nodie/reverie-readonly.cjs:ro
+      - ${NODIE_UNMUTE_DIR:?}/weather.cjs:/app/nodie/weather.cjs:ro
+      - ${NODIE_UNMUTE_DIR:?}/weather-mcp.cjs:/app/nodie/weather-mcp.cjs:ro
       - ${NODIE_NODE_MODULES:?}:/app/nodie/node_modules:ro
