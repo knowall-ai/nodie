@@ -859,6 +859,48 @@ class RepeatGuardTests(unittest.TestCase):
         self.assertNotIn('name', ptt.split('TV.')[-1])
         self.assertEqual(base[0]['content'], 'P')
 
+    def test_push_to_talk_is_addressed_and_ambient_speech_is_not(self):
+        clock = Clock()
+        gate = AudioGate(clock=clock)
+        def end(text):
+            gate.user_word(text, clock.t)
+            return gate.end_turn(text, media=False)[0]
+        # Push-to-talk: accepted, protected from <silent> and marked as how it reached her.
+        gate.push_to_talk()
+        clock.t += 1
+        self.assertTrue(end('turn the lounge lights off'))
+        self.assertEqual(gate.reason, 'push-to-talk')
+        self.assertTrue(gate.addressed_turn())
+        self.assertEqual(gate.address_kind(), 'push-to-talk')
+        self.assertFalse(gate.silence_allowed())
+        ctx = gate_module.turn_context([{'role': 'system', 'content': 'P'}], False, gate.address_kind())[0]['content']
+        self.assertIn('carry out a clear request as one addressed directly to you', ctx)
+        gate.assistant_finished('Done.')
+        # Later ambient speech (no name, no press, off screen): not addressed, no address kind, may be silenced.
+        clock.t += 120
+        end('turn the lounge lights off')
+        self.assertNotIn(gate.reason, gate_module.PROTECTED)
+        self.assertFalse(gate.addressed_turn())
+        self.assertIsNone(gate.address_kind())
+        self.assertTrue(gate.silence_allowed())
+
+    def test_turn_context_gives_the_exact_local_time_to_the_minute(self):
+        base = [{'role': 'system', 'content': 'P'}, {'role': 'user', 'content': 'what time is it'}]
+        line = gate_module.turn_context(base, False, None, ('Monday 17:13 (evening)', 100.0), clock=lambda: 130.0)[0]['content']
+        self.assertIn('The current local time is 17:13 (5:13 pm) on Monday.', line)
+        self.assertIn('say exactly this time to the minute', line)
+        self.assertIn('never round it', line)
+        # Moved on by the whole minutes since her page sent it, across midnight too.
+        self.assertIn('17:15 (5:15 pm) on Monday', gate_module.clock_line(('Monday 17:13 (evening)', 0.0), clock=lambda: 150.0))
+        self.assertIn('00:01 (12:01 am) on Monday', gate_module.clock_line(('Sunday 23:59 (night)', 0.0), clock=lambda: 120.0))
+        self.assertIn('12:00 (12:00 pm) on Friday', gate_module.clock_line(('Friday 12:00 (afternoon)', 0.0), clock=lambda: 0.0))
+        # Missing, malformed, out of range or stale (over ten minutes): no time line, nothing guessed.
+        for value, received, now in ((None, 0.0, 1.0), ('Monday 5pm', 0.0, 1.0), ('Monday 25:00 (night)', 0.0, 1.0),
+                                     ('Funday 10:00 (morning)', 0.0, 1.0), ('Monday 17:13 (evening)', 0.0, 601.0),
+                                     ('Monday 17:13 (evening)', 10.0, 5.0)):
+            self.assertEqual(gate_module.clock_line((value, received), clock=lambda now=now: now), '')
+        self.assertNotIn('local time', gate_module.turn_context(base, False)[0]['content'])
+
     def test_sentinel_spellings_are_silent(self):
         for reply in ('<silent>', 'Assistant: <silent>', 'assistant:<silent>', '_silent_', '(stays silent)', '<silenced>',
                       '<no response>', '&lt;silent&gt;', '< silent >', '[Silent].', '<think>tv</think> <silent>', '**silent**',

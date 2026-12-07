@@ -106,4 +106,17 @@ class HomeAssistantContextTests(unittest.TestCase):
   self.assertIn('environ=_nodie_env',source)
   self.assertIn('self.mcp_manager._nodie_turn = _nodie_env.get("NODIE_HA_TURN")',source)
   self.assertIn("__import__('prepare_mcp_manager').patch(",source)
+ def test_push_to_talk_turn_carries_its_address_and_ambient_speech_does_not(self):
+  # A push-to-talk turn (the session's audio gate said so) is published with how, for the kit's intent check.
+  env={};history=chat(('user','Turn the lounge lights off.'))
+  result=m.home_assistant_messages(history,history,env,now=10.0,config_path=self.cfg,address='push-to-talk')
+  self.assertEqual(json.loads(env['NODIE_HA_TURN'])['how'],'push-to-talk')
+  self.assertIn('by pressing to talk to you',result[0]['content']);self.assertNotIn('asks you by name',result[0]['content'])
+  # Her name, on screen, a confirmation, an unknown value or nothing: no how (her name is in the words already).
+  for address in (None,'name','on-screen','confirmed','open','__proto__',1):
+   env={};m.home_assistant_messages(history,history,env,now=11.0,config_path=self.cfg,address=address)
+   self.assertNotIn('how',json.loads(env['NODIE_HA_TURN']),address)
+  # The default (an older generated handler that passes no address) publishes no how.
+  env={};m.home_assistant_messages(history,history,env,now=12.0,config_path=self.cfg)
+  self.assertNotIn('how',json.loads(env['NODIE_HA_TURN']))
 if __name__=='__main__':unittest.main()

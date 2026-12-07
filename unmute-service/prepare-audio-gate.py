@@ -285,7 +285,7 @@ def _nodie_reply_words(self, llm, messages):
     spoken = self._nodie_last_spoken()
     spoken_text = self.chatbot.chat_history[spoken]['content'] if spoken is not None else ''
     if gate.pending is not None:
-        messages = turn_context(messages, self._nodie_media_playing(), gate.address_kind())
+        messages = turn_context(messages, self._nodie_media_playing(), gate.address_kind(), getattr(self, '_nodie_local_time', None))
     def repeated(attempt):
         logger.info('Repeated reply suppressed before speech')
     def silent():

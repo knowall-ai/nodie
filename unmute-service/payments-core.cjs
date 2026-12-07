@@ -477,8 +477,9 @@ function createPayments({ config, fetchImpl, lookup, timeoutMs = 4000, now = () 
         try {
             const cfg = settings();
             // Amounts are for someone who used her name or push-to-talk, or whose voice was recognised
-            // (every voice in the clip). The turn's own words are checked for her name too (the bridge has only those).
-            const mayHear = cfg.speakAmounts !== 'named' || ctx.addressed === true || ctx.recognised === true || saysName(ctx.turn.utterance);
+            // (every voice in the clip). The turn's own words are checked for her name too (the bridge has only those),
+            // and so is how the backend says the turn reached her (pressed to talk: kit turnAddressed).
+            const mayHear = cfg.speakAmounts !== 'named' || ctx.addressed === true || ctx.recognised === true || saysName(ctx.turn.utterance) || kit.turnAddressed(ctx.turn);
             const WITHHELD = { status: 'withheld', reason: 'Amounts are only given when someone asks by name or is recognised.', note: 'Say you will tell them when they ask you by name. Do not guess amounts.' };
             if (!mayHear && AMOUNT_TOOLS.has(name)) { log('withheld', { tool: name }); return WITHHELD; }
             // An amount filter would confirm a guessed amount, so it is refused too.

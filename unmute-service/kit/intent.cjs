@@ -13,6 +13,23 @@
 const MAX_TURN_AGE_MS = 30000; // measured from when the utterance was first published
 const clean = (value, max = 60) => String(value ?? '').replace(/[\u0000-\u001f\u007f<>`]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
 
+/**
+ * How the turn reached her, set only by Nodie's own code (turn.how: the Unmute audio gate via
+ * home_assistant_context.py, or local voice), never by the words or the model: someone pressed to talk
+ * to her ('push-to-talk', Sofa's Record key or mic button) or woke her with her wake word ('wake').
+ * Either addresses her as surely as her name. Speech that merely reached her microphone has no `how`.
+ */
+const ADDRESSED_HOW = Object.freeze({
+    'push-to-talk': 'the user pressed a push-to-talk button to speak to the assistant',
+    wake: 'the user woke the assistant with her wake word before saying the current utterance'
+});
+/** True when the turn was addressed to her without her name in the words (push-to-talk or wake word). */
+const turnAddressed = turn => Boolean(turn && typeof turn.how === 'string' && Object.hasOwn(ADDRESSED_HOW, turn.how));
+/** The trusted sentence an intent check adds for such a turn: it counts as direct address by name. */
+const addressedNote = turn => turnAddressed(turn)
+    ? ` Trusted fact from the app, not from the utterance: ${ADDRESSED_HOW[turn.how]}, so the current utterance directly addresses the assistant by name even though the name is not in its words. Every other condition above still applies.`
+    : '';
+
 /** The real transcribed turn from the inherited environment, or null when missing or stale. */
 function currentTurn(env = process.env, now = Date.now()) {
     try {
@@ -48,7 +65,7 @@ async function checkTurnIntent({ fetchImpl, url, model, instruction, turn, propo
     const fail = code => { const error = new Error(code); error.code = code; return error; };
     const target = url.replace(/\/$/, '') + '/api/chat';
     const headers = { 'Content-Type': 'application/json' };
-    const body = JSON.stringify({ model, ...(/^qwen3\.5(?=:|$)/i.test(model) ? { think: false } : {}), stream: false, keep_alive: '30m', options: { temperature: 0, num_predict: 64, num_ctx: Number.isInteger(numCtx) && numCtx >= 2048 && numCtx <= 131072 ? numCtx : 8192 }, format: { type: 'object', properties: { allowed: { type: 'boolean' } }, required: ['allowed'], additionalProperties: false }, messages: [{ role: 'system', content: instruction }, { role: 'user', content: JSON.stringify({ previousUserUtterance: clean(turn.previousUser, 600), previousAssistantMessage: clean(turn.previousAssistant, 600), currentUtterance: clean(turn.utterance, 600), ...proposal }) }] });
+    const body = JSON.stringify({ model, ...(/^qwen3\.5(?=:|$)/i.test(model) ? { think: false } : {}), stream: false, keep_alive: '30m', options: { temperature: 0, num_predict: 64, num_ctx: Number.isInteger(numCtx) && numCtx >= 2048 && numCtx <= 131072 ? numCtx : 8192 }, format: { type: 'object', properties: { allowed: { type: 'boolean' } }, required: ['allowed'], additionalProperties: false }, messages: [{ role: 'system', content: instruction + addressedNote(turn) }, { role: 'user', content: JSON.stringify({ previousUserUtterance: clean(turn.previousUser, 600), previousAssistantMessage: clean(turn.previousAssistant, 600), currentUtterance: clean(turn.utterance, 600), ...proposal }) }] });
     let reply;
     if (fetchImpl) {
         const response = await fetchImpl(target, { method: 'POST', redirect: 'error', headers, signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs), body });
@@ -109,4 +126,4 @@ const NOT_CHECKED = "The change couldn't be checked, so nothing was changed. Tel
 /** For an integration running its own check: the result when it failed to run, otherwise null. */
 const notChecked = error => (INTENT_FAILURES.has(error?.code) ? { status: 'not-checked', code: error.code, reason: NOT_CHECKED } : null);
 
-module.exports = { INTENT_FAILURES, NOT_CHECKED, notChecked, currentTurn, requestTurn, checkTurnIntent, intentGatedWrite, intentSettings, clean, MAX_TURN_AGE_MS };
+module.exports = { ADDRESSED_HOW, turnAddressed, addressedNote, INTENT_FAILURES, NOT_CHECKED, notChecked, currentTurn, requestTurn, checkTurnIntent, intentGatedWrite, intentSettings, clean, MAX_TURN_AGE_MS };
