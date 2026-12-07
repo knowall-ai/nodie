@@ -216,7 +216,9 @@ function expand(feed, calendar, fromMs, toMs, timeZone) {
         if (String(textOf(component, 'status') || '').toUpperCase() === 'CANCELLED') return;
         const klass = String(textOf(component, 'class') || '').toUpperCase();
         const hidden = klass === 'PRIVATE' || klass === 'CONFIDENTIAL';
-        const event = { start, end, allDay, calendar: calendar.name, title: hidden ? 'Private appointment' : clean(textOf(component, 'summary'), 80) || 'Untitled event' };
+        // key: the feed's UID and this occurrence, used only to merge one event shared into two calendars.
+        const uid = textOf(component, 'uid');
+        const event = { key: uid ? `${uid}|${start}` : crypto.randomUUID(), start, end, allDay, calendar: calendar.name, title: hidden ? 'Private appointment' : clean(textOf(component, 'summary'), 80) || 'Untitled event' };
         if (!hidden) {
             const location = clean(textOf(component, 'location'), 80);
             if (location) event.location = location;
@@ -266,7 +268,9 @@ function expand(feed, calendar, fromMs, toMs, timeZone) {
             let next;
             try { next = iterator.next(); } catch { break; }
             if (!next) break;
-            if (Date.UTC(next.year, next.month - 1, next.day, next.hour, next.minute, next.second) + durationMs + 2 * DAY_MS < fromMs && !exceptionKeys.has(next.toString())) continue;
+            // A moved or cancelled occurrence is evaluated below at its actual time, wherever it moved to.
+            if (exceptionKeys.has(next.toString())) continue;
+            if (Date.UTC(next.year, next.month - 1, next.day, next.hour, next.minute, next.second) + durationMs + 2 * DAY_MS < fromMs) continue;
             let details;
             try { details = event.getOccurrenceDetails(next); } catch { continue; }
             const component = details.item.component;
@@ -278,10 +282,9 @@ function expand(feed, calendar, fromMs, toMs, timeZone) {
             push(component, start, end, allDay);
         }
     }
-    // Exceptions whose series is not in the feed stand alone.
+    // Moved occurrences (and any whose series is missing) at their actual times; the series loop
+    // above skips their original slots, so a move from weeks away still lands on the right day.
     for (const ex of exceptions) {
-        const uid = textOf(ex, 'uid');
-        if (uid && masters.has(uid)) continue;
         try { const e = new ICAL.Event(ex); if (e.startDate) push(ex, ...span(ex, e.startDate, e.endDate)); } catch { /* skip */ }
     }
     return out;
@@ -489,7 +492,7 @@ function createCalendar({ config, fetchImpl = fetch, refusal, allowRemoteAll = f
         const events = results.flatMap(r => r.events || []).sort((a, b) => (a.start - b.start) || (b.allDay - a.allDay) || a.title.localeCompare(b.title));
         // De-duplicate the same event shared into two calendars.
         const seen = new Set();
-        const unique = events.filter(e => { const k = `${e.start}|${e.end}|${e.title.toLowerCase()}`; if (seen.has(k)) return false; seen.add(k); return true; });
+        const unique = events.filter(e => { if (seen.has(e.key)) return false; seen.add(e.key); return true; });
         const problems = results.filter(r => r.code).map(r => ({ calendar: r.calendar.name, code: r.code }));
         return { events: unique, problems, stale: results.some(r => r.stale), ok: results.some(r => r.events) };
     }

@@ -144,6 +144,23 @@ test('a series running for years keeps its EXDATEs and moved occurrences, and th
     }
 });
 
+test('an occurrence moved from weeks away appears on its new day only; same-titled events in two calendars both stay', async () => {
+    const feed = ics(
+        vevent({ UID: 'piano', SUMMARY: 'Piano', DTSTART: ';TZID=Europe/London:20261103T170000', DTEND: ';TZID=Europe/London:20261103T173000', RRULE: 'FREQ=WEEKLY' }),
+        vevent({ UID: 'piano', SUMMARY: 'Piano (swapped)', 'RECURRENCE-ID': ';TZID=Europe/London:20261229T170000', DTSTART: ';TZID=Europe/London:20261208T120000', DTEND: ';TZID=Europe/London:20261208T123000' })
+    );
+    const { cal } = calendar(feed);
+    assert.deepEqual((await cal.call('calendar_events', { when: 'tomorrow' })).events.map(e => `${e.start} ${e.title}`), ['noon Piano (swapped)', '5pm Piano']);
+    assert.deepEqual((await cal.call('calendar_events', { date: '2026-12-29' })).events, []);
+    const twin = ics(vevent({ UID: 'one', SUMMARY: 'Dentist', CLASS: 'PRIVATE', DTSTART: '20261208T100000Z', DTEND: '20261208T110000Z' }));
+    const twin2 = ics(vevent({ UID: 'two', SUMMARY: 'Dentist', CLASS: 'PRIVATE', DTSTART: '20261208T100000Z', DTEND: '20261208T110000Z' }), vevent({ UID: 'shared', SUMMARY: 'Party', DTSTART: '20261208T150000Z', DTEND: '20261208T160000Z' }));
+    const shared = ics(vevent({ UID: 'shared', SUMMARY: 'Party', DTSTART: '20261208T150000Z', DTEND: '20261208T160000Z' }));
+    const config = validConfig({ calendars: [{ name: 'Sam', url: 'http://calendar.lan/sam.ics' }, { name: 'Alex', url: 'http://calendar.lan/alex.ics' }, { name: 'Family', url: 'http://calendar.lan/family.ics' }] });
+    const both = createCalendar({ config, fetchImpl: async url => new Response(url.includes('sam') ? twin : url.includes('alex') ? twin2 : shared), refusal: lan, now: () => NOW });
+    const events = (await both.call('calendar_events', { when: 'tomorrow' })).events;
+    assert.deepEqual(events.map(e => `${e.title} ${e.calendar}`), ['Private appointment Sam', 'Private appointment Alex', 'Party Alex']);
+});
+
 test('time zones: other IANA zones, Outlook VTIMEZONE names, floating times and a long daily series', async () => {
     const outlookZone = ['BEGIN:VTIMEZONE', 'TZID:GMT Standard Time', 'BEGIN:STANDARD', 'DTSTART:16010101T020000', 'TZOFFSETFROM:+0100', 'TZOFFSETTO:+0000', 'RRULE:FREQ=YEARLY;INTERVAL=1;BYDAY=-1SU;BYMONTH=10', 'END:STANDARD', 'BEGIN:DAYLIGHT', 'DTSTART:16010101T010000', 'TZOFFSETFROM:+0000', 'TZOFFSETTO:+0100', 'RRULE:FREQ=YEARLY;INTERVAL=1;BYDAY=-1SU;BYMONTH=3', 'END:DAYLIGHT', 'END:VTIMEZONE'].join('\r\n');
     const feed = ics(outlookZone,
