@@ -31,13 +31,13 @@ function rig({ mode = 'screen', here = true, corner = false, avatarEnabled = tru
     const timers = clock();
     const svc = { loaded, managed, reachable: true, loadFails, loadMs: 10000, unloadMs: 1000 };
     const service = {
-        health: async () => { if (!svc.reachable) throw new Error('down'); return { status: svc.loaded ? 'ready' : 'unloaded', ...(svc.managed ? { residency: 'on-demand' } : {}) }; },
+        health: async () => { if (!svc.reachable) throw new Error('down'); return { status: svc.loaded ? 'ready' : 'unloaded', ...(svc.managed ? { residency: 'on-demand' } : {}), ...(svc.gpuFree !== undefined ? { gpu_free_mib: svc.gpuFree } : {}) }; },
         load: async () => { steps.push('musetalk.load'); await new Promise(r => timers.setTimeout(r, svc.loadMs)); if (svc.loadFails-- > 0) throw new Error('oom'); svc.loaded = true; return {}; },
         unload: async () => { steps.push('musetalk.unload'); await new Promise(r => timers.setTimeout(r, svc.unloadMs)); svc.loaded = false; return {}; }
     };
     // svc.ollama: queue of outcomes for the next unloads ('unloaded' by default, 'pending' or 'throw').
     svc.ollama = [];
-    const llm = { unload: async () => { steps.push('ollama.unload'); const outcome = svc.ollama.shift() || 'unloaded'; if (outcome === 'throw') throw new Error('down'); return { count: 1, status: outcome }; }, warm: async () => { steps.push('ollama.warm'); } };
+    const llm = { unload: async () => { steps.push('ollama.unload'); const outcome = svc.ollama.shift() || 'unloaded'; if (outcome === 'throw') throw new Error('down'); return { count: 1, status: outcome }; }, warm: async () => { steps.push('ollama.warm'); }, placement: async () => (svc.placement ? svc.placement() : null) };
     const residency = new LipSyncResidency({
         want: () => lipSyncWanted({ configured: true, ...world }), service, llm, busy: () => world.busy, timers,
         log: (level, event, fields) => logs.push({ level, event, ...fields }),
@@ -64,7 +64,7 @@ test('on screen: unloads the chat model, loads MuseTalk, then warms the chat mod
     const h = rig();
     h.residency.start();
     await h.timers.advance(10000);
-    assert.deepEqual(h.steps, ['ollama.unload', 'musetalk.load', 'available.true', 'ollama.warm']);
+    assert.deepEqual(h.steps, ['ollama.unload', 'musetalk.load', 'ollama.warm', 'available.true']);
     const load = h.logs.find(l => l.event === 'lipsync.load');
     assert.equal(load.status, 'ready'); assert.equal(load.durationMs, 10000);
     assert.ok(h.logs.some(l => l.event === 'ollama.unload' && l.code === 'lipsync-load'));
@@ -109,7 +109,7 @@ test('Sofa corner counts as not needed; back to full screen loads at once', asyn
     h.world.corner = false; h.residency.evaluate(); await h.timers.advance(0);
     assert.deepEqual(h.steps, ['ollama.unload', 'musetalk.load'], 'loading starts immediately');
     await h.timers.advance(10000);
-    assert.deepEqual(h.steps, ['ollama.unload', 'musetalk.load', 'available.true', 'ollama.warm']);
+    assert.deepEqual(h.steps, ['ollama.unload', 'musetalk.load', 'ollama.warm', 'available.true']);
     h.residency.stop();
 });
 
@@ -126,13 +126,18 @@ test('Settings: Off and face off unload at once; Always stays loaded while away'
     h.residency.stop(); g.residency.stop();
 });
 
-test('in-flight guard: the chat model is not unloaded while a turn runs; after the bound it goes ahead', async () => {
+test('in-flight guard: a long conversation defers the GPU reshuffle (never a 45 s block or a forced reload); it runs in the first real gap', async () => {
     const h = rig();
     h.world.busy = true;
-    h.residency.start(); await h.timers.advance(20000);
-    assert.deepEqual(h.steps, [], 'waits while busy');
-    h.world.busy = false; await h.timers.advance(500);
-    assert.equal(h.steps[0], 'ollama.unload');
+    h.residency.start(); await h.timers.advance(120000);
+    assert.deepEqual(h.steps, [], 'nothing moves while she is mid-conversation, however long');
+    assert.ok(h.logs.some(l => l.event === 'lipsync.deferred' && l.stage === 'load'));
+    assert.ok(!h.logs.some(l => l.event === 'lipsync.wait-idle' && l.status === 'timeout'));
+    assert.equal(h.residency.queued.size + (h.residency.running ? 1 : 0), 0, 'the queue is not held while deferred');
+    h.world.busy = false; await h.timers.advance(1000);
+    assert.deepEqual(h.steps, [], 'a moment of quiet is not yet a gap');
+    await h.timers.advance(2000);
+    assert.equal(h.steps[0], 'ollama.unload', 'loads in the first 2 s gap');
     assert.ok(h.logs.some(l => l.event === 'lipsync.wait-idle' && l.status === 'idle' && l.stage === 'load'));
 
     const g = rig({ loaded: true });
@@ -140,9 +145,10 @@ test('in-flight guard: the chat model is not unloaded while a turn runs; after t
     g.world.busy = true; g.world.here = false; g.residency.evaluate();
     await g.timers.advance(61000 + 1000);
     assert.deepEqual(g.steps, ['available.false', 'musetalk.unload'], 'MuseTalk goes, the chat model waits for the turn');
-    await g.timers.advance(45000);
-    assert.deepEqual(g.steps.slice(2), ['ollama.unload', 'ollama.warm'], 'bounded: Ollama itself defers the unload past an in-flight request');
-    assert.ok(g.logs.some(l => l.event === 'lipsync.wait-idle' && l.status === 'timeout'));
+    await g.timers.advance(120000);
+    assert.deepEqual(g.steps, ['available.false', 'musetalk.unload'], 'no reload in the middle of a conversation');
+    g.world.busy = false; await g.timers.advance(4000);
+    assert.deepEqual(g.steps.slice(2), ['ollama.unload', 'ollama.warm'], 'reloaded in the gap');
     h.residency.stop(); g.residency.stop();
 });
 
@@ -153,7 +159,7 @@ test('coming back while unloading skips the chat-model reload and loads again', 
     assert.deepEqual(h.steps, ['available.false', 'musetalk.unload']);
     h.world.here = true; h.residency.evaluate();
     await h.timers.advance(11000);
-    assert.deepEqual(h.steps, ['available.false', 'musetalk.unload', 'ollama.unload', 'musetalk.load', 'available.true', 'ollama.warm']);
+    assert.deepEqual(h.steps, ['available.false', 'musetalk.unload', 'ollama.unload', 'musetalk.load', 'ollama.warm', 'available.true']);
     h.residency.stop();
 });
 
@@ -240,7 +246,7 @@ test('nothing moves before start(): presence changes during the Ollama endpoint 
     h.residency.evaluate(); await h.timers.advance(20000);
     assert.deepEqual(h.steps, []);
     h.residency.start(); await h.timers.advance(10000);
-    assert.deepEqual(h.steps, ['ollama.unload', 'musetalk.load', 'available.true', 'ollama.warm']);
+    assert.deepEqual(h.steps, ['ollama.unload', 'musetalk.load', 'ollama.warm', 'available.true']);
     h.residency.stop();
 });
 
@@ -277,7 +283,7 @@ test('MuseTalk loads only once the chat model is confirmed gone; pending or fail
         assert.equal(h.residency.available, false);
         assert.ok(h.logs.some(l => l.event === 'lipsync.load' && l.status === 'deferred'));
         await h.timers.advance(10000 + 10000);
-        assert.deepEqual(h.steps, ['ollama.unload', 'ollama.unload', 'musetalk.load', 'available.true', 'ollama.warm'], `${outcome}: retried after 30 s`);
+        assert.deepEqual(h.steps, ['ollama.unload', 'ollama.unload', 'musetalk.load', 'ollama.warm', 'available.true'], `${outcome}: retried after 30 s`);
         h.residency.stop();
     }
 });
@@ -330,4 +336,53 @@ test('web app: Always on unless LIP_SYNC_MODE=off; the server reports state and 
     await new Promise(resolve => server.close(resolve));
     const bridge = require('node:fs').readFileSync('browser-bridge.js', 'utf8');
     assert.match(bridge, /lipSyncState: \(\) => post\('\/lip\/state'\)/); assert.match(bridge, /onLipSyncState:/);
+});
+
+// The chat model must never be starved (production: 3321 MiB model, only 2514 MiB on the GPU, 4.5 s replies).
+test('after loading, a chat model pushed partly onto the CPU wins: MuseTalk unloads, the model reloads on the GPU, idle face for the visit', async () => {
+    const h = rig();
+    // /api/ps: on the CPU while MuseTalk is loaded, fully on the GPU once it is gone.
+    h.svc.placement = () => (h.svc.loaded ? { sizeMiB: 3321, vramMiB: 2514 } : { sizeMiB: 3321, vramMiB: 3321 });
+    h.residency.start(); await h.timers.advance(12000);
+    assert.deepEqual(h.steps, ['ollama.unload', 'musetalk.load', 'ollama.warm', 'musetalk.unload', 'ollama.unload', 'ollama.warm']);
+    assert.ok(!h.seen.includes(true), 'lip sync was never offered to the page');
+    const yielded = h.logs.find(l => l.event === 'lipsync.yielded');
+    assert.equal(yielded.code, 'llm-on-cpu'); assert.equal(yielded.count, 807);
+    assert.ok(h.logs.some(l => l.event === 'ollama.reload' && l.code === 'lipsync-yield'));
+    await h.timers.advance(300000);
+    assert.equal(h.steps.filter(s => s === 'musetalk.load').length, 1, 'no second attempt during this visit');
+    // Next visit: the fit check now knows the model's size; with too little free memory it is skipped up front.
+    h.world.here = false; h.residency.evaluate(); await h.timers.advance(1000);
+    h.svc.gpuFree = 4000; h.steps.length = 0;
+    h.world.here = true; h.residency.evaluate(); await h.timers.advance(20000);
+    assert.deepEqual(h.steps, [], 'no unload, no load: the model keeps the GPU');
+    assert.ok(h.logs.some(l => l.event === 'lipsync.yielded' && l.code === 'no-room'));
+    h.residency.stop();
+});
+
+test('before loading: MuseTalk loads only if it and the whole chat model fit in the GPU memory that would be free', async () => {
+    const tight = rig();
+    tight.svc.gpuFree = 3000; // free now; the model holds 3321 MiB: 6321 < 4500 + 3321 + 1024
+    tight.svc.placement = () => ({ sizeMiB: 3321, vramMiB: 3321 });
+    tight.residency.start(); await tight.timers.advance(20000);
+    assert.deepEqual(tight.steps, [], 'skipped before touching Ollama');
+    const skipped = tight.logs.find(l => l.event === 'lipsync.load');
+    assert.equal(skipped.status, 'skipped'); assert.equal(skipped.code, 'no-room'); assert.equal(skipped.count, 2524);
+    assert.equal(tight.residency.available, false);
+    tight.residency.stop();
+
+    const roomy = rig();
+    roomy.svc.gpuFree = 6000; // 6000 + 3321 >= 8845
+    roomy.svc.placement = () => ({ sizeMiB: 3321, vramMiB: 3321 });
+    roomy.residency.start(); await roomy.timers.advance(10000);
+    assert.deepEqual(roomy.steps, ['ollama.unload', 'musetalk.load', 'ollama.warm', 'available.true']);
+    roomy.residency.stop();
+});
+
+test('ollamaResidency.placement reads size and size_vram for the active model from /api/ps', async () => {
+    const ps = { models: [{ name: 'other:7b', size: 1, size_vram: 1 }, { name: 'nodie-qwen3.5:9b', size: 3321 * 2 ** 20, size_vram: 2514 * 2 ** 20 }] };
+    const llm = ollamaResidency({ url: 'http://127.0.0.1:11434', models: () => ['nodie-qwen3.5:9b'], fetchImpl: async () => ({ ok: true, json: async () => ps }) });
+    assert.deepEqual(await llm.placement(), { sizeMiB: 3321, vramMiB: 2514 });
+    ps.models.pop();
+    assert.equal(await llm.placement(), null, 'not loaded');
 });

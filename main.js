@@ -525,6 +525,7 @@ function start() {
             }),
             service: residency.museTalkService({ url: env.getConfig('LOCAL_LIP_SYNC_URL') }),
             busy: () => voice.busy || rendererTurnActive || llmCalls.active() > 0,
+            ...residency.gpuBudget(key => env.getConfig(key)),
             log: (level, event, fields) => logger.write(level, event, fields),
             onAvailable: available => {
                 logger.write('info', 'lipsync.available', { status: available ? 'on' : 'off' });
