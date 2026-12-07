@@ -94,7 +94,8 @@ Figures are for the person who asked, at the time they asked. A later "repeat th
 
 * *Local voice:* the saved conversation keeps a placeholder instead of an answer with figures, both in Nodie's history and in the memory of Sofa's voice service. The model is told to call `lightning_summary` again for any amount.
 * *Unmute mode:* the voice service keeps the tool result and the spoken reply in its own chat history, but `lightning_context.py` replaces both with placeholders in every later turn before the history is sent to the model. It also adds a rule that amounts from earlier turns must never be repeated without a fresh `lightning_summary` call. Only the current turn sees its own result.
-* The on-screen transcript that Unmute mode saves (`conversations/local.json`) still shows the reply text. Local voice reads that file, so after switching from Unmute mode to local voice those older lines are in its history.
+* *Unmute's saved transcript:* Unmute mode saves its on-screen transcript to `conversations/local.json`, which local voice later reads as history. Nodie served the answer through her own socket, so she knows when the figures were given. The reply that follows is saved as the same placeholder: every save of it while it streams, and any later re-save (`lib/lightning-transcript.js`). The question itself is kept.
+* Unmute mode never sends saved history back to the voice service, on reconnect or after a restart: each session starts empty, so `local.json` cannot carry figures into it.
 
 [[lightning-voice-modes]]
 === Voice modes

@@ -565,7 +565,9 @@ function start() {
         catch (error) { return { failure: require('./lib/voice-error').publicError(error) }; }
     }));
     handle('transcript-session', async () => ({ epoch: (await historyStore.load()).epoch }));
-    handle('transcript-save', (epoch, turn) => historyStore.upsert(epoch, turn));
+    // A reply that followed a Lightning answer with figures is saved as a placeholder (lib/lightning-transcript.js).
+    const lightningTranscript = require('./lib/lightning-transcript').createTranscriptRedactor();
+    handle('transcript-save', (epoch, turn) => historyStore.upsert(epoch, lightningTranscript.redact(turn)));
     handle('clear-history', async () => {
         const result = await voice.clearHistory();
         forgetHeld();
@@ -698,6 +700,7 @@ function start() {
         lightning:require('./lib/lightning').lightningFor(connectionContext),
         // Desktop: her own window on the desktop is in a voice conversation. Otherwise the turn's recognised voices.
         context:turn=>({desktop:launchMode==='compact'&&conversationActive,...require('./lib/lightning').turnVoices(liveSpeakers.observations,turn.at)}),
+        onAnswer:()=>lightningTranscript.answered(),
         logger});
     reconcileLightning=async()=>{
         try{if(config().VOICE_MODE!=='local'&&savedConfig('lnd'))await lightningEndpoint.start();else await lightningEndpoint.stop();}

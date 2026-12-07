@@ -575,3 +575,61 @@ test('Unmute: an endpoint that never started removes nothing (another instance o
         assert.ok(!fs.existsSync(socket), 'its own socket is removed');
     } finally { await owner.close(); lnd.close(); }
 });
+
+/* ---------- Unmute's saved transcript (conversations/local.json) ---------- */
+const { createTranscriptRedactor, WINDOW_MS } = require('../../lib/lightning-transcript');
+
+test('transcript: the reply after an answer with figures is saved as the placeholder, through its checkpoints, and only that reply', () => {
+    let clock = 1000;
+    const r = createTranscriptRedactor({ now: () => clock });
+    const user = (id, content) => ({ id, role: 'user', content, words: [{ text: content, start: 1, attribution: 'unattributed' }] });
+    const reply = (id, content) => ({ id, role: 'assistant', content });
+    assert.equal(r.redact(reply('a0', 'Let me check.')).content, 'Let me check.', 'before the answer');
+    r.answered();
+    assert.equal(r.redact(user('q1', 'What is my balance?')).content, 'What is my balance?', 'the question is kept');
+    assert.equal(r.redact(reply('a1', 'You have 1,400')).content, lightning.HISTORY_PLACEHOLDER);
+    assert.equal(r.redact(reply('a1', 'You have 1,400,321 sats.')).content, lightning.HISTORY_PLACEHOLDER, 'later checkpoints too');
+    assert.equal(r.redact(user('q2', 'Thanks. What is the weather?')).content, 'Thanks. What is the weather?');
+    assert.equal(r.redact(reply('a2', 'Sunny.')).content, 'Sunny.', 'the next reply is kept');
+    assert.equal(r.redact(reply('a1', 'You have 1,400,321 sats.')).content, lightning.HISTORY_PLACEHOLDER, 'a re-save of the old reply (word attribution) stays replaced');
+    // An answer whose reply never came (cancelled): after the window, replies are kept again.
+    r.answered(); clock += WINDOW_MS + 1;
+    assert.equal(r.redact(reply('a3', 'Hello.')).content, 'Hello.');
+});
+
+test('Unmute "repeat that": the saved transcript holds no figures, so local voice reading it never sees them', { skip }, async () => {
+    const StreamingTranscript = require('../../modules/streaming-transcript');
+    const { ConversationHistory } = require('../../lib/conversation-history');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nodie-transcript-'));
+    const lnd = await fakeLnd();
+    const store = new ConversationHistory(path.join(dir, 'local.json'));
+    const redactor = createTranscriptRedactor();
+    const ep = await endpoint(lnd, { context: async () => ({ recognised: true, voices: [OWNER.voices[0]] }) });
+    ep.server.onAnswer = () => redactor.answered();
+    try {
+        const transcript = new StreamingTranscript({ transcriptSession: () => store.load(), saveTranscript: (epoch, turn) => store.upsert(epoch, redactor.redact(turn)) }, () => {}, { wordDeltas: true });
+        await transcript.start();
+        for (const word of ['What', 'is', 'my', 'balance?']) transcript.event({ type: 'conversation.item.input_audio_transcription.delta', delta: word, start_time: 1 });
+        // The backend's tool call reaches Nodie's endpoint before she starts to speak.
+        const answer = await askNodie({ dir: ep.dir, args: { topic: 'balance' }, turn: freshTurn('What is my balance?') });
+        assert.equal(answer.status, 'ok');
+        for (const word of ['You', 'have', '1,400,000', 'sats', 'confirmed.']) transcript.event({ type: 'response.text.delta', delta: word });
+        transcript.event({ type: 'response.done' });
+        await transcript.queue;
+        const saved = JSON.stringify(await store.load());
+        assert.ok(!saved.includes('1,400,000'), 'the reply is not in local.json');
+        assert.ok(saved.includes('What is my balance?') && saved.includes('call lightning_summary again'));
+        // A withheld answer does not mark anything: the refusal itself is saved as said.
+        ep.server.context = async () => ({});
+        redactor.answered = () => assert.fail('withheld answers are not figures');
+        assert.equal((await askNodie({ dir: ep.dir, args: { topic: 'balance' }, turn: freshTurn('What is my balance?') })).status, 'withheld');
+        // Later, local voice reads that file: a stranger's "repeat that" gets no figures from history.
+        const rig = localVoiceRig();
+        rig.voice.historyStore = store;
+        rig.observation = STRANGER_SPEAKING; rig.utterance = 'Nodie, repeat that';
+        await rig.voice.converse(new Uint8Array(200));
+        const seen = JSON.stringify(rig.sent);
+        assert.ok(!seen.includes('1,400,000'));
+        assert.ok(seen.includes('call lightning_summary again'));
+    } finally { await ep.close(); lnd.close(); fs.rmSync(dir, { recursive: true, force: true }); }
+});
