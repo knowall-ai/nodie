@@ -1,7 +1,49 @@
-const api = window.nodie;
+const api = window.nodie, copy = window.NodieSettingsCopy;
 const el = id => document.getElementById(id);
-let currentPlan;
-const error = err => { el('settings-error').textContent = err.message || String(err); el('settings-error').scrollIntoView({ block: 'center' }); };
+const make = (tag, props = {}, ...children) => { const node = Object.assign(document.createElement(tag), props); node.append(...children); return node; };
+
+/** What the loaders last fetched, for the TV section list's status values (modules/settings-tv.js). */
+const state = window.NodieSettingsState = {};
+const publish = (key, value) => { state[key] = value; document.dispatchEvent(new CustomEvent('nodie-settings-data', { detail: key })); };
+// Re-render a list only when its data changed, so a refresh does not take focus from the remote.
+const seen = {};
+const fresh = (key, data) => { const text = JSON.stringify(data); if (seen[key] === text) return false; seen[key] = text; return true; };
+
+/**
+ * Messages, choices and confirmations. The desktop window uses a <dialog>; the TV layout
+ * (modules/settings-tv.js) replaces `choose` with its remote-operated overlay.
+ */
+let toastTimer;
+const ui = window.NodieSettingsUi = {
+    toast(text, kind = 'ok') {
+        const box = el('toast') || document.body.appendChild(make('div', { id: 'toast', hidden: true }));
+        box.setAttribute('role', 'status');
+        box.textContent = text; box.dataset.kind = kind; box.hidden = false;
+        clearTimeout(toastTimer); toastTimer = setTimeout(() => { box.hidden = true; }, kind === 'error' ? 6000 : 1800);
+    },
+    /** Resolves with the index of the chosen option, or -1 when dismissed. */
+    choose({ title, message, options, index = 0 }) {
+        return new Promise(resolve => {
+            const dialog = make('dialog', { className: 'choice' }, make('h2', { textContent: title }));
+            if (message) dialog.append(make('p', { textContent: message }));
+            const buttons = options.map((label, i) => { const button = make('button', { type: 'button', textContent: label }); button.onclick = () => dialog.close(String(i)); return button; });
+            dialog.append(make('div', { className: 'choice-options' }, ...buttons));
+            dialog.addEventListener('close', () => { dialog.remove(); resolve(dialog.returnValue === '' ? -1 : Number(dialog.returnValue)); });
+            document.body.append(dialog); dialog.showModal(); buttons[index]?.focus();
+        });
+    },
+    /** A question whose two answers are the outcomes; the safe one comes first and is focused. */
+    confirm(question, yes, no = 'Cancel') {
+        // The question is the title; anything after it explains the consequence.
+        const cut = question.indexOf('? ');
+        return ui.choose({ title: cut < 0 ? question : question.slice(0, cut + 1), message: cut < 0 ? '' : question.slice(cut + 2), options: [no, yes], index: 0, confirm: true }).then(i => i === 1);
+    }
+};
+const error = err => {
+    const text = String(err?.message || err).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
+    el('settings-error').textContent = text; ui.toast(text, 'error');
+};
+
 async function load() {
     const config = await api.getConfig();
     el('announcementsEnabled').checked = config.ANNOUNCEMENTS_ENABLED;
@@ -9,47 +51,82 @@ async function load() {
     el('avatarEnabled').checked = config.AVATAR_ENABLED;
     el('avatarIdleEnabled').checked = config.AVATAR_IDLE_ENABLED;
     for (const [id, key] of Object.entries({ assistantName: 'ASSISTANT_NAME', unmuteBackendUrl: 'UNMUTE_BACKEND_URL', voiceModel: 'VOICE_MODEL', globalHotkey: 'GLOBAL_HOTKEY' })) el(id).value = config[key] || '';
-    if (!config.AVATAR_ENABLED) el('avatarStatus').textContent = 'Hidden';
-    else if (config.VOICE_MODE === 'local') {
-        try { const health = await api.voiceHealth(); el('avatarStatus').textContent = health.avatar?.lipSyncConfigured ? 'Neural lip sync configured' : 'Static portrait'; }
-        catch { el('avatarStatus').textContent = 'Status unavailable'; }
-    } else el('avatarStatus').textContent = config.MUSETALK_WS ? 'Realtime avatar configured' : 'Static portrait';
+    publish('config', config);
+    curiosityNote();
+    let lipSync = Boolean(config.MUSETALK_WS), known = true;
+    if (config.AVATAR_ENABLED && config.VOICE_MODE === 'local') {
+        try { lipSync = Boolean((await api.voiceHealth()).avatar?.lipSyncConfigured); } catch { known = false; }
+    }
+    el('avatarStatus').textContent = copy.avatarStatus({ shown: config.AVATAR_ENABLED, lipSync, known });
     render(await api.getSecurityStatus());
     await loadDiagnostics();
     await loadSpeakers();
 }
+
+/* Updates */
+let currentPlan;
 function render(status) {
-    el('scan-status').textContent = `Status: ${status.state}. Last scan: ${status.checkedAt || 'not yet checked'}. ${status.error || ''}`;
+    if (!status || typeof status !== 'object') return;
+    publish('security', status);
+    const summary = copy.updates(status);
+    el('scan-status').textContent = summary.headline;
     el('scan').disabled = status.state === 'scanning';
     el('updates').replaceChildren();
-    for (const item of status.containers || []) {
-        const row = document.createElement('div');
-        const title = document.createElement('h3'); title.textContent = `${item.name}: ${item.status}`;
-        const info = document.createElement('p'); info.textContent = `${item.image} — ${item.reason}`;
-        row.append(title, info);
-        if (['update-recommended', 'security-review'].includes(item.status)) {
-            const button = document.createElement('button'); button.textContent = 'Review update';
-            button.onclick = async () => { try { currentPlan = await api.reviewUpdate(item.id); el('update-plan').textContent = currentPlan.summary; el('apply').hidden = false; el('apply').textContent = currentPlan.executable ? 'Confirm and apply…' : 'Open official update instructions'; } catch (err) { error(err); } };
-            const dismiss = document.createElement('button'); dismiss.textContent = 'Dismiss notification'; dismiss.onclick = () => api.dismissUpdate(item.recommendationId).catch(error);
-            row.append(button, dismiss);
+    for (const item of [...summary.attention, ...summary.unknown]) {
+        const row = make('div', {}, make('h3', { textContent: copy.updateTitle(item) }), make('p', { textContent: item.reason || '' }));
+        if (item.status !== 'unknown') {
+            const review = make('button', { type: 'button', textContent: 'See what will change' });
+            review.onclick = async () => {
+                try {
+                    currentPlan = await api.reviewUpdate(item.id);
+                    el('update-plan').textContent = currentPlan.summary;
+                    el('apply').hidden = false;
+                    el('apply').textContent = currentPlan.executable ? 'Install update' : 'How to update';
+                    // The plan is at the end of the section: bring it into view and put the remote on it.
+                    el('update-plan').scrollIntoView({ block: 'start' });
+                    el('apply').focus({ preventScroll: true });
+                    el('apply').scrollIntoView({ block: 'nearest' });
+                } catch (err) { error(err); }
+            };
+            // Dismissing only stops the reminders; the update stays listed until it is installed.
+            const dismiss = make('button', { type: 'button', textContent: 'Stop reminding me' });
+            dismiss.onclick = () => api.dismissUpdate(item.recommendationId).then(result => { render(result); ui.toast('Reminders off for this update'); }).catch(error);
+            row.append(review, dismiss);
         }
         el('updates').append(row);
     }
+    if (summary.current) el('updates').append(make('p', { textContent: `${copy.capital(copy.plural(summary.current, 'part'))} up to date.` }));
 }
-async function loadDiagnostics() {
-    const status = await api.getDiagnostics();
-    el('diagnostics-status').textContent = JSON.stringify(status, null, 2);
-}
-el('diagnostics-refresh').onclick = () => loadDiagnostics().catch(error);
-el('scan').onclick = () => api.scanSecurity().then(render).catch(error);
+el('scan').onclick = () => { ui.toast('Checking…'); api.scanSecurity().then(render).catch(error); };
+// The main process asks for the approval itself (a native dialog), so there is no second question here.
 el('apply').onclick = async () => {
     if (!currentPlan) return;
     el('apply').disabled = true;
-    try { const result = await api.applyUpdate(currentPlan.id); el('update-plan').textContent = result.message || result.status; }
+    try { const result = await api.applyUpdate(currentPlan.id); el('update-plan').textContent = result.message || (result.status === 'cancelled' ? 'Nothing was changed.' : result.status); }
     catch (err) { error(err); }
     finally { el('apply').hidden = true; el('apply').disabled = false; currentPlan = null; }
 };
-el('clear-history').onclick = () => api.clearHistory().then(() => { el('history-status').textContent = 'Saved conversation history cleared.'; }).catch(error);
+api.onSecurityStatus(render);
+
+/* System health */
+async function loadDiagnostics() {
+    const status = await api.getDiagnostics();
+    publish('diagnostics', status);
+    const summary = copy.health(status);
+    el('diagnostics-headline').textContent = summary.headline;
+    el('diagnostics-detail').textContent = summary.detail;
+    el('diagnostics-items').replaceChildren(...summary.items.map(text => make('li', { textContent: text })));
+    el('diagnostics-status').textContent = JSON.stringify(status, null, 2);
+}
+el('diagnostics-refresh').onclick = () => loadDiagnostics().then(() => ui.toast('Checked')).catch(error);
+
+/* Recent conversation */
+el('clear-history').onclick = async () => {
+    if (!await ui.confirm("Clear the recent conversation? Nodie's long-term memories are kept.", 'Clear', 'Keep')) return;
+    api.clearHistory().then(() => ui.toast('Cleared')).catch(error);
+};
+
+/* Desktop Save / Cancel (the TV saves each change as it is made) */
 el('cancel').onclick = () => window.close();
 el('save').onclick = async () => {
     el('settings-error').textContent = '';
@@ -58,106 +135,179 @@ el('save').onclick = async () => {
     catch (err) { error(err); }
     finally { el('save').disabled = false; }
 };
-api.onSecurityStatus(render);
-load().catch(error);
 
+/* People: one row per person; choosing it offers what can be done with them. */
+let refocus = null;
+/**
+ * @param {HTMLElement} list  container to fill
+ * @param {Array} profiles    learned voices or faces
+ * @param {object} words      { verb: 'heard', thing: 'voice', empty, forgetQuestion(name) }
+ * @param {object} calls      { edit(id, nameOrNull), merge(fromId, intoId), reload() }
+ */
+function renderPeople(list, profiles, words, calls) {
+    list.replaceChildren();
+    if (!profiles.length) { list.append(make('p', { textContent: words.empty })); return; }
+    const run = (id, work) => { refocus = id; return work().then(calls.reload).catch(error).finally(() => { refocus = null; }); };
+    for (const profile of profiles) {
+        const name = copy.personName(profile);
+        const row = make('button', { type: 'button', className: 'person-row', textContent: copy.personLine(profile, words.verb) });
+        row.dataset.id = profile.id;
+        const others = profiles.filter(other => other.id !== profile.id);
+        const actions = [
+            ['Rename', () => rename(row, profile.name || '', value => run(profile.id, () => calls.edit(profile.id, value)))],
+            ...(others.length ? [['Same person as…', async () => {
+                const i = await ui.choose({ title: `${name} is the same person as…`, options: others.map(other => copy.personLine(other, words.verb)) });
+                if (i < 0) return;
+                const keep = others[i];
+                if (await ui.confirm(`Join ${name} and ${copy.personName(keep)}? The name "${copy.personName(keep)}" is kept. This can't be undone.`, 'Join', 'Keep separate')) run(keep.id, () => calls.merge(profile.id, keep.id));
+            }]] : []),
+            [`Forget this ${words.thing}`, async () => { if (await ui.confirm(words.forgetQuestion(profile.name), 'Forget', 'Keep')) run(null, () => calls.edit(profile.id, null)); }]
+        ];
+        row.onclick = async () => { const i = await ui.choose({ title: name, options: actions.map(([label]) => label) }); if (i >= 0) actions[i][1](); };
+        list.append(row);
+    }
+    const target = refocus && [...list.querySelectorAll('.person-row')].find(row => row.dataset.id === refocus);
+    refocus = null;
+    target?.focus();
+}
+/** A name field under the row. Enter (OK on the TV) or Save keeps it; Escape or Cancel puts the row back. */
+function rename(row, current, save) {
+    row.parentElement.querySelector('.rename')?.remove();
+    const input = make('input', { type: 'text', value: current, placeholder: 'Name', maxLength: 80 });
+    input.setAttribute('aria-label', 'Name');
+    const close = () => { editor.remove(); row.focus(); };
+    const submit = make('button', { type: 'button', textContent: 'Save' });
+    submit.onclick = () => { editor.remove(); row.focus(); save(input.value); };
+    const cancel = make('button', { type: 'button', textContent: 'Cancel' });
+    cancel.onclick = close;
+    const editor = make('div', { className: 'rename' }, input, submit, cancel);
+    input.addEventListener('keydown', event => {
+        // The TV layout routes OK and Back itself.
+        if (document.documentElement.classList.contains('tv')) return;
+        // Handled here: otherwise the same Enter goes on to press the row that takes focus next.
+        if (event.key === 'Enter') { event.preventDefault(); submit.click(); } else if (event.key === 'Escape') { event.preventDefault(); close(); }
+    });
+    row.after(editor);
+    input.focus(); input.select();
+}
+const switchHandler = (id, statusId, set, reload) => async () => {
+    const input = el(id), previous = !input.checked; input.disabled = true;
+    try { await set(input.checked); await reload(); }
+    catch (err) { input.checked = previous; error(err); try { await reload(); } catch { el(statusId).textContent = "Nodie can't tell whether this is on right now."; } }
+    finally { input.disabled = false; }
+};
+
+/* Voices */
 async function loadSpeakers() {
     const status = await api.speakerStatus();
+    publish('speakers', status);
     el('speaker-enabled').checked = status.enabled;
-    el('speaker-status').textContent = status.enabled ? 'Enabled. Unmute learns recurring voice profiles from bounded audio windows. Introduce yourself and confirm the proposed name; uncertain/overlapping words stay unattributed.' : 'Disabled. No new voice profiles are collected.';
-    el('speaker-profiles').replaceChildren();
-    if (!status.profiles.length) el('speaker-profiles').textContent = 'No voice profiles learned yet.';
-    const label = profile => `${profile.name || 'Unfamiliar speaker'} (${profile.id.slice(0, 8)})`;
-    for (const profile of status.profiles) {
-        const row = document.createElement('div');
-        const name = document.createElement('input'); name.value = profile.name || ''; name.placeholder = 'Unfamiliar speaker'; name.maxLength = 80; name.setAttribute('aria-label', 'Speaker name');
-        const rename = document.createElement('button'); rename.textContent = 'Save name'; rename.onclick = () => api.speakerEdit(profile.id, name.value).then(loadSpeakers).catch(error);
-        const details = document.createElement('p'); details.textContent = `${label(profile)} · ${profile.voiceSamples || 1} voice sample(s) · Last heard ${new Date(profile.lastSeen).toLocaleString()}`;
-        const forget = document.createElement('button'); forget.textContent = 'Remove voice profile'; forget.onclick = async () => {
-            if (!window.confirm(`Remove the voice profile for ${label(profile)}? Reverie memories will remain.`)) return;
-            forget.disabled = true;
-            try { await api.speakerEdit(profile.id, null); await loadSpeakers(); } catch (err) { error(err); } finally { forget.disabled = false; }
-        };
-        row.append(details, name, rename, forget);
-        if (status.profiles.length > 1) {
-            const target = document.createElement('select'); target.setAttribute('aria-label', `Merge ${label(profile)} into`);
-            const placeholder = document.createElement('option'); placeholder.value = ''; placeholder.textContent = 'Choose person to keep'; target.append(placeholder);
-            for (const other of status.profiles.filter(p => p.id !== profile.id)) {
-                const option = document.createElement('option'); option.value = other.id; option.textContent = label(other); target.append(option);
-            }
-            const merge = document.createElement('button'); merge.textContent = 'Merge duplicate'; merge.disabled = true;
-            target.onchange = () => { merge.disabled = !target.value; };
-            merge.onclick = async () => {
-                const other = status.profiles.find(p => p.id === target.value);
-                if (!other || !window.confirm(`Merge ${label(profile)} into ${label(other)}? Keep the destination name and both sets of voice samples. This cannot be undone.`)) return;
-                merge.disabled = true;
-                try { await api.speakerMerge(profile.id, other.id); await loadSpeakers(); } catch (err) { error(err); } finally { merge.disabled = !target.value; }
-            };
-            row.append(target, merge);
-        }
-        el('speaker-profiles').append(row);
-    }
+    el('speaker-status').textContent = status.enabled ? 'On. To add yourself, say: "Nodie, add my voice".' : 'Off. Nodie is not learning voices.';
+    el('speaker-forget').hidden = !status.profiles.length;
+    if (!fresh('speakers', status)) return;
+    renderPeople(el('speaker-profiles'), status.profiles, {
+        verb: 'heard', thing: 'voice', empty: "Nodie doesn't know anyone's voice yet.",
+        forgetQuestion: name => `Forget ${name ? `${name}'s` : 'this'} voice? Nodie will still remember what you've talked about.`
+    }, { edit: (id, name) => api.speakerEdit(id, name), merge: (from, into) => api.speakerMerge(from, into), reload: loadSpeakers });
 }
-el('speaker-enabled').onchange = async () => {
-    const input=el('speaker-enabled'), previous=!input.checked;input.disabled=true;
-    try {await api.speakerEnabled(input.checked);await loadSpeakers();}
-    catch(err) {input.checked=previous;error(err);try {await loadSpeakers();}catch {el('speaker-status').textContent='Recognition status could not be confirmed.';}}
-    finally {input.disabled=false;}
+el('speaker-enabled').onchange = switchHandler('speaker-enabled', 'speaker-status', on => api.speakerEnabled(on), loadSpeakers);
+el('speaker-forget').onclick = async () => {
+    if (await ui.confirm("Forget every voice and stop recognising voices? Nodie will still remember what you've talked about.", 'Forget all', 'Keep')) api.speakerForget().then(loadSpeakers).catch(error);
 };
-el('speaker-forget').onclick = () => { if (window.confirm('Remove all voice profiles and disable recognition? Reverie memories will remain.')) api.speakerForget().then(loadSpeakers).catch(error); };
 
+/* Faces */
 async function loadFaces() {
     const status = await api.faceStatus();
+    publish('faces', status);
     el('face-enabled').checked = status.enabled;
-    el('face-status').textContent = status.enabled ? 'Matching selected camera frames; unknown candidates stay in memory until a label is confirmed. Recent matches reach Unmute as uncertain observations. Introduce one visible person, then confirm the label on screen.' : 'Disabled. No faces are collected.';
-    el('face-profiles').replaceChildren();
-    if (!status.profiles.length) el('face-profiles').textContent = 'No face profiles learned yet.';
-    for (const profile of status.profiles) {
-        const row = document.createElement('div');
-        const label = document.createElement('p'); label.textContent = `${profile.name || 'Unfamiliar face'} (${profile.id.slice(0, 8)}) — last seen ${new Date(profile.lastSeen).toLocaleString()}`;
-        const input = document.createElement('input'); input.type = 'text'; input.value = profile.name || ''; input.maxLength = 80; input.setAttribute('aria-label', 'Face profile name');
-        const save = document.createElement('button'); save.textContent = 'Save name'; save.onclick = () => api.faceEdit(profile.id, input.value).then(loadFaces).catch(error);
-        const remove = document.createElement('button'); remove.textContent = 'Forget'; remove.onclick = () => { if (confirm('Forget this face profile?')) api.faceEdit(profile.id, null).then(loadFaces).catch(error); };
-        const targets = document.createElement('select'); targets.setAttribute('aria-label', 'Merge face into');
-        const placeholder = document.createElement('option'); placeholder.value = ''; placeholder.textContent = 'Merge into…'; targets.append(placeholder);
-        for (const other of status.profiles.filter(p => p.id !== profile.id)) { const option = document.createElement('option'); option.value = other.id; option.textContent = `${other.name || 'Unfamiliar face'} (${other.id.slice(0, 8)})`; targets.append(option); }
-        const merge = document.createElement('button'); merge.textContent = 'Merge'; merge.disabled = true; targets.onchange = () => { merge.disabled = !targets.value; };
-        merge.onclick = () => { if (confirm('Merge these face profiles, retaining the target name?')) api.faceMerge(profile.id, targets.value).then(loadFaces).catch(error); };
-        row.append(label, input, save, remove, targets, merge); el('face-profiles').append(row);
-    }
+    el('face-status').textContent = status.enabled ? 'On. To add yourself, stand in view and say: "Nodie, add my face".' : 'Off. Nodie is not learning faces.';
+    el('face-forget').hidden = !status.profiles.length;
+    if (!fresh('faces', status)) return;
+    renderPeople(el('face-profiles'), status.profiles, {
+        verb: 'seen', thing: 'face', empty: "Nodie doesn't know anyone's face yet.",
+        forgetQuestion: name => `Forget ${name ? `${name}'s` : 'this'} face?`
+    }, { edit: (id, name) => api.faceEdit(id, name), merge: (from, into) => api.faceMerge(from, into), reload: loadFaces });
 }
-el('face-enabled').onchange = async () => {
-    const input=el('face-enabled'), previous=!input.checked;input.disabled=true;
-    try {await api.faceEnabled(input.checked);await loadFaces();}
-    catch(err) {input.checked=previous;error(err);try {await loadFaces();}catch {el('face-status').textContent='Recognition status could not be confirmed.';}}
-    finally {input.disabled=false;}
+el('face-enabled').onchange = switchHandler('face-enabled', 'face-status', on => api.faceEnabled(on), loadFaces);
+el('face-forget').onclick = async () => {
+    if (await ui.confirm('Forget every face and stop recognising faces?', 'Forget all', 'Keep')) api.faceForget().then(loadFaces).catch(error);
 };
-el('face-refresh').onclick = () => loadFaces().catch(error);
-el('face-forget').onclick = () => { if (confirm('Delete every face profile and disable recognition?')) api.faceForget().then(loadFaces).catch(error); };
-loadFaces().catch(error);
 
-async function loadJournal(){
- const data=await api.listJournal();el('journal-retention').value=String(data.retentionDays);el('journal-enabled').checked=data.enabled;
- el('journal-status').textContent=`${data.events.length} retained events. Showing the latest 100.`;
- const labels={appeared:'appeared in view','out-of-view':'no longer in view',observed:'observed',recognised:'possible recognition','name-confirmed':'name confirmed'};
- el('journal-events').replaceChildren(...data.events.slice(-100).reverse().map(event=>{const li=document.createElement('li');li.textContent=`${new Date(event.at).toLocaleString()} · ${event.source} · ${event.subject}: ${labels[event.kind]}${event.uncertain?' (uncertain)':''}`;return li;}));
+/* Activity log */
+async function loadJournal() {
+    const data = await api.listJournal();
+    publish('journal', data);
+    el('journal-retention').value = String(data.retentionDays);
+    el('journal-enabled').checked = data.enabled;
+    const count = copy.plural(data.events.length, 'note');
+    el('journal-status').textContent = data.events.length ? `${copy.capital(count)} so far.` : 'Nothing noted yet.';
+    el('journal-clear').disabled = !data.events.length;
+    el('journal-count').textContent = !data.events.length ? 'Nothing noted yet.' : data.events.length > 100 ? `${copy.capital(count)}. Showing the latest 100.` : `${copy.capital(count)}, newest first.`;
+    curiosityNote();
+    if (!fresh('journal', data.events)) return;
+    el('journal-events').replaceChildren(...data.events.slice(-100).reverse().map(event => make('li', { textContent: copy.journalLine(event) })));
 }
-el('journal-refresh').onclick=()=>loadJournal().catch(error);
-el('journal-clear').onclick=()=>{if(confirm('Permanently clear all saved events?'))api.clearJournal().then(loadJournal).catch(error);};
-el('journal-enabled').onchange=()=>api.journalEnabled(el('journal-enabled').checked).then(loadJournal).catch(error);
-el('journal-retention').onchange=()=>api.journalRetention(Number(el('journal-retention').value)).then(loadJournal).catch(error);
-loadJournal().catch(error);
+el('journal-clear').onclick = async () => {
+    if (await ui.confirm("Delete every note in the log? This can't be undone.", 'Delete', 'Keep')) api.clearJournal().then(loadJournal).then(() => ui.toast('Cleared')).catch(error);
+};
+el('journal-enabled').onchange = () => api.journalEnabled(el('journal-enabled').checked).then(loadJournal).catch(error);
+el('journal-retention').onchange = () => api.journalRetention(Number(el('journal-retention').value)).then(loadJournal).catch(error);
 
+/* Questions: say why nothing will happen when the log they depend on is off. */
+function curiosityNote() {
+    const blocked = el('curiosityLevel').value !== 'off' && state.journal && !state.journal.enabled;
+    el('curiosity-note').hidden = !blocked;
+    el('curiosity-note').textContent = blocked ? 'Not working yet: turn on the activity log in Privacy.' : '';
+}
+el('curiosityLevel').addEventListener('change', curiosityNote);
 
+/* Match voices and faces */
 let personChoices;
-async function loadPeople(){
- const data=await api.personOptions();personChoices=data;
- const select=(id,rows,empty)=>{const input=el(id);input.replaceChildren();const none=document.createElement('option');none.value='';none.textContent=empty;input.append(none);for(const row of rows){const option=document.createElement('option');option.value=String(row.id);option.textContent=row.name+' ('+String(row.id).slice(0,8)+')';input.append(option);}};
- select('person-existing',data.people,'Create a new local person');select('person-face',data.faces,'No face selected');select('person-voice',data.voices,'No voice selected');select('person-memory',[...new Map([...data.memories,...data.people.map(p=>p.memory).filter(Boolean)].map(m=>[m.id,m])).values()],'No memory link');
- el('people-status').textContent=data.memoryAvailable?'Select the profiles you know belong to this person.':'Memory is unavailable; recognition profiles can still be linked locally.';
- el('people-list').replaceChildren(...data.people.map(p=>{const row=document.createElement('p');row.textContent=p.name+': '+p.faces.length+' face profile(s), '+p.voices.length+' voice profile(s)'+(p.memory?', memory: '+p.memory.name:'');const button=document.createElement('button');button.textContent='Unlink';button.onclick=()=>api.removePerson(p.id).then(loadPeople).catch(error);row.append(button);return row;}));
+async function loadPeople() {
+    const data = await api.personOptions(); personChoices = data;
+    publish('people', data);
+    const fill = (id, rows, empty, label) => {
+        const input = el(id), value = input.value;
+        input.replaceChildren(make('option', { value: '', textContent: empty }), ...rows.map(row => make('option', { value: String(row.id), textContent: label(row) })));
+        if ([...input.options].some(option => option.value === value)) input.value = value;
+    };
+    fill('person-existing', data.people, 'Someone new', person => person.name);
+    fill('person-face', data.faces, 'None', face => copy.personLine(face, 'seen'));
+    fill('person-voice', data.voices, 'None', voice => copy.personLine(voice, 'heard'));
+    fill('person-memory', [...new Map([...data.memories, ...data.people.map(person => person.memory).filter(Boolean)].map(memory => [memory.id, memory])).values()], 'None', memory => memory.name);
+    el('people-status').textContent = data.memoryAvailable ? 'Pick the voice and face that belong to this person.' : "Nodie's long-term memory is offline. You can still match voices and faces.";
+    if (!fresh('people', data.people)) return;
+    el('people-list').replaceChildren(...data.people.map(person => {
+        const row = make('button', { type: 'button', className: 'person-row', textContent: copy.linkedLine(person) });
+        row.onclick = async () => {
+            if (await ui.choose({ title: person.name, options: ['Separate voice and face'] }) !== 0) return;
+            if (await ui.confirm(`Separate ${person.name}'s voice and face? Nodie keeps both, but treats them as two people.`, 'Separate', 'Keep together')) api.removePerson(person.id).then(loadPeople).catch(error);
+        };
+        return row;
+    }));
 }
-el('person-existing').onchange=()=>{const p=personChoices?.people.find(p=>p.id===el('person-existing').value);el('person-name').value=p?.name||'';el('person-memory').value=p?.memory?String(p.memory.id):'';};
-el('people-refresh').onclick=()=>loadPeople().catch(error);
-el('person-save').onclick=async()=>{const button=el('person-save');button.disabled=true;try{await api.savePerson({id:el('person-existing').value||null,name:el('person-name').value,faceId:el('person-face').value||null,voiceId:el('person-voice').value||null,memoryId:el('person-memory').value===''?null:Number(el('person-memory').value)});await loadPeople();}catch(e){error(e);}finally{button.disabled=false;}};
+el('person-existing').onchange = () => {
+    const person = personChoices?.people.find(p => p.id === el('person-existing').value);
+    el('person-name').value = person?.name || ''; el('person-memory').value = person?.memory ? String(person.memory.id) : '';
+};
+el('person-save').onclick = async () => {
+    const button = el('person-save'); button.disabled = true;
+    try {
+        await api.savePerson({ id: el('person-existing').value || null, name: el('person-name').value, faceId: el('person-face').value || null, voiceId: el('person-voice').value || null, memoryId: el('person-memory').value === '' ? null : Number(el('person-memory').value) });
+        await loadPeople(); ui.toast('Saved');
+    } catch (err) { error(err); }
+    finally { button.disabled = false; }
+};
+
+/* There are no Refresh buttons: a section reloads when it is opened (TV) or the window regains focus (desktop). */
+const RELOAD = { 'sec-voices': [loadSpeakers], 'sec-faces': [loadFaces], 'sec-privacy': [loadJournal], 'sec-log': [loadJournal], 'sec-questions': [loadJournal], 'sec-match': [loadPeople], 'sec-health': [loadDiagnostics] };
+document.addEventListener('nodie-section-open', event => { for (const reload of RELOAD[event.detail] || []) reload().catch(error); });
+window.addEventListener('focus', () => {
+    if (document.documentElement.classList.contains('tv')) return;
+    for (const reload of [loadSpeakers, loadFaces, loadJournal, loadPeople, loadDiagnostics]) reload().catch(() => {});
+});
+
+load().catch(error);
+loadFaces().catch(error);
+loadJournal().catch(error);
 loadPeople().catch(error);
