@@ -14,6 +14,6 @@ if (['localhost', '127.0.0.1', '[::1]'].includes(uri.hostname)) {
 }
 const output = path.join(__dirname, 'generated/mcp.json');
 fs.mkdirSync(path.dirname(output), { recursive: true, mode: 0o700 });
-fs.writeFileSync(output, JSON.stringify({ mcpServers: { reverie: { command: 'node', args: ['/app/nodie/reverie-readonly.cjs'], env } } }), { mode: 0o600 });
+fs.writeFileSync(output, JSON.stringify({ mcpServers: { reverie: { command: 'node', args: ['/app/nodie/reverie-readonly.cjs'], env }, ...require('./prepare-jellyfin.cjs').jellyfinMcpServers(getConfig) } }), { mode: 0o600 });
 fs.chmodSync(output, 0o600);
 console.log('Private Reverie configuration prepared.');
