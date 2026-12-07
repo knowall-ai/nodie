@@ -51,9 +51,10 @@
                 <option value="">Not set (Nodie asks you to turn a light on)</option>
             </select>
         </div>
-        <!-- Faces and voices are separate underneath; most people never need to split them. -->
-        <details class="people-advanced" data-tv-hide>
-            <summary>Only faces or only voices</summary>
+        <!-- Faces and voices are separate underneath; most people never need to split them.
+             A button, not <details>, so the remote can reach it on the TV. -->
+        <button id="people-split" type="button" class="people-split" aria-expanded="false" aria-controls="people-split-box">Only faces or only voices</button>
+        <div id="people-split-box" class="people-advanced" hidden>
             <div class="setting-row">
                 <div class="setting-label">
                     <h3><label for="face-enabled">Recognise faces</label></h3>
@@ -68,7 +69,7 @@
                 </div>
                 <input type="checkbox" id="speaker-enabled">
             </div>
-        </details>
+        </div>
         <button id="people-forget" type="button">Forget everyone</button>
     </div>
 

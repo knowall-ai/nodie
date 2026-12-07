@@ -20,11 +20,11 @@ test('People is the first section, in the main list, with the set-up button firs
     assert.doesNotMatch(people.slice(0, people.indexOf('>')), /data-tv-group|data-tv-hide/, 'not under Advanced, and shown on the TV');
     const controls = [...people.matchAll(/<(button|input|select)\b[^>]*id="([^"]+)"/g)].map(m => m[2]);
     assert.equal(controls[0], 'enrol-person', 'the remote lands on "Set up face and voice"');
-    assert.deepEqual(controls.filter(id => !['face-enabled', 'speaker-enabled'].includes(id)), ['enrol-person', 'people-enabled', 'room', 'people-forget'], 'one switch, the room, one Forget everyone');
-    // The separate switches are desktop-only, behind a disclosure.
-    const advanced = people.slice(people.indexOf('<details'), people.indexOf('</details>'));
-    assert.match(advanced, /<details class="people-advanced" data-tv-hide>/);
-    assert.match(advanced, /id="face-enabled"/); assert.match(advanced, /id="speaker-enabled"/);
+    assert.deepEqual(controls, ['enrol-person', 'people-enabled', 'room', 'people-split', 'face-enabled', 'speaker-enabled', 'people-forget'], 'one switch, the room, the split switches behind a button, one Forget everyone');
+    // The separate switches sit behind a button the remote can reach (not <details>, not desktop-only).
+    assert.match(people, /<button id="people-split" type="button" class="people-split" aria-expanded="false" aria-controls="people-split-box">Only faces or only voices<\/button>\s*<div id="people-split-box" class="people-advanced" hidden>/);
+    assert.doesNotMatch(people.replace(/<!--[^]*?-->/g, ''), /<details|data-tv-hide/);
+    assert.match(js, /el\('people-split'\)\.onclick = \(\) => \{[^]*?box\.hidden = !open;[^]*?el\('face-enabled'\)\.focus\(\)/);
 });
 
 test('the helper text names the spoken ways in, and they still work', () => {
@@ -38,6 +38,8 @@ test('the helper text names the spoken ways in, and they still work', () => {
 });
 
 test('one switch turns faces and voices on or off together; Forget everyone asks first', () => {
+    // Shown on only when both are, so a press while one is off turns both on.
+    assert.match(js, /const on = faces\.enabled && voices\.enabled;\s*el\('people-enabled'\)\.checked = on;/);
     assert.match(js, /el\('people-enabled'\)\.onchange = async \(\) => \{[^]*?Promise\.all\(\[api\.faceEnabled\(on\), api\.speakerEnabled\(on\)\]\)/);
     assert.match(js, /el\('people-forget'\)\.onclick = async \(\) => \{\s*if \(await ui\.confirm\("Forget everyone\?[^"]*", 'Forget everyone', 'Keep'\)\)/, 'confirmation, with Keep the safe default');
     assert.match(js, /Promise\.all\(\[api\.faceForget\(\), api\.speakerForget\(\)\]\)/);
@@ -47,12 +49,17 @@ test('one switch turns faces and voices on or off together; Forget everyone asks
 
 test('rows: a person shows face and voice ticks and, when known, a memory count; unmatched rows offer "This is…"', () => {
     assert.match(js, /tick\('Face', row\.face\), tick\('Voice', row\.voice\)/);
+    assert.match(js, /textContent: yes \? `\$\{label\} ✓` : `No \$\{label\.toLowerCase\(\)\} yet`/, 'not learned yet is neutral, not a red cross');
+    assert.doesNotMatch(js, /✗/);
     assert.match(js, /if \(memories\) details\.append/, 'no count, no badge (never "0" for unknown)');
     assert.match(js, /if \(result\?\.status === 'connected'\) counts = result\.counts/, 'counts only from a connected memory');
     assert.match(js, /actions\.push\(\['This is…'/);
     assert.match(js, /button\.setAttribute\('aria-label', copy\.personSummary\(row\)\)/, 'the ticks are also said in words');
     // Memory names stay off the shared TV screen.
     assert.match(js, /if \(row\.memory && !tvLayout\(\)\) actions\.push\(\['See what Nodie remembers'/);
+    assert.match(js, /if \(!tvLayout\(\) && links\.memoryAvailable && links\.memories\.length\) actions\.push\(\[row\.memory \? 'Change linked memories' : 'Link to memories'/, 'choosing a memory (which lists memory names) is desktop only');
+    // And main.js sends no memory names to the shared-screen layouts at all.
+    assert.match(main, /handle\('person-options',[^]*?if\(launchMode!=='compact'\)memories=\[\];\s*return \{people:registry\.people/);
 });
 
 test('IPC: rename, forget and memory counts are Settings-only', () => {
@@ -64,8 +71,9 @@ test('IPC: rename, forget and memory counts are Settings-only', () => {
         const body = main.slice(at, main.indexOf(',true);', at));
         assert.ok(!body.slice(1).includes('handle('), `${channel} is Settings-only`);
     }
-    assert.match(main, /handle\('person-rename',\(id,name\)=>identityChange\(/, 'serialised with other identity changes');
-    assert.match(main, /handle\('person-forget',id=>identityChange\(/);
+    assert.match(main, /handle\('person-rename',\(id,name\)=>identityChange\(\(\)=>personEdits\.renamePerson\(personStores\(\),id,name\)\),true\);/, 'serialised with other identity changes (behaviour: person-edits.test.js)');
+    assert.match(main, /handle\('person-forget',id=>identityChange\(\(\)=>personEdits\.forgetPerson\(personStores\(\),id\)\),true\);/);
+    assert.match(main, /const personStores=\(\)=>\(\{faces:faces\.store,voices:speakerRecognition\.store,people,unlink:unlinkPeople,/);
     // The memory link is the explicit one in the person links, never a name guess.
     assert.match(main, /memoryOverview\.personCounts\(\(await people\.read\(\)\)\.people\.filter\(p=>p\.memory\)\.map\(p=>\(\{personId:p\.id,memory:p\.memory\}\)\)\)/);
     // Matching a face to someone keeps their memory link even while memory is offline.

@@ -300,6 +300,8 @@ function start() {
     handle('person-options',async()=>{
         const [registry,faceStatus,voiceStatus]=await Promise.all([people.read(),faces.store.status(),speakerRecognition.store.status()]);
         let memories=[],memoryAvailable=true;try{memories=await memoryOptions();}catch{memoryAvailable=false;}
+        // The TV is a shared screen: no memory names on it (as memory-overview and memory-search).
+        if(launchMode!=='compact')memories=[];
         return {people:registry.people,faces:faceStatus.profiles.filter(p=>p.name),voices:voiceStatus.profiles.filter(p=>p.name),memories,memoryAvailable};
     },true);
     handle('person-save',choice=>identityChange(async()=>{
@@ -314,23 +316,10 @@ function start() {
     }),true);
     handle('person-remove',id=>people.remove(id),true);
     // Settings → People: rename someone everywhere (their face, voice and the link), or forget them.
-    const personById=async id=>{const person=(await people.read()).people.find(p=>p.id===id);if(!person)throw Error('That person has changed; look again');return person;};
-    handle('person-rename',(id,name)=>identityChange(async()=>{
-        if(typeof name!=='string'||!name.trim())throw Error('Invalid name');
-        const person=await personById(id),label=name.trim();
-        const [f,v]=await Promise.all([faces.store.status(),speakerRecognition.store.status()]);
-        for(const faceId of person.faces)if(f.profiles.some(p=>p.id===faceId))await faces.store.edit(faceId,label);
-        for(const voiceId of person.voices)if(v.profiles.some(p=>p.id===voiceId))await speakerRecognition.store.edit(voiceId,label);
-        recorder.record({source:person.faces.length?'face':'voice',kind:'name-confirmed',subject:label,uncertain:false});
-        return people.save({id,name:label,faceId:null,voiceId:null,memory:person.memory},{faces:f.profiles,voices:v.profiles});
-    }),true);
-    handle('person-forget',id=>identityChange(async()=>{
-        const person=await personById(id);
-        const [f,v]=await Promise.all([faces.store.status(),speakerRecognition.store.status()]);
-        for(const faceId of person.faces)if(f.profiles.some(p=>p.id===faceId)){await unlinkPeople('faces',faceId);await faces.store.edit(faceId,null);}
-        for(const voiceId of person.voices)if(v.profiles.some(p=>p.id===voiceId)){await unlinkPeople('voices',voiceId);await speakerRecognition.store.edit(voiceId,null);}
-        if((await people.read()).people.some(p=>p.id===id))await people.remove(id);
-    }),true);
+    const personEdits=require('./lib/person-edits');
+    const personStores=()=>({faces:faces.store,voices:speakerRecognition.store,people,unlink:unlinkPeople,record:event=>recorder.record(event)});
+    handle('person-rename',(id,name)=>identityChange(()=>personEdits.renamePerson(personStores(),id,name)),true);
+    handle('person-forget',id=>identityChange(()=>personEdits.forgetPerson(personStores(),id)),true);
     // Read-only Memory overview in Settings: counts, latest names and a names-only search.
     // The TV layouts are a shared screen: they get the counts only (no names, no version).
     const memoryOverviewLib=require('./lib/memory-overview');

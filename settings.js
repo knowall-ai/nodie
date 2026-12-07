@@ -261,7 +261,8 @@ let peopleData = null, refocus = null;
 async function loadPeople() {
     const [faces, voices, links] = await Promise.all([api.faceStatus(), api.speakerStatus(), api.personOptions()]);
     publish('faces', faces); publish('speakers', voices);
-    const on = faces.enabled || voices.enabled;
+    // On only when both are: a press while one is off turns both on (the split switches are below).
+    const on = faces.enabled && voices.enabled;
     el('people-enabled').checked = on;
     el('face-enabled').checked = faces.enabled; el('speaker-enabled').checked = voices.enabled;
     el('people-status').textContent = copy.peopleStatus({ faces, voices });
@@ -274,11 +275,12 @@ async function loadPeople() {
     try { const result = await api.memoryPersonCounts(); if (result?.status === 'connected') counts = result.counts || {}; } catch { /* nothing shown */ }
     const rows = copy.peopleRows({ people: links.people, faces: faces.profiles, voices: voices.profiles, counts });
     peopleData = { faces, voices, links, rows };
-    publish('people', { enabled: on, count: rows.filter(row => row.type === 'person' || row.name).length });
+    publish('people', { enabled: faces.enabled || voices.enabled, only: on ? null : faces.enabled ? 'faces' : voices.enabled ? 'voices' : null, count: rows.filter(row => row.type === 'person' || row.name).length });
     if (!fresh('people', rows)) return;
     renderPeopleRows(rows);
 }
-const tick = (label, yes) => make('span', { className: `person-has ${yes ? 'yes' : 'no'}`, textContent: `${label} ${yes ? '✓' : '✗'}` });
+// Something not learned yet is not an error: a neutral "No face yet", not a red cross.
+const tick = (label, yes) => make('span', { className: `person-has ${yes ? 'yes' : 'no'}`, textContent: yes ? `${label} ✓` : `No ${label.toLowerCase()} yet` });
 function renderPeopleRows(rows) {
     const list = el('people-rows');
     list.replaceChildren();
@@ -317,7 +319,8 @@ function personActions(row, button) {
     actions.push(['Rename', () => rename(button, row.name, value => peopleChange(row.id, () => api.renamePerson(row.id, value), 'Renamed'))]);
     // Memory names stay off the TV: it is a shared screen.
     if (row.memory && !tvLayout()) actions.push(['See what Nodie remembers', () => showMemories(row)]);
-    if (links.memoryAvailable && links.memories.length) actions.push([row.memory ? 'Change linked memories' : 'Link to memories', () => linkMemory(row)]);
+    // Choosing a memory lists memory names: desktop only (the TV gets none from main.js either).
+    if (!tvLayout() && links.memoryAvailable && links.memories.length) actions.push([row.memory ? 'Change linked memories' : 'Link to memories', () => linkMemory(row)]);
     if (row.face && row.voice) actions.push(['Separate face and voice', async () => {
         if (await ui.confirm(`Separate ${row.name}'s face and voice? Nodie keeps both, but treats them as two people.`, 'Separate', 'Keep together')) peopleChange(null, () => api.removePerson(row.id), 'Separated');
     }]);
@@ -388,6 +391,11 @@ function showMemories(person) {
     el('memory-search').focus({ preventScroll: true });
 }
 
+el('people-split').onclick = () => {
+    const box = el('people-split-box'), open = box.hidden;
+    box.hidden = !open; el('people-split').setAttribute('aria-expanded', String(open));
+    if (open) el('face-enabled').focus();
+};
 /** One switch for both: on turns faces and voices on, off turns both off. */
 el('people-enabled').onchange = async () => {
     const input = el('people-enabled'), on = input.checked;

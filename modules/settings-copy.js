@@ -29,7 +29,8 @@
     const CURIOSITY = { off: 'Never', observe: 'Test mode', low: 'Rarely', normal: 'Sometimes', high: 'Often' };
     const RETENTION = { 7: 'a week', 30: 'a month', 0: 'until cleared' };
     const NEEDS_ATTENTION = ['update-recommended', 'security-review'];
-    const recognition = info => !info ? '' : !info.enabled ? 'Off' : info.count ? `On · ${plural(info.count, 'person', 'people')}` : 'On';
+    const ONLY = { faces: 'Faces only', voices: 'Voices only' };
+    const recognition = info => !info ? '' : !info.enabled ? 'Off' : `${ONLY[info.only] || 'On'}${info.count ? ` · ${plural(info.count, 'person', 'people')}` : ''}`;
 
     /**
      * The value shown beside each row of the section list, keyed by section (`sec-<key>` in
@@ -280,8 +281,8 @@
     function peopleStatus({ faces, voices } = {}) {
         if (!faces || !voices) return '';
         if (faces.enabled && voices.enabled) return 'On. Nodie recognises voices, and faces while the camera is on.';
-        if (faces.enabled) return 'On for faces only. Voices are off.';
-        if (voices.enabled) return 'On for voices only. Faces are off.';
+        if (faces.enabled) return 'Faces only. Turn this on to recognise voices too.';
+        if (voices.enabled) return 'Voices only. Turn this on to recognise faces too.';
         return "Off. Nodie isn't recognising anyone. Setting up a face and voice turns this on.";
     }
 

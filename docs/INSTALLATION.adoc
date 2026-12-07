@@ -47,7 +47,7 @@ python3 scripts/setup-speaker-models.py
 bash scripts/start-speaker-service.sh
 ----
 
-The service binds only `127.0.0.1:8106`, uses two CPU threads, and verifies model checksums at startup. It does not enable the microphone. In Settings > People, choose _Set up face and voice_ (or turn on _Recognise people_), then enable the mic normally. Recognition settings apply immediately. Rename or forget people in the same section; on the desktop, _Only faces or only voices_ switches each one separately. The browser uses the same local profiles; manage them through desktop Settings.
+The service binds only `127.0.0.1:8106`, uses two CPU threads, and verifies model checksums at startup. It does not enable the microphone. In Settings > People, choose _Set up face and voice_ (or turn on _Recognise people_), then enable the mic normally. Recognition settings apply immediately. Rename or forget people in the same section; _Only faces or only voices_ switches each one separately. The browser uses the same local profiles; manage them through desktop Settings.
 
 Model downloads are separate from Nod.ie's MIT source. The Reverb segmentation weights use the https://github.com/revdotcom/reverb[Rev Model Non-Production License], permitting personal testing/research/evaluation in nonproduction environments. The downloader saves its full license and attribution beside the weights. CAM++ comes from https://github.com/modelscope/3D-Speaker[3D-Speaker], with ONNX exports distributed by https://github.com/k2-fsa/sherpa-onnx/releases[sherpa-onnx]. Review model terms before deployment beyond home testing. No model binaries or personal profiles belong in Git.
 

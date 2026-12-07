@@ -36,6 +36,8 @@ test('section list status: what is on, how many people, what needs attention', (
     assert.equal(copy.listStatus({ people: { enabled: true, count: 1 } }).people, 'On · 1 person');
     assert.equal(copy.listStatus({ people: { enabled: true, count: 0 } }).people, 'On');
     assert.equal(copy.listStatus({ people: { enabled: false, count: 2 } }).people, 'Off');
+    assert.equal(copy.listStatus({ people: { enabled: true, only: 'voices', count: 2 } }).people, 'Voices only · 2 people');
+    assert.equal(copy.listStatus({ people: { enabled: true, only: 'faces', count: 0 } }).people, 'Faces only');
     assert.equal(copy.listStatus({ journal: { enabled: false, retentionDays: 30 } }).privacy, 'Log off');
     assert.equal(copy.listStatus({ journal: { enabled: true, retentionDays: 0 } }).privacy, 'Log on · until cleared');
     assert.equal(copy.listStatus({ journal: { enabled: true, retentionDays: 30 } }).privacy, 'Log on · a month');
@@ -231,7 +233,7 @@ test('People: a matched face and voice is one row, with ticks and a memory count
 test('People: the switch line says what is on in plain words', () => {
     assert.match(copy.peopleStatus({ faces: { enabled: false }, voices: { enabled: false } }), /^Off\. .*Setting up a face and voice turns this on\.$/);
     assert.match(copy.peopleStatus({ faces: { enabled: true }, voices: { enabled: true } }), /^On\./);
-    assert.equal(copy.peopleStatus({ faces: { enabled: true }, voices: { enabled: false } }), 'On for faces only. Voices are off.');
-    assert.equal(copy.peopleStatus({ faces: { enabled: false }, voices: { enabled: true } }), 'On for voices only. Faces are off.');
+    assert.equal(copy.peopleStatus({ faces: { enabled: true }, voices: { enabled: false } }), 'Faces only. Turn this on to recognise voices too.');
+    assert.equal(copy.peopleStatus({ faces: { enabled: false }, voices: { enabled: true } }), 'Voices only. Turn this on to recognise faces too.');
     assert.equal(copy.peopleStatus({}), '', 'nothing before the data has loaded');
 });

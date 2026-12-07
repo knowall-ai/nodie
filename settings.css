@@ -83,11 +83,12 @@ pre:empty { display: none; }
 .person-details { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; margin: 0 10px 0 auto; font-weight: 500; }
 .person-details > span { padding: 1px 8px; border-radius: 99px; font-size: 12px; background: #f6ecd9; color: var(--muted); white-space: nowrap; }
 .person-details > .yes { background: #e2efd6; color: #2f5d14; }
-.person-details > .no { background: #f9e1db; color: #9f291b; }
+.person-details > .no { background: #f2ebe0; color: var(--muted); }
 .person-row.unmatched { border-style: dashed; }
 .people-note:empty { display: none; }
-.people-advanced { margin: 10px 0 14px; }
-.people-advanced summary { font-size: 13px; }
+.people-split { display: block; margin: 6px 0 12px; background: transparent; border-style: dashed; font-weight: 500; }
+.people-advanced { margin: 4px 0 14px; padding-left: 12px; border-left: 3px solid var(--line); }
+.people-advanced[hidden] { display: none; }
 .people { margin: 12px 0; }
 .people > p { margin: 0; }
 .person-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; width: 100%; margin: 0 0 8px; text-align: left; background: var(--card); }

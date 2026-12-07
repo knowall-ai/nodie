@@ -178,7 +178,7 @@
         const data = window.NodieSettingsState || {}, value = id => document.getElementById(id);
         const status = copy.listStatus({
             faceOn: data.config ? value('avatarEnabled').checked : undefined,
-            people: data.people && { enabled: Boolean(data.people.enabled), count: data.people.count || 0 },
+            people: data.people && { enabled: Boolean(data.people.enabled), only: data.people.only || null, count: data.people.count || 0 },
             curiosity: data.config ? value('curiosityLevel').value : undefined,
             journal: data.journal && { enabled: Boolean(data.journal.enabled), retentionDays: data.journal.retentionDays },
             updates: copy.updatesWaiting(data.security), alerts: (data.diagnostics?.alerts || []).length,
