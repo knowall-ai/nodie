@@ -102,7 +102,11 @@
     "Nodie, Netflix please",
     "Some music please",
     "My playlist please",
-    "Nodie, some music please"
+    "Nodie, some music please",
+    "More music please",
+    "Another song please",
+    "A different song please",
+    "Jazz music please"
   ],
   "notRequests": [
     "What's good for concentration?",
@@ -115,8 +119,7 @@
     "Give me an example of a simile",
     "Can you explain how rainbows form?",
     "Can you tell me about the TV?",
-    "Describe your home please",
-    "Describe your TV please"
+    "Describe your home please"
   ],
   "pairs": [
     [
@@ -297,10 +300,6 @@
     [
       "Describe your home please",
       "It's a cosy little server in the corner of the lounge. There you go."
-    ],
-    [
-      "Describe your TV please",
-      "It's a big screen on the wall with Sofa on it. There you go."
     ]
   ]
 }

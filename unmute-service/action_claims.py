@@ -29,8 +29,8 @@ except ImportError:  # Tests and tools load this file on its own: use the audio 
     _gate = importlib.util.module_from_spec(_spec)
     _spec.loader.exec_module(_gate)
     NAME, NAME_LEAD, SOUNDALIKE = _gate.NAME, _gate.NAME_LEAD, _gate.SOUNDALIKE
-# A greeting and her name or a misheard one ("Hey nerdy, YouTube please"): the only words allowed before a bare target.
-# Then an opener a bare target may follow: "I want YouTube", "I'd like Netflix", "back to the home screen", "some music please".
+# A greeting and her name or a misheard one ("Hey nerdy, back please"): the only words allowed before a bare navigation word.
+# Then an opener it may follow: "please home", "back to home", "my home please".
 BARE_LEAD = r"(?:(?:i want|i'd like|i would like|can you|could you|please)\b\W*)?(?:(?:back\s+)?to\b\W*)?(?:(?:some|my|our|your|a|an|this|that)\b\W*)?"
 _ADDRESS_PREFIX = re.compile(r"^\W*(?:(?:hey|hi|okay|ok)\b\W*)?(?:(?:" + NAME.pattern + '|' + SOUNDALIKE + r")\b\W*)?" + BARE_LEAD, re.I)
 
@@ -203,14 +203,17 @@ def claims_action(text, request='', names=()):
 def _actionable_request(said, names=()):
     """An action verb in the request acts on a target: a target word or known name, or a pronoun (or nothing) after a
     device-only verb ("pause it", "mute yourself"). "Tell me a story", "give me an example" never do."""
-    # A bare target is an elliptical command: "YouTube please", "The lights, please", "Nodie, back please". Only a
-    # greeting and her (possibly misheard) name may come before it, so "Describe your home please" is not one.
-    target = _ADDRESS_PREFIX.sub('', said, count=1)
-    bare = _TARGET.sub(' ', target)
+    # A bare target is an elliptical command: "YouTube please", "More music please", with up to two words before it,
+    # as the request pattern allows (a misheard name: "Hey nerdy, YouTube please").
+    bare = _TARGET.sub(' ', said)
     for name in names or ():
         if isinstance(name, str) and len(name.strip()) > 1:
             bare = re.sub(r"(?:^|\W)" + re.escape(name.strip()) + r"(?=\W|$)", ' ', bare, flags=re.I)
-    if (bare != target and _PRONOUN_ONLY.search(bare)) or _NAV_ONLY.search(target):
+    if bare != said and any(_PRONOUN_ONLY.search(re.sub(r"^\W*(?:[\w']+\W+){%d}" % n, '', bare)) for n in (0, 1, 2)):
+        return True
+    # A bare navigation word ("Nodie, back please", "home please"): "home" and "back" are ordinary words, so only a
+    # greeting, her (possibly misheard) name and a request opener may come before it, never "Describe your home please".
+    if _NAV_ONLY.search(_ADDRESS_PREFIX.sub('', said, count=1)):
         return True
     for verb in _REQUEST_VERB_WORD.finditer(said):
         rest = said[verb.end():]
