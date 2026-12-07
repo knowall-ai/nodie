@@ -94,6 +94,7 @@ class LocalVoiceSession {
             const result = await window.nodie.voiceTurn(audio);
             if (generation !== this.generation) return;
             this.emptyTurns = 0;
+            if(this.renderer.enrolment?.active){this.renderer.enrolment.hear(result.transcript);this.state='idle';this.status('');this.resumeListening();return;}
             if(window.SpokenControls){this.renderer.spokenControls ||= new window.SpokenControls(this.renderer);if(await this.renderer.spokenControls.accept(result.transcript)){this.state='idle';this.status('');this.resumeListening();return;}}
             if (result.controls) this.renderer.controls.applyVoiceControls(result.controls);
             if (result.silent) { this.state = 'idle'; this.status(''); this.resumeListening(); return; }

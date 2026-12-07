@@ -49,6 +49,11 @@ function start() {
         if (!trusted(event) || (settingsOnly && event.sender !== settingsWindow?.webContents)) throw new Error('Untrusted IPC sender');
         return callback(...args);
     });
+    // Guided enrolment handles camera frames and microphone clips: the avatar window only.
+    const handleAvatar = (channel, callback) => ipcMain.handle(channel, (event, ...args) => {
+        if (!trusted(event) || event.sender !== mainWindow?.webContents || !isLocalFrame(event, 'index.html')) throw new Error('Untrusted IPC sender');
+        return callback(...args);
+    });
     function secureWindow(options, file) {
         const win = new BrowserWindow({ ...options, webPreferences: { preload: path.join(__dirname, 'preload.js'), nodeIntegration: false, contextIsolation: true, sandbox: true, webSecurity: true, backgroundThrottling: file !== 'index.html', autoplayPolicy: 'no-user-gesture-required' } });
         win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
@@ -182,6 +187,33 @@ function start() {
         return people.save({...choice,memory}, {faces:f.profiles,voices:v.profiles});
     }),true);
     handle('person-remove',id=>people.remove(id),true);
+    // Guided face + voice enrolment. Its own short-lived face worker keeps live recognition unblocked.
+    let enrolWorker = null;
+    const enrolment = new (require('./lib/enrolment').Enrolment)({
+        faceStore: faces.store, speakerStore: speakerRecognition.store, people, memoryOptions, serial: identityChange, record: event => recorder.record(event),
+        analyseFace: (image, signal) => (enrolWorker ||= new (require('./lib/face-worker').FaceWorker)()).analyse(image, signal),
+        closeFace: () => { enrolWorker?.close(); enrolWorker = null; },
+        diarize: (audio, signal) => speakerRecognition.diarize(audio, signal)
+    });
+    handleAvatar('enrol-begin', mode => enrolment.begin(mode));
+    handleAvatar('enrol-consent', token => enrolment.consent(token));
+    handleAvatar('enrol-face-frame', (token, image) => enrolment.faceFrame(token, image));
+    handleAvatar('enrol-voice-clip', (token, audio) => enrolment.voiceClip(token, audio));
+    handleAvatar('enrol-skip', (token, kind) => enrolment.skip(token, kind));
+    handleAvatar('enrol-suggest', token => enrolment.suggest(token));
+    handleAvatar('enrol-commit', (token, name) => enrolment.commit(token, name));
+    handleAvatar('enrol-link-memory', token => enrolment.linkMemory(token));
+    handleAvatar('enrol-cancel', () => enrolment.cancel());
+    app.on('before-quit', () => enrolment.cancel());
+    // Settings only asks the avatar window to start; it never sees frames, clips or samples.
+    handle('enrol-open', mode => {
+        if (!['face', 'voice', 'both'].includes(mode)) throw new Error('Invalid enrolment mode');
+        if (!mainWindow || mainWindow.isDestroyed()) throw new Error('Nod.ie is not available');
+        mainWindow.show(); mainWindow.webContents.send('enrolment-open', mode);
+        // Closing Settings hands the remote back to Nod.ie, where the guide is shown.
+        setImmediate(() => { if (settingsWindow && !settingsWindow.isDestroyed()) settingsWindow.close(); if (!mainWindow.isDestroyed()) mainWindow.focus(); });
+        return { status: 'opened' };
+    }, true);
     const liveSpeakers = new (require('./lib/live-speakers').LiveSpeakers)(speakerRecognition);
     const recognitionNames=new(require('./lib/recognition-names').RecognitionNames)({faces,voices:{store:speakerRecognition.store,forInterval:(start,end)=>liveSpeakers.forInterval(start,end)},classify:require('./lib/recognition-intent').recognitionIntent({url:env.getConfig('OLLAMA_URL'),model:env.LLM_MODEL||env.getConfig('LOCAL_LLM_MODEL')}),record:event=>recorder.record(event)});
     voice.proposeSpeakerName=async(observation,text,previousAssistant)=>{const proposal=await recognitionNames.proposeLocal(observation,text,previousAssistant);if(proposal.status==='pending')mainWindow?.webContents.send('recognition-proposal',proposal);return proposal;};

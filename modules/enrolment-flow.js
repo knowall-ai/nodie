@@ -1,0 +1,114 @@
+/**
+ * Guided enrolment flow: the step state machine, the words shown on screen and the parsing of a
+ * spoken name. Pure functions with no DOM, so the flow is unit-tested in Node and reused by
+ * modules/enrolment-overlay.js.
+ *
+ * consent → face → voice → name → confirm → saving → done. Back at any step closes the guide and
+ * the caller discards whatever was captured (nothing is saved before `saved`).
+ */
+(function (root, factory) {
+    const api = factory();
+    if (typeof module !== 'undefined' && module.exports) module.exports = api;
+    else root.NodieEnrolmentFlow = api;
+})(typeof window !== 'undefined' ? window : globalThis, () => {
+    const MODES = ['face', 'voice', 'both'];
+    const nameOK = n => typeof n === 'string' && n.trim().length > 0 && n.trim().length <= 40 && !/[\p{Cc}\p{Cf}]/u.test(n);
+
+    function create(mode) {
+        if (!MODES.includes(mode)) throw new Error('Invalid enrolment mode');
+        return { step: 'consent', want: { face: mode !== 'voice', voice: mode !== 'face' }, got: { face: false, voice: false }, name: null, result: null, error: null };
+    }
+    const afterCapture = s => s.want.voice && !s.got.voice && s.step !== 'voice' ? 'voice' : 'name';
+
+    /** @returns the next state; an event that does not apply to the current step returns it unchanged. */
+    function transition(state, event, detail) {
+        const s = { ...state, want: { ...state.want }, got: { ...state.got }, error: null };
+        switch (event) {
+        case 'back':
+            // Saving cannot be interrupted half-way; everywhere else Back leaves and discards.
+            return state.step === 'saving' ? state : { ...s, step: 'closed' };
+        case 'start':
+            return state.step === 'consent' ? { ...s, step: s.want.face ? 'face' : 'voice' } : state;
+        case 'captured':
+            if (state.step !== 'face' && state.step !== 'voice') return state;
+            s.got[state.step] = true;
+            return { ...s, step: afterCapture(state) };
+        case 'skip': {
+            if (state.step !== 'face' && state.step !== 'voice') return state;
+            const other = state.step === 'face' ? 'voice' : 'face';
+            // Skipping is only offered while something else is, or will be, learned.
+            if (!(state.want[other] && (state.got[other] || state.step === 'face'))) return state;
+            s.want[state.step] = false;
+            return { ...s, step: afterCapture(state) };
+        }
+        case 'name':
+            if (state.step !== 'name' || !nameOK(detail)) return state;
+            return { ...s, step: 'confirm', name: detail.trim() };
+        case 'rename':
+            return state.step === 'confirm' ? { ...s, step: 'name', name: null } : state;
+        case 'save':
+            return state.step === 'confirm' ? { ...s, step: 'saving' } : state;
+        case 'saved':
+            return state.step === 'saving' ? { ...s, step: 'done', result: detail } : state;
+        case 'failed':
+            return state.step === 'saving' ? { ...s, step: 'confirm', error: String(detail || 'That could not be saved.') } : state;
+        default:
+            return state;
+        }
+    }
+    const canSkip = state => transition(state, 'skip') !== state;
+    /** The progress trail shown along the top, for the steps this run includes. */
+    const trail = state => [['consent', 'Privacy'], ...(state.want.face ? [['face', 'Face']] : []), ...(state.want.voice ? [['voice', 'Voice']] : []), ['name', 'Name']];
+
+    const WRAPPERS = /^(?:(?:hi|hello|hey|okay|ok|um+|uh+|er+|well|so|oh|yes|yeah)[\s,.!]+)*(?:(?:nod\.?ie|nody|noddy)[\s,.!]+)?(?:(?:you can |please |just )?call me|my name is|my name's|the name is|the name's|name's|i am called|i'm called|they call me|i am|i'm|im|it is|it's|its|this is)\s+/i;
+    /**
+     * A name from a short spoken answer to "What should I call you?": "Ben", "I'm Ben",
+     * "My name is Mary Jane." Anything that does not look like a name returns null and the
+     * person is simply asked again; whatever is returned still needs OK on the confirm screen.
+     */
+    function nameFromSpeech(text) {
+        if (typeof text !== 'string' || text.length > 200) return null;
+        let name = text.normalize('NFC').trim().replace(/[\s.,!?;:…]+$/u, '');
+        name = name.replace(WRAPPERS, '').replace(/^(?:hi|hello|hey|okay|ok|um+|uh+|er+|yes|yeah)[\s,.!]+/i, '').replace(/[\s,]+(?:please|thanks|thank you)$/i, '').trim();
+        const words = name.split(/\s+/);
+        if (!name || name.length > 40 || words.length > 3 || !/^[\p{L}][\p{L}\p{M}'’\-]*(?:\s[\p{L}][\p{L}\p{M}'’\-]*)*$/u.test(name)) return null;
+        // Speech that is plainly not a name: fillers, refusals and questions back to Nodie.
+        if (words.some(w => /^(?:what|who|why|how|where|when|is|are|do|does|did|can|the|a|an|not|no|nope|don't|dont|you|your|me|my|i|it|this|that|nothing|nobody|anything|sorry|pardon|cancel|stop|back|skip|nodie|nody|noddy)$/i.test(w))) return null;
+        return words.map(w => w === w.toLocaleLowerCase() ? w[0].toLocaleUpperCase() + w.slice(1) : w).join(' ');
+    }
+
+    /** Sentences read aloud for the voice sample: short, everyday, with varied sounds. */
+    const PHRASES = [
+        'Hello Nodie, it’s me. I’d like you to remember my voice.',
+        'Today I might ask about the weather, some music, or what to cook for dinner.',
+        'Thanks for listening. Now you know who is talking.'
+    ];
+    const FACE_PROMPT = { front: 'Look at the screen', side: 'Slowly turn your head a little to one side', 'other-side': 'Now a little to the other side' };
+    const FACE_GUIDANCE = {
+        'no-face': 'I can’t see a face yet — look at the screen',
+        multiple: 'Only one person in view please',
+        closer: 'Move a little closer',
+        centre: 'Move into the middle of the circle',
+        'hold-still': 'Hold still',
+        'look-straight': 'Look straight at the screen',
+        turn: FACE_PROMPT.side,
+        'turn-other': FACE_PROMPT['other-side'],
+        'too-far': 'Not quite so far — turn back a little',
+        different: 'Only one person please — that looked like someone else',
+        captured: 'Got it',
+        done: 'All done'
+    };
+    const VOICE_GUIDANCE = {
+        quiet: 'I can’t hear you yet — a little louder',
+        multiple: 'One voice at a time please',
+        short: 'Keep going',
+        different: 'That sounded like someone else — one voice please',
+        captured: 'Lovely — keep going',
+        done: 'All done'
+    };
+    /** Words for a face reply ({ code, pose }): the reason a frame was not used, else the pose asked for. */
+    const faceGuidance = reply => FACE_GUIDANCE[reply?.code] || FACE_PROMPT[reply?.pose] || FACE_PROMPT.front;
+    const voiceGuidance = reply => VOICE_GUIDANCE[reply?.code] || 'Use your normal voice';
+
+    return { MODES, create, transition, canSkip, trail, nameOK, nameFromSpeech, PHRASES, FACE_PROMPT, FACE_GUIDANCE, VOICE_GUIDANCE, faceGuidance, voiceGuidance };
+});

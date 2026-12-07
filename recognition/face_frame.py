@@ -35,18 +35,25 @@ class FrameEngine:
         recognizer = self.recognizer
         _, faces = detector.detect(image)
         result = []
+        # `skipped` tells guided enrolment why a detected face was not usable (never a vector).
+        skipped = []
         for face in ([] if faces is None else faces[:8]):
+            box = [float(v) for v in face[:4]]
             if min(face[2:4]) < 64:
+                skipped.append({'box': box, 'reason': 'small'})
                 continue
             crop = recognizer.alignCrop(image, face)
-            if cv2.Laplacian(cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY), cv2.CV_64F).var() < 40:
+            sharpness = float(cv2.Laplacian(cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY), cv2.CV_64F).var())
+            if sharpness < 40:
+                skipped.append({'box': box, 'reason': 'blurry'})
                 continue
             vector = recognizer.feature(crop).reshape(-1)
             norm = np.linalg.norm(vector)
             if len(vector) != 128 or not np.isfinite(vector).all() or norm <= 0:
                 continue
-            result.append({'box': [float(v) for v in face[:4]], 'vector': (vector / norm).tolist()})
-        return {'model': self.model_id, 'faces': result}
+            # Landmarks (right eye, left eye, nose tip, mouth corners) let enrolment estimate head turn.
+            result.append({'box': box, 'vector': (vector / norm).tolist(), 'landmarks': [float(v) for v in face[4:14]], 'sharpness': round(sharpness, 1)})
+        return {'model': self.model_id, 'size': [width, height], 'faces': result, 'skipped': skipped}
 
 if __name__ == '__main__':
     try:

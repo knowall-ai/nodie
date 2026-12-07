@@ -104,6 +104,7 @@ el('speaker-enabled').onchange = async () => {
     catch(err) {input.checked=previous;error(err);try {await loadSpeakers();}catch {el('speaker-status').textContent='Recognition status could not be confirmed.';}}
     finally {input.disabled=false;}
 };
+el('enrol-person').onclick = () => api.openEnrolment('both').catch(error);
 el('speaker-forget').onclick = () => { if (window.confirm('Remove all voice profiles and disable recognition? Reverie memories will remain.')) api.speakerForget().then(loadSpeakers).catch(error); };
 
 async function loadFaces() {

@@ -302,8 +302,15 @@ Streaming voice trial: the speech transport is Unmute with Qwen. The current loc
                 if (data.type === 'input_audio_buffer.speech_started') this.setAnnouncementUserSpeaking(true);
                 if (['input_audio_buffer.speech_stopped', 'response.done', 'error'].includes(data.type)) this.setAnnouncementUserSpeaking(false);
                 if(['input_audio_buffer.speech_started','conversation.item.input_audio_transcription.delta','response.created','response.audio.delta'].includes(data.type)){this.lastUserSpeech=Date.now();if(!this.lastJournalCancel||Date.now()-this.lastJournalCancel>=1000){this.lastJournalCancel=Date.now();window.nodie?.cancelJournal?.().catch(()=>{});}}
+                // Guided enrolment pauses the conversation: read-aloud phrases and the spoken name are
+                // not requests, so replies are dropped and only the guide sees the transcript.
+                if(this.enrolment?.active){
+                    this.enrolment.voiceEvent(data);
+                    if(data.type==='response.created')this.controlOnlyResponse=true;
+                    if(!data.type.startsWith('response.'))return;
+                }
                 if(window.SpokenControls)this.spokenControls ||= new window.SpokenControls(this);
-                const handledControl=await this.spokenControls?.event(data).catch(()=>{this.showNotification('Voice control could not be applied.','error');return false;});
+                const handledControl=this.enrolment?.active?true:await this.spokenControls?.event(data).catch(()=>{this.showNotification('Voice control could not be applied.','error');return false;});
                 if(data.type==='response.created')this.controlOnlyResponse=Boolean(handledControl);
                 // Local controls confirm through their actual UI state. Do not play
                 // model claims generated without knowledge of the action result.
