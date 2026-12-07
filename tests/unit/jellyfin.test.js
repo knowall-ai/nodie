@@ -260,6 +260,7 @@ test('requiresMedia matches media topics and short follow-ups to one, not other 
     assert.equal(requiresMedia('What year was it?', [{ role: 'user', content: 'Have we got Inception?' }]), true, 'short follow-up');
     assert.equal(requiresMedia('What year was it?', [{ role: 'user', content: 'Is Docker OK?' }]), false);
     for (const text of ['Put on Bluey', 'Stick on some jazz', 'Resume Slow Horses', 'Find Inception', 'Is there any Bluey?', "Who's in Oppenheimer?", 'How long is Dune?', 'Something with Tom Hanks', 'Any good comedies?', 'What did we see last night?']) assert.equal(requiresMedia(text), true, text);
+    for (const text of ['Put on the lights', 'Put on the heating', 'Stick the kettle on', 'Find out if it will rain', 'Will it continue raining?']) assert.equal(requiresMedia(text), false, text);
     const chain = [{ role: 'user', content: 'Have we got Inception?' }, { role: 'assistant', content: 'Yes.' }, { role: 'user', content: 'What year was it?' }, { role: 'assistant', content: '2010.' }];
     assert.equal(requiresMedia('Who made it?', chain), true, 'walks back through short follow-ups');
     const old = new Date(Date.now() - 10 * 60 * 1000).toISOString();

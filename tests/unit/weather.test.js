@@ -296,3 +296,28 @@ test('local voice does not fetch the forecast on small talk or on turns another 
     voice.jellyfin = null; state.heard = 'Will it rain tomorrow?'; voice.history = []; await voice.converse(new Uint8Array(200));
     assert.deepEqual(state.asked, ['tomorrow']);
 });
+test('fetchesWeather leaves indoor temperatures, coat/jacket idioms and films to other skills; follow-ups must be bare periods', () => {
+    const { fetchesWeather, requiresWeather } = require('../../lib/weather');
+    for (const text of ['How warm is it in the bedroom?', 'How cold is it in here?', 'How hot is it upstairs?', 'How warm is it downstairs?', 'How cold is it inside?', 'Take your coat off', 'I need a jacket potato', 'Hail Caesar', 'What is the temperature in the living room?']) assert.equal(fetchesWeather(text), false, text);
+    for (const text of ['How cold is it tonight?', 'How cold is it outside?', 'How warm will it be tomorrow?', 'Do I need a coat?', 'Should I take an umbrella?', 'Will it hail?']) assert.equal(fetchesWeather(text), true, text);
+    const weather = [{ role: 'user', content: 'Will it rain tomorrow?' }, { role: 'assistant', content: 'Light rain.' }];
+    for (const text of ['And now?', 'What about tomorrow morning?', 'How about the weekend?', 'And Sunday?', 'Or the day after tomorrow?']) assert.equal(fetchesWeather(text, weather), true, text);
+    for (const text of ['What about dinner tonight?', 'And what are we doing tomorrow?', 'What about the bins tomorrow?']) assert.equal(fetchesWeather(text, weather), false, text);
+    assert.equal(requiresWeather('And now?', weather), true, '"now" is a follow-up word');
+});
+test('a weather question after a media question, or one using media words, is still fetched up front', async () => {
+    const { voice, state } = weatherVoice({ heard: 'Have we got Inception?', chatReply: () => ({ message: { tool_calls: [{ function: { name: 'respond_to_user', arguments: { reply: 'OK.' } } }] } }) });
+    voice.jellyfin = { tools: [], handles: () => false, call: async () => ({}) };
+    await voice.converse(new Uint8Array(200)); assert.deepEqual(state.asked, []);
+    assert.ok(voice.history[0].at, 'in-memory history is timestamped for follow-up cut-offs');
+    state.heard = 'Will it rain tomorrow?'; await voice.converse(new Uint8Array(200));
+    assert.deepEqual(state.asked, ['tomorrow'], 'previous media question does not suppress the fetch');
+    for (const [heard, when] of [['Show me the weather', 'today'], ['Does the forecast show rain?', 'today'], ['Find out if it will rain tomorrow', 'tomorrow'], ['Will it continue raining?', 'today']]) {
+        state.asked.length = 0; voice.history = []; state.heard = heard; await voice.converse(new Uint8Array(200));
+        assert.deepEqual(state.asked, [when], heard);
+    }
+    for (const heard of ['Play Purple Rain', 'Put on Frosty the Snowman', 'Have we got Snow White?']) {
+        state.asked.length = 0; voice.history = []; state.heard = heard; await voice.converse(new Uint8Array(200));
+        assert.deepEqual(state.asked, [], heard);
+    }
+});
