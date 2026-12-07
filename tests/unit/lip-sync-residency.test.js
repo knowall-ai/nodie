@@ -241,3 +241,27 @@ test('nothing moves before start(): presence changes during the Ollama endpoint 
     assert.deepEqual(h.steps, ['ollama.unload', 'musetalk.load', 'available.true', 'ollama.warm']);
     h.residency.stop();
 });
+
+test('chatModels: every effective model is unloaded; only the active voice mode\'s model is warmed', async () => {
+    const { chatModels } = require('../../lib/lip-sync-residency');
+    const config = values => key => values[key];
+    let m = chatModels({ getConfig: config({ KYUTAI_LLM_MODEL: 'qwen:9b', LOCAL_LLM_MODEL: 'llama3', LOCAL_VISION_MODEL: 'llava:7b' }), llmModel: 'qwen:9b', voiceMode: 'unmute' });
+    assert.deepEqual(m.all, ['qwen:9b', 'llama3:latest', 'llava:7b']); assert.equal(m.warm, 'qwen:9b');
+    m = chatModels({ getConfig: config({ KYUTAI_LLM_MODEL: 'qwen:9b', LOCAL_LLM_MODEL: 'llama3' }), llmModel: 'qwen:9b', voiceMode: 'local' });
+    assert.deepEqual(m.all, ['qwen:9b', 'llama3:latest'], 'deduplicated'); assert.equal(m.warm, 'llama3:latest');
+    m = chatModels({ getConfig: config({}), llmModel: undefined, voiceMode: 'unmute' });
+    assert.deepEqual(m.all, ['nodie-qwen3.5:9b']);
+    // The client unloads them all and warms only the active one.
+    const posts = []; let ps = [{ name: 'qwen:9b' }, { name: 'llama3:latest' }];
+    const fetchImpl = async (url, options = {}) => {
+        if (url.endsWith('/api/ps')) return { ok: true, json: async () => ({ models: ps }) };
+        const body = JSON.parse(options.body); posts.push(body);
+        if (body.keep_alive === 0) ps = ps.filter(x => x.name !== body.model);
+        return { ok: true, json: async () => ({ done: true }) };
+    };
+    const models = chatModels({ getConfig: config({ KYUTAI_LLM_MODEL: 'qwen:9b', LOCAL_LLM_MODEL: 'llama3' }), llmModel: 'qwen:9b', voiceMode: 'local' });
+    const llm = ollamaResidency({ url: 'http://127.0.0.1:11434', models: () => models.all, warmModel: () => models.warm, fetchImpl });
+    assert.deepEqual(await llm.unload(), { count: 2, status: 'unloaded' });
+    await llm.warm();
+    assert.deepEqual(posts, [{ model: 'qwen:9b', keep_alive: 0 }, { model: 'llama3:latest', keep_alive: 0 }, { model: 'llama3:latest', keep_alive: '30m', stream: false }]);
+});

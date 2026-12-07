@@ -480,7 +480,10 @@ function start() {
         const { endpointRefusal, allowRemoteAi } = require('./lib/ai-endpoints');
         endpointRefusal(ollamaUrl, { allowRemote: allowRemoteAi(env.getConfig) }).catch(() => 'bad-url').then(code => {
             if (code) logger.write('info', 'lipsync.ollama-skipped', { code });
-            else lipResidency.llm = residency.ollamaResidency({ url: ollamaUrl, models: () => [env.getConfig('KYUTAI_LLM_MODEL') || env.LLM_MODEL || env.getConfig('LOCAL_LLM_MODEL') || 'nodie-qwen3.5:9b', env.getConfig('LOCAL_VISION_MODEL')] });
+            else {
+                const models = () => residency.chatModels({ getConfig: env.getConfig, llmModel: env.LLM_MODEL, voiceMode: config().VOICE_MODE });
+                lipResidency.llm = residency.ollamaResidency({ url: ollamaUrl, models: () => models().all, warmModel: () => models().warm });
+            }
             lipResidency.start();
         });
         app.on('before-quit', () => lipResidency.stop());
