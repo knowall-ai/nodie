@@ -168,7 +168,7 @@ Docker monitoring checks running containers at startup and every six hours while
 npm run security:scan
 ```
 
-Nod.ie does not expose Docker administration through the browser or execute payments or shell commands through conversation. The one conversational memory write, Unmute mode's `save_memory`, runs only when the current utterance addresses Nod.ie by name and asks her to remember that note, checked fail-closed against the real transcript; voice-written notes are tagged with their source and time. Local mode has no memory-write tool. See [responsible disclosure](SECURITY.md) and [update monitoring](docs/SECURITY_UPDATES.adoc).
+Nod.ie does not expose Docker administration through the browser or execute payments or shell commands through conversation. The one conversational memory write, Unmute mode's `save_memory`, runs only when the current utterance addresses Nod.ie by name and asks her to remember that note, checked fail-closed against the real transcript; voice-written notes are tagged with their source and time. Local mode has no memory-write tool, and says so rather than promising to remember. A claim to have remembered or saved something is removed unless a save succeeded on that turn. See [responsible disclosure](SECURITY.md) and [update monitoring](docs/SECURITY_UPDATES.adoc).
 
 ## Diagnostics
 

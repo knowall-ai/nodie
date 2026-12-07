@@ -1,0 +1,32 @@
+{
+  "claims": [
+    "I'll remember that one of your favourite films is The Matrix.",
+    "Got it, I’ll remember that.",
+    "I will remember that for you.",
+    "I'm going to remember that.",
+    "I've saved that to your memories.",
+    "I have noted that.",
+    "I've made a note of it.",
+    "Saved that.",
+    "Noted!",
+    "Got it, noted.",
+    "That's saved.",
+    "It's in my memory now.",
+    "I'll keep that in mind.",
+    "I'll add that to my memory.",
+    "Lovely, I'll always remember Biscuit's birthday."
+  ],
+  "notClaims": [
+    "I remember you said that last week.",
+    "Shall I remember that for you?",
+    "Do you want me to remember that?",
+    "I haven't saved that to my memory.",
+    "That was not saved.",
+    "I can't remember the name of that film.",
+    "I can't save new memories in this mode, so I won't be able to keep that for later.",
+    "The Matrix is a great film.",
+    "Your favourite film is The Matrix.",
+    "I'll put the kettle on.",
+    "It's a noted director's best work."
+  ]
+}
