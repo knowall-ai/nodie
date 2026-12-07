@@ -78,18 +78,37 @@ function memoryRateStore() {
     } };
 }
 /**
- * Call times per tool in a small private file (a bridge is a new process for every call). Fails
- * closed: an unreadable or unwritable file refuses the call.
+ * Call times per tool in a small private file (a bridge is a new process for every call). The
+ * read → check → write is done under an exclusive lock file (O_EXCL) holding a random token, so
+ * two bridges started at the same moment cannot both pass; the new state is written to a
+ * temporary file and renamed into place.
+ * A lock older than LOCK_STALE_MS (a crashed bridge) is taken over atomically: it is renamed to a
+ * unique name (only one rename can win) and removed only if it is still the stale lock that was
+ * read (same token, still old); a fresh lock moved by mistake is put back. A holder writes only
+ * while the lock still holds its token, and removes only its own lock.
+ * Fails closed and never spins: the wait limit is checked on every pass, and a lock that cannot be
+ * created, read or taken over (a read-only folder, another user's file) refuses the call.
  */
+const { withFileLock } = require('./file-lock.cjs');
 function fileRateStore(file) {
     return { take(name, { max, perMs }, now = Date.now()) {
-        let data = {};
-        try { data = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (error) { if (error.code !== 'ENOENT') return false; }
-        const recent = (Array.isArray(data[name]) ? data[name] : []).filter(at => Number.isFinite(at) && now - at < perMs);
-        if (recent.length >= max) return false;
-        data[name] = [...recent, now];
-        try { fs.writeFileSync(file, JSON.stringify(data), { mode: 0o600 }); } catch { return false; }
-        return true;
+        return withFileLock(file, stillMine => {
+            let data = {};
+            try { data = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (error) { if (error.code !== 'ENOENT') return false; }
+            if (!data || typeof data !== 'object' || Array.isArray(data)) return false;
+            const recent = (Array.isArray(data[name]) ? data[name] : []).filter(at => Number.isFinite(at) && now - at < perMs);
+            if (recent.length >= max) return false;
+            data[name] = [...recent, now];
+            const temp = `${file}.${process.pid}.tmp`;
+            try {
+                fs.writeFileSync(temp, JSON.stringify(data), { mode: 0o600 });
+                // Write only while the lock is still ours (a takeover never replaces a fresh lock, but check).
+                if (!stillMine()) { fs.unlinkSync(temp); return false; }
+                fs.renameSync(temp, file);
+            }
+            catch { try { fs.unlinkSync(temp); } catch { /* none */ } return false; }
+            return true;
+        }) === true;
     } };
 }
 

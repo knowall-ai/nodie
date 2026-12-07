@@ -10,7 +10,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { loadHomeAssistantConfig } = require('./home-assistant.cjs');
-const { allowRemoteConnections } = require('./kit/hosts.cjs');
+const { allowRemoteConnections, allowRemoteAi } = require('./kit/hosts.cjs');
 
 function remove(output = path.join(__dirname, 'generated/mcp.json')) {
     let existing;
@@ -24,20 +24,23 @@ function remove(output = path.join(__dirname, 'generated/mcp.json')) {
 const DEFAULT_CONFIG = path.join(os.homedir(), '.config/nodie/home-assistant.json');
 /**
  * The MCP server entry for generated/mcp.json, or null when no private config exists.
- * getConfig: Nodie's configuration (.env); the owner's remote switch is read from it, not from process.env.
+ * getConfig: Nodie's configuration (.env); the owner's remote switches are read from it, not from process.env:
+ * the connections switch for Home Assistant itself, the AI switch for the intent-check model (as in local voice).
  */
 function homeAssistantMcpServer({ configPath = DEFAULT_CONFIG, host, getConfig = name => process.env[name] } = {}) {
     const config = loadHomeAssistantConfig(configPath);
-    return config ? homeAssistantServerEntry(config, host, { allowRemote: allowRemoteConnections(getConfig) }) : null;
+    return config ? homeAssistantServerEntry(config, host, { allowRemote: allowRemoteConnections(getConfig), allowRemoteAi: allowRemoteAi(getConfig) }) : null;
 }
 /** The entry for a validated {url, token, exclude} (also used by Settings → Connections). */
-function homeAssistantServerEntry(config, host, { allowRemote = false } = {}) {
+function homeAssistantServerEntry(config, host, { allowRemote = false, allowRemoteAi: remoteModel = false } = {}) {
     const url = new URL(config.url);
     if (['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)) url.hostname = host || 'host.docker.internal';
     else if (host) url.hostname = host;
     return { command: 'node', args: ['/app/nodie/home-assistant-mcp.cjs'], env: {
         HA_URL: url.toString().replace(/\/$/, ''), HA_TOKEN: config.token, HA_EXCLUDE: JSON.stringify(config.exclude), ...(config.music ? { HA_MUSIC: JSON.stringify(config.music) } : {}),
         ...(allowRemote ? { HA_ALLOW_REMOTE: '1' } : {}),
+        // The intent check's model server is an AI endpoint: its own switch, as in local voice.
+        ...(remoteModel ? { HA_INTENT_ALLOW_REMOTE: '1' } : {}),
         // Default: expanded by Unmute's MCP manager from the backend's own LLM settings. Empty means
         // every device change is refused (fail closed); override with NODIE_HA_INTENT_LLM_URL/MODEL.
         HA_INTENT_LLM_URL: process.env.NODIE_HA_INTENT_LLM_URL || '${KYUTAI_LLM_URL}', HA_INTENT_LLM_MODEL: process.env.NODIE_HA_INTENT_LLM_MODEL || '${KYUTAI_LLM_MODEL}',

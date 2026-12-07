@@ -8,8 +8,8 @@
  */
 const fs = require('node:fs');
 const kit = require('./kit/index.cjs');
-// Unit-test fakes reach the transport only through the kit's test seams.
-const { seams } = require('./kit/testing.cjs');
+// Unit-test fakes reach the transport only through kit.transportFor ({} outside tests).
+const seams = kit.transportFor;
 const { checkTurnIntent } = kit;
 const music = require('./home-assistant-music.cjs');
 

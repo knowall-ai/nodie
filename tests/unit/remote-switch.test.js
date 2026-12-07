@@ -3,6 +3,8 @@
  * NODIE_ALLOW_REMOTE_AI), read from Nodie's configuration and passed in explicitly: Settings Test,
  * saved connections, local voice and the bridges agree, and process.env is never consulted.
  */
+// Unit-test fakes for the kit's transport are honoured only once this test module is loaded.
+require('../../unmute-service/kit/testing.cjs');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -76,4 +78,21 @@ test('Settings: a LAN name passes Test with no switch and is not flagged as remo
     assert.equal((await checkAddress(kind, config, { lookup: pub })).refusal, 'remote-host');
     assert.equal((await checkAddress(kind, config, { lookup: pub, allowRemote: true })).refusal, null);
     assert.equal(await isRemote(kind, config, { lookup: pub }), true);
+});
+
+test('Home Assistant intent model: the AI switch only, the same in the bridge and in local voice', () => {
+    const { homeAssistantServerEntry } = require('../../unmute-service/prepare-home-assistant.cjs');
+    const ha = { url: 'http://192.168.1.5:8123', token: 'token-value-1234567890', exclude: [] };
+    const connectionsOnly = homeAssistantServerEntry(ha, undefined, { allowRemote: true, allowRemoteAi: false }).env;
+    assert.equal(connectionsOnly.HA_ALLOW_REMOTE, '1');
+    assert.equal(connectionsOnly.HA_INTENT_ALLOW_REMOTE, undefined, 'the connections switch does not open the model server');
+    assert.equal(homeAssistantServerEntry(ha, undefined, { allowRemoteAi: true }).env.HA_INTENT_ALLOW_REMOTE, '1');
+    const { intentSettings } = require('../../unmute-service/kit/intent.cjs');
+    assert.equal(intentSettings({ HA_ALLOW_REMOTE: '1' }).allowRemote, false);
+    assert.equal(intentSettings({ HA_INTENT_ALLOW_REMOTE: '1' }).allowRemote, true);
+    // The bridge reads HA_INTENT_ALLOW_REMOTE for its intent check, never HA_ALLOW_REMOTE.
+    const bridge = fs.readFileSync(path.join(__dirname, '../../unmute-service/home-assistant-mcp.cjs'), 'utf8');
+    assert.match(bridge, /core\.checkControlIntent\(\{ \.\.\.\(fetchImpl \? \{ fetchImpl \} : \{\}\), allowRemote: remoteModel,/);
+    // Local voice: HomeAssistantSkill's allowRemoteModel is main.js's AI switch (connection context allowRemoteAi).
+    assert.match(fs.readFileSync(path.join(__dirname, '../../unmute-service/connections/home-assistant.cjs'), 'utf8'), /allowRemoteModel: ctx\.allowRemoteAi/);
 });

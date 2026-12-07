@@ -306,6 +306,100 @@ test('a file rate store survives across processes and fails closed', () => {
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
+test('fileRateStore: bridges started together cannot both pass (locked read and write)', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nodie-rate-race-'));
+    try {
+        const file = path.join(dir, 'rate.json'), kitPath = require.resolve('../../unmute-service/kit/index.cjs');
+        const script = `const s = require(${JSON.stringify(kitPath)}).fileRateStore(${JSON.stringify(file)}); const go = ${Date.now() + 400}; while (Date.now() < go) {} process.stdout.write(String(s.take('pay', { max: 3, perMs: 60000 })));`;
+        const { execFile } = require('node:child_process');
+        const runs = await Promise.all(Array.from({ length: 12 }, () => new Promise(resolve => execFile(process.execPath, ['-e', script], (error, out) => resolve(out)))));
+        assert.equal(runs.filter(out => out === 'true').length, 3, `exactly max calls pass: ${runs.join(',')}`);
+        assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).pay.length, 3);
+        assert.ok(!fs.existsSync(file + '.lock'), 'the lock is released');
+        // A lock left by a crashed bridge is taken over once stale; a fresh one refuses (fail closed).
+        fs.writeFileSync(file + '.lock', '');
+        assert.equal(kit.fileRateStore(file).take('other', { max: 9, perMs: 60000 }), false);
+        const old = (Date.now() - 60000) / 1000; fs.utimesSync(file + '.lock', old, old);
+        assert.equal(kit.fileRateStore(file).take('other', { max: 9, perMs: 60000 }), true);
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('only tests load kit/testing.cjs, and without it forwarded fakes are dropped', () => {
+    // Loading the test module is what lets the kit honour fakes, so no production file may load it.
+    const root = path.join(__dirname, '../..');
+    const offenders = [];
+    const walk = dir => {
+        for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+            if (['node_modules', '.git', 'tests', 'generated'].includes(entry.name)) continue;
+            const file = path.join(dir, entry.name);
+            if (entry.isDirectory()) walk(file);
+            else if (/\.(c?js|mjs)$/.test(entry.name) && file !== path.join(root, 'unmute-service/kit/testing.cjs')) {
+                const text = fs.readFileSync(file, 'utf8');
+                if (/testing\.cjs|seams\.cjs['"]/.test(text) && !/^unmute-service\/kit\/(safe-fetch|index|seams)\.cjs$/.test(path.relative(root, file))) offenders.push(path.relative(root, file));
+            }
+        }
+    };
+    walk(root);
+    assert.deepEqual(offenders, [], 'only tests (and the kit itself) refer to the test seams');
+    // A fresh process that never loaded testing.cjs: transportFor drops fakes, and a fake fetch is never called.
+    const kitPath = require.resolve('../../unmute-service/kit/index.cjs');
+    const out = require('node:child_process').execFileSync(process.execPath, ['-e', `
+        const kit = require(${JSON.stringify(kitPath)});
+        let called = false;
+        const fake = async () => { called = true; return new Response('{}'); };
+        const forwarded = kit.transportFor({ fetchImpl: fake, lookup: async () => [{ address: '10.0.0.1', family: 4 }] });
+        kit.safeJson('http://203.0.113.9/', { ...forwarded, timeoutMs: 500 }).then(() => 'ok', e => e.code).then(code => process.stdout.write(JSON.stringify({ keys: Object.getOwnPropertySymbols(forwarded).length, called, code })));
+    `], { encoding: 'utf8' });
+    assert.deepEqual(JSON.parse(out), { keys: 0, called: false, code: 'remote-host' });
+});
+
+test('fileRateStore: a stale lock is taken over by exactly one bridge, and an immovable one refuses in time', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nodie-rate-stale-'));
+    const { execFile } = require('node:child_process');
+    const kitPath = require.resolve('../../unmute-service/kit/index.cjs');
+    const take = (file, max) => `const s = require(${JSON.stringify(kitPath)}).fileRateStore(${JSON.stringify(file)}); const t = Date.now(); const ok = s.take('pay', { max: ${max}, perMs: 60000 }); process.stdout.write(JSON.stringify({ ok, ms: Date.now() - t }));`;
+    const stale = file => { fs.writeFileSync(file + '.lock', 'crashed-bridge'); const old = (Date.now() - 60000) / 1000; fs.utimesSync(file + '.lock', old, old); };
+    try {
+        // Many bridges find the same stale lock at once: with a limit of one, exactly one passes.
+        for (let round = 0; round < 3; round++) {
+            const file = path.join(dir, `race-${round}.json`);
+            stale(file);
+            const go = Date.now() + 400;
+            const script = `const go = ${go}; while (Date.now() < go) {} ${take(file, 1)}`;
+            const runs = await Promise.all(Array.from({ length: 16 }, () => new Promise(resolve => execFile(process.execPath, ['-e', script], (error, out) => resolve(JSON.parse(out || '{}'))))));
+            assert.equal(runs.filter(run => run.ok).length, 1, `round ${round}: ${JSON.stringify(runs.map(run => run.ok))}`);
+            assert.ok(!fs.existsSync(file + '.lock'), 'released');
+            assert.deepEqual(fs.readdirSync(dir).filter(name => name.startsWith(`race-${round}.json.lock.`)), [], 'no moved locks left behind');
+        }
+        // The race a timing test rarely hits: B read the stale lock, A took it over and now holds a
+        // fresh lock, then B acts on what it read. B must not remove A's lock.
+        const { takeOverStale } = require('../../unmute-service/kit/file-lock.cjs');
+        const file = path.join(dir, 'interleave.json');
+        fs.writeFileSync(file + '.lock', 'holder-a-token');
+        assert.equal(takeOverStale(file + '.lock', 'crashed-bridge'), true, 'B goes round again');
+        assert.equal(fs.readFileSync(file + '.lock', 'utf8'), 'holder-a-token', "A's fresh lock is put back, not removed");
+        assert.deepEqual(fs.readdirSync(dir).filter(name => name.startsWith('interleave.json.lock.')), []);
+        // The same token but a fresh file (A reused nothing, but check age too) is also kept.
+        fs.writeFileSync(file + '.lock', 'crashed-bridge');
+        takeOverStale(file + '.lock', 'crashed-bridge');
+        assert.ok(fs.existsSync(file + '.lock'), 'a lock that is not old is never taken over');
+        fs.unlinkSync(file + '.lock');
+        // A stale lock that cannot be removed (a read-only folder): refused within the wait limit, never a spin.
+        if (process.getuid?.() !== 0 && process.platform !== 'win32') {
+            const locked = path.join(dir, 'locked');
+            fs.mkdirSync(locked);
+            const file = path.join(locked, 'rate.json');
+            stale(file);
+            fs.chmodSync(locked, 0o555);
+            try {
+                const run = await new Promise(resolve => execFile(process.execPath, ['-e', take(file, 9)], { timeout: 5000 }, (error, out) => resolve(error ? { error: error.killed ? 'hung' : error.code } : JSON.parse(out))));
+                assert.equal(run.ok, false, JSON.stringify(run));
+                assert.ok(run.ms < 1000, `refused in ${run.ms} ms`);
+            } finally { fs.chmodSync(locked, 0o755); }
+        }
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('the poller backs off after failures and reports codes only', async () => {
     let fail = true, results = [];
     const timers = { setTimeout: (fn, ms) => ({ fn, ms }), clearTimeout: () => {} };
@@ -316,6 +410,19 @@ test('the poller backs off after failures and reports codes only', async () => {
     assert.equal(poller.health().state, 'ok'); assert.equal(poller.health().failures, 0); assert.deepEqual(results, ['snap']);
     const hung = kit.createPoller({ run: () => new Promise(() => {}), timeoutMs: 50, timers });
     await hung.poll(); assert.equal(hung.health().lastCode, 'timeout');
+});
+
+test('the poller never overlaps runs, even when a run ignores its signal', async () => {
+    let alive = 0, most = 0, runs = 0;
+    const slow = () => new Promise(resolve => { runs++; alive++; most = Math.max(most, alive); setTimeout(() => { alive--; resolve('late'); }, 200); });
+    const poller = kit.createPoller({ run: slow, timeoutMs: 30, intervalMs: 10, backoff: { baseMs: 10, maxMs: 10 } });
+    poller.start();
+    await new Promise(r => setTimeout(r, 500));
+    poller.stop();
+    await new Promise(r => setTimeout(r, 250));
+    assert.equal(most, 1, 'never two runs alive at once');
+    assert.ok(runs >= 2 && runs <= 3, `${runs} runs in 500 ms of 200 ms runs`);
+    assert.equal(poller.health().failures > 0, true, 'a run past its deadline is still a failure');
 });
 
 test('runWorker returns a parser result and hard-kills a runaway parser at the deadline', async () => {

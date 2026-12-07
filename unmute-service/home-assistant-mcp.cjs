@@ -10,7 +10,7 @@ const core = require('./home-assistant.cjs');
 
 // The authorising turn comes from the backend's own chat history, never from tool arguments.
 const { currentTurn } = kit;
-const CONFIG_VARS = ['HA_URL', 'HA_TOKEN', 'HA_EXCLUDE', 'HA_MUSIC', 'HA_ALLOW_REMOTE', 'HA_INTENT_LLM_URL', 'HA_INTENT_LLM_MODEL', 'HA_INTENT_NUM_CTX'];
+const CONFIG_VARS = ['HA_URL', 'HA_TOKEN', 'HA_EXCLUDE', 'HA_MUSIC', 'HA_ALLOW_REMOTE', 'HA_INTENT_ALLOW_REMOTE', 'HA_INTENT_LLM_URL', 'HA_INTENT_LLM_MODEL', 'HA_INTENT_NUM_CTX'];
 
 /**
  * env: the configuration (a snapshot in production); turnEnv: where the live turn is read
@@ -27,7 +27,9 @@ function createHomeAssistantServer({ env = process.env, turnEnv = env, fetchImpl
         } catch { ha = null; }
         return ha;
     };
-    const authorize = (proposal, ctx) => core.checkControlIntent({ ...(fetchImpl ? { fetchImpl } : {}), allowRemote: remote, signal: ctx.signal, url: env.HA_INTENT_LLM_URL, model: env.HA_INTENT_LLM_MODEL, turn: ctx.turn, proposal, timeoutMs: Math.max(1, Math.min(3500, ctx.deadline.left() - 1500)), numCtx: Number.parseInt(env.HA_INTENT_NUM_CTX, 10) || 8192 });
+    // The intent model is an AI endpoint: the AI switch only (HA_INTENT_ALLOW_REMOTE), as in local voice.
+    const remoteModel = ['1', 'true', 'yes'].includes(String(env.HA_INTENT_ALLOW_REMOTE || '').toLowerCase()) || ['1', 'true', 'yes'].includes(String(env.NODIE_ALLOW_REMOTE_AI || '').toLowerCase());
+    const authorize = (proposal, ctx) => core.checkControlIntent({ ...(fetchImpl ? { fetchImpl } : {}), allowRemote: remoteModel, signal: ctx.signal, url: env.HA_INTENT_LLM_URL, model: env.HA_INTENT_LLM_MODEL, turn: ctx.turn, proposal, timeoutMs: Math.max(1, Math.min(3500, ctx.deadline.left() - 1500)), numCtx: Number.parseInt(env.HA_INTENT_NUM_CTX, 10) || 8192 });
     const host = core.createHomeAssistantHost({ client, authorize });
     // Music tools exist only when the owner configured music players (HA_MUSIC).
     const listed = () => host.tools.filter(tool => env.HA_MUSIC || !core.MUSIC_NAMES.has(tool.name));

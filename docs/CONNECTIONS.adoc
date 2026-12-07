@@ -130,9 +130,11 @@ local voice, and `node-status.json` for the voice service) instead of `docker ex
 
 === Adding a connection type
 
-Each type is one entry in `CONNECTION_TYPES` (`lib/connections.js`): `id`, `name`, `description`,
-`doc`, `fields` (`address`, `text`, `secret` or `certificate`) and a read-only `probe` that
-returns `{ state, detail?, place?, minutes? }` from the fixed lists. An editable type sets
-`editable: true` and adds a kind to `lib/connection-kinds.js` (`fields`, `normalise`, a read-only
-`test`, and `mcpServer` if the voice service runs it as a tool). Add a matching
-`data-connection` row to `settings.html`; `tests/unit/connections.test.js` checks the two agree.
+Each type is one manifest in `unmute-service/connections/<id>.cjs` plus one line in its
+`index.cjs` (see "Registering it" in the integrations chapter). `CONNECTION_TYPES`
+(`lib/connections.js`) and `KINDS` (`lib/connection-kinds.js`) are views of the manifests. A manifest
+has `id`, `name`, `description`, `doc`, `fields` (`address`, `text`, `secret` or `certificate`) and
+a `status` naming one of the read-only probes in `lib/connections.js`, which return
+`{ state, detail?, place?, minutes? }` from the fixed lists. An editable type adds a `settings`
+section (`normalise`, a read-only `test`) and, if the voice service runs it as a tool,
+`bridge.serverEntry`. Add a matching `data-connection` row to `settings.html`; `tests/unit/connections.test.js` checks the two agree.
