@@ -53,7 +53,7 @@ class EnrolmentOverlay {
         return this.svg(`<svg viewBox="0 0 200 200"><circle class="enrol-track" cx="100" cy="100" r="95"/>${arcs}</svg><svg class="enrol-sweep" viewBox="0 0 200 200"><circle cx="100" cy="100" r="95" pathLength="100" stroke-dasharray="9 91"/></svg><svg class="enrol-tick" viewBox="0 0 200 200"><path d="M62 104l26 26 52-56" pathLength="100"/></svg>`, 'enrol-ring');
     }
     setRing(filled) {
-        const arcs = this.root?.querySelectorAll('.enrol-arc') || [];
+        const arcs = this.root?.querySelectorAll('.enrol-arc, .enrol-pip') || [];
         arcs.forEach((arc, i) => { arc.classList.toggle('on', i < filled); arc.classList.toggle('next', i === filled); });
     }
 
@@ -171,7 +171,7 @@ class EnrolmentOverlay {
     render() {
         const { step } = this.state, order = this.flow.trail(this.state);
         const index = Math.max(0, order.findIndex(([id]) => id === (['confirm', 'replace', 'saving', 'done'].includes(step) ? 'name' : step)));
-        this.capturing = false; this.touch();
+        this.capturing = false; this.touch(); delete this.root.dataset.view;
         this.root.dataset.step = step;
         this.trailNode.replaceChildren(...order.map(([id, label], i) => this.el('li', { class: step === 'done' || i < index ? 'done' : i === index ? 'current' : '', 'aria-current': i === index && step !== 'done' ? 'step' : null }, this.el('span', { class: 'enrol-trail-dot', text: step === 'done' || i < index ? '✓' : String(i + 1) }), label)));
         this.hints.replaceChildren(...(step === 'saving' ? [] : [this.el('span', { class: 'enrol-key', text: 'OK' }), 'Choose', this.el('span', { class: 'enrol-key', text: '◀ ▶' }), 'Move', this.el('span', { class: 'enrol-key', text: 'Back' }), step === 'done' ? 'Close' : 'Stop — nothing is saved']));
@@ -183,7 +183,7 @@ class EnrolmentOverlay {
     actions(...buttons) { return this.el('div', { class: 'enrol-actions' }, ...buttons); }
     /** A plain message with a way on (skip, when something else can still be learned) and a way out. */
     problem(message, extra = []) {
-        this.leaveStep(); this.capturing = false;
+        this.leaveStep(); this.capturing = false; delete this.root.dataset.view;
         const skippable = this.session && this.flow.canSkip(this.state), kind = this.state.step;
         this.stage.replaceChildren();
         this.layout(this.el('div', { class: 'enrol-disc enrol-disc-off' }, this.svg(EnrolmentOverlay.ICONS.alert, 'enrol-glyph')),
@@ -251,10 +251,15 @@ class EnrolmentOverlay {
         this.video.muted = true;
         this.guidance = this.el('p', { class: 'enrol-guidance', role: 'status', 'aria-live': 'polite', text: this.flow.faceGuidance(null) });
         this.count = this.el('p', { class: 'enrol-count', text: `0 of ${target}` });
-        this.disc = this.el('div', { class: 'enrol-disc enrol-disc-camera' }, this.video, this.ring(target));
-        this.layout(this.disc, this.el('h1', { text: 'Let me see your face' }), this.guidance, this.count,
-            this.el('p', { class: 'enrol-small', text: 'Come within about a metre and a half of the camera, with your face inside the circle. I only keep numbers, never the picture.' }),
-            this.actions(this.button('Stop', () => this.go('back'))));
+        // The camera takes the whole screen, where Nodie's own picture normally is, with a face-shaped
+        // outline over it: white until a usable face is inside it, then green. (A status light, not focus.)
+        this.disc = this.el('div', { class: 'enrol-view', 'data-outline': 'neutral' }, this.video, this.svg(EnrolmentOverlay.OUTLINE, 'enrol-outline'));
+        this.root.dataset.view = 'camera';
+        this.stage.append(this.disc, this.el('div', { class: 'enrol-under' },
+            this.el('h1', { class: 'enrol-hidden', text: 'Let me see your face' }), this.guidance,
+            this.el('div', { class: 'enrol-progress' }, this.el('div', { class: 'enrol-pips', 'aria-hidden': 'true' }, ...Array.from({ length: target }, () => this.el('span', { class: 'enrol-pip' }))), this.count),
+            this.el('p', { class: 'enrol-small', text: 'Come within about a metre and a half of the camera, with your face inside the outline. I only keep numbers, never the picture.' }),
+            this.actions(this.button('Stop', () => this.go('back')))));
         this.setRing(0); this.capturing = true;
         this.startFace(stream);
     }
@@ -290,6 +295,7 @@ class EnrolmentOverlay {
         this.setRing(reply.captured);
         this.count.textContent = `${reply.captured} of ${reply.target}`;
         this.guidance.textContent = this.flow.faceGuidance(reply);
+        this.disc.dataset.outline = this.flow.outlineState(reply);
         this.disc.dataset.state = ['captured', 'done'].includes(reply.code) ? 'good' : ['no-face', 'multiple', 'different'].includes(reply.code) ? 'wait' : 'look';
         if (reply.done) this.celebrate('That’s your face learned');
     }
@@ -297,7 +303,7 @@ class EnrolmentOverlay {
     celebrate(text) {
         clearInterval(this.frameTimer); this.frameTimer = null; clearTimeout(this.clipTimer); clearTimeout(this.advanceTimer);
         this.guidance.textContent = text;
-        this.disc.dataset.state = 'done';
+        this.disc.dataset.state = 'done'; if (this.disc.dataset.outline) this.disc.dataset.outline = 'good';
         this.advanceTimer = setTimeout(() => this.go('captured'), 1500);
     }
 
@@ -514,6 +520,10 @@ EnrolmentOverlay.ICONS = {
     alert: '<svg viewBox="0 0 24 24"><path d="M12 4l9 16H3L12 4z"/><path d="M12 10v4.500M12 17.500v.01"/></svg>'
 };
 EnrolmentOverlay.IDLE_MS = 90000;
+// A face shape (wider at the brow, narrower at the chin) in a 1600 by 900 picture, the shade around
+// it, and the tick drawn when the step is finished.
+EnrolmentOverlay.FACE = 'M800 110C908 110 965 200 965 315C965 455 887 560 800 560C713 560 635 455 635 315C635 200 692 110 800 110Z';
+EnrolmentOverlay.OUTLINE = `<svg viewBox="0 0 1600 900" preserveAspectRatio="xMidYMid slice"><path class="enrol-shade" fill-rule="evenodd" d="M-800 -450H2400V1350H-800Z${EnrolmentOverlay.FACE}"/><path class="enrol-face-line" d="${EnrolmentOverlay.FACE}"/><path class="enrol-face-tick" pathLength="100" d="M738 340l46 46 84-92"/></svg>`;
 if (typeof window !== 'undefined') {
     window.EnrolmentOverlay = EnrolmentOverlay;
     window.addEventListener('DOMContentLoaded', () => {

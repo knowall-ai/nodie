@@ -66,6 +66,34 @@ body.enrolling #recognition-confirm, body.enrolling #notification { display: non
 }
 .enrol-button.enrol-primary { border-color: var(--enrol-accent); }
 .enrol-button:disabled { opacity: .55; cursor: wait; }
+/* Face step: the camera fills the screen and a face-shaped outline sits over it. The outline is a
+   status light (white, then green when a usable face is inside it); it is never the focus mark. */
+#enrolment[data-view="camera"] { background: #05070b; }
+#enrolment[data-view="camera"] .enrol-trail, #enrolment[data-view="camera"] .enrol-hints { position: relative; z-index: 1; }
+#enrolment[data-view="camera"] .enrol-stage { display: flex; flex-direction: column; justify-content: flex-end; align-items: center; }
+.enrol-view { position: absolute; inset: 0; z-index: 0; overflow: hidden; background: #05070b; }
+/* Mirrored, and zoomed so a face a metre or so away sits comfortably inside the outline. */
+/* ...and lifted, so the middle of the picture is the middle of the outline (37% down the screen). */
+.enrol-view .enrol-camera { width: 100%; height: 100%; border-radius: 0; object-fit: cover; transform: translateY(-13%) scale(-1.8, 1.8); }
+.enrol-view::after { content: ''; position: absolute; inset: 62% 0 0; background: linear-gradient(#05070b00, #05070bf2 55%); }
+.enrol-outline, .enrol-outline svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+#enrolment .enrol-shade { fill: #05070bb3; stroke: none; }
+#enrolment .enrol-face-line { stroke: #fff; stroke-width: 7; transition: stroke .2s; }
+#enrolment .enrol-view[data-outline="good"] .enrol-face-line { stroke: var(--enrol-good); }
+#enrolment .enrol-face-tick { stroke: var(--enrol-good); stroke-width: 14; stroke-dasharray: 100; stroke-dashoffset: 100; opacity: 0; }
+#enrolment .enrol-view[data-state="done"] .enrol-face-tick { opacity: 1; animation: enrol-draw .55s .1s ease-out forwards; }
+.enrol-under { position: relative; z-index: 1; display: flex; flex-direction: column; align-items: center; gap: .55em; text-align: center; max-width: 90em; }
+.enrol-under .enrol-small { font-size: 1.2em; }
+.enrol-under .enrol-button { font-size: 1.4em; }
+.enrol-under .enrol-guidance { min-height: 0; color: #fff; }
+.enrol-under .enrol-actions { margin: 0; padding: .5em; justify-content: center; }
+#enrolment .enrol-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.enrol-progress { display: flex; align-items: center; gap: 1em; }
+.enrol-pips { display: flex; gap: .6em; }
+.enrol-pip { width: 3.4em; height: .7em; border-radius: 99em; background: #ffffff33; transition: background-color .2s; }
+.enrol-pip.on { background: var(--enrol-good); }
+.enrol-pip.next { background: #ffffff80; }
+
 /* Focus is one bold white border, nothing else around it (no halo, no glow). */
 .enrol-button:focus { outline: .2em solid #fff; outline-offset: .14em; background: var(--enrol-accent); color: #17120a; transform: scale(1.06); }
 #enrolment:focus { outline: none; }
@@ -123,6 +151,7 @@ body.enrolling #recognition-confirm, body.enrolling #notification { display: non
     #enrolment, #enrolment * { animation: none !important; transition: none !important; }
     .enrol-ring svg.enrol-sweep { display: none; }
     .enrol-disc[data-state="done"] .enrol-tick path { stroke-dashoffset: 0; }
+    #enrolment .enrol-view[data-state="done"] .enrol-face-tick { stroke-dashoffset: 0; }
     .enrol-button:focus { transform: none; }
     /* The level still shows, as brightness instead of movement. */
     .enrol-level, .enrol-level-outer { transform: none; opacity: calc(.35 + var(--level, 0) * .65); }

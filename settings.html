@@ -72,6 +72,16 @@
             </div>
             <input type="checkbox" id="face-enabled">
         </div>
+        <div class="setting-row">
+            <div class="setting-label">
+                <h3><label for="room">Which room is Nodie in?</label></h3>
+                <p>If your face is too dark while Nodie learns it, she turns this room's lights up, then puts them back exactly as they were.</p>
+                <p id="room-note" class="note" role="status" hidden></p>
+            </div>
+            <select id="room" data-title="Which room is Nodie in?">
+                <option value="">Not set (Nodie asks you to turn a light on)</option>
+            </select>
+        </div>
         <div id="face-profiles" class="people"></div>
         <button id="face-forget">Forget all faces</button>
     </div>

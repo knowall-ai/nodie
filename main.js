@@ -203,7 +203,13 @@ function start() {
     handle('person-remove',id=>people.remove(id),true);
     // Guided face + voice enrolment. Its own short-lived face worker keeps live recognition unblocked.
     let enrolWorker = null;
+    // Lights of the room chosen in Settings: turned up for a dark face, always put back afterwards.
+    const roomLights = new (require('./lib/enrolment-lights').RoomLights)({ client: () => voice.homeAssistant.client(), room: () => config().NODIE_ROOM || '', logger });
+    // A crash or kill during the face step left lights changed: put them back now.
+    void roomLights.recover();
+    handle('room-options', async () => ({ ...(await roomLights.rooms()), room: config().NODIE_ROOM || '' }), true);
     const enrolment = new (require('./lib/enrolment').Enrolment)({
+        lights: roomLights,
         faceStore: faces.store, speakerStore: speakerRecognition.store, people, memoryOptions, serial: identityChange, record: event => recorder.record(event),
         analyseFace: (image, signal) => (enrolWorker ||= new (require('./lib/face-worker').FaceWorker)()).analyse(image, signal),
         closeFace: () => { enrolWorker?.close(); enrolWorker = null; },
@@ -369,7 +375,9 @@ function start() {
         stopDrag(); monitor?.stop(); diagnostics.stop(); voice.close().catch(() => {});
         mainWindow?.webContents.send('app-will-quit');
         (async () => {
-            try { await pointerTracker?.stop(); }
+            // enrolment.cancel() ran in an earlier before-quit handler and queued the lights' restore:
+            // wait for it (bounded) so quitting never leaves the room lit up.
+            try { await Promise.all([pointerTracker?.stop(), roomLights.pending ? Promise.race([roomLights.restore(), new Promise(resolve => setTimeout(resolve, 6000))]) : null]); }
             finally { quitCleanup = true; app.quit(); }
         })().catch(() => {});
     });

@@ -92,11 +92,13 @@ Start it with *Learn my face and voice* under Settings > Voices or *Learn my fac
 image::enrolment-consent.png[The privacy screen: what is kept, where it stays and how to change your mind]
 
 . *Privacy.* What is kept (numbers that describe the face and voice, never pictures or recordings), that it stays on this computer, and that Back stops at any time and keeps nothing. If face or voice recognition is off, the screen says that finishing switches it on. Nothing is captured before *Yes, start*.
-. *Face.* A live, mirrored camera preview in a circle with a four-part progress ring. Guidance follows what the worker sees: no face, more than one person, too far away, off-centre, blurred, then "look at the screen", "turn a little to one side", "now the other side" and "look straight" again. Four samples are kept, the profile limit. The screen asks the person to come within about a metre and a half of the camera. If the camera is off the guide asks before opening it, uses that stream for this step only (it never feeds scene description) and closes it afterwards. While the camera is looking nothing on screen has the focus, so a stray OK does nothing; Stop needs an arrow press first, and Back always stops.
+. *Face.* The live, mirrored camera view takes the whole screen, in place of Nod.ie's own picture, with a face-shaped outline over it. The outline is white, and turns green while a usable face is inside it (one person, close enough, in the middle, lit and sharp); four bars beneath count the samples. The outline is a status light and is never the focus mark. Guidance follows what the worker sees: no face, more than one person, too far away, off-centre, too dark, blurred, then "look at the screen", "turn a little to one side", "now the other side" and "look straight" again. Four samples are kept, the profile limit. The screen asks the person to come within about a metre and a half of the camera. If the camera is off the guide asks before opening it, uses that stream for this step only (it never feeds scene description) and closes it afterwards. While the camera is looking nothing on screen has the focus, so a stray OK does nothing; Stop needs an arrow press first, and Back always stops.
 . *Voice.* Three short sentences to read aloud, a ring that follows the microphone level and a three-part progress ring. Speech is analysed in five-second clips by the local diarisation service; a clip counts when it holds at least two seconds of one clear voice. Silence, two voices and a voice unlike the earlier clips are named on screen. A muted microphone is opened only after the guide has asked, for this step only.
 . *Name.* "What should I call you?" Say the name, pick a person Nod.ie already knows, or choose *Type it instead* (a keyboard, or Sofa's on-screen keyboard). A spoken name is only a proposal: the next screen shows it and waits for OK. A known name is focused for OK only when the new samples match that person; otherwise choosing someone else's name takes a deliberate move.
 
-image::enrolment-face.png[Face step: camera preview inside a progress ring with guidance text]
+image::enrolment-face.png[Face step: the camera view with a green face outline, guidance and four progress bars]
+
+image::enrolment-face-dark.png[Face step: the outline stays white and Nod.ie says she is turning the lights up]
 
 image::enrolment-voice.png[Voice step: sentences to read aloud and a level ring]
 
@@ -107,6 +109,20 @@ image::enrolment-replace.png[The name belongs to someone the samples do not rese
 image::enrolment-done.png[Finished: the ring closes and a tick is drawn]
 
 Saving creates or updates the face and voice profiles, switches the recognition that was used on, and links both to one entry under _Linked people and memory_. When the confirmed name already belongs to one profile and the new samples match it (the live thresholds: 0.6 for a face, 0.8 for a voice), old and new samples are merged, keeping the most different ones within the four-face and eight-voice limits, and the stored spelling of the name is kept. When they do not match, nothing is saved: the guide says "That doesn't look like the Ben I know" with *Change the name* focused, and replaces Ben's saved face or voice only if *Replace Ben's face* is chosen. A profile with any other name is never changed, however similar it looks or sounds. Learning the face on one day and the voice on another, under the same confirmed name, joins them to the same person. If Settings already links that face and that voice to two different people, both links are left as they are and the finished screen says so. A Reverie memory with the same name is offered as a separate question and linked only on OK.
+
+=== Lighting and the room setting
+
+The face worker reports how well lit each face is (the mean and spread of brightness across the aligned face crop). A face below the limits is named on screen as too dark rather than as blurred.
+
+*Settings > Faces > Which room is Nodie in?* lists the Home Assistant areas that have a light Nod.ie may change, and stores the choice as `room` (`NODIE_ROOM`). It needs the Home Assistant skill's private `~/.config/nodie/home-assistant.json`; without it, or with *Not set*, the guide only asks the person to turn a light on.
+
+With a room chosen, the first dark face in a run makes Nod.ie say on screen "It's a bit dark — I'm turning the lights up" and:
+
+. read the room's lights and write their state (on or off, brightness, and colour or colour temperature by the mode each light was in) to an owner-only file, `~/.config/nodie/events/enrolment-lights.json`, before anything is changed;
+. turn those lights on at full brightness, in neutral white where a light supports colour temperature;
+. put every light back exactly as it was when the face step ends: on success, Back, skipping the face, the walk-away timeout, a helper error, a new run, a reload or crash of the avatar window, or quitting Nod.ie (quitting waits up to six seconds for Home Assistant). A restore that fails is tried again, kept on disk, and finished at the next start.
+
+Only `light` entities whose Home Assistant area is the chosen room are touched, at most twelve, and only those the Home Assistant skill would itself allow: its `exclude` list and its refusal of essential or security-related names apply, and unavailable lights are left out. Choosing the room in Settings is the permission; no other device and no other room is ever changed. The message is shown on screen, not spoken, because the conversation is paused while the guide is open.
 
 Privacy and limits:
 
@@ -119,7 +135,7 @@ Privacy and limits:
 * Thresholds are engineering defaults, not calibrated household accuracy. A face must be at least 80 pixels across in a 1280-pixel frame, which a wide webcam gives at roughly a metre and a half, so the guide asks people to come closer than a sofa three metres away. The speaker service answering 503 while its worker warms up is waited out (eight tries) before the guide says voice learning is not running. A pose that cannot be met (camera off to one side, limited movement) is waived after ten seconds. No liveness detection is provided: a photograph can be enrolled.
 * Animations use transforms, opacity and SVG strokes only and are removed under `prefers-reduced-motion`; the microphone level then shows as brightness.
 
-`lib/enrolment.js` holds the session, sample selection and saving; `modules/enrolment-flow.js` the step state machine, on-screen words and spoken-name parsing; `modules/enrolment-overlay.js` and `enrolment.css` the screen. Unit tests: `tests/unit/enrolment.test.js` and `tests/unit/enrolment-flow.test.js`.
+`lib/enrolment.js` holds the session, sample selection and saving; `lib/enrolment-lights.js` the room lights; `modules/enrolment-flow.js` the step state machine, on-screen words and spoken-name parsing; `modules/enrolment-overlay.js` and `enrolment.css` the screen. Unit tests: `tests/unit/enrolment.test.js`, `tests/unit/enrolment-flow.test.js` and `tests/unit/enrolment-lights.test.js` (a fake Home Assistant).
 
 == Visual curiosity
 

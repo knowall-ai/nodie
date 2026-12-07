@@ -101,7 +101,7 @@
         'no-face': 'I can’t see a face yet — look at the screen',
         multiple: 'Only one person in view please',
         closer: 'Move a little closer',
-        centre: 'Move into the middle of the circle',
+        centre: 'Move your face into the outline',
         'hold-still': 'Hold still',
         'look-straight': 'Look straight at the screen',
         turn: FACE_PROMPT.side,
@@ -120,8 +120,12 @@
         done: 'All done'
     };
     /** Words for a face reply ({ code, pose }): the reason a frame was not used, else the pose asked for. */
-    const faceGuidance = reply => FACE_GUIDANCE[reply?.code] || FACE_PROMPT[reply?.pose] || FACE_PROMPT.front;
+    /** A face too dark to learn: what is said depends on whether the room's lights could be turned up. */
+    const DARK = { brightening: 'It’s a bit dark — I’m turning the lights up', brightened: 'Still a bit dark — turn to face the light', none: 'It’s a bit dark — could you turn a light on?' };
+    const faceGuidance = reply => reply?.code === 'dark' ? DARK[reply.lights] || DARK.none : FACE_GUIDANCE[reply?.code] || FACE_PROMPT[reply?.pose] || FACE_PROMPT.front;
+    /** The outline's colour: 'good' (green) only while a usable face is inside it, else 'neutral' (white). */
+    const outlineState = reply => reply?.state === 'ready' && (reply.usable === true || reply.done === true) ? 'good' : 'neutral';
     const voiceGuidance = reply => VOICE_GUIDANCE[reply?.code] || 'Use your normal voice';
 
-    return { MODES, create, transition, canSkip, trail, nameOK, nameFromSpeech, PHRASES, FACE_PROMPT, FACE_GUIDANCE, VOICE_GUIDANCE, faceGuidance, voiceGuidance };
+    return { MODES, create, transition, canSkip, trail, nameOK, nameFromSpeech, PHRASES, FACE_PROMPT, FACE_GUIDANCE, VOICE_GUIDANCE, DARK, faceGuidance, voiceGuidance, outlineState };
 });

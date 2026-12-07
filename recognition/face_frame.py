@@ -43,16 +43,20 @@ class FrameEngine:
                 skipped.append({'box': box, 'reason': 'small'})
                 continue
             crop = recognizer.alignCrop(image, face)
-            sharpness = float(cv2.Laplacian(cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY), cv2.CV_64F).var())
+            gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
+            sharpness = float(cv2.Laplacian(gray, cv2.CV_64F).var())
+            # How well lit the face is (0-255 mean and spread of the aligned crop): enrolment asks for
+            # more light instead of "hold still" when a dark face is the reason it looks soft.
+            light = {'brightness': round(float(gray.mean()), 1), 'contrast': round(float(gray.std()), 1)}
             if sharpness < 40:
-                skipped.append({'box': box, 'reason': 'blurry'})
+                skipped.append({'box': box, 'reason': 'blurry', **light})
                 continue
             vector = recognizer.feature(crop).reshape(-1)
             norm = np.linalg.norm(vector)
             if len(vector) != 128 or not np.isfinite(vector).all() or norm <= 0:
                 continue
             # Landmarks (right eye, left eye, nose tip, mouth corners) let enrolment estimate head turn.
-            result.append({'box': box, 'vector': (vector / norm).tolist(), 'landmarks': [float(v) for v in face[4:14]], 'sharpness': round(sharpness, 1)})
+            result.append({'box': box, 'vector': (vector / norm).tolist(), 'landmarks': [float(v) for v in face[4:14]], 'sharpness': round(sharpness, 1), **light})
         return {'model': self.model_id, 'size': [width, height], 'faces': result, 'skipped': skipped}
 
 if __name__ == '__main__':

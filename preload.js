@@ -16,6 +16,7 @@ contextBridge.exposeInMainWorld('nodie', {
     enrolVoiceClip:(token,audio)=>ipcRenderer.invoke('enrol-voice-clip',token,audio),
     enrolSkip:(token,kind)=>ipcRenderer.invoke('enrol-skip',token,kind),
     enrolSuggest:token=>ipcRenderer.invoke('enrol-suggest',token),
+    roomOptions:()=>ipcRenderer.invoke('room-options'),
     enrolCheck:(token,name)=>ipcRenderer.invoke('enrol-check',token,name),
     enrolCommit:(token,name,replace)=>ipcRenderer.invoke('enrol-commit',token,name,replace===true),
     onEnrolmentExpired:callback=>subscribe('enrolment-expired',callback),
