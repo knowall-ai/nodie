@@ -187,6 +187,9 @@ test('decide: the rule table', () => {
     assert.equal(d([e('lock')], 'HassTurnOn', { locksEnabled: true, risk: () => 'security' }).kind, 'act', 'a lock is only "security" for being a lock');
     assert.equal(d([e('lock', { name: 'Garage' })], 'HassTurnOn', { locksEnabled: true, risk: () => 'security' }).code, 'security');
     assert.equal(d([e('lock')], 'HassTurnOn', { locksEnabled: true, how: 'wake', wakeScore: 0.79 }).code, 'unsure-wake');
+    for (const sneaky of [{ id: 'lock.garage_lock', name: 'Side lock' }, { id: 'lock.side', name: 'GarageLock' }, { id: 'lock.side', name: 'G@r@ge' }, { id: 'lock.x', name: 'Gun cabinet' }]) {
+        assert.equal(d([e('lock', sneaky)], 'HassTurnOn', { locksEnabled: true, risk: () => 'security' }).code, 'security', JSON.stringify(sneaky));
+    }
     assert.equal(d([e('lock')], 'HassTurnOn', { locksEnabled: true, how: 'wake', wakeScore: 0.8 }).kind, 'confirm');
     assert.equal(d([e('lock')], 'HassTurnOn', { locksEnabled: true, how: 'named', confirmed: true }).kind, 'act');
     assert.equal(d([e('cover')], 'HassTurnOff', { how: 'named' }).kind, 'act', 'closing a blind needs no yes');
@@ -247,4 +250,19 @@ test('queries: an excluded entity stays private; a sentence trigger (an owner au
     assert.equal(readPreview({ results: [{ match: true, source: 'trigger', sentence_template: 'party time' }] }).match, false);
     // The closest intent with unmatched entities is not a match.
     assert.equal(readPreview({ results: [{ intent: { name: 'HassTurnOff' }, slots: {}, targets: {}, match: false }] }).match, false);
+});
+
+test('"lights off" with no room: this TV\'s room (NODIE_ROOM), never the whole home; without a room, the model decides', async () => {
+    const roomless = assistant();
+    assert.equal(await roomless.ask('lights off'), null);
+    assert.equal(roomless.sent.processed.length, 0); assert.equal(roomless.intents.length, 0);
+    assert.ok(roomless.logs.some(l => l.code === 'fallback' && l.outcome === 'no-room'));
+    const here = assistant();
+    assert.deepEqual(await here.ask('lights off', { room: 'Living Room' }), { say: 'Turned off the lights' });
+    assert.deepEqual(here.sent.previews.map(p => p.sentences[0]), ['lights off', 'lights off in the Living Room']);
+    assert.equal(here.sent.processed[0].text, 'lights off in the Living Room');
+    // A room that Assist does not know: nothing is sent.
+    const unknown = assistant();
+    assert.equal(await unknown.ask('lights off', { room: 'Attic' }), null);
+    assert.equal(unknown.sent.processed.length, 0);
 });

@@ -75,6 +75,9 @@ test('local voice: her name is not sent to Assist; a wake turn carries its readi
     assert.equal(skill.calls.at(-1).ctx.how, 'wake'); assert.equal(skill.calls.at(-1).ctx.wakeScore, 0.9);
     await v.push('Hey Nodie, turn off the lights in the lounge.', { woken: true });
     assert.equal(skill.calls.at(-1).text, 'turn off the lights in the lounge.'); assert.equal(skill.calls.at(-1).ctx.wakeScore, null);
+    const roomed = localVoice({ homeAssistant: skill, values: { NODIE_ROOM: 'Lounge' } });
+    await roomed.push('lights off');
+    assert.equal(skill.calls.at(-1).ctx.room, 'Lounge', "this TV's room goes with the request");
     const calls = skill.calls.length;
     await v.voice.converse(null, { text: 'turn the lounge lights off', speak: false, persist: false }).catch(() => {});
     assert.equal(skill.calls.length, calls, 'not addressed: Assist is never asked');
