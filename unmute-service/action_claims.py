@@ -30,8 +30,8 @@ except ImportError:  # Tests and tools load this file on its own: use the audio 
     _spec.loader.exec_module(_gate)
     NAME, NAME_LEAD, SOUNDALIKE = _gate.NAME, _gate.NAME_LEAD, _gate.SOUNDALIKE
 # A greeting and her name or a misheard one ("Hey nerdy, YouTube please"): the only words allowed before a bare target.
-# Then an opener a bare target may follow: "I want YouTube", "I'd like Netflix", "back to the home screen".
-BARE_LEAD = r"(?:(?:i want|i'd like|i would like|can you|could you|please)\b\W*)?(?:(?:back\s+)?to\b\W*)?"
+# Then an opener a bare target may follow: "I want YouTube", "I'd like Netflix", "back to the home screen", "some music please".
+BARE_LEAD = r"(?:(?:i want|i'd like|i would like|can you|could you|please)\b\W*)?(?:(?:back\s+)?to\b\W*)?(?:(?:some|my|our|your|a|an|this|that)\b\W*)?"
 _ADDRESS_PREFIX = re.compile(r"^\W*(?:(?:hey|hi|okay|ok)\b\W*)?(?:(?:" + NAME.pattern + '|' + SOUNDALIKE + r")\b\W*)?" + BARE_LEAD, re.I)
 
 LEAD = r"^\W*(?:(?:sure thing|sure|okay|ok|alright|all right|right|yes|yeah|of course|certainly|no problem|got it|absolutely|will do|on it|great|perfect)\b\W*)*"
