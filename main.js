@@ -67,9 +67,9 @@ function start() {
     });
     // Doorbell and parcel announcements from Home Assistant (lib/doorbell.js, docs/HOME-ASSISTANT.adoc).
     // doorDedupe is shared by every source that announces someone at the door (a Frigate person event
-    // uses doorAnnounce(text, 'front-door') too): the first in a 30 s window speaks, the rest stay silent.
+    // uses doorAnnounce(text, 'front-door', { urgent: true }) too): the first in a 30 s window speaks, the rest stay silent.
     const doorDedupe = new (require('./lib/door-dedupe').DoorDedupe)();
-    const doorAnnounce = (text, key) => (key && !doorDedupe.claim(key) ? false : announcements.offer(text));
+    const doorAnnounce = require('./lib/door-dedupe').createDoorAnnouncer(announcements, doorDedupe);
     const doorbell = new (require('./lib/doorbell').DoorbellWatcher)({ announce: doorAnnounce, logger, allowRemote: () => require('./lib/ai-endpoints').allowRemoteAi(env.getConfig) });
     app.on('before-quit', () => doorbell.stop());
     // On screen or not: the launcher (--presence) and her own window (followWindow). Held here so a

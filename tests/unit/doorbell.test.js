@@ -5,7 +5,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { WebSocketServer } = require('ws');
 const { DoorbellWatcher, loadDoorbellConfig, parseDoorbellBlock, inQuietHours, isEvent, announcementText, websocketUrl, probe, connectionDescriptor } = require('../../lib/doorbell');
-const { DoorDedupe } = require('../../lib/door-dedupe');
+const { DoorDedupe, createDoorAnnouncer } = require('../../lib/door-dedupe');
 const { Announcements } = require('../../lib/announcements');
 const { privateTempDir } = require('../helpers/private-file.cjs');
 
@@ -16,7 +16,7 @@ const wait = (ms = 20) => new Promise(r => setTimeout(r, ms));
 const until = async (fn, ms = 2000) => { const end = Date.now() + ms; while (Date.now() < end) { if (fn()) return; await wait(10); } assert.fail('timed out waiting'); };
 
 /** Fake Home Assistant WebSocket server on loopback. */
-async function fakeHa({ token = TOKEN, onConnect, subscribeFails = false } = {}) {
+async function fakeHa({ token = TOKEN, onConnect, subscribeFails = false, noPong = false } = {}) {
     const wss = new WebSocketServer({ host: '127.0.0.1', port: 0, maxPayload: 1 << 20 });
     await new Promise(r => wss.on('listening', r));
     const server = { received: [], sockets: [], url: `http://127.0.0.1:${wss.address().port}`, wss, subId: null, connections: 0 };
@@ -27,7 +27,7 @@ async function fakeHa({ token = TOKEN, onConnect, subscribeFails = false } = {})
             const msg = JSON.parse(raw.toString()); server.received.push(msg);
             if (msg.type === 'auth') ws.send(JSON.stringify(msg.access_token === token ? { type: 'auth_ok' } : { type: 'auth_invalid' }));
             else if (msg.type === 'subscribe_trigger') { server.subId = msg.id; ws.send(JSON.stringify({ id: msg.id, type: 'result', success: !subscribeFails, result: null })); }
-            else if (msg.type === 'ping') ws.send(JSON.stringify({ id: msg.id, type: 'pong' }));
+            else if (msg.type === 'ping' && !noPong) ws.send(JSON.stringify({ id: msg.id, type: 'pong' }));
         });
         onConnect?.(ws, server);
     });
@@ -206,25 +206,122 @@ test('auth failure: no subscription, long backoff, and the config is reloaded on
     assert.ok(h.timers.at(-1).ms >= 250000, 'rejected token waits minutes, not seconds');
 });
 
-test('reconnects with growing, capped backoff and resets once subscribed', async t => {
+test('reconnects with backoff; it resets only after the connection stayed up', async t => {
     const ha = await fakeHa(); t.after(() => ha.close());
     const h = harness({ url: ha.url }); t.after(() => h.watcher.stop());
     h.watcher.start(); await until(() => ha.subId);
+    // A connection that drops straight away does not reset the backoff.
     ha.sockets.at(-1).terminate();
-    await until(() => h.logs.some(l => l.attempt === 1));
-    const first = h.timers.at(-1); assert.equal(first.ms, 1000);
-    first.fn(); await until(() => ha.connections === 2 && ha.received.filter(m => m.type === 'subscribe_trigger').length === 2);
+    await until(() => h.timers.some(x => x.ms === 1000));
+    h.timers.filter(x => x.ms === 1000).at(-1).fn(); await until(() => ha.connections === 2 && ha.received.filter(m => m.type === 'subscribe_trigger').length === 2);
+    ha.sockets.at(-1).terminate();
+    await until(() => h.timers.some(x => x.ms === 2000));
+    h.timers.filter(x => x.ms === 2000).at(-1).fn(); await until(() => ha.connections === 3 && ha.received.filter(m => m.type === 'subscribe_trigger').length === 3);
     ha.trigger(BELL, 'a', 'b'); await until(() => h.announced.length === 1);
-    ha.sockets.at(-1).terminate(); await until(() => h.logs.filter(l => l.attempt === 1).length === 2); // reset to attempt 1
+    // Stayed up for the stable period: the next drop starts again at one second.
+    h.timers.filter(x => x.ms === 60000 && !x.cleared).at(-1).fn();
+    ha.sockets.at(-1).terminate();
+    await until(() => h.timers.filter(x => x.ms === 1000).length === 2);
 });
 
-test('backoff doubles while the server stays down and is capped at a minute', async () => {
+test('backoff doubles while the server stays down and is capped at a minute; a repeated problem is logged once', async () => {
     const h = harness({ url: 'http://127.0.0.1:1' }); // nothing listens
     h.watcher.start();
     const delays = [];
-    for (let i = 0; i < 9; i++) { await until(() => h.logs.filter(l => l.attempt).length === i + 1); delays.push(h.timers.at(-1).ms); h.timers.at(-1).fn(); }
+    for (let i = 0; i < 9; i++) { await until(() => h.timers.filter(x => !x.fired && x.retry !== false && x.ms >= 1000).length > i); const t = h.timers.filter(x => x.ms >= 1000).at(-1); delays.push(t.ms); t.fired = true; t.fn(); }
     h.watcher.stop();
     assert.deepEqual(delays, [1000, 2000, 4000, 8000, 16000, 32000, 60000, 60000, 60000]);
+    assert.equal(h.logs.filter(l => l.event === 'doorbell.retry').length, 1);
+});
+
+test('not configured: logged once, long wait between checks', async () => {
+    const h = harness({ url: 'http://127.0.0.1:1', extra: { load: () => null } });
+    h.watcher.start();
+    await until(() => h.timers.length === 1);
+    assert.ok(h.timers[0].ms >= 250000);
+    h.timers[0].fn(); await until(() => h.timers.length === 2);
+    assert.equal(h.logs.filter(l => l.event === 'doorbell.retry').length, 1);
+    h.watcher.stop();
+});
+
+test('a doorbell within 5 s of a parcel is not lost; a refused one claims no key and starts no cooldown', async t => {
+    const ha = await fakeHa(); t.after(() => ha.close());
+    let now = 1_000_000;
+    const announcements = new Announcements({ enabled: () => true, synthesize: async () => Buffer.alloc(0), now: () => now });
+    const announce = createDoorAnnouncer(announcements, new DoorDedupe({ now: () => now }));
+    const h = harness({ url: ha.url, announce, now: () => now }); t.after(() => h.watcher.stop());
+    h.watcher.start(); await until(() => ha.subId);
+    ha.trigger(PARCEL, 'off', 'on'); await until(() => announcements.queue.length === 1);
+    now += 2000; ha.trigger(BELL, 'a', 'b'); await until(() => announcements.queue.length === 2);
+    assert.deepEqual(announcements.queue.map(i => i.text), ['A parcel has been delivered', "Someone's at the front door"]);
+    // Refused (queue full of five): neither the key nor the cooldown is spent.
+    const full = new Announcements({ enabled: () => true, synthesize: async () => Buffer.alloc(0), now: () => now });
+    for (let i = 0; i < 5; i++) { full.offer('filler ' + i, { urgent: true }); }
+    const dedupe = new DoorDedupe({ now: () => now }), a2 = createDoorAnnouncer(full, dedupe);
+    assert.equal(a2("Someone's at the door", 'front-door', { urgent: true }), false);
+    assert.equal(dedupe.free('front-door'), true);
+});
+
+test('a refused announcement starts no cooldown', async t => {
+    const ha = await fakeHa(); t.after(() => ha.close());
+    let accept = false;
+    const h = harness({ url: ha.url, announce: (text, key) => { if (!accept) return false; h.announced.push({ text, key }); return true; } }); t.after(() => h.watcher.stop());
+    h.watcher.start(); await until(() => ha.subId);
+    ha.trigger(BELL, 'a', 'b'); await wait(60);
+    accept = true; ha.trigger(BELL, 'b', 'c'); await until(() => h.announced.length === 1);
+});
+
+test('urgent offers skip only the 5 s limit', () => {
+    let now = 1000; const logs = [];
+    const a = new Announcements({ enabled: () => true, synthesize: async () => 0, now: () => now, log: c => logs.push(c) });
+    assert.equal(a.offer('one'), true); now += 1000;
+    assert.equal(a.offer('two'), false); assert.deepEqual(logs, ['rate-limited']);
+    assert.equal(a.offer('two', { urgent: true }), true);
+    assert.equal(a.offer('two', { urgent: true }), false); assert.equal(logs.at(-1), 'duplicate');
+});
+
+test('an event entity\'s first press after startup (unknown to a timestamp) counts; other unknowns do not', () => {
+    assert.equal(isEvent('doorbell', 'unknown', '2026-12-07T12:00:00.123+00:00', 'event'), true);
+    assert.equal(isEvent('doorbell', 'unknown', 'on', 'event'), false);
+    assert.equal(isEvent('doorbell', 'unknown', '2026-12-07T12:00:00+00:00', 'sensor'), false);
+    assert.equal(isEvent('doorbell', 'unavailable', '2026-12-07T12:00:00+00:00', 'event'), false);
+    assert.equal(isEvent('parcel', 'unknown', '2026-12-07T12:00:00+00:00', 'event'), false);
+});
+
+test('the socket is pinned to the addresses that passed the private check (no DNS rebinding)', async t => {
+    const { checkedEndpoint } = require('../../lib/doorbell');
+    let calls = 0;
+    const lookup = async () => (calls++, [{ address: '192.168.1.20', family: 4 }]);
+    const checked = await checkedEndpoint('http://ha.local:8123', { lookup });
+    assert.equal(checked.refusal, null);
+    const got = await new Promise(r => checked.lookup('ha.local', {}, (e, a, f) => r([a, f])));
+    assert.deepEqual(got, ['192.168.1.20', 4]);
+    assert.equal(await new Promise(r => checked.lookup('ha.local', { all: true }, (e, l) => r(l[0].address))), '192.168.1.20');
+    assert.equal(calls, 1, 'resolved once, never again');
+    assert.equal((await checkedEndpoint('http://ha.local:8123', { lookup: async () => [{ address: '192.168.1.20', family: 4 }, { address: '8.8.8.8', family: 4 }] })).refusal, 'remote-host');
+    assert.equal((await checkedEndpoint('http://127.0.0.1:8123')).lookup, null);
+});
+
+test('only a pong for the pending ping counts; auth is sent once', async t => {
+    const ha = await fakeHa({ noPong: true, onConnect: ws => ws.send(JSON.stringify({ type: 'auth_required' })) }); t.after(() => ha.close());
+    const h = harness({ url: ha.url }); t.after(() => h.watcher.stop());
+    h.watcher.start(); await until(() => ha.subId);
+    await wait(30);
+    assert.equal(ha.received.filter(m => m.type === 'auth').length, 1);
+    h.timers.find(x => x.ms === 30000).fn(); await until(() => ha.received.some(m => m.type === 'ping'));
+    const ping = ha.received.find(m => m.type === 'ping');
+    ha.sockets.at(-1).send(JSON.stringify({ type: 'pong', id: ping.id + 100 }));
+    await wait(40);
+    assert.ok(h.timers.some(x => x.ms === 10000 && !x.cleared), 'wrong pong leaves the deadline armed');
+});
+
+test('stop() then start() does not leave a second session behind', async t => {
+    const ha = await fakeHa(); t.after(() => ha.close());
+    const h = harness({ url: ha.url });
+    h.watcher.start(); h.watcher.stop(); h.watcher.start();
+    await until(() => ha.subId); await wait(100);
+    assert.equal(ha.connections, 1);
+    h.watcher.stop();
 });
 
 test('subscription refused by Home Assistant: retried, nothing announced', async t => {
