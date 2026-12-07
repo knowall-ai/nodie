@@ -23,7 +23,7 @@ Numbers can be digits or words ("thirty five"); "percent", "per cent" and "%" ar
 
 === Guards
 
-* *Direct address.* Like the screen and media commands, a volume request needs her name at the start ("Nodie, turn it up"), or a push-to-talk or wake-word act from Sofa's mic. "Turn it up" overheard in a conversation or from the TV never changes anything.
+* *Direct address.* A volume request needs her name at the start ("Nodie, turn it up"), a push-to-talk or wake-word act from Sofa's mic, or (like photos and her settings) her being on screen in a conversation, when her window is in front and no TV dialogue is playing. Otherwise "turn it up" overheard in a conversation or from the TV never changes anything. The local model's `set_volume` tool is stricter: a change through it needs her name first or push-to-talk.
 * *Wording.* Quotations, negation ("don't turn it up"), conditional, delayed and reported speech ("if it gets loud...", "in five minutes", "he said turn it up") are ignored. Other things that go up and down ("turn up the heating", "turn the lights down") and "set the TV to 30" (which could be a channel) are not volume requests.
 * *No recognised speaker needed.* Volume is not sensitive, so it works for anyone who addresses her.
 
@@ -31,7 +31,7 @@ Numbers can be digits or words ("thirty five"); "percent", "per cent" and "%" ar
 
 * *Sofa's mic and wake word* (`lib/voice-service.js`). A fast command before anything else: no model turn and nothing spoken. The result is `"quiet": true` with a short reply for Sofa's voice bar, for example `{"type":"result","transcript":"turn it up","reply":"Volume 35%","action":{"kind":"volume","action":"up","status":"done"},"spoken":false,"quiet":true}`. `pong.caps` lists `volume`. Sofa already shows its own "Muted" badge and "Sound muted" toast on any change of the sink's mute, so mute and unmute need nothing more from Sofa.
 * *Her own screen, Unmute mode.* Her window forwards the real transcript to the main process (the same path as screen commands), which parses and runs it there. The Unmute model has no volume tool; its prompt says so. The reply is spoken, but while something is playing (Sofa's now-playing report) it is only shown, so she does not talk over the film.
-* *Her own screen, local voice mode.* The parser runs before the model, the same way. For wording it does not cover ("Nodie, the dialogue is blaring") the model has a `set_volume` tool (`up`, `down`, `set`, `mute`, `unmute`, `get`); a change through it still needs her name or a push-to-talk act, checked against the real transcript. While something is playing the result is shown, not spoken.
+* *Her own screen, local voice mode.* The parser runs before the model, the same way. For wording it does not cover ("Nodie, the dialogue is blaring") the model has a `set_volume` tool (`up`, `down`, `set`, `mute`, `unmute`, `get`); a change through it still needs her name first or a push-to-talk act, checked against the real transcript, even on screen. While something is playing the result is shown, not spoken.
 
 === Backend
 
