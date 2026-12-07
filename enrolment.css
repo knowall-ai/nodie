@@ -1,0 +1,159 @@
+/*
+ * Guided face + voice enrolment (modules/enrolment-overlay.js): a full-screen guide over the
+ * avatar, read from the sofa. Sizes are in em with 1em = 1% of the screen width (Sofa Launcher's
+ * 10-foot unit), so the same layout holds at 1080p and 4K. Sofa's visual language: dark panels,
+ * #222a38 key chips, Nod.ie's orange accent. Motion is transform/opacity/stroke only and is
+ * switched off for prefers-reduced-motion.
+ */
+#enrolment {
+    --enrol-accent: #f7931a; --enrol-accent-strong: #ff8c00; --enrol-good: #4ade80;
+    --enrol-ink: #eef1f6; --enrol-muted: #9ba5b8; --enrol-chip: #222a38; --enrol-line: rgba(255, 255, 255, .1);
+    position: fixed; inset: 0; z-index: 200; box-sizing: border-box;
+    display: grid; grid-template-rows: auto 1fr auto; gap: 1.6em;
+    padding: 2.6em 5em 2.2em; font-size: min(1vw, 1.78vh); line-height: 1.35;
+    font-family: 'Inter', 'Noto Sans', system-ui, sans-serif; color: var(--enrol-ink);
+    background: radial-gradient(90% 80% at 24% 46%, #1b2333 0%, #0d1118 60%, #07080b 100%);
+    animation: enrol-in .28s ease-out both;
+}
+#enrolment *, #enrolment *::before, #enrolment *::after { box-sizing: border-box; }
+/* The guide replaces the avatar's own prompts while it is open. */
+body.enrolling #recognition-confirm, body.enrolling #notification { display: none !important; }
+
+/* Progress trail: where you are in the four short steps. */
+.enrol-trail { display: flex; gap: 1em; margin: 0; padding: 0; list-style: none; font-size: 1.25em; font-weight: 600; color: var(--enrol-muted); }
+.enrol-trail li { display: flex; align-items: center; gap: .55em; padding: .35em 1em .35em .4em; border-radius: 99em; background: #ffffff0a; }
+.enrol-trail-dot { display: grid; place-items: center; width: 1.7em; height: 1.7em; border-radius: 50%; background: var(--enrol-chip); font-size: .9em; }
+.enrol-trail li.current { color: #fff; background: #ffffff14; }
+.enrol-trail li.current .enrol-trail-dot { background: var(--enrol-accent); color: #17120a; }
+.enrol-trail li.done .enrol-trail-dot { background: #1f3a2a; color: var(--enrol-good); }
+
+.enrol-stage { display: grid; grid-template-columns: 31em 1fr; align-items: center; gap: 4.5em; min-height: 0; }
+.enrol-visual { display: grid; place-items: center; }
+.enrol-copy { display: flex; flex-direction: column; gap: 1em; max-width: 54em; min-width: 0; animation: enrol-rise .32s ease-out both; }
+#enrolment h1 { margin: 0; font-size: 3.3em; line-height: 1.1; font-weight: 750; letter-spacing: -.01em; color: #fff; }
+#enrolment h1 em { font-style: normal; color: var(--enrol-accent); overflow-wrap: anywhere; }
+#enrolment p { margin: 0; }
+.enrol-lead { font-size: 1.75em; color: #d5dbe6; }
+.enrol-small, .enrol-note { font-size: 1.35em; color: var(--enrol-muted); }
+.enrol-note { padding: .5em 1em; border-left: .25em solid var(--enrol-accent); background: #f7931a14; border-radius: 0 .5em .5em 0; color: #e9d5bb; }
+.enrol-error { font-size: 1.5em; padding: .7em 1em; border-radius: .6em; background: #47201f; color: #ffd0cc; }
+.enrol-guidance { font-size: 2.9em; line-height: 1.15; font-weight: 700; color: var(--enrol-accent); min-height: 2.3em; }
+.enrol-count { font-size: 1.5em; font-weight: 600; color: var(--enrol-muted); font-variant-numeric: tabular-nums; }
+.enrol-heard { font-size: 3em; line-height: 1.15; font-weight: 700; color: var(--enrol-accent); min-height: 1.2em; overflow-wrap: anywhere; }
+
+.enrol-rows { display: grid; gap: .7em; margin: .2em 0; padding: 0; list-style: none; }
+.enrol-rows li { display: flex; align-items: center; gap: 1.2em; padding: .6em 1.2em; border-radius: .9em; background: #ffffff0a; border: 1px solid var(--enrol-line); }
+.enrol-rows strong { display: block; font-size: 1.45em; color: #fff; }
+.enrol-rows span:not(.enrol-row-icon) { display: block; font-size: 1.3em; color: var(--enrol-muted); }
+.enrol-row-icon { flex: none; display: grid; place-items: center; width: 3em; height: 3em; border-radius: 50%; background: var(--enrol-chip); }
+.enrol-row-icon svg { width: 1.7em; height: 1.7em; }
+#enrolment svg { fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.enrol-row-icon svg { stroke: var(--enrol-accent); }
+
+/* Sentences to read: the current one is bright, finished ones fade back. */
+.enrol-phrases { display: grid; gap: .5em; margin: 0; padding: 0; list-style: none; }
+.enrol-phrases li { font-size: 2em; line-height: 1.25; font-weight: 600; color: #6f7a8e; padding: .3em .7em; border-left: .18em solid transparent; border-radius: 0 .4em .4em 0; transition: color .3s, background-color .3s, border-color .3s; }
+.enrol-phrases li.current { color: #fff; border-left-color: var(--enrol-accent); background: #ffffff0d; }
+.enrol-phrases li.read { color: #55725f; }
+
+/* Buttons: Sofa's key-chip grey; the remote's focus is unmistakable from across the room. */
+.enrol-actions { display: flex; flex-wrap: wrap; gap: 1.1em; margin-top: .3em; padding: .7em; margin-left: -.7em; }
+.enrol-chips:empty { display: none; }
+.enrol-button {
+    font-size: 1.7em; font-weight: 650; line-height: 1.2; font-family: inherit; color: var(--enrol-ink); background: var(--enrol-chip);
+    border: .1em solid #ffffff1f; border-radius: .7em; padding: .7em 1.5em; cursor: pointer;
+    transition: transform .14s ease-out, background-color .14s;
+}
+.enrol-button.enrol-primary { border-color: var(--enrol-accent); }
+.enrol-button:disabled { opacity: .55; cursor: wait; }
+/* Face step: the camera fills the screen and a face-shaped outline sits over it. The outline is a
+   status light (white, then green when a usable face is inside it); it is never the focus mark. */
+#enrolment[data-view="camera"] { background: #05070b; }
+#enrolment[data-view="camera"] .enrol-trail, #enrolment[data-view="camera"] .enrol-hints { position: relative; z-index: 1; }
+#enrolment[data-view="camera"] .enrol-stage { display: flex; flex-direction: column; justify-content: flex-end; align-items: center; }
+.enrol-view { position: absolute; inset: 0; z-index: 0; overflow: hidden; background: #05070b; }
+/* Mirrored, and zoomed so a face a metre or so away sits comfortably inside the outline. */
+/* ...and lifted, so the middle of the picture is the middle of the outline (37% down the screen). */
+.enrol-view .enrol-camera { width: 100%; height: 100%; border-radius: 0; object-fit: cover; transform: translateY(-13%) scale(-1.8, 1.8); }
+.enrol-view::after { content: ''; position: absolute; inset: 62% 0 0; background: linear-gradient(#05070b00, #05070bf2 55%); }
+.enrol-outline, .enrol-outline svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+#enrolment .enrol-shade { fill: #05070bb3; stroke: none; }
+#enrolment .enrol-face-line { stroke: #fff; stroke-width: 7; transition: stroke .2s; }
+#enrolment .enrol-view[data-outline="good"] .enrol-face-line { stroke: var(--enrol-good); }
+#enrolment .enrol-face-tick { stroke: var(--enrol-good); stroke-width: 14; stroke-dasharray: 100; stroke-dashoffset: 100; opacity: 0; }
+#enrolment .enrol-view[data-state="done"] .enrol-face-tick { opacity: 1; animation: enrol-draw .55s .1s ease-out forwards; }
+.enrol-under { position: relative; z-index: 1; display: flex; flex-direction: column; align-items: center; gap: .55em; text-align: center; max-width: 90em; }
+.enrol-under .enrol-small { font-size: 1.2em; }
+.enrol-under .enrol-button { font-size: 1.4em; }
+.enrol-under .enrol-guidance { min-height: 0; color: #fff; }
+.enrol-under .enrol-actions { margin: 0; padding: .5em; justify-content: center; }
+#enrolment .enrol-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.enrol-progress { display: flex; align-items: center; gap: 1em; }
+.enrol-pips { display: flex; gap: .6em; }
+.enrol-pip { width: 3.4em; height: .7em; border-radius: 99em; background: #ffffff33; transition: background-color .2s; }
+.enrol-pip.on { background: var(--enrol-good); }
+.enrol-pip.next { background: #ffffff80; }
+
+/* Focus is one bold white border, nothing else around it (no halo, no glow). */
+.enrol-button:focus { outline: .2em solid #fff; outline-offset: .14em; background: var(--enrol-accent); color: #17120a; transform: scale(1.06); }
+#enrolment:focus { outline: none; }
+.enrol-input { font-size: 2.2em; font-weight: 600; line-height: 1.2; font-family: inherit; color: #fff; background: #0b0e14; border: .08em solid #ffffff3d; border-radius: .5em; padding: .5em .8em; width: 16em; max-width: 100%; }
+.enrol-input:focus { outline: .2em solid #fff; outline-offset: .1em; border-color: var(--enrol-accent); }
+#enrolment [hidden] { display: none; }
+
+.enrol-hints { display: flex; align-items: center; gap: .7em; font-size: 1.2em; color: var(--enrol-muted); min-height: 2em; }
+.enrol-key { padding: .2em .7em; border-radius: .45em; background: var(--enrol-chip); color: #fff; font-weight: 700; margin-left: 1.1em; }
+.enrol-key:first-child { margin-left: 0; }
+
+/* The disc: camera preview, microphone or initial, inside the progress ring. */
+.enrol-disc { position: relative; width: 28em; height: 28em; border-radius: 50%; display: grid; place-items: center; background: radial-gradient(circle at 50% 38%, #232c3d, #121722 70%); color: #cfd6e3; }
+.enrol-disc > * { grid-area: 1 / 1; }
+.enrol-glyph svg { width: 9em; height: 9em; stroke-width: 1.1; }
+.enrol-disc-off .enrol-glyph svg { stroke: var(--enrol-muted); }
+.enrol-disc-off { box-shadow: inset 0 0 0 .3em #ffffff14; }
+.enrol-camera { width: 100%; height: 100%; border-radius: 50%; object-fit: cover; transform: scaleX(-1); background: #0b0e14; }
+.enrol-initial { font-size: 11em; font-weight: 750; color: var(--enrol-accent); line-height: 1; }
+.enrol-ring { position: absolute; inset: -1.9em; pointer-events: none; }
+.enrol-ring svg { position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg); }
+.enrol-track { stroke: #ffffff1a; stroke-width: 3; }
+.enrol-arc { stroke: #ffffff00; stroke-width: 5; transition: stroke .45s ease-out, stroke-width .45s ease-out; }
+.enrol-arc.on { stroke: var(--enrol-accent); stroke-width: 6; }
+.enrol-arc.next { stroke: #f7931a59; animation: enrol-breathe 1.6s ease-in-out infinite; }
+/* A soft arc circling the ring: "I'm looking". */
+.enrol-ring svg.enrol-sweep { animation: enrol-spin 2.6s linear infinite; opacity: 0; transition: opacity .3s; }
+.enrol-sweep circle { stroke: #fff; stroke-width: 2.5; opacity: .75; }
+.enrol-disc-camera .enrol-sweep, .enrol-disc-voice .enrol-sweep, .enrol-disc[data-state="saving"] .enrol-sweep, .enrol-disc[data-listening="true"] .enrol-sweep { opacity: 1; }
+.enrol-disc[data-state="wait"] .enrol-sweep { opacity: .25; }
+.enrol-disc[data-state="good"] .enrol-arc.on, .enrol-disc[data-state="done"] .enrol-arc { stroke: var(--enrol-good); stroke-width: 6; animation: none; }
+.enrol-disc[data-state="done"] .enrol-sweep { opacity: 0; }
+/* Success: the ring turns green and a tick draws itself. */
+.enrol-ring svg.enrol-tick { inset: 1.9em; width: calc(100% - 3.8em); height: calc(100% - 3.8em); transform: none; opacity: 0; border-radius: 50%; }
+.enrol-tick path { stroke: var(--enrol-good); stroke-width: 9; stroke-dasharray: 100; stroke-dashoffset: 100; }
+.enrol-disc[data-state="done"] .enrol-tick { opacity: 1; background: #0d1118cc; animation: enrol-pop .5s cubic-bezier(.2, 1.4, .4, 1) both; }
+.enrol-disc[data-state="done"] .enrol-tick path { animation: enrol-draw .55s .15s ease-out forwards; }
+.enrol-disc-hello .enrol-glyph svg, .enrol-disc-name .enrol-glyph svg { stroke: var(--enrol-accent); }
+.enrol-disc-hello .enrol-arc.next { stroke: #f7931a8c; }
+
+/* Voice: two halos swell with the microphone level (--level, 0 to 1). */
+.enrol-level { width: 58%; height: 58%; border-radius: 50%; background: #f7931a33; transform: scale(calc(1 + var(--level, 0) * .55)); will-change: transform; }
+.enrol-level-outer { background: #f7931a14; transform: scale(calc(1.15 + var(--level, 0) * .95)); }
+.enrol-disc-voice .enrol-glyph { z-index: 1; }
+.enrol-disc-voice .enrol-glyph svg { stroke: #fff; }
+
+@keyframes enrol-in { from { opacity: 0; } }
+@keyframes enrol-rise { from { opacity: 0; transform: translateY(1em); } }
+@keyframes enrol-spin { to { transform: rotate(270deg); } }
+@keyframes enrol-breathe { 50% { stroke: #f7931ab3; } }
+@keyframes enrol-draw { to { stroke-dashoffset: 0; } }
+@keyframes enrol-pop { from { transform: scale(.6); opacity: 0; } }
+
+@media (prefers-reduced-motion: reduce) {
+    #enrolment, #enrolment * { animation: none !important; transition: none !important; }
+    .enrol-ring svg.enrol-sweep { display: none; }
+    .enrol-disc[data-state="done"] .enrol-tick path { stroke-dashoffset: 0; }
+    #enrolment .enrol-view[data-state="done"] .enrol-face-tick { stroke-dashoffset: 0; }
+    .enrol-button:focus { transform: none; }
+    /* The level still shows, as brightness instead of movement. */
+    .enrol-level, .enrol-level-outer { transform: none; opacity: calc(.35 + var(--level, 0) * .65); }
+}
+@media (forced-colors: active) { .enrol-button:focus { outline: .2em solid Highlight; } }
