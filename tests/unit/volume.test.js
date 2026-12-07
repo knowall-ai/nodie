@@ -346,3 +346,38 @@ test('Unmute mode: the prompt note says the app, not the model, changes the volu
     const { VOLUME_NOTE } = require('../../modules/spoken-controls');
     assert.match(VOLUME_NOTE, /no volume tool/); assert.match(VOLUME_NOTE, /Never claim the volume changed/);
 });
+
+test('voice service + local voice: a set_volume tool result while media plays stays quiet on Sofa\'s voice bar', async () => {
+    const fs = require('node:fs'), os = require('node:os'), path = require('node:path'), net = require('node:net');
+    const { VoiceService, jsonFrame, encodeFrame, KIND, FrameDecoder } = require('../../lib/voice-service');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nvolq-')), file = path.join(dir, 'nodie', 'voice.sock');
+    const sink = fakeSink({ volume: 50 }), urls = [];
+    let playing = playingNow;
+    const voice = new LocalVoice({ config, volume: new Volume({ run: sink.run }), nowPlaying: async () => playing, fetchImpl: async (url, options) => {
+        urls.push(url);
+        if (url.includes('transcriptions')) return Response.json({ text: 'the dialogue is really blaring' });
+        if (url.includes('/api/chat')) return Response.json(JSON.parse(options.body).tools ? { message: { tool_calls: [{ function: { name: 'set_volume', arguments: { action: 'down', step: 10 } } }] } } : { message: { content: 'Done.' } });
+        throw new Error('unexpected ' + url);
+    } });
+    const spoken = [];
+    const svc = new VoiceService({ file, voice, volume: new Volume({ run: sink.run }), speak: async text => { spoken.push(text); } });
+    await svc.start();
+    const ask = () => new Promise((resolve, reject) => {
+        const socket = net.createConnection({ path: file }), decoder = new FrameDecoder({ json: 1 << 20, audioFrame: 0 }), messages = [];
+        socket.on('connect', () => { socket.write(jsonFrame({ v: 1, type: 'ask', format: 's16le', rate: 16000, channels: 1 })); socket.write(encodeFrame(KIND.audio, Buffer.alloc(16000, 1))); socket.write(jsonFrame({ type: 'end' })); });
+        socket.on('data', chunk => { for (const f of decoder.push(chunk)) messages.push(f.message); });
+        socket.on('error', reject); socket.on('close', () => resolve(messages));
+    });
+    try {
+        // Not a fast-path phrase, so the model's set_volume runs (push-to-talk addresses her).
+        let messages = await ask();
+        assert.deepEqual(messages.at(-1), { type: 'result', transcript: 'the dialogue is really blaring', reply: 'Volume 40%', action: { kind: 'volume', action: 'down', status: 'done' }, spoken: false, quiet: true });
+        assert.deepEqual(spoken, []);
+        assert.ok(!messages.some(m => m.state === 'speaking'));
+        // Nothing playing: the same result is spoken as usual.
+        playing = null;
+        messages = await ask();
+        assert.equal(messages.at(-1).reply, 'Volume 30%'); assert.equal(messages.at(-1).quiet, undefined);
+        assert.deepEqual(spoken, ['Volume 30%']);
+    } finally { await svc.close(); fs.rmSync(dir, { recursive: true, force: true }); }
+});
