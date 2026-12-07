@@ -338,6 +338,16 @@ test('routing: node, channel and payments-sent questions are Lightning turns; sh
     for (const text of ['What is the weather?', 'Did that invoice get paid?', 'How much came in today?', 'Play some music']) assert.equal(lightning.requiresLightning(text), false, text);
     const history = [{ role: 'user', content: 'How much have I sent this week?', at: new Date().toISOString() }];
     assert.ok(lightning.requiresLightning('And this month?', history));
+    // "Repeat that" after a Lightning question (also after another repeat) offers the tool again.
+    for (const text of ['Repeat that', 'Say that again', 'What was that?', 'Sorry, what did you say?', 'Come again?']) {
+        assert.ok(lightning.requiresLightning(text, history), text);
+        assert.ok(lightning.repeatsLightning(text, history), text);
+        assert.ok(lightning.requiresLightning(text, [...history, { role: 'user', content: 'Say that again' }]), `${text} after a repeat`);
+    }
+    const weather = [{ role: 'user', content: 'What is the weather?' }];
+    assert.equal(lightning.requiresLightning('Repeat that', weather), false, 'not after another topic');
+    assert.equal(lightning.requiresLightning('Repeat that', [{ ...history[0], at: new Date(Date.now() - 3 * 60 * 1000).toISOString() }]), false, 'not minutes later');
+    assert.equal(lightning.repeatsLightning('Play it again', history), false);
     assert.equal(lightning.normalisePeriod('This Week'), 'this_week');
     assert.equal(lightning.normalisePeriod('march 2026'), 'march_2026');
     assert.equal(lightning.normalisePeriod(undefined), 'all_time');
@@ -365,14 +375,14 @@ test('person links: "Can hear money" is off by default, survives renaming and is
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
-function localVoiceRig() {
+function localVoiceRig({ skill: realSkill = null } = {}) {
     const { LocalVoice } = require('../../lib/local-voice');
     const values = { LOCAL_STT_URL: 'http://stt', LOCAL_TTS_URL: 'http://tts', OLLAMA_URL: 'http://llm', LOCAL_LLM_MODEL: 'test-model' };
     const config = (key, fallback) => values[key] || fallback;
     const rig = { seen: [], offered: [], sent: [], snapshots: 0, utterance: '', observation: null, toolCall: null };
     const skill = { tools: [{ type: 'function', function: { name: 'lightning_summary', parameters: { type: 'object', properties: {} } } }], handles: name => name === 'lightning_summary', call: async (name, args, ctx) => { rig.seen.push({ desktop: ctx.desktop, voices: ctx.voices, recognised: ctx.recognised }); return { status: 'ok', onChain: { confirmedSats: 1400321 } }; } };
     const wav = Buffer.alloc(44); wav.write('RIFF');
-    rig.voice = new LocalVoice({ config, lightning: skill, speakerRecognition: { analyse: async () => rig.observation }, nodeSnapshot: async () => { rig.snapshots++; return { lightning: { state: 'checked', version: '0.18.0' } }; }, fetchImpl: async (url, options) => {
+    rig.voice = new LocalVoice({ config, lightning: realSkill || skill, speakerRecognition: { analyse: async () => rig.observation }, nodeSnapshot: async () => { rig.snapshots++; return { lightning: { state: 'checked', version: '0.18.0' } }; }, fetchImpl: async (url, options) => {
         if (url.includes('transcriptions')) return Response.json({ text: rig.utterance });
         if (url.includes('/api/chat')) {
             const body = JSON.parse(options.body);
@@ -420,6 +430,25 @@ test('local voice: an unrecognised "repeat that" never sees the figures given to
     assert.ok(!later.includes('1,400,321') && !later.includes('1400321'), 'no figures in what the model sees');
     assert.ok(later.includes('call lightning_summary again'));
 });
+
+for (const [who, observation] of [['the owner', 'owner'], ['a stranger', 'stranger']]) {
+    test(`local voice: "say that again" after a Lightning answer offers lightning_summary afresh, and ${who} gets ${observation === 'owner' ? 'the figures' : 'the refusal'}`, async () => {
+        const client = { get: async p => p === '/v1/balance/blockchain' ? { confirmed_balance: '1400321', unconfirmed_balance: '0', total_balance: '1400321', locked_balance: '0' } : { local_balance: { sat: '0' }, remote_balance: { sat: '0' } } };
+        const real = lightning.createLightningHost(lightning.createLightning({ client: () => client, people: async () => ({ people: [OWNER] }), timeZone: () => 'UTC' }));
+        const rig = localVoiceRig({ skill: real });
+        rig.observation = OWNER_SPEAKING; rig.utterance = 'Nodie, what is my on-chain balance?'; rig.toolCall = { name: 'lightning_summary', arguments: { topic: 'balance' } };
+        await rig.voice.converse(new Uint8Array(200));
+        for (const again of ['Nodie, say that again', 'Nodie, what was that?', 'Nodie, repeat that']) {
+            rig.observation = observation === 'owner' ? OWNER_SPEAKING : STRANGER_SPEAKING; rig.utterance = again; rig.sent.length = 0; rig.offered.length = 0;
+            await rig.voice.converse(new Uint8Array(200));
+            assert.ok(rig.offered.length && rig.offered.every(names => names.includes('lightning_summary') && !names.includes('get_node_status')), `${again}: the gated tool, not the node status`);
+            const result = rig.sent.flat().filter(m => m.role === 'tool').map(m => m.content).join('\n');
+            if (observation === 'owner') assert.match(result, /1400321/, `${again}: the owner hears it again`);
+            else { assert.match(result, /I only share that with Sam\./, `${again}: refused`); assert.ok(!/1400321|1,400,321/.test(result)); }
+        }
+        assert.equal(rig.snapshots, 0);
+    });
+}
 
 /* ---------- Unmute mode: the bridge asks Nodie over the private socket ---------- */
 const { LightningEndpoint } = require('../../lib/lightning-endpoint');

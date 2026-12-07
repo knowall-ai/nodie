@@ -40,7 +40,10 @@ function start() {
     const historyStore = new (require('./lib/conversation-history').ConversationHistory)(path.join(require('node:os').homedir(), '.config/nodie/conversations/local.json'));
     const journal = new (require('./lib/event-journal').EventJournal)(path.join(require('node:os').homedir(), '.config/nodie/events/journal.json'), {timezone:env.getConfig('NODIE_TIMEZONE') || Intl.DateTimeFormat().resolvedOptions().timeZone});
     let identityQueue=Promise.resolve();
-    const identityChange=operation=>{const result=identityQueue.then(operation);identityQueue=result.catch(()=>{});return result;};
+    // Every identity write runs here, one at a time. Away from the desktop, one that changes a "Can hear
+    // money" person's voice samples or links turns their money off (lib/money-guard.js).
+    let moneyGuard=operation=>operation();
+    const identityChange=operation=>{const result=identityQueue.then(()=>moneyGuard(operation));identityQueue=result.catch(()=>{});return result;};
     const debug=(source,text)=>mainWindow?.webContents.send('debug-event',{source,text});
     journal.onEvent=event=>debug('Journal',`${event.source}: ${event.subject} — ${event.kind}${event.uncertain?' (uncertain)':''}`);
     void journal.load().catch(()=>console.warn('Event journal unavailable'));
@@ -600,7 +603,9 @@ function start() {
         const [f,v]=await Promise.all([faces.store.status(),speakerRecognition.store.status()]);
         return people.save({...choice,memory}, {faces:f.profiles,voices:v.profiles});
     }),true);
-    handle('person-remove',id=>people.remove(id),true);
+    moneyGuard=require('./lib/money-guard').createMoneyGuard({people:()=>people,voices:()=>speakerRecognition.store,desktop:()=>launchMode==='compact',
+        log:(code,fields)=>logger.write('warn',`people.${code}`,fields)});
+    handle('person-remove',id=>identityChange(()=>people.remove(id)),true);
     // "Can hear money" (lightning amounts by voice): desktop only. The TV is a shared screen, so a guest
     // holding the remote could otherwise allow themselves.
     handle('person-money',(id,on)=>identityChange(()=>{if(launchMode!=='compact')throw Error('Only on the desktop');if(typeof on!=='boolean')throw Error('Invalid choice');return people.setMoney(id,on);}),true);

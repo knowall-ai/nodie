@@ -556,6 +556,7 @@ function renderPeopleRows(rows) {
         if (row.type !== 'person') details.append(make('span', { className: 'person-unmatched', textContent: 'Not matched yet' }));
         if (memories) details.append(make('span', { className: 'person-memories', textContent: memories }));
         if (row.money) details.append(make('span', { className: 'person-money', textContent: 'Can hear money' }));
+        if (row.moneyRevoked) details.append(make('span', { className: 'person-money-revoked', textContent: copy.MONEY_REVOKED }));
         const button = make('button', { type: 'button', className: `person-row${row.type === 'person' ? '' : ' unmatched'}` }, make('span', { className: 'person-name', textContent: row.name || 'Someone new' }), details);
         button.setAttribute('aria-label', copy.personSummary(row));
         button.dataset.id = row.id;
