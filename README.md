@@ -44,6 +44,22 @@ Controls need her name at the start of the sentence; ordinary questions do not. 
 | "Will it rain tomorrow?" / "Nodie, turn the lounge lights off" | Weather / Home Assistant, where configured |
 | "Nodie, play some jazz in the kitchen" / "pause the music" | Music through Home Assistant speakers, where allowed |
 
+## Appearance
+
+Settings → Appearance controls how Nodie looks:
+
+- **Show Nodie's face**: her portrait, with lips that move when she talks (see [lip sync](docs/LIP_SYNC.adoc)).
+- **Blink and move when quiet**: short blinks, glances and tilts while she listens (see [idle motion](docs/IDLE_MOTION.adoc)).
+- **Christmas look**: Off, On, or Automatic (on from 1 to 31 December, by this computer's date). Nodie wears a Santa hat; full screen, she gets a wintry background. **Christmas background** chooses between *Falling snow* (gentle flakes over the usual backdrop, including Sofa's) and *Snowy evening by the tree* (a dim room by a lit tree, with snow outside the window). Changing it takes effect at once and does not interrupt a conversation.
+
+The hat is a separate picture layered over her face, so speech and lip sync work exactly as usual; it follows her head during idle glances and tilts. In the small floating window it is cropped by her circle; full screen it sits above it. Snow falls only while Nodie fills the screen: it stops while she is off screen, in Sofa's screen-in-screen corner, and when the system asks for reduced motion.
+
+| Falling snow | Snowy evening by the tree |
+|---|---|
+| ![Nodie in a Santa hat, with snow falling behind her](docs/images/christmas-snow.png) | ![Nodie in a Santa hat in front of a dim room with a lit Christmas tree](docs/images/christmas-scene.png) |
+
+![Settings → Appearance on the TV, with the Christmas look set to Automatic](docs/images/christmas-settings.png)
+
 ## Announcements from local apps
 
 Start Nod.ie normally first, then let Sofa Launcher or another local app announce text:
