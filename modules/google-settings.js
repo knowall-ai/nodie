@@ -1,5 +1,6 @@
 /**
- * Settings → Google account (settings.html #sec-google), on the desktop window and the TV panel.
+ * Settings → Connections → Google account (settings.html #sec-google, a row of the Connections
+ * list), on the desktop window and the TV panel.
  * Sign in with a code shown on screen (OAuth device flow, lib/google-account.js), then pick which
  * YouTube subscriptions Nodie announces new videos from (lib/youtube-channels.js).
  *
@@ -44,6 +45,12 @@
         const line = el('google-status');
         line.dataset.state = signedIn ? 'ok' : state === 'unconfigured' ? 'off' : state;
         line.textContent = signedIn ? (status.name ? `Signed in as ${status.name}.` : 'Signed in.') : STATUS_TEXT[state] || STATUS_TEXT.checking;
+        // The row's chip, like the other connections': the TV list's words, with the name when signed in.
+        const pill = el('google-pill');
+        if (pill) {
+            pill.textContent = signedIn && status.name ? `Signed in as ${status.name}` : waiting ? 'Signing in…' : window.NodieSettingsCopy?.listStatus?.({ google: state }).google || 'Checking…';
+            pill.dataset.tone = signedIn ? 'ok' : 'unknown';
+        }
         const message = el('google-message');
         message.textContent = status?.message || ''; message.hidden = !status?.message;
         el('google-device').hidden = !waiting;
@@ -62,7 +69,7 @@
         note.hidden = on === 0;
         note.textContent = on ? `Nodie tells you about new videos from ${plural(on, 'channel')}.` : '';
         // The button in use went away (signed in, cancelled): give the remote the next one.
-        if (hadFocus && !visible(before)) (['google-cancel', 'google-fetch', 'google-sign-in', 'google-sign-out'].map(el).find(visible) || section).focus();
+        if (hadFocus && !visible(before)) (['google-cancel', 'google-fetch', 'google-sign-in', 'google-sign-out'].map(el).find(visible) || section.querySelector('.tv-connection-open') || section).focus();
         publish();
     }
 
@@ -144,7 +151,7 @@
     }));
 
     api.onGoogleStatus?.(next => render(next));
-    // The TV layout reloads a section when it is opened.
-    document.addEventListener('nodie-section-open', event => { if (event.detail === 'sec-google') load().catch(fail); });
+    // The TV layout reloads a section when it is opened: this row is in Connections.
+    document.addEventListener('nodie-section-open', event => { if (event.detail === 'sec-connections') load().catch(fail); });
     load().catch(() => { el('google-status').textContent = "Nodie can't show the Google account right now."; });
 })();
