@@ -1,6 +1,10 @@
-/** Lightweight local energy endpointing; no additional model or idle microphone. */
+/**
+ * Lightweight local energy endpointing; no additional model or idle microphone.
+ * Used by Nod.ie's own local voice session and, on 16 kHz PCM, by the Sofa voice service (trailingMs 800).
+ */
 class EndOfSpeech {
-    constructor(startedAt) {
+    constructor(startedAt, { trailingMs = 900 } = {}) {
+        this.trailingMs = trailingMs;
         this.startedAt = startedAt;
         this.previousAt = startedAt;
         this.voiceMs = 0;
@@ -20,7 +24,7 @@ class EndOfSpeech {
             if (!this.heardSpeech) this.voiceMs = 0;
             if (Number.isFinite(rms) && rms >= 0) this.noiseFloor += (Math.min(rms, 0.01) - this.noiseFloor) * 0.02;
         }
-        if (this.heardSpeech && now - this.lastVoiceAt >= 900) return 'finished';
+        if (this.heardSpeech && now - this.lastVoiceAt >= this.trailingMs) return 'finished';
         if (!this.heardSpeech && now - this.startedAt >= 10000) return 'no-speech';
         return null;
     }
