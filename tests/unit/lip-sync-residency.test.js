@@ -442,7 +442,7 @@ test('a pending yield is finished before anything else, even if she leaves and c
 
 test('unverified placement (warm-up or /api/ps failed): not offered, checked again after 5, 15 and 30 s, then gives way', async () => {
     const h = rig();
-    h.svc.placement = () => (h.svc.loaded ? null : { sizeMiB: 3321, vramMiB: 3321 });
+    h.svc.placement = () => { if (h.svc.loaded) throw new Error('/api/ps failed'); return { sizeMiB: 3321, vramMiB: 3321 }; };
     h.residency.start(); await h.timers.advance(10000);
     assert.ok(!h.seen.includes(true), 'not offered unverified');
     assert.ok(h.logs.some(l => l.event === 'lipsync.verify' && l.status === 'unverified'));
@@ -455,7 +455,7 @@ test('unverified placement (warm-up or /api/ps failed): not offered, checked aga
 
     const g = rig();
     let checks = 0;
-    g.svc.placement = () => (g.svc.loaded && ++checks === 1 ? null : { sizeMiB: 3321, vramMiB: 3321 });
+    g.svc.placement = () => { if (g.svc.loaded && ++checks === 1) throw new Error('/api/ps failed'); return { sizeMiB: 3321, vramMiB: 3321 }; };
     g.residency.start(); await g.timers.advance(10000);
     assert.equal(g.residency.available, false);
     await g.timers.advance(6000);
@@ -488,5 +488,18 @@ test('an older MuseTalk without on-demand loading is only followed: the placemen
     assert.equal(h.residency.available, true, 'still followed');
     assert.ok(!h.steps.some(step => step.startsWith('musetalk') || step.startsWith('ollama')), 'no /unload, no Ollama');
     assert.ok(!h.logs.some(l => l.event === 'lipsync.yielded'));
+    h.residency.stop();
+});
+
+test('MuseTalk already loaded but the chat model not loaded (keep_alive expired): warm it in an idle gap, then verify; never a needless yield', async () => {
+    const h = rig({ loaded: true });
+    h.svc.placement = () => (h.steps.includes('ollama.warm') ? { sizeMiB: 3321, vramMiB: 3321 } : null); // absent until warmed
+    h.world.busy = true;
+    h.residency.start(); await h.timers.advance(10000);
+    assert.deepEqual(h.steps, [], 'not warmed mid-conversation');
+    assert.equal(h.residency.available, false);
+    h.world.busy = false; await h.timers.advance(4000);
+    assert.deepEqual(h.steps, ['ollama.warm', 'available.true']);
+    assert.ok(!h.logs.some(l => l.event === 'lipsync.verify' || l.event === 'lipsync.yielded'), 'absent is not unverified');
     h.residency.stop();
 });
