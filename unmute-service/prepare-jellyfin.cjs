@@ -16,9 +16,13 @@ function jellyfinMcpServers(getConfig) {
     catch (error) { throw new Error(`Jellyfin credentials at JELLYFIN_CONFIG_PATH could not be used (${error.code || 'unreadable'}; need a chmod-600 JSON file with url and apiKey); fix or unset it. mcp.json was not changed.`); }
     const allowRemote = allowRemoteAi(getConfig);
     if (!allowRemote && staticRefusal(config.url)) throw new Error('The Jellyfin URL is not on the local network (set NODIE_ALLOW_REMOTE_AI=1 to allow it). mcp.json was not changed.');
-    const url = new URL(config.url);
-    if (['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)) url.hostname = getConfig('JELLYFIN_DOCKER_HOST', 'host.docker.internal');
-    const env = { JELLYFIN_URL: url.toString().replace(/\/$/, ''), JELLYFIN_API_KEY: config.apiKey, ...(config.userId ? { JELLYFIN_USER_ID: config.userId } : {}), ...(allowRemote ? { NODIE_ALLOW_REMOTE_AI: '1' } : {}) };
-    return { jellyfin: { command: 'node', args: ['/app/nodie/jellyfin-readonly.cjs'], env } };
+    return { jellyfin: jellyfinServerEntry(config, getConfig('JELLYFIN_DOCKER_HOST', 'host.docker.internal'), { allowRemote }) };
 }
-module.exports = { jellyfinMcpServers };
+/** The entry for a validated {url, apiKey, userId?} (also used by Settings → Connections). */
+function jellyfinServerEntry(config, host = 'host.docker.internal', { allowRemote = false } = {}) {
+    const url = new URL(config.url);
+    if (['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)) url.hostname = host;
+    const env = { JELLYFIN_URL: url.toString().replace(/\/$/, ''), JELLYFIN_API_KEY: config.apiKey, ...(config.userId ? { JELLYFIN_USER_ID: config.userId } : {}), ...(allowRemote ? { NODIE_ALLOW_REMOTE_AI: '1' } : {}) };
+    return { command: 'node', args: ['/app/nodie/jellyfin-readonly.cjs'], env };
+}
+module.exports = { jellyfinMcpServers, jellyfinServerEntry };

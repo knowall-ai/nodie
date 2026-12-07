@@ -1,0 +1,135 @@
+== Connections (Settings)
+
+Settings → _Connections_ lists every service Nod.ie is connected to, what each one is for, and an
+honest status. It is in the first list on the TV and on the desktop page. On the TV, Up/Down
+moves through each row's buttons (Test, Set up / Change, Remove) and scrolls the text between them. Statuses are checked again whenever the section opens (and when the desktop window
+regains focus), each with a time limit of four seconds. Nothing on the screen names an address,
+host, user name, key or token: the main process (`lib/connections.js`, IPC `connections-status`,
+Settings window only) returns fixed status codes, and `modules/settings-copy.js` turns them into words.
+
+image::settings-connections-desktop.png[Connections on the desktop,480]
+
+image::settings-connections-tv.png[Connections on the TV,336]
+
+=== What each status means
+
+[cols="1,3"]
+|===
+|Status |Meaning
+
+|Connected / Up to date |A live answer just now: a health check replied, or a status feed was written in the last few minutes.
+|Set up |A valid setup exists (a private setup file on this computer, or an entry the setup scripts gave the voice service). Nod.ie cannot test these from Settings, so she does not say "Connected".
+|Not set up / Not found |Nothing is set up, or (Sofa Launcher) it is not running on this computer.
+|Can't reach |It did not answer, or not in time.
+|Needs fixing |Its setup is there but wrong: a shared or broken setup file, a setup file the voice service was never given, or a service that answered "not ready".
+|Out of date |A status feed exists but has not been written recently, so the job that writes it may have stopped.
+|Can't check from here |The evidence is not on this computer (for example, the voice service runs elsewhere and keeps its own setup).
+|Switched off |Turned off in Settings → Announcements.
+|Coming soon |A slot kept for an integration that is not in this version yet.
+|===
+
+=== Where each status comes from
+
+[cols="1,3,1"]
+|===
+|Connection |Evidence |Setup
+
+|Voice service |Unmute: `GET <voice service address>/v1/health` (`ws` → `http`, no redirects); `ok: true` is Connected, `ok: false` Needs fixing, any other answer Can't check. Local voice: the existing local health check (transcription, speech, language model). The address field stays on the desktop page. |`docs/UNMUTE.adoc`
+|Memory |The Memory overview's own read-only check (connected, not configured, or unavailable). The memory connection fields moved here from their own section; they remain desktop only. |`docs/MEMORY.adoc`
+|Jellyfin library, Home Assistant, Met Office weather |Local voice: the private setup file (`JELLYFIN_CONFIG_PATH`, `~/.config/nodie/home-assistant.json`, `~/.config/nodie/weather.json`), checked to be private (mode 600) and valid with the skill's own validator. Unmute: the *names* of the servers in `unmute-service/generated/mcp.json` (or `$NODIE_UNMUTE_DIR/generated/mcp.json`), which the `prepare-*.cjs` scripts write; entries are never read. A valid setup file here that the voice service was not given reads Needs fixing; no generated file reads Can't check from here. |README, `docs/HOME-ASSISTANT.adoc`, `docs/WEATHER.adoc`
+|Sofa Launcher |Sofa's control socket is present and trusted (`SofaScreen.available()`), and Nod.ie's voice socket for Sofa's microphone button is listening. |`docs/SOFA-SCREEN.adoc`
+|Server health |`~/.config/nodie/events/server-status.json`: under 10 minutes old is Up to date. |`docs/SOLUTION_DESIGN.adoc`
+|Bitcoin Core, Lightning (LND) |Saved in Settings: one read-only call now (`getblockchaininfo`, or LND `GET /v1/getinfo`; the rpcwhitelist check runs only on Test and Save), Connected or Can't reach. Otherwise `~/.config/nodie/events/node-status.json`: under 5 minutes old with that node checked is Up to date. |This page
+|New episodes and films |The Sonarr/Radarr listener's own state (`lib/media-announcements.js` `status()`), with its address and any titles dropped. Connected once Sonarr or Radarr has sent something it understood; Set up while listening with nothing heard yet; Switched off, Not set up (no `MEDIA_WEBHOOK_SECRET`) or Needs fixing (address not allowed, or it can't listen). |`docs/INSTALLATION.adoc`
+|New YouTube videos |Counts from `lib/youtube-announcements.js` `health()`: whether it is switched on, whether any channel is followed, and how the last check went. No channel names or ids. Connected when YouTube answered the last check (with a note if some channels didn't); Can't reach when every channel failed; Set up before the first check; Switched off or Not set up (no channels). |`docs/INSTALLATION.adoc`
+|===
+
+=== Setting up a connection in Settings
+
+Jellyfin, Home Assistant, Met Office weather, Bitcoin Core and LND can be added, changed, tested
+and removed in Settings → Connections (_Set up_ / _Change_, _Test_, _Save_, _Remove_). The memory
+connection keeps its own form in the Memory row.
+
+* *Secrets* (tokens, API keys, passwords, macaroons) are encrypted by the OS keyring (Electron
+  `safeStorage`, as for the memory password) and kept in Nodie's settings store, never in
+  `config.json` or a plain file. They are never sent back to the page: a saved one shows only as
+  "Saved. Leave blank to keep it". A computer without a usable keyring cannot save them.
+* *A saved secret stays with its address.* A blank secret field reuses the saved one only while
+  the address has the same scheme, host and port; change any of them and the key or password must
+  be entered again, so a saved key is never sent somewhere new (Test and Save alike).
+* *Addresses* must be on this computer or the home network (the same rule as the AI services,
+  `lib/ai-endpoints.js`). Set `NODIE_ALLOW_REMOTE_CONNECTIONS=1` to allow others; Settings then
+  warns that the address is outside the home network. Each call connects only to the addresses
+  that check approved (the DNS pinning of `lib/doorbell.js` `checkedEndpoint`), never follows a
+  redirect, reads a bounded reply and has one overall deadline.
+* *Settings with no field in the form* are kept: Home Assistant's `exclude` list and `music`
+  players, and the weather's `timeZone`, `cacheMinutes` and `dailyCallLimit`, are taken from the
+  private setup file (`~/.config/nodie/home-assistant.json`, `weather.json`) and saved with the
+  connection, so saving in Settings never replaces a configured exclude list with an empty one.
+* *Test* makes one read-only call with what is in the form (blank secrets: the saved ones):
+  Home Assistant `GET /api/`, Jellyfin `GET /System/Info`, Met Office one daily forecast (counts
+  towards the day's allowance), Bitcoin Core `getblockchaininfo` plus the rpcwhitelist check, LND
+  `GET /v1/getinfo`. Results are fixed messages; nothing a service replies is shown.
+* *Local voice* uses a saved connection before the private setup file (`~/.config/nodie/*.json`,
+  `JELLYFIN_CONFIG_PATH`). Home Assistant and weather changes apply at once; a Jellyfin connection
+  added when none existed applies when Nodie restarts, and Save says so. There is no voice service
+  to send anything to, so that step is not shown.
+* *The voice service (Unmute)* gets them with _Send to the voice service_: it writes their entries
+  into `unmute-service/generated/mcp.json` (mode 600) with the same builders as the `prepare-*.cjs`
+  scripts, removes the entries it wrote earlier for connections since removed, and leaves every other
+  entry (Reverie, set-up-by-file skills) alone. An entry is only removed if it is still exactly the
+  one Settings wrote, so one a prepare script has regenerated from a setup file is kept. The file is
+  read again just before it is written, and written in place, because it is bind-mounted on its own
+  (read-only) into the container and a renamed file would not be seen. Like the prepare scripts'
+  output, `generated/mcp.json` holds these keys in plain text, because the voice service can only
+  read them from there: it is mode 600 and mounted read-only. Removing a connection in Settings
+  deletes it from the keyring at once, but its key stays in `generated/mcp.json` until the next
+  _Send to the voice service_. Nodie never restarts the voice service: restart it
+  yourself (for example `docker compose restart unmute-backend`). Until then the row reads
+  "Needs fixing: the voice service hasn't been given this setup yet". Running `prepare-memory.cjs`
+  rewrites the file from the setup files, so send the Settings connections again afterwards.
+
+On the TV, rows show their status and a _Test_ button; _Set up_ / _Change_ opens the same form,
+whose fields can be filled with Sofa's on-screen keyboard (OK in a field saves). Addresses only
+appear on the TV once the form is opened.
+
+==== Bitcoin Core: a read-only RPC user
+
+Nodie only calls `getblockchaininfo`, `getnetworkinfo`, `getmempoolinfo`, `estimatesmartfee`,
+`getblockcount` and `uptime`, and refuses any other method before it reaches the node. bitcoind
+must also enforce this for the user Nodie is given. In `bitcoin.conf`:
+
+[source,ini]
+----
+rpcauth=nodie:<salt>$<hash>   # from share/rpcauth/rpcauth.py nodie
+rpcwhitelist=nodie:getblockchaininfo,getnetworkinfo,getmempoolinfo,estimatesmartfee,getblockcount,uptime
+rpcwhitelistdefault=0
+----
+
+Restart bitcoind, then enter the RPC address (for example `http://bitcoin.local:8332`), `nodie`
+and its password. _Test_ and _Save_ prove the restriction: they call a method that does not exist
+(`nodie_whitelist_check`). bitcoind checks the whitelist before it looks a method up, so a
+restricted user is refused with HTTP 403; an unrestricted user gets "method not found" instead.
+Nothing runs either way, and an unrestricted user is not saved ("this RPC user can do more than
+read"). The check is not repeated on each status refresh, which only calls `getblockchaininfo`.
+
+==== LND: the read-only macaroon
+
+Only a macaroon whose every permission is `read` is accepted. Nodie decodes the macaroon itself
+(its identifier lists the permissions) instead of trusting the file name, so `admin.macaroon`,
+`invoice.macaroon` or a baked macaroon with any write or generate permission is refused before any
+network call. Enter the REST address (`https://lnd.local:8080`), the macaroon as hex
+(`xxd -ps -u -c 10000 readonly.macaroon`) and the node's `tls.cert`; connections are pinned to that
+certificate. Nodie reads only `/v1/getinfo`, `/v1/channels` and `/v1/balance/channels`.
+
+A saved Bitcoin Core or LND connection is used by the existing node status (`get_node_status` in
+local voice, and `node-status.json` for the voice service) instead of `docker exec`.
+
+=== Adding a connection type
+
+Each type is one entry in `CONNECTION_TYPES` (`lib/connections.js`): `id`, `name`, `description`,
+`doc`, `fields` (`address`, `text`, `secret` or `certificate`) and a read-only `probe` that
+returns `{ state, detail?, place?, minutes? }` from the fixed lists. An editable type sets
+`editable: true` and adds a kind to `lib/connection-kinds.js` (`fields`, `normalise`, a read-only
+`test`, and `mcpServer` if the voice service runs it as a tool). Add a matching
+`data-connection` row to `settings.html`; `tests/unit/connections.test.js` checks the two agree.

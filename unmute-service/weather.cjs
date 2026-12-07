@@ -299,4 +299,8 @@ function createWeatherHost(service) {
 }
 function validArgs(args) { return Boolean(args) && typeof args === 'object' && !Array.isArray(args) && Object.keys(args).length === 1 && PERIODS.includes(args.when); }
 
-module.exports = { API_BASE, API_HOST, TRUST, weatherTool, createWeatherHost, ATTRIBUTION, PERIODS, WEATHER_WORDS, WeatherService, normalizeConfig, readConfigFile, parseForecast, summarise, weatherToolSchema, validArgs };
+/** The weather MCP entry for generated/mcp.json from a normalised config (prepare-memory.cjs and Settings). */
+function weatherServerEntry(config) {
+    return { command: 'node', args: ['/app/nodie/weather-mcp.cjs'], env: { WEATHER_API_KEY: config.apiKey, WEATHER_LATITUDE: String(config.latitude), WEATHER_LONGITUDE: String(config.longitude), WEATHER_TIMEZONE: config.timeZone, WEATHER_DAILY_LIMIT: String(config.dailyCallLimit), WEATHER_CACHE_MINUTES: String(config.cacheMs / 60000), ...(config.placeName ? { WEATHER_PLACE: config.placeName } : {}) } };
+}
+module.exports = { weatherServerEntry, API_BASE, API_HOST, TRUST, weatherTool, createWeatherHost, ATTRIBUTION, PERIODS, WEATHER_WORDS, WeatherService, normalizeConfig, readConfigFile, parseForecast, summarise, weatherToolSchema, validArgs };

@@ -76,7 +76,7 @@ function nodeRequest(url, { method, headers, body, maxBytes, lookup, tls, accept
         const finish = (fn, value) => {
             if (settled) return; settled = true;
             abortSignal.removeEventListener('abort', onAbort);
-            if (fn === reject) { req.destroy(); res?.destroy(); }
+            if (fn === reject) { req.destroy?.(); res?.destroy?.(); }
             fn(value);
         };
         const onAbort = () => finish(reject, abortSignal.reason instanceof KitError ? abortSignal.reason : new KitError('aborted'));
@@ -90,14 +90,15 @@ function nodeRequest(url, { method, headers, body, maxBytes, lookup, tls, accept
             const status = res.statusCode;
             if (status >= 300 && status < 400) return finish(reject, new KitError('redirect'));
             if (!(status >= 200 && status < 300) && !(acceptStatus === 'any' || acceptStatus.includes(status))) return finish(reject, statusError(status));
-            if (Number(res.headers['content-length']) > maxBytes) return finish(reject, new KitError('too-large'));
+            const resHeaders = res.headers || {};
+            if (Number(resHeaders['content-length']) > maxBytes) return finish(reject, new KitError('too-large'));
             const chunks = []; let size = 0;
             res.on('data', chunk => {
                 size += chunk.length;
                 if (size > maxBytes) return finish(reject, new KitError('too-large'));
                 chunks.push(chunk);
             });
-            res.on('end', () => finish(resolve, response(status, lowerHeaders(res.headers), Buffer.concat(chunks))));
+            res.on('end', () => finish(resolve, response(status, lowerHeaders(resHeaders), Buffer.concat(chunks))));
             res.on('aborted', () => finish(reject, new KitError('network')));
             res.on('close', () => finish(reject, new KitError('network'))); // no-op once 'end' settled
             res.on('error', () => finish(reject, new KitError('network')));
@@ -196,15 +197,24 @@ async function safeJson(input, options = {}) {
 }
 
 /**
- * Drop-in for #158's interim lib/pinned-fetch.js: a fetch-like function over an already-checked
- * lookup. Non-2xx statuses are returned (ok false); errors keep that module's names.
+ * A fetch-compatible function over safeFetch, for code written against fetch (probes, the Bitcoin
+ * Core client): every status is returned (ok false for non-2xx); errors keep fetch-like names
+ * (TimeoutError, TooLarge, RedirectError) and carry the kit code.
  */
-function pinnedFetch(lookup, { timeoutMs = 5000, maxBytes = 1024 * 1024, requestImpl } = {}) {
+function fetchLike(defaults = {}) {
     return async (input, init = {}) => {
-        const res = await safeFetch(input, { method: init.method || 'GET', headers: init.headers || {}, body: init.body, signal: init.signal, timeoutMs, maxBytes, requestImpl, pinned: lookup || ((host, opts, cb) => require('node:dns').lookup(host, opts, cb)), acceptStatus: 'any', ...(init.tls ? { tls: init.tls } : {}) })
+        const res = await safeFetch(input, { ...defaults, method: init.method || 'GET', headers: init.headers || {}, body: init.body, signal: init.signal, acceptStatus: 'any' })
             .catch(error => { if (error.code === 'aborted') error.name = 'TimeoutError'; throw error; });
         return { ok: res.ok, status: res.status, body: null, headers: { get: name => res.headers[String(name).toLowerCase()] ?? null }, text: async () => res.text(), json: async () => res.json() };
     };
 }
 
-module.exports = { KitError, deadline, safeFetch, safeJson, pinnedFetch, DEFAULT_TIMEOUT_MS, DEFAULT_MAX_BYTES };
+/**
+ * Drop-in for #158's interim lib/pinned-fetch.js: fetchLike over an already-checked lookup
+ * (from checkedEndpoint), so the connection goes only to the approved addresses.
+ */
+function pinnedFetch(lookup, { timeoutMs = 5000, maxBytes = 1024 * 1024, requestImpl } = {}) {
+    return fetchLike({ timeoutMs, maxBytes, requestImpl, pinned: lookup || ((host, opts, cb) => require('node:dns').lookup(host, opts, cb)) });
+}
+
+module.exports = { KitError, deadline, safeFetch, safeJson, fetchLike, pinnedFetch, DEFAULT_TIMEOUT_MS, DEFAULT_MAX_BYTES };

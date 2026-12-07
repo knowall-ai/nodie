@@ -24,6 +24,8 @@ include::PORTABILITY_AUDIT.adoc[]
 
 include::INSTALLATION.adoc[]
 
+include::CONNECTIONS.adoc[]
+
 include::SECURITY_UPDATES.adoc[]
 
 include::MEMORY.adoc[]
@@ -35,6 +37,8 @@ include::UNMUTE.adoc[]
 include::HOME-ASSISTANT.adoc[]
 
 include::WEATHER.adoc[]
+
+include::GOOGLE.adoc[]
 
 include::INTEGRATIONS.adoc[]
 

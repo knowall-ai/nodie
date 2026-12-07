@@ -118,4 +118,18 @@ function pinnedLookup(addresses) {
     };
 }
 
-module.exports = { DOCKER_HOST, privateIp, endpointRefusal, allowRemoteAi, allowRemoteFromEnv, staticRefusal, checkHost, pinnedLookup };
+/**
+ * endpointRefusal plus the pinned lookup for the addresses it checked (from lib/doorbell.js):
+ * { refusal } or { refusal: null, lookup } where lookup is null for IP literals and localhost.
+ * Accepts every scheme endpointRefusal does (http, ws, bolt...), for sockets as well as requests.
+ */
+async function checkedEndpoint(url, { allowRemote = false, lookup } = {}) {
+    let addresses = null;
+    const resolve = lookup || defaultLookup;
+    const refusal = await endpointRefusal(url, { allowRemote, lookup: async host => (addresses = await resolve(host)) });
+    if (refusal) return { refusal };
+    if (!addresses) return { refusal: null, lookup: null }; // an IP literal or localhost: nothing to rebind
+    return { refusal: null, lookup: pinnedLookup(addresses) };
+}
+
+module.exports = { checkedEndpoint, DOCKER_HOST, privateIp, endpointRefusal, allowRemoteAi, allowRemoteFromEnv, staticRefusal, checkHost, pinnedLookup };
