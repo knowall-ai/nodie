@@ -57,7 +57,9 @@ function service({ permissions = [`btcpay.store.canviewinvoices:${STORE}`, `btcp
     return { impl, calls };
 }
 // Calls go through the shared kit tool host (as both voice modes do) with a genuine turn that does not say her name.
-const TURN = () => ({ utterance: 'How much came in today?', at: Date.now() / 1000 });
+// Named by default, so the usual turn says her name; the speakAmounts tests use un-named turns.
+const TURN = () => ({ utterance: 'Nodie, how much came in today?', at: Date.now() / 1000 });
+const UNNAMED = () => ({ utterance: 'Did that invoice get paid?', at: Date.now() / 1000 });
 const wrap = payments => { const host = createPaymentsHost(payments); return { call: (name, args, ctx = {}) => host.call(name, args, { turn: TURN(), ...ctx }), probe: payments.probe }; };
 const rawPayments = options => core.createPayments(options);
 const createPayments = options => wrap(rawPayments(options));
@@ -277,7 +279,7 @@ test('local voice offers the payment tools instead of forcing the node snapshot,
     const values = { LOCAL_STT_URL: 'http://stt', LOCAL_TTS_URL: 'http://tts', OLLAMA_URL: 'http://llm', LOCAL_LLM_MODEL: 'test-model', PAYMENTS_CONFIG_PATH: file };
     const config = (key, fallback) => values[key] || fallback;
     const wav = Buffer.alloc(44); wav.write('RIFF');
-    let heard = 'How many sats came in today?', node = 0, offered, toolMessage;
+    let heard = 'Nodie, how many sats came in today?', node = 0, offered, toolMessage;
     const voice = new LocalVoice({ config, payments: createPaymentsSkill({ config, fetchImpl: svc.impl }), nodeSnapshot: async () => { node++; return {}; }, dockerStatus: async () => ({}), nowPlaying: async () => ({ state: 'idle' }), serverHealth: async () => ({}), fetchImpl: async (url, options) => {
         if (url.includes('transcriptions')) return Response.json({ text: heard });
         if (url.includes('/api/chat')) {
@@ -342,7 +344,7 @@ test('requests connect only to the checked address, every call checks again, ref
 test('the Unmute bridge answers only for a fresh genuine user turn', async () => {
     const { Client } = require('@modelcontextprotocol/sdk/client/index.js');
     const { InMemoryTransport } = require('@modelcontextprotocol/sdk/inMemory.js');
-    for (const [env, ok] of [[{}, false], [turnEnv('How much came in today?', Date.now() - 120_000), false], [{ NODIE_HA_TURN: 'not json' }, false], [turnEnv('How much came in today?'), true]]) {
+    for (const [env, ok] of [[{}, false], [turnEnv('How much came in today?', Date.now() - 120_000), false], [{ NODIE_HA_TURN: 'not json' }, false], [turnEnv('Nodie, how much came in today?'), true]]) {
         const svc = service();
         const server = createPaymentsServer(raw(svc), { turn: () => currentTurn(env) });
         const mcp = new Client({ name: 'test', version: '1' });
@@ -358,17 +360,24 @@ test('the Unmute bridge answers only for a fresh genuine user turn', async () =>
 
 test('speakAmounts "named" gives takings and balances only to someone who said her name or was recognised', async () => {
     const named = validConfig({ ...{ btcpay: { url: BTCPAY, apiKey: BKEY, storeId: STORE }, lnbits: { url: LNBITS, invoiceKey: LKEY } }, speakAmounts: 'named' });
-    assert.equal(cfg.speakAmounts, 'always', 'off by default');
+    assert.equal(cfg.speakAmounts, 'named', 'named by default');
+    assert.equal(validConfig({ lnbits: { url: LNBITS, invoiceKey: LKEY }, speakAmounts: 'always' }).speakAmounts, 'always');
     assert.throws(() => validConfig({ lnbits: { url: LNBITS, invoiceKey: LKEY }, speakAmounts: 'sometimes' }), e => e.code === 'invalid-config');
     const svc = service();
     const plain = rawPayments({ config: named, fetchImpl: svc.impl, now: () => NOW }), payments = wrap(plain);
     for (const name of ['payments_received', 'wallet_balance']) {
-        const withheld = await payments.call(name, name === 'payments_received' ? { period: 'today' } : {});
+        const withheld = await payments.call(name, name === 'payments_received' ? { period: 'today' } : {}, { turn: UNNAMED() });
         assert.equal(withheld.status, 'withheld', name); assert.match(withheld.note, /by name/);
     }
     assert.equal(svc.calls.length, 0, 'nothing fetched when withheld');
-    assert.equal((await payments.call('wallet_balance', {}, { addressed: true })).status, 'ok');
-    assert.equal((await payments.call('invoice_status', {})).status, 'ok', 'invoice status is still answered');
+    for (const ctx of [{ addressed: true }, { recognised: true }]) assert.equal((await payments.call('wallet_balance', {}, { turn: UNNAMED(), ...ctx })).status, 'ok', JSON.stringify(ctx));
+    // invoice_status is answered, but without amounts, and an amount filter (a guess to confirm) is refused.
+    const status = await payments.call('invoice_status', {}, { turn: UNNAMED() });
+    assert.equal(status.status, 'ok'); assert.equal(status.amountsWithheld, true); assert.ok(status.results.length);
+    for (const item of status.results) { assert.ok(item.status && item.ref && item.created); for (const key of ['sats', 'gbp', 'usd', 'eur']) assert.ok(!(key in item), key); }
+    for (const args of [{ amount: 12.5, unit: 'gbp' }, { amount: 5000 }]) assert.equal((await payments.call('invoice_status', args, { turn: UNNAMED() })).status, 'withheld', JSON.stringify(args));
+    const full = await payments.call('invoice_status', {}, { turn: TURN() });
+    assert.ok(full.results.some(item => 'sats' in item) && !full.amountsWithheld, 'with her name the amounts are given');
     // The bridge decides "addressed" from the real turn's words, never from the model.
     const { Client } = require('@modelcontextprotocol/sdk/client/index.js');
     const { InMemoryTransport } = require('@modelcontextprotocol/sdk/inMemory.js');
@@ -394,4 +403,40 @@ test('"yesterday" is the calendar day before, even just after the spring clock c
     const many = service({ invoices: Array.from({ length: 200 }, (_, i) => ({ id: `Inv${String(i).padStart(22, '0')}`, status: 'Settled', amount: '0.00001', currency: 'BTC', createdTime: sec(NOW) - 60 - i })) });
     const total = await client(many).call('payments_received', { period: 'today', source: 'btcpay' });
     assert.equal(total.btcpay.incomplete, true); assert.equal(total.total.incomplete, true); assert.match(total.total.note, /At least/);
+});
+
+test('local voice tells "named" amounts only to her name, push-to-talk or a fully recognised clip', async t => {
+    const file = privateConfig(t, { lnbits: { url: LNBITS, invoiceKey: LKEY } });  // speakAmounts defaults to "named"
+    const svc = service();
+    const values = { LOCAL_STT_URL: 'http://stt', LOCAL_TTS_URL: 'http://tts', OLLAMA_URL: 'http://llm', LOCAL_LLM_MODEL: 'test-model', PAYMENTS_CONFIG_PATH: file };
+    const config = (key, fallback) => values[key] || fallback;
+    const wav = Buffer.alloc(44); wav.write('RIFF');
+    let heard, observation, result;
+    const voice = new LocalVoice({ config, payments: createPaymentsSkill({ config, fetchImpl: svc.impl }), speakerRecognition: { analyse: async () => observation },
+        nodeSnapshot: async () => ({}), dockerStatus: async () => ({}), nowPlaying: async () => ({ state: 'idle' }), serverHealth: async () => ({}), fetchImpl: async (url, options) => {
+            if (url.includes('transcriptions')) return Response.json({ text: heard });
+            if (url.includes('/api/chat')) {
+                const body = JSON.parse(options.body);
+                if (body.tools?.some(x => x.function.name === 'wallet_balance')) return Response.json({ message: { content: '', tool_calls: [{ function: { name: 'wallet_balance', arguments: {} } }] } });
+                if (!body.tools) { const last = body.messages.at(-1); if (last.tool_name === 'wallet_balance') result = JSON.parse(last.content); }
+                return Response.json({ message: { content: 'OK.' } });
+            }
+            return new Response(wav);
+        } });
+    const person = (name, uncertain = false) => ({ id: name || 'unknown', name, ...(uncertain ? { uncertain: true } : {}) });
+    const cases = [
+        ["What's the wallet balance?", null, {}, 'withheld', 'no name, no recognised voice'],
+        ["What's the wallet balance?", [person('Sam', true)], {}, 'withheld', 'an uncertain voice'],
+        ["What's the wallet balance?", [person('Sam'), person(null)], {}, 'withheld', 'a recognised voice next to an unknown one'],
+        ["Nodie, what's the wallet balance?", null, {}, 'ok', 'her name'],
+        ["What's the wallet balance?", null, { pushToTalk: true }, 'ok', 'push-to-talk'],
+        ["What's the wallet balance?", [person('Sam')], {}, 'ok', 'the sole speaker, recognised'],
+        ["What's the wallet balance?", [person('Sam'), person('Alex')], {}, 'ok', 'every voice recognised']
+    ];
+    for (const [text, speakers, options, status, label] of cases) {
+        heard = text; observation = speakers ? { state: 'ready', speakers, transcriptAttribution: speakers.length > 1 ? 'multi-speaker' : 'single-speaker' } : undefined;
+        voice.history = []; result = null;
+        await voice.converse(new Uint8Array(200), options);
+        assert.equal(result?.status, status, label);
+    }
 });

@@ -52,7 +52,7 @@ const FIELDS = Object.freeze([
         { key: 'invoiceKey', kind: 'secret', label: 'Invoice/read key (never the admin key)', pattern: LNBITS_KEY, required: true }
     ] },
     { key: 'timeZone', kind: 'text', label: 'Time zone for "today"', maxLength: 64, default: 'Europe/London' },
-    { key: 'speakAmounts', kind: 'enum', label: 'Only tell balances to people she recognises or who say her name', values: ['always', 'named'], default: 'always' },
+    { key: 'speakAmounts', kind: 'enum', label: 'Only tell balances to people she recognises or who say her name', values: ['named', 'always'], default: 'named' },
     // This connection's own remote opt-in (remote hosts still need https).
     { key: 'allowRemote', kind: 'boolean', label: 'Allow a server outside the home network (https only)', default: false }
 ]);
@@ -476,9 +476,19 @@ function createPayments({ config, fetchImpl, lookup, timeoutMs = 4000, now = () 
         if (!ctx.turn || typeof ctx.turn.utterance !== 'string' || !ctx.turn.utterance.trim()) { log('refused', { tool: name, code: 'no-turn' }); return { status: 'unavailable', reason: REASONS['no-turn'], note: NO_GUESS }; }
         try {
             const cfg = settings();
-            const addressed = ctx.addressed === true || saysName(ctx.turn.utterance);
-            if (cfg.speakAmounts === 'named' && AMOUNT_TOOLS.has(name) && !addressed) { log('withheld', { tool: name }); return { status: 'withheld', reason: 'Takings and balances are only given when someone asks by name or is recognised.', note: 'Say you will tell them when they ask you by name. Do not guess amounts.' }; }
+            // Amounts are for someone who used her name or push-to-talk, or whose voice was recognised
+            // (every voice in the clip). The turn's own words are checked for her name too (the bridge has only those).
+            const mayHear = cfg.speakAmounts !== 'named' || ctx.addressed === true || ctx.recognised === true || saysName(ctx.turn.utterance);
+            const WITHHELD = { status: 'withheld', reason: 'Amounts are only given when someone asks by name or is recognised.', note: 'Say you will tell them when they ask you by name. Do not guess amounts.' };
+            if (!mayHear && AMOUNT_TOOLS.has(name)) { log('withheld', { tool: name }); return WITHHELD; }
+            // An amount filter would confirm a guessed amount, so it is refused too.
+            if (!mayHear && Object.hasOwn(args, 'amount')) { log('withheld', { tool: name }); return WITHHELD; }
             const result = await handlers[name]({ ...cfg, checks: new Map() }, args, signal);
+            // invoice_status without amounts: status, time and ref only.
+            if (!mayHear && result.status === 'ok' && Array.isArray(result.results)) {
+                log('withheld', { tool: name });
+                return { ...result, results: result.results.map(({ ref, from, status, detail, created, paid, matched }) => ({ ref, from, status, ...(detail ? { detail } : {}), created, ...(paid ? { paid } : {}), ...(matched ? { matched } : {}) })), amountsWithheld: true, note: 'Amounts are withheld: give the paid or unpaid status only, and say you will tell the amount when they ask you by name.' };
+            }
             log('call', { tool: name, status: result.status });
             return result.status === 'ok' ? result : { ...result, note: NO_GUESS };
         } catch (error) {

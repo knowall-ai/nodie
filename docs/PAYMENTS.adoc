@@ -42,7 +42,7 @@ install -m 600 /dev/null ~/.config/nodie/payments.json
 #   "btcpay": {"url": "http://<btcpay-host>:<port>", "storeId": "<store-id>", "apiKey": "<view-only key>"},
 #   "lnbits": {"url": "http://<lnbits-host>:<port>", "invoiceKey": "<invoice/read key>"},
 #   "timeZone": "Europe/London",
-#   "speakAmounts": "always"
+#   "speakAmounts": "named"
 # }
 ----
 +
@@ -70,18 +70,22 @@ To turn the skill off, unset `PAYMENTS_CONFIG_PATH`, re-run the generator and re
 [[payments-who-hears]]
 === Who hears takings and balances
 
-Nod.ie sits by the shared TV, so a guest, or speech from the TV, could ask "how much came in today?". By default (`"speakAmounts": "always"`) she answers anyone she is listening to. The optional setting *Only tell balances to people she recognises or who say her name* (`"speakAmounts": "named"` in the config file) restricts `payments_received` and `wallet_balance`:
+Nod.ie sits by the shared TV, so a guest, or speech from the TV, could ask "how much came in today?". By default (`"speakAmounts": "named"`, *Only tell amounts to people she recognises or who say her name*) amounts are given only to someone who asked her directly:
 
-* *Local voice:* amounts are given when the current words used her name, when push-to-talk was pressed, or when the speaker's voice was confidently recognised as an enrolled person.
+* *Local voice:* the current words used her name, push-to-talk was pressed, or every voice in the recording was confidently recognised as an enrolled person (a sole recognised speaker counts; one unknown or uncertain voice alongside does not).
 * *Unmute mode:* amounts are given only when the current words used her name. Speaker recognition is not available to the bridge there.
 
-Otherwise nothing is fetched, and she says she will tell them when they ask by name. `invoice_status` is still answered, because it gives a paid or unpaid status rather than a total.
+Otherwise `payments_received` and `wallet_balance` fetch nothing, and she says she will tell them when they ask by name. `invoice_status` is still answered, but with each invoice's status, time and reference only: the amounts are removed, and a search by amount is refused, because a "yes" would confirm a guessed amount.
+
+Set `"speakAmounts": "always"` to answer anyone she is listening to.
+
+In Unmute mode the check needs `lib/audio-gate.js` and `modules/name-variants.js`, which `compose.payments.yml` mounts from outside `unmute-service`. If those files are missing (for example, `unmute-service` was copied on its own), her name is never detected and every amount is withheld. It fails closed.
 
 In Unmute mode every call, whatever this setting, also needs a fresh genuine user turn. That turn is the real transcribed utterance from the last 30 seconds, which `home_assistant_context.py` publishes from chat history; the model never supplies it. A tool call without one returns nothing.
 
 === How keys are checked
 
-Keys are checked before any data is read, and the result is kept for ten minutes. If a check fails, that source answers "refused" and no invoice data is fetched.
+Keys are checked before any data is read. In local voice the result is kept for ten minutes; the Unmute bridge checks again in each new process. If a check fails, that source answers "refused" and no invoice data is fetched.
 
 * *BTCPay:* `GET /api/v1/api-keys/current` returns the key's own permissions. Every permission must be in the view-only allow-list above, and `canviewinvoices` must cover the configured store (or all stores). The key in that reply is discarded.
 * *LNbits:* `GET /api/v1/wallet` works with either key, but LNbits adds the wallet `id` only when the admin key is used. A reply that includes `id` is therefore refused as `admin-key`. A config file containing an `adminKey` field is rejected outright.
