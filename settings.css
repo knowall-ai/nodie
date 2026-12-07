@@ -34,7 +34,7 @@ p { color: var(--muted); }
 .setting-label { flex: 1; min-width: 0; }
 .setting-label p { margin: 0; font-size: 12px; }
 input, select, button { font: inherit; }
-input[type='text'], input[type='url'], select {
+input[type='text'], input[type='url'], input[type='password'], select {
     width: 240px; max-width: 100%; padding: 10px 12px; border: 1px solid #bda17b;
     border-radius: 9px; background: #fff; color: var(--ink);
 }
@@ -109,6 +109,9 @@ dialog.choice h2 { margin: 0 0 10px; line-height: 1.35; }
 #toast[data-kind='error'] { background: #9f291b; color: #fff; }
 #toast[hidden] { display: none; }
 #updates > div:first-child { border-top: 0; margin-top: 0; padding-top: 0; }
+
+/* Memory connection (desktop only). */
+.brain-actions { display: flex; flex-wrap: wrap; gap: 10px; }
 
 /* Memory (read-only): how much Nodie remembers, by kind; names and search on the desktop only. */
 .memory-status { font-weight: 600; color: var(--ink); }
