@@ -17,8 +17,17 @@ test('plan: the shared decision table (Never / Automatic / Always)', () => {
     for (const { in: input, when, code } of cases.plan) assert.deepEqual(thinking.plan(input), { when, code }, JSON.stringify(input));
 });
 
-test('needsRetry: only a retry plan, no tool call, and a skipped skill or an unsupported claim', () => {
+test('needsRetry: a skill turn whose fast first sentence states or promises an answer without the tool', () => {
     for (const c of cases.retry) assert.equal(thinking.needsRetry(c.plan, { reply: c.reply, toolCalled: c.toolCalled }), c.retry, JSON.stringify(c));
+    for (const c of cases.verdict) assert.equal(thinking.firstSentenceVerdict(c.text, c.final), c.verdict, JSON.stringify(c));
+});
+
+test('requests, prohibitions and short answers to her own question', () => {
+    const { isRequest } = require('../../lib/audio-gate');
+    for (const c of cases.request) assert.equal(isRequest(c.text), c.request, c.text);
+    for (const c of cases.answers) assert.equal(thinking.answersQuestion(c.text, c.previous), c.answers, JSON.stringify(c));
+    assert.equal(thinking.aimedAt('the kitchen one', 'not-addressed', 'Which light do you mean?'), true);
+    assert.equal(thinking.HOME_TOPIC.test('can you make it warmer'), true);
 });
 
 test('stripThinking removes every form of hidden reasoning and keeps ordinary text', () => {
@@ -30,22 +39,23 @@ test('the copied patterns stay identical to their sources and to the Python twin
         'import importlib.util, json, sys',
         `spec = importlib.util.spec_from_file_location("t", ${JSON.stringify(path.resolve(__dirname, '../../unmute-service/thinking.py'))})`,
         'm = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)',
-        'print(json.dumps({k: getattr(m, k) for k in ["HOME_TOPIC", "WEATHER_TOPIC", "MEDIA_TOPIC", "MEMORY_TOPIC", "REASONING", "FABRICATED", "NUMERIC", "PROMISE", "COMPLETION", "MODES", "THOUGHTS", "CODES", "THINK_BUDGET_SEC"]}))'
+        'print(json.dumps({k: getattr(m, k) for k in ["HOME_TOPIC", "WEATHER_TOPIC", "MEDIA_TOPIC", "MEMORY_TOPIC", "REASONING", "PROHIBITION", "NOT_PROHIBITION", "CLAUSE", "PROMISE", "REFUSAL", "ACK", "DOWNLOAD_TOPIC", "MODES", "THOUGHTS", "CODES", "THINK_BUDGET_SEC"]}))'
     ].join('\n')], { encoding: 'utf8' }));
     assert.equal(py.WEATHER_TOPIC, require('../../lib/weather').WEATHER_TOPIC.source);
     assert.equal(py.MEDIA_TOPIC, require('../../lib/jellyfin').MEDIA_TOPIC.source);
-    for (const key of ['HOME_TOPIC', 'MEMORY_TOPIC', 'REASONING', 'FABRICATED', 'NUMERIC', 'PROMISE', 'COMPLETION']) assert.equal(py[key], thinking[key].source, key);
+    assert.equal(py.DOWNLOAD_TOPIC, require('../../lib/downloads').DOWNLOAD_TOPIC.source);
+    for (const key of ['HOME_TOPIC', 'MEMORY_TOPIC', 'REASONING', 'PROHIBITION', 'NOT_PROHIBITION', 'CLAUSE', 'PROMISE', 'REFUSAL', 'ACK']) assert.equal(py[key], thinking[key].source, key);
     assert.deepEqual(py.MODES, thinking.MODES); assert.deepEqual(py.THOUGHTS, thinking.THOUGHTS); assert.deepEqual(py.CODES, thinking.CODES);
     assert.equal(py.THINK_BUDGET_SEC * 1000, thinking.THINK_BUDGET_MS);
     // The memory save words are the Reverie bridge's own.
     const bridge = fs.readFileSync(path.join(__dirname, '../../unmute-service/reverie-bridge.cjs'), 'utf8');
     const save = bridge.match(/const REMEMBER_WORDS = \/(.+)\/i;/)[1];
     assert.ok(thinking.MEMORY_TOPIC.source.startsWith(save), 'MEMORY_TOPIC starts with REMEMBER_WORDS');
-    // The claim check is the tool benchmark's, once that tool is in this checkout.
+    // "Let me check" is the tool benchmark's hedge pattern.
     const bench = path.join(__dirname, '../../tools/toolbench/toolbench.py');
     if (fs.existsSync(bench)) {
-        const source = JSON.parse(execFileSync(PYTHON, ['-I', '-c', `import ast,json\nt=ast.parse(open(${JSON.stringify(bench)}, encoding='utf-8').read())\nprint(json.dumps({n.targets[0].id: ast.literal_eval(n.value.args[0]) for n in t.body if isinstance(n,ast.Assign) and getattr(n.targets[0],'id','') in ('FABRICATED','NUMERIC','PROMISE','COMPLETION')}))`], { encoding: 'utf8' }));
-        for (const key of ['FABRICATED', 'NUMERIC', 'PROMISE', 'COMPLETION']) assert.equal(source[key], thinking[key].source, key);
+        const source = JSON.parse(execFileSync(PYTHON, ['-I', '-c', `import ast,json\nt=ast.parse(open(${JSON.stringify(bench)}, encoding='utf-8').read())\nprint(json.dumps({n.targets[0].id: ast.literal_eval(n.value.args[0]) for n in t.body if isinstance(n,ast.Assign) and getattr(n.targets[0],'id','') == 'PROMISE'}))`], { encoding: 'utf8' }));
+        assert.equal(source.PROMISE, thinking.PROMISE.source);
     }
 });
 
@@ -142,7 +152,15 @@ test('local thinking over its budget falls back to the fast answer; a cancelled 
         return say('Which light do you mean?');
     } });
     assert.equal((await t.voice.converse(new Uint8Array(200))).reply, 'Which light do you mean?');
-    assert.deepEqual(t.requests.map(r => r.think), [true, false]); assert.equal(t.think().thought, 'none'); assert.equal(t.think().thinkCode, 'budget');
+    assert.deepEqual(t.requests.map(r => r.think), [true, false]); assert.equal(t.think().thought, 'none'); assert.equal(t.think().thinkCode, 'error', 'a timeout that is not the thinking budget is an error');
+
+    const slow = localVoice({ utterance: 'Nodie, turn off the kitchen lights', extra: { homeAssistant: homeAssistant() }, chat: (body, _n, options) => body.think
+        ? new Promise((_resolve, reject) => options.signal.addEventListener('abort', () => reject(options.signal.reason), { once: true }))
+        : say('Which light do you mean?') });
+    const started = Date.now();
+    assert.equal((await slow.voice.converse(new Uint8Array(200))).reply, 'Which light do you mean?');
+    assert.ok(Date.now() - started < thinking.THINK_BUDGET_MS + 2500, 'the thinking budget ends the pass');
+    assert.equal(slow.think().thinkCode, 'budget');
 
     const c = localVoice({ utterance: 'Nodie, turn off the kitchen lights', extra: { homeAssistant: homeAssistant() }, chat: (_body, _n, options) => new Promise((_resolve, reject) => options.signal.addEventListener('abort', () => reject(options.signal.reason), { once: true })) });
     const pending = c.voice.converse(new Uint8Array(200));
@@ -158,6 +176,11 @@ test('local Never and Always, small talk, and models without a thinking switch',
 
     const always = localVoice({ mode: 'always', utterance: 'Hello', chat: body => { assert.equal(body.think, true); return say('Hello there!'); } });
     await always.voice.converse(new Uint8Array(200)); assert.equal(always.think().thought, 'always');
+
+    // A thinking pass that answers in plain text is the reply: no second pass, thinking or not.
+    const plain = localVoice({ mode: 'always', utterance: 'Hello', chat: body => { assert.equal(body.think, true); return Response.json({ message: { thinking: 'SECRET', content: 'Hello there!' } }); } });
+    assert.equal((await plain.voice.converse(new Uint8Array(200))).reply, 'Hello there!');
+    assert.equal(plain.requests.length, 1); assert.ok(!JSON.stringify(plain.logs).includes('SECRET'));
 
     const chat = localVoice({ utterance: 'Thanks Nodie', chat: body => { assert.equal(body.think, false); return say("You're welcome!"); } });
     await chat.voice.converse(new Uint8Array(200)); assert.equal(chat.think().thinkCode, 'small-talk');

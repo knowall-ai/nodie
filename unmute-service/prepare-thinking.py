@@ -3,11 +3,13 @@
 
   llm_utils.py      VLLMStream.chat_completion becomes _nodie_completion(messages, think=False), which sends
                     reasoning_effort 'low' when think is set and 'none' otherwise; the new chat_completion
-                    asks thinking.think_stream() when to think, and strips any hidden reasoning.
+                    asks thinking.think_stream() when to think, and strips any hidden reasoning. A reply
+                    to a tool result never thinks and is offered no write tool (thinking.WRITE_TOOLS).
   events            session.update accepts nodie_think: 'never' | 'auto' | 'always'.
   unmute_handler    keeps the session's choice, and hands each reply's request the choice (never on
-                    proactive curiosity turns), the audio gate's address kind and a code-only report that
-                    ends up in the turn's nodie.turn event (thought, think_code).
+                    proactive curiosity turns), whether it answers a tool result (_is_tool_response, read
+                    before the handler resets it), the audio gate's address kind and a code-only report
+                    that ends up in the turn's nodie.turn event (thought, think_code).
 Run by prepare-backend.py after prepare-audio-gate.py; rerun prepare-backend.py rather than this script.
 """
 import ast
@@ -40,10 +42,14 @@ raw.args.kwonlyargs.append(ast.arg(arg='think'))
 raw.args.kw_defaults.append(ast.Constant(False))
 stream_cls.body.append(ast.parse('''
 def chat_completion(self, messages):
-    from unmute.thinking import think_stream
+    from unmute.thinking import after_tool, read_only_tools, think_stream
+    follow_up = after_tool(messages, getattr(self, 'nodie_after_tool', None))
+    if follow_up and self.tools:
+        self.tools = read_only_tools(self.tools) or None
     return think_stream(self._nodie_completion, messages, mode=getattr(self, 'nodie_think', None),
                         tools=getattr(self, 'tools', None), address=getattr(self, 'nodie_address', None),
-                        model=getattr(self, 'model', None), report=getattr(self, 'nodie_report', None))
+                        model=getattr(self, 'model', None), report=getattr(self, 'nodie_report', None),
+                        follow_up=follow_up)
 ''').body[0])
 ast.fix_missing_locations(llm)
 
@@ -86,8 +92,12 @@ parent, index = found[0]
 parent.body[index + 1:index + 1] = ast.parse(
     ("llm.nodie_think = 'never' if curiosity else getattr(self, '_nodie_think', None)\n" if curiosity
      else "llm.nodie_think = getattr(self, '_nodie_think', None)\n")
+    + 'llm.nodie_after_tool = self._nodie_after_tool\n'
     + 'llm.nodie_address = self._nodie_gate.address_kind()\n'
     + 'llm.nodie_report = self._nodie_gate.thought\n').body
+# Read before the handler's own "if self._is_tool_response: ... = False" at the top of the method.
+first = 1 if response.body and isinstance(response.body[0], ast.Expr) and isinstance(response.body[0].value, ast.Constant) else 0
+response.body[first:first] = ast.parse("self._nodie_after_tool = bool(getattr(self, '_is_tool_response', False))").body
 method('update_session').body += ast.parse('if session.nodie_think is not None:\n    self._nodie_think = session.nodie_think').body
 ast.fix_missing_locations(tree)
 

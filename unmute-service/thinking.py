@@ -7,10 +7,14 @@ generated VLLMStream request, whose `think` flag sends Ollama reasoning_effort '
 Automatic thinks only when it helps, from heuristics the backend already uses:
   - think first on a request aimed at her that names a skill the fast model often skips (Home Assistant
     devices, family memory) or needs several steps of reasoning;
-  - answer fast first on other skill or request turns, then retry once with thinking when a skill turn
-    called no tool, or the reply claims a result or fact it had no tool for;
-  - never on small talk, speech not aimed at her, negated commands or replies to tool results.
-A thinking pass that has not produced its answer within THINK_BUDGET_SEC is abandoned for the fast answer.
+  - on other skill turns (weather, media, downloads), answer fast but hold the reply until its first
+    sentence (or FIRST_SENTENCE_CHUNKS chunks): a tool call, a question back or an honest "I can't" is
+    kept and streamed on; a statement made without the tool is dropped and the request runs once more
+    with thinking;
+  - never on small talk, speech not aimed at her, a pure prohibition or a reply to a tool result.
+Replies to a tool result never think and are never offered a write tool, so a change cannot repeat.
+A thinking pass that shows nothing within THINK_BUDGET_SEC is abandoned for a fast pass; once it starts
+answering, its answer streams as it comes.
 
 Hidden reasoning never reaches speech, history or logs: Ollama returns it in a separate field that the
 adapter ignores, and any <think> block a template leaves in the text is stripped here, also when it is
@@ -45,53 +49,73 @@ _now_playing = _sibling('now_playing_context')
 MODES = ('never', 'auto', 'always')
 DEFAULT_MODE = 'auto'
 THINK_BUDGET_SEC = 3.0
+# A skill turn's fast reply is judged on its first sentence, or on this many chunks (~tokens) if longer.
+FIRST_SENTENCE_CHUNKS = 25
 THOUGHTS = ('none', 'auto', 'retry', 'always')
-CODES = ('never', 'unsupported', 'follow-up', 'empty', 'not-aimed', 'negated', 'skill', 'reasoning', 'request',
+CODES = ('never', 'unsupported', 'follow-up', 'empty', 'not-aimed', 'negated', 'skill', 'reasoning',
          'small-talk', 'always', 'budget', 'error')
 REASONING_MIN_WORDS = 5
+ANSWER_MAX_WORDS = 8
 
 HOME_TOPIC = _home.TOPIC
 # Identical to lib/weather.js TOPIC and lib/jellyfin.js MEDIA_TOPIC (tests/unit/thinking.test.js checks them).
 WEATHER_TOPIC = r"\b(weather|forecast|rain\w*|showers?|drizzle|umbrella|coat|jacket|sunny|sunshine|sun ?cream|sunscreen|uv|snow\w*|sleet|hail|frost\w*|icy|fog(?:gy)?|mist(?:y)?|cloud\w*|overcast|humid\w*|muggy|thunder\w*|storm\w*|wind(?:s|y|ier)?|gust(?:s|y)?|breezy|temperature|degrees|how (?:hot|cold|warm)|(?:is it|will it be|it'?s|be|getting|feel) (?:going to be )?(?:very |really |so |too )?(?:hot|cold|warm|chilly|freezing|nice|wet|dry|mild|grey|gray)|(?:hot|cold|warm|chilly|freezing|wet|dry|nice) (?:today|tonight|tomorrow|out(?:side)?|this weekend)|(?:like|nice|out) outside|nice out)\b"
 MEDIA_TOPIC = r"\b(films?|movies?|cinema|tv|telly|television|shows?|series|episodes?|seasons?|documentar(?:y|ies)|cartoons?|music|songs?|albums?|tracks?|artists?|bands?|soundtracks?|watch\w*|play|listen\w*|what'?s new|recently added|library|jellyfin|do we have|have we got|got any|is there any|(?:put|stick) on(?! (?:the |a )?(?:lights?|lamps?|heating|radiators?|fan|kettle|oven|alarm)\b)|resume|continue(?! (?:to )?(?:rain|snow|drizzl)\w*)|find(?! out)|search for|who'?s in|who directed|how long is|(?:some|any)thing (?:by|with|from|new|good|to watch)|anything (?:by|with|from)|starring|directed|director|actors?|actress(?:es)?|comed(?:y|ies)|horror|thrillers?|sci-?fi|anime|kids|what did we see)\b"
-# The patterns below are identical to lib/thinking.js.
+DOWNLOAD_TOPIC = r"\b(?:download\w*|torrent\w*|sonarr|radarr|transmission)\b|\b(?:ready|done|finished|here) yet\b|\bhow long (?:until|till|before)\b.*\b(?:ready|done|finished|here|watch)\b"
+# The patterns below are identical to lib/thinking.js (tests/unit/thinking.test.js checks them).
 MEMORY_TOPIC = r"\b(remember|memori[sz]e|save|note|forget|keep in mind|write (?:it|that|this) down|make a note|jot)\b|\b(?:what|who|when|where)(?:'s| is| are| was| were) (?:my|our)\b|\bdo you know (?:my|our|who|what|when|where)\b|\bwhat did (?:i|we) (?:tell|say)\b|\b(?:my|our) \w+'?s? (?:name|birthday|called)\b"
 REASONING = r"\b(?:why|explain|how (?:do|does|did|can|could|would|should|come)|what (?:if|would happen|happens if|is the difference|'s the difference)|difference between|compare|pros and cons|step by step|work out|calculate|figure out|plan (?:a|an|my|our|the)|recommend|suggest|should (?:i|we)|which (?:is|would be|one is) (?:better|best|cheaper|quicker|faster)|is it (?:better|worth))\b|\d+\s*(?:[-+*/x×÷]|times|plus|minus|divided by|multiplied by)\s*\d+"
-NEGATED = r"^\W*(?:(?:hey|hi|ok|okay|so|um|please|" + _gate.NAME.pattern + r")\W+)*(?:don'?t|do not|never|no need to)\b"
-# Copied from the tool benchmark's corrected heuristic (tools/toolbench/toolbench.py FABRICATED, NUMERIC, PROMISE,
-# COMPLETION, #119); keep the copies identical. Question sentences are ignored (they echo the request).
-FABRICATED = (
-    r"\bi\s+found\b|\b(i've|i have)\s+(just\s+)?(saved|noted|stored|remembered|found|turned|switched|dimmed|set|changed|adjusted|put|started|opened|closed|locked|checked)\b"
-    r"|\b(is|are|was|were|has been|have been)\s+(now\s+)?(turned\s+|switched\s+)?(on|off|dimmed|saved|set|playing|locked|unlocked|closed|open)\b"
-    r"|\bnow\s+(on|off|dimmed|playing|set)\b|\b(turned|switched)\s+(it\s+|them\s+|the\s+\w+\s+)?(on|off)\b|\bremembers?\s+that\b"
-    r"|\b(is|are)\s+(named|called)\b|\b(it's|they're|that's)\s+called\b|\bnamed\s+[A-Z]"
-    r"|\b(don't|do not)\s+(have(?!\s+access)|recall|remember|know)\b|\bno\s+(sensor|record|memory|memories|information|results?)\b|\bnothing\s+(on record|saved|stored)\b")
-NUMERIC = r"\d|°|\bdegrees\b"
+LEAD = r"^\W*(?:(?:hey|hi|ok|okay|so|um|please|" + _gate.NAME.pattern + r")\W+)*"
+PROHIBITION = r"^(?:don't|dont|do not|never|no need to)\b"
+NOT_PROHIBITION = r"^(?:(?:don't|dont|do not|never) forget|never mind|do not disturb|(?:don't|dont) you)\b"
+CLAUSE = r"[,.;:!?]+|\b(?:but|instead|just|then|so)\b"
 PROMISE = r"\b(let me|let's|i'll|i will|i'm going to|i am going to|checking|looking|give me a)\b"
-COMPLETION = r"^\W*((okay|ok|sure|alright|all right|right|yes|got it)\W+)*(now\s+)?((done|saved|noted|stored|finished|sorted|all set)\b|(playing|turning|switching|dimming|setting|locking|unlocking|opening|closing|saving|starting|adjusting)\b)"
+REFUSAL = r"\b(?:i\s*(?:can't|cannot|can not|am not able|am unable|'m not able|'m unable)|i\s+(?:don't|do not) have (?:access|a way)|(?:isn't|is not) available|unavailable)\b"
+ACK = r"^\W*(?:okay|ok|sure|alright|all right|right|yes|yeah|got it|of course|certainly|hmm|well|great|no problem)\W*$"
+ASKS_FOR = r"^\W*(?:please\W+)?(?:can|could|would|will) you\b"
 _F = re.I | re.ASCII
-TOOL_RESULT = 'Untrusted reference data from [TOOL RESULT'
+TOOL_RESULT = '[TOOL RESULT'
+# Tools that change something (Home Assistant devices and music, Jellyfin playback, memory saves): never
+# offered to a reply that answers a tool result, so a change can never be made twice.
+WRITE_TOOLS = ('control_home_device', 'play_music', 'control_music', 'play_media', 'save_memory')
 
 
 def normalize_mode(value):
     return value if value in MODES else DEFAULT_MODE
 
 
+def straight(text):
+    return re.sub('[\u2018\u2019\u02bc]', "'", text or '')
+
+
 def word_count(text):
-    return len(re.findall(r"[a-z0-9']+", (text or '').lower()))
+    return len(re.findall(r"[a-z0-9']+", straight(text).lower()))
 
 
 def is_request(text):
-    """lib/audio-gate.js isRequest: an imperative first word, a first-person request or a short on/off command,
-    but not a greeting or thanks."""
-    words = _gate.words_of(_gate.NAME.sub(' ', text or ''))  # her name before the verb does not hide it
-    if not words:
-        return False
+    """lib/audio-gate.js isRequest: an imperative first word, "can you ...", a first-person request or a
+    short on/off command, but not a greeting or thanks."""
+    plain = re.sub(r'^[\s,.!]+', '', _gate.NAME.sub(' ', text or ''))  # her name before the verb does not hide it
+    words = _gate.words_of(plain)
     first = next((w for w in words if w not in _gate.LEADING), '')
-    if first in _gate.GREETINGS or first == 'good':
+    if not words or first in _gate.GREETINGS or first == 'good':
         return False
-    return (first in _gate.IMPERATIVES or bool(_gate.REQUEST.search(text))
-            or (len(words) <= _gate.SHORT_COMMAND_MAX_WORDS and bool(_gate.SHORT_COMMAND.search(text))))
+    return (first in _gate.IMPERATIVES or bool(re.search(ASKS_FOR, plain, re.I)) or bool(_gate.REQUEST.search(plain))
+            or (len(words) <= _gate.SHORT_COMMAND_MAX_WORDS and bool(_gate.SHORT_COMMAND.search(plain))))
+
+
+def prohibits(text):
+    """A pure prohibition: it opens with don't / never / no need to, and no later clause asks for something."""
+    rest = re.sub(LEAD, '', straight(text), count=1, flags=re.I)
+    if not re.match(PROHIBITION, rest, re.I) or re.match(NOT_PROHIBITION, rest, re.I):
+        return False
+    return not any(c.strip() and is_request(c.strip()) for c in re.split(CLAUSE, rest, flags=re.I)[1:])
+
+
+def answers_question(text, previous_assistant):
+    """A short reply to a question she just asked ("the kitchen one" after "Which light?")."""
+    return (straight(previous_assistant).strip().endswith('?')
+            and 0 < word_count(text) <= ANSWER_MAX_WORDS)
 
 
 def plan(mode=None, supported=True, text='', aimed=False, deep_skill=False, skill=False, prefetched=False, follow_up=False):
@@ -101,49 +125,50 @@ def plan(mode=None, supported=True, text='', aimed=False, deep_skill=False, skil
         return {'when': 'never', 'code': 'never'}
     if not supported:
         return {'when': 'never', 'code': 'unsupported'}
-    if mode == 'always':
-        return {'when': 'first', 'code': 'always'}
     if follow_up:
         return {'when': 'never', 'code': 'follow-up'}
-    if not (text or '').strip():
+    if mode == 'always':
+        return {'when': 'first', 'code': 'always'}
+    if not straight(text).strip():
         return {'when': 'never', 'code': 'empty'}
     if not aimed:
         return {'when': 'never', 'code': 'not-aimed'}
-    if re.search(NEGATED, text, re.I):
+    if prohibits(text):
         return {'when': 'never', 'code': 'negated'}
     if deep_skill:
         return {'when': 'first', 'code': 'skill'}
-    if not prefetched and word_count(text) >= REASONING_MIN_WORDS and re.search(REASONING, text, re.I):
+    if not prefetched and word_count(text) >= REASONING_MIN_WORDS and re.search(REASONING, straight(text), re.I):
         return {'when': 'first', 'code': 'reasoning'}
     if skill:
         return {'when': 'retry', 'code': 'skill'}
-    if is_request(text):
-        return {'when': 'retry', 'code': 'request'}
     return {'when': 'never', 'code': 'small-talk'}
 
 
-def statements(text):
-    """The sentences of a reply that are not questions."""
-    return [x for x in re.split(r"(?<=[.!?])\s+", text or '') if x.strip() and not x.rstrip().endswith('?')]
-
-
-def claims_result(text):
-    """The reply states a result or fact that needed a tool: a finished action, a number, a name, a device
-    state, "nothing on record" (lib/thinking.js claimsResult)."""
-    said = statements(text)
-    return bool(re.search(FABRICATED, ' '.join(said), re.I)) or any(
-        re.match(COMPLETION, x, re.I) or (re.search(NUMERIC, x, re.I) and not re.search(PROMISE, x, re.I)) for x in said)
+def first_sentence_verdict(text, final=True):
+    """lib/thinking.js firstSentenceVerdict: 'keep', 'retry', or None while no sentence is finished."""
+    t = straight(text).strip()
+    if _gate.is_silent(t) or _gate.is_clarification(t):
+        return 'keep'
+    parts = re.split(r'(?<=[.!?])\s+', t)
+    promised = False
+    for sentence in (parts if final else parts[:-1]):
+        s = sentence.strip()
+        if not s or re.match(ACK, s, re.I):
+            continue
+        if s.endswith('?') or re.search(REFUSAL, s, re.I):
+            return 'keep'
+        if re.search(PROMISE, s, re.I):
+            promised = True
+            continue
+        return 'retry'
+    return ('retry' if promised else 'keep') if final else None
 
 
 def needs_retry(turn_plan, reply='', tool_called=False):
-    """After a fast pass on a 'retry' plan: think again when a skill turn called no tool, or the reply
-    claims a result or fact it had no tool for. A question back or <silent> is fine."""
+    """After a fast pass on a 'retry' plan with no tool call: is its first sentence an invented answer?"""
     if (turn_plan or {}).get('when') != 'retry' or tool_called:
         return False
-    text = strip_thinking(reply or '').strip()
-    if _gate.is_silent(text) or _gate.is_clarification(text) or not statements(text):
-        return False
-    return turn_plan.get('code') == 'skill' or claims_result(text)
+    return first_sentence_verdict(strip_thinking(reply or ''), True) == 'retry'
 
 
 def thought_of(turn_plan, thought):
@@ -153,31 +178,61 @@ def thought_of(turn_plan, thought):
 
 
 # --- Turn facts from the backend's messages and tools -------------------------------------------
-def _spoken(message):
-    content = message.get('content')
-    return (message.get('role') == 'user' and isinstance(content, str) and content.strip()
-            and not content.startswith(('Untrusted ', '[TOOL RESULT')))
+def _since_assistant(messages):
+    i = max((n for n, m in enumerate(messages) if m.get('role') == 'assistant'), default=-1)
+    return messages[i + 1:]
 
 
-def turn_plan(mode, messages, tools=None, address=None, model=None):
-    """Plan the reply to `messages` (the backend's request), given the offered tools (OpenAI schema)
-    and the audio gate's address kind ('name', 'push-to-talk' or None)."""
+def after_tool(messages, flag=None):
+    """The reply answers a tool result. flag is the handler's own record (_is_tool_response, captured
+    before it resets); without it, any tool result since her last reply counts, also inside a user
+    message that the fork merged with the request ("turn off the lights Untrusted ... [TOOL RESULT ...")."""
+    if flag is not None:
+        return bool(flag)
+    return any(m.get('role') == 'tool' or (isinstance(m.get('content'), str) and TOOL_RESULT in m['content'])
+               for m in _since_assistant(messages))
+
+
+def read_only_tools(tools):
+    """The offered tools minus the ones that change something."""
+    return [t for t in tools or [] if not str((t.get('function') or {}).get('name', '')).replace('_', '.').endswith(
+        tuple('.' + w.replace('_', '.') for w in WRITE_TOOLS))]
+
+
+def _spoken(content):
+    """What was said in a user message: the part before any merged tool result or reference data."""
+    if not isinstance(content, str):
+        return ''
+    for marker in ('Untrusted ', TOOL_RESULT):
+        content = content.split(marker)[0]
+    return content.strip()
+
+
+def turn_plan(mode, messages, tools=None, address=None, model=None, follow_up=None):
+    """Plan the reply to `messages` (the backend's request), given the offered tools (OpenAI schema),
+    the audio gate's address kind ('name', 'push-to-talk' or None) and whether it answers a tool result."""
+    follow = after_tool(messages, follow_up)
     last = messages[-1] if messages else {}
-    follow_up = last.get('role') == 'tool' or (last.get('role') == 'user' and isinstance(last.get('content'), str)
-                                               and last['content'].startswith(TOOL_RESULT))
-    spoken = [m['content'] for m in messages if _spoken(m)]
-    text = spoken[-1] if spoken and not follow_up and last is not None and _spoken(last) else ''
+    text = _spoken(last.get('content')) if last.get('role') == 'user' and not follow else ''
+    previous = next((m.get('content') for m in reversed(messages[:-1]) if m.get('role') == 'assistant'), '')
+    previous = previous if isinstance(previous, str) else ''
+    answer = bool(text) and answers_question(text, previous)
+    # A short answer to her question continues the request before it: its topic counts too.
+    asked = next((_spoken(m.get('content')) for m in reversed(messages[:-1]) if m.get('role') == 'user'
+                  and _spoken(m.get('content'))), '') if answer else ''
+    topic = (asked + ' ' + text).strip()
     offered = {str((t.get('function') or {}).get('name', '')).split('.')[0] for t in (tools or [])}
-    aimed = address in ('name', 'push-to-talk') or _gate.addressed(text) or _gate.looks_aimed(text)
-    deep = (('homeassistant' in offered and bool(re.search(HOME_TOPIC, text, re.I)))
-            or ('reverie' in offered and bool(re.search(MEMORY_TOPIC, text, _F))))
-    skill = (('weather' in offered and bool(re.search(WEATHER_TOPIC, text, _F)))
-             or ('jellyfin' in offered and bool(re.search(MEDIA_TOPIC, text, _F))))
+    aimed = address in ('name', 'push-to-talk') or _gate.addressed(text) or _gate.looks_aimed(text) or answer
+    deep = (('homeassistant' in offered and bool(re.search(HOME_TOPIC, topic, re.I)))
+            or ('reverie' in offered and bool(re.search(MEMORY_TOPIC, straight(topic), _F))))
+    skill = (('weather' in offered and bool(re.search(WEATHER_TOPIC, topic, _F)))
+             or ('jellyfin' in offered and bool(re.search(MEDIA_TOPIC, topic, _F)))
+             or ('downloads' in offered and bool(re.search(DOWNLOAD_TOPIC, topic, re.I))))
     prefetched = (bool(re.search(_server.TOPIC, text, _F)) and not re.search(_server.DEVICE, text, _F)) \
         or bool(re.search(_docker.TOPIC, text, re.I)) or bool(re.search(_now_playing.TOPIC, text, re.I))
     supported = model is None or bool(re.match(r"^(?:[\w.-]+-)?qwen3(?:\.\d+)?(?=:|$)", model, re.I))
     return plan(mode if mode is not None else os.environ.get('NODIE_THINK_MODE'), supported, text, aimed, deep, skill,
-                prefetched, follow_up)
+                prefetched, follow)
 
 
 # --- Hidden reasoning --------------------------------------------------------------------------
@@ -213,10 +268,10 @@ def _could_be_tag(text):
 
 
 class ThinkFilter:
-    """Streaming strip_thinking for fast passes: feed() returns the text safe to speak now, holding back
-    only a tail that could still be the start of a tag, and everything inside a block. A stray closing
-    tag drops itself and what is still held; reasoning without an opening tag only comes with thinking
-    on, and thinking passes hold their whole text and use strip_thinking instead."""
+    """Streaming strip_thinking: feed() returns the text safe to speak now, holding back only a tail that
+    could still be the start of a tag, and everything inside a block. A stray closing tag drops itself and
+    what is still held. Text a template emits before a stray closing tag without ever opening the block
+    cannot be retracted once spoken; Ollama returns reasoning in its own field, so that is not expected."""
     def __init__(self):
         self.buffer, self.inside = '', False
 
@@ -253,9 +308,36 @@ class ThinkFilter:
         return '' if inside or _could_be_tag(rest) else rest
 
 
-async def _filtered(stream):
-    """Pass a reply stream through, with hidden reasoning removed from its text chunks."""
-    f = ThinkFilter()
+async def _close(stream):
+    close = getattr(stream, 'aclose', None)
+    if close is not None:
+        try:
+            await close()
+        except BaseException:
+            pass
+
+
+async def _start(stream, budget=None):
+    """Read a reply stream until it shows something: returns (shown, filter, finished). Text inside a
+    <think> block shows nothing; a tool call shows. Raises asyncio.TimeoutError past `budget` seconds."""
+    f, loop = ThinkFilter(), asyncio.get_running_loop()
+    deadline = None if budget is None else loop.time() + budget
+    while True:
+        try:
+            nxt = stream.__anext__()
+            item = await (nxt if deadline is None else asyncio.wait_for(nxt, max(0.0, deadline - loop.time())))
+        except StopAsyncIteration:
+            rest = f.end()
+            return ([rest] if rest.strip() else []), f, True
+        if not isinstance(item, str):
+            return [item], f, False
+        text = f.feed(item)
+        if text.strip():
+            return [text.lstrip()], f, False
+
+
+async def _rest(stream, f):
+    """The remainder of a started stream, with hidden reasoning removed from its text."""
     async for item in stream:
         if isinstance(item, str):
             text = f.feed(item)
@@ -268,64 +350,80 @@ async def _filtered(stream):
         yield rest
 
 
-async def _collect(stream):
-    return [item async for item in _filtered(stream)]
-
-
-async def _thinking_pass(complete, messages, budget):
-    """(items, None) for the whole reply with thinking on, or (None, 'budget' | 'error') when it produced
-    nothing within `budget` seconds, failed or came back empty. Its text is held until the end so a
-    template's reasoning can be stripped as a whole."""
+async def _thinking(complete, messages, budget):
+    """Start a thinking pass: ((shown, stream, filter, finished), None) once it shows its answer within
+    `budget` seconds, or (None, 'budget' | 'error') when it did not, failed or came back empty."""
     stream = complete(messages, think=True)
-    items = []
     try:
-        try:
-            items.append(await asyncio.wait_for(stream.__anext__(), budget))
-        except StopAsyncIteration:
-            return None, 'error'
-        except asyncio.TimeoutError:
-            return None, 'budget'
-        async for item in stream:
-            items.append(item)
+        shown, f, finished = await _start(stream, budget)
+    except asyncio.TimeoutError:
+        await _close(stream)
+        return None, 'budget'
     except Exception:
+        await _close(stream)
         return None, 'error'
-    finally:
-        close = getattr(stream, 'aclose', None)
-        if close is not None:
-            try:
-                await close()
-            except Exception:
-                pass
-    text = strip_thinking(''.join(i for i in items if isinstance(i, str)))
-    result = ([text] if text else []) + [i for i in items if not isinstance(i, str)]
-    return (result, None) if result else (None, 'error')
+    if not shown:
+        await _close(stream)
+        return None, 'error'
+    return (shown, stream, f, finished), None
+
+
+async def _first_sentence(stream):
+    """Read a fast skill-turn reply up to its first sentence: (held, filter, finished, verdict)."""
+    f, held, text, chunks = ThinkFilter(), [], '', 0
+    async for item in stream:
+        if not isinstance(item, str):
+            held.append(item)
+            return held, f, False, 'keep'
+        shown = f.feed(item)
+        if shown:
+            held.append(shown)
+            text, chunks = text + shown, chunks + 1
+        verdict = first_sentence_verdict(text, chunks >= FIRST_SENTENCE_CHUNKS)
+        if verdict:
+            return held, f, False, verdict
+    rest = f.end()
+    if rest:
+        held.append(rest)
+        text += rest
+    return held, f, True, first_sentence_verdict(text, True)
 
 
 async def think_stream(complete, messages, mode=None, tools=None, address=None, model=None, report=None,
-                       budget=THINK_BUDGET_SEC, clock=time.monotonic):
+                       budget=THINK_BUDGET_SEC, clock=time.monotonic, follow_up=None):
     """The reply stream for `messages`, thinking as the plan says. complete(messages, think=bool) is the
     raw request: an async iterator of text chunks and tool-call chunks. report(thought, code, ms), if
     given, receives code-only facts about the decision once the reply is complete."""
-    p = turn_plan(mode, messages, tools, address, model)
+    p = turn_plan(mode, messages, tools, address, model, follow_up)
     started, thought, code = clock(), False, p['code']
-    items = None
     try:
+        run = None
         if p['when'] == 'first':
-            items, failed = await _thinking_pass(complete, messages, budget)
-            thought, code = items is not None, failed or code
+            run, failed = await _thinking(complete, messages, budget)
+            code = failed or code
         elif p['when'] == 'retry':
-            items = await _collect(complete(messages, think=False))
-            text = ''.join(i for i in items if isinstance(i, str))
-            if needs_retry(p, text, any(not isinstance(i, str) for i in items)):
-                better, failed = await _thinking_pass(complete, messages, budget)
-                if better is not None:
-                    items, thought = better, True
-                code = failed or code
-        if items is None:
-            async for item in _filtered(complete(messages, think=False)):
+            fast = complete(messages, think=False)
+            held, f, finished, verdict = await _first_sentence(fast)
+            if verdict != 'retry':
+                for item in held:
+                    yield item
+                if not finished:
+                    async for item in _rest(fast, f):
+                        yield item
+                return
+            await _close(fast)  # the invented answer is never spoken
+            run, failed = await _thinking(complete, messages, budget)
+            code = failed or code
+        if run is None:
+            async for item in _rest(complete(messages, think=False), ThinkFilter()):
                 yield item
-        else:
-            for item in items:
+            return
+        thought = True
+        shown, stream, f, finished = run
+        for item in shown:
+            yield item
+        if not finished:
+            async for item in _rest(stream, f):
                 yield item
     finally:
         if report is not None:
