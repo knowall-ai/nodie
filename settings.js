@@ -191,6 +191,29 @@ async function loadDiagnostics() {
 }
 el('diagnostics-refresh').onclick = () => loadDiagnostics().then(() => ui.toast('Checked')).catch(error);
 
+/* Connections: one row per integration in settings.html (data-connection = its id in lib/connections.js).
+   The main process sends fixed codes only; the words come from settings-copy.js. */
+function showConnection(row, item) {
+    const status = copy.connectionStatus(item);
+    const pill = row.querySelector('.connection-pill');
+    pill.textContent = status.label; pill.dataset.tone = status.tone;
+    row.querySelector('.connection-line').textContent = status.line;
+}
+async function loadConnections() {
+    if (!api.connectionsStatus) return;
+    const rows = [...document.querySelectorAll('#connections-list [data-connection]')];
+    try {
+        const status = await api.connectionsStatus();
+        publish('connections', status.items);
+        for (const row of rows) showConnection(row, status.items.find(item => item.id === row.dataset.connection) || { id: row.dataset.connection, state: 'unknown' });
+        el('connections-checked').textContent = `Checked ${copy.when(status.checkedAt)}.`;
+    } catch {
+        publish('connections', null);
+        for (const row of rows) showConnection(row, { id: row.dataset.connection, state: 'unknown' });
+        el('connections-checked').textContent = "Nodie couldn't check her connections just now.";
+    }
+}
+
 /* Recent conversation */
 el('clear-history').onclick = async () => {
     if (!await ui.confirm("Clear the recent conversation? Nodie's long-term memories are kept.", 'Clear', 'Keep')) return;
@@ -392,17 +415,18 @@ el('person-save').onclick = async () => {
 };
 
 /* There are no Refresh buttons: a section reloads when it is opened (TV) or the window regains focus (desktop). */
-const RELOAD = { 'sec-voices': [loadSpeakers], 'sec-faces': [loadFaces], 'sec-privacy': [loadJournal], 'sec-log': [loadJournal], 'sec-questions': [loadJournal], 'sec-match': [loadPeople], 'sec-health': [loadDiagnostics], 'sec-memory': [() => loadMemory(true)] };
+const RELOAD = { 'sec-voices': [loadSpeakers], 'sec-faces': [loadFaces], 'sec-privacy': [loadJournal], 'sec-log': [loadJournal], 'sec-questions': [loadJournal], 'sec-match': [loadPeople], 'sec-health': [loadDiagnostics], 'sec-connections': [loadConnections], 'sec-memory': [() => loadMemory(true)] };
 document.addEventListener('nodie-section-open', event => { for (const reload of RELOAD[event.detail] || []) reload().catch(error); });
 window.addEventListener('focus', () => {
     if (document.documentElement.classList.contains('tv')) return;
-    for (const reload of [loadSpeakers, loadFaces, loadJournal, loadPeople, loadDiagnostics, loadMemory]) reload().catch(() => {});
+    for (const reload of [loadSpeakers, loadFaces, loadJournal, loadPeople, loadDiagnostics, loadMemory, loadConnections]) reload().catch(() => {});
 });
 
 load().catch(error);
 loadFaces().catch(error);
 loadJournal().catch(error);
 loadPeople().catch(error);
+loadConnections().catch(() => {});
 
 // Memory connection (desktop only). Credentials use dedicated Settings-only IPC, never public configuration.
 async function loadMemoryConnection() {

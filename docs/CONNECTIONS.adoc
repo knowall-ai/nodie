@@ -1,0 +1,50 @@
+== Connections (Settings)
+
+Settings → _Connections_ lists every service Nod.ie is connected to, what each one is for, and an
+honest status. It is in the first list on the TV (read-only, scrolled with Up/Down) and on the
+desktop page. Statuses are checked again whenever the section opens (and when the desktop window
+regains focus), each with a time limit of four seconds. Nothing on the screen names an address,
+host, user name, key or token: the main process (`lib/connections.js`, IPC `connections-status`,
+Settings window only) returns fixed status codes, and `modules/settings-copy.js` turns them into words.
+
+image::settings-connections-desktop.png[Connections on the desktop,480]
+
+image::settings-connections-tv.png[Connections on the TV,336]
+
+=== What each status means
+
+[cols="1,3"]
+|===
+|Status |Meaning
+
+|Connected / Up to date |A live answer just now: a health check replied, or a status feed was written in the last few minutes.
+|Set up |A valid setup exists (a private setup file on this computer, or an entry the setup scripts gave the voice service). Nod.ie cannot test these from Settings, so she does not say "Connected".
+|Not set up / Not found |Nothing is set up, or (Sofa Launcher) it is not running on this computer.
+|Can't reach |It did not answer, or not in time.
+|Needs fixing |Its setup is there but wrong: a shared or broken setup file, a setup file the voice service was never given, or a service that answered "not ready".
+|Out of date |A status feed exists but has not been written recently, so the job that writes it may have stopped.
+|Can't check from here |The evidence is not on this computer (for example, the voice service runs elsewhere and keeps its own setup).
+|Coming soon |A slot kept for an integration that is not in this version yet.
+|===
+
+=== Where each status comes from
+
+[cols="1,3,1"]
+|===
+|Connection |Evidence |Setup
+
+|Voice service |Unmute: `GET <voice service address>/v1/health` (`ws` → `http`, no redirects); `ok: true` is Connected, `ok: false` Needs fixing, any other answer Can't check. Local voice: the existing local health check (transcription, speech, language model). The address field stays on the desktop page. |`docs/UNMUTE.adoc`
+|Memory |The Memory overview's own read-only check (connected, not configured, or unavailable). The memory connection fields moved here from their own section; they remain desktop only. |`docs/MEMORY.adoc`
+|Jellyfin library, Home Assistant, Met Office weather |Local voice: the private setup file (`JELLYFIN_CONFIG_PATH`, `~/.config/nodie/home-assistant.json`, `~/.config/nodie/weather.json`), checked to be private (mode 600) and valid with the skill's own validator. Unmute: the *names* of the servers in `unmute-service/generated/mcp.json` (or `$NODIE_UNMUTE_DIR/generated/mcp.json`), which the `prepare-*.cjs` scripts write; entries are never read. A valid setup file here that the voice service was not given reads Needs fixing; no generated file reads Can't check from here. |README, `docs/HOME-ASSISTANT.adoc`, `docs/WEATHER.adoc`
+|Sofa Launcher |Sofa's control socket is present and trusted (`SofaScreen.available()`), and Nod.ie's voice socket for Sofa's microphone button is listening. |`docs/SOFA-SCREEN.adoc`
+|Server health |`~/.config/nodie/events/server-status.json`: under 10 minutes old is Up to date. |`docs/SOLUTION_DESIGN.adoc`
+|Bitcoin and Lightning node |`~/.config/nodie/events/node-status.json`: under 5 minutes old with Bitcoin Core or LND checked is Up to date. |`docs/SOLUTION_DESIGN.adoc`
+|New episodes and films |Slot for Sonarr/Radarr announcements (the `media-announcements` entry in `lib/connections.js`). |—
+|===
+
+=== Adding a connection type
+
+Each type is one entry in `CONNECTION_TYPES` (`lib/connections.js`): `id`, `name`, `description`,
+`doc`, `fields` (`address`, `text` or `secret`, for an editing screen) and a read-only `probe`
+that returns `{ state, detail?, place?, minutes? }` from the fixed lists. Add a matching
+`data-connection` row to `settings.html`; `tests/unit/connections.test.js` checks the two agree.

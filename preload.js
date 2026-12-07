@@ -93,6 +93,8 @@ contextBridge.exposeInMainWorld('nodie', {
     memoryRemovalOffer:input=>ipcRenderer.invoke('memory-removal-offer',input),
     saveMemoryConnection:(input,options)=>ipcRenderer.invoke('memory-save',input,{removeFromFile:options?.removeFromFile===true}),
     resetMemoryConnection:()=>ipcRenderer.invoke('memory-reset'),
+    // Settings only: fixed status codes for each connection (lib/connections.js), never addresses or keys.
+    connectionsStatus:()=>ipcRenderer.invoke('connections-status'),
     getConfig: () => ipcRenderer.invoke('get-config'),
     getSystemPrompt: () => ipcRenderer.invoke('get-system-prompt'),
     appVersion: () => ipcRenderer.invoke('app-version'),

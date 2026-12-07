@@ -298,6 +298,20 @@ function start() {
     const sharedScreen=()=>launchMode!=='compact';
     handle('memory-overview',refresh=>memoryOverview.overview(refresh===true).then(value=>sharedScreen()?memoryOverviewLib.forSharedScreen(value):value),true);
     handle('memory-search',query=>sharedScreen()?memoryOverviewLib.SHARED_SCREEN_SEARCH:memoryOverview.search(query),true);
+    // Settings → Connections: one read-only, time-limited check per integration (lib/connections.js).
+    // Fixed status codes only, so it is the same on the TV (a shared screen) as on the desktop.
+    const connections=require('./lib/connections').createConnections({
+        mode:()=>config().VOICE_MODE==='local'?'local':'unmute',
+        backendUrl:()=>config().UNMUTE_BACKEND_URL,
+        localHealth:()=>voice.health(),
+        memory:()=>memoryOverview.overview(true),
+        sofaAvailable:()=>sofaScreen.available(),
+        voiceServiceRunning:()=>Boolean(voiceService.server),
+        jellyfinFile:()=>env.getConfig('JELLYFIN_CONFIG_PATH'),
+        // Written by unmute-service/prepare-*.cjs; only its server names are read.
+        mcpFile:()=>path.join(env.getConfig('NODIE_UNMUTE_DIR')||path.join(__dirname,'unmute-service'),'generated/mcp.json')
+    });
+    handle('connections-status',()=>connections.status(),true);
     // Guided face + voice enrolment. Its own short-lived face worker keeps live recognition unblocked.
     let enrolWorker = null;
     // Lights of the room chosen in Settings: turned up for a dark face, always put back afterwards.

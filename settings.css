@@ -165,3 +165,19 @@ dialog.choice h2 { margin: 0 0 10px; line-height: 1.35; }
 #update-others { margin-top: 14px; }
 #update-others:empty { display: none; }
 #update-others p { margin: 4px 0; font-size: 12px; }
+
+/* Connections: one card per integration, with a status pill (lib/connections.js, settings-copy.js). */
+.connections { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.connection { padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: #fffdf8; }
+.connection-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.connection-head h3 { margin: 0; font-size: 16px; }
+.connection p { margin: 4px 0 0; }
+.connection-desc { color: var(--ink); }
+.connection-line:empty { display: none; }
+.connection-how { font-size: 13px; }
+.connection-how code { font-size: 12px; }
+.connection-pill { flex-shrink: 0; padding: 3px 10px; border-radius: 999px; font-size: 13px; font-weight: 700; white-space: nowrap; background: #efe4d2; color: var(--muted); }
+.connection-pill[data-tone='ok'] { background: #e1f0d6; color: #2f5d17; }
+.connection-pill[data-tone='warn'] { background: #fbe1d9; color: #8a2b17; }
+.connection-pill[data-tone='off'] { background: #f1ece4; color: #6b5a48; }
+.connection-fields { margin-top: 10px; padding-top: 6px; border-top: 1px dashed var(--line); }

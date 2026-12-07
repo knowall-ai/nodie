@@ -26,7 +26,7 @@
 |No window after start-up |Expected with `--background`: only the Sofa voice service runs. A launch without `--background`, the tray or Ctrl+Shift+A shows her.
 |Sofa's Home-screen mic says Nod.ie is not available |Check that `$XDG_RUNTIME_DIR/nodie/voice.sock` exists (Nod.ie running) and that `LOCAL_STT_URL` is reachable; every request returns `unavailable` without transcription. See the Sofa voice service chapter.
 |Unmute backend change has no effect |Re-run the `prepare-*` script, then recreate `unmute-backend` with `--force-recreate`; a plain `up -d` keeps the old container.
-|Memory shows "Can't reach" in Settings |Check the memory connection (desktop Settings → Advanced → Memory connection, or the setup file named by `REVERIE_CONFIG_PATH`) and that Neo4j is running. If the keyring was reset, enter the password again.
+|Memory shows "Can't reach" in Settings |Check the memory connection (desktop Settings → Connections → Memory, or the setup file named by `REVERIE_CONFIG_PATH`) and that Neo4j is running. If the keyring was reset, enter the password again.
 |===
 
 === Settings changes and silent recordings
