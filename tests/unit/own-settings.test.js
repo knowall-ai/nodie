@@ -261,12 +261,28 @@ test('no false success: she goes off screen while the panel loads, so it is canc
     assert.equal(late.state.shown, false);
 });
 
-test('main: a voice open is re-checked against presence when the panel is ready to show', () => {
+test('main: every panel consults the current guard when ready to show, so an adopted gear panel is covered', () => {
     const main = fs.readFileSync(path.join(__dirname, '../../main.js'), 'utf8');
-    assert.match(main, /permitted: \(\) => onScreen\(\) && voiceSettings\.pending === win/);
-    assert.match(main, /cancel: \(\) => \{\s*const win = voiceSettings\.pending; voiceSettings\.pending = null;\s*if \(win && !win\.isDestroyed\(\) && !win\.isVisible\(\)\) win\.destroy\(\);/);
+    // One ready-to-show handler per panel, checking the guard at fire time (no per-request guard to re-install).
+    assert.match(main, /if \(!settingsMayShow\(pending\)\) \{.*pending\.destroy\(\); return; \}\n\s*pending\.show\(\);/);
+    assert.doesNotMatch(main, /permitted/);
+    // The voice request adopts any panel not yet visible, including one the gear button started.
+    assert.match(main, /const win = showSettings\(null\);\s*\n(?:\s*\/\/.*\n)*\s*voiceSettings\.pending = win && !win\.isDestroyed\(\) && !win\.isVisible\(\) \? win : null;/);
     assert.match(main, /if \(settingsWindow === pending\) settingsWindow = null;/);
-    assert.match(main, /if \(permitted && !permitted\(\)\) \{.*pending\.destroy\(\); return; \}\n\s*pending\.show\(\);/);
+    // The guard itself, evaluated as main does when ready-to-show fires.
+    const guard = main.match(/settingsMayShow = (win => [^;]+);/)[1];
+    const voiceSettings = { pending: null };
+    let here = true;
+    const mayShow = new Function('voiceSettings', 'onScreen', `return ${guard};`)(voiceSettings, () => here);
+    const gearPanel = {};
+    assert.equal(mayShow(gearPanel), true, 'a gear panel nobody adopted shows as before');
+    voiceSettings.pending = gearPanel; // adopted by a voice request while still loading
+    here = false;
+    assert.equal(mayShow(gearPanel), false, 'adopted, and she went off screen before it loaded: not shown');
+    here = true;
+    assert.equal(mayShow(gearPanel), true);
+    voiceSettings.pending = null; here = false;
+    assert.equal(mayShow(gearPanel), true, 'not owned by a voice request: the gear/tray behaviour is unchanged');
 });
 
 test('local voice mode: settings is a fast command in the voice turn (no model call), and her window does not repeat it', async () => {

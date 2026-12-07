@@ -169,9 +169,10 @@ function start() {
     // Older spoken names for People ("open faces", "open voices"): voices and faces are one section now.
     const SETTINGS_SECTION_ALIASES = { voices: 'people', faces: 'people' };
     let pendingSettingsSection = null;
-    // permitted(): checked again when the panel is ready to show (a voice open while she may go off screen);
-    // if it no longer holds, the pending panel is closed unseen.
-    function showSettings(section = null, { permitted = null } = {}) {
+    // Consulted when any panel is ready to show, at that moment (so a voice request may adopt a panel the gear
+    // button started): false closes it unseen. The voice runner sets it below; other panels always show.
+    let settingsMayShow = () => true;
+    function showSettings(section = null) {
         if (section !== null && Object.hasOwn(SETTINGS_SECTION_ALIASES, section)) section = SETTINGS_SECTION_ALIASES[section];
         if (section !== null && !SETTINGS_SECTIONS.includes(section)) throw new Error('Unknown settings section');
         if (settingsWindow && !settingsWindow.isDestroyed()) {
@@ -190,7 +191,7 @@ function start() {
         const pending = settingsWindow;
         pending.once('ready-to-show', () => {
             if (pending.isDestroyed()) return;
-            if (permitted && !permitted()) { logger.write('info', 'settings.voice', { stage: 'open', status: 'cancelled', code: 'off-screen' }); pending.destroy(); return; }
+            if (!settingsMayShow(pending)) { logger.write('info', 'settings.voice', { stage: 'open', status: 'cancelled', code: 'off-screen' }); pending.destroy(); return; }
             pending.show(); pending.focus();
         });
         pending.on('closed', () => {
@@ -629,6 +630,8 @@ function start() {
     // Her own Settings panel by voice (lib/own-settings.js): the gear button's panel, opened only while she is
     // on screen. Asked from Sofa's mic while she is not in front, Sofa is asked to bring her forward first.
     const voiceSettings = { pending: null };
+    // A panel a voice request owns (started or adopted) shows only while she is on screen.
+    settingsMayShow = win => voiceSettings.pending !== win || onScreen();
     const onScreen = () => !presenceGate.away && Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && !mainWindow.isMinimized());
     sofaScreen.settings = new (require('./lib/own-settings').OwnSettings)({
         sofa: sofaScreen,
@@ -638,8 +641,7 @@ function start() {
         // drops ownership and destroys the panel unseen, so a failed request's panel can never appear later.
         show: () => {
             if (!onScreen()) throw new Error('Nodie is off screen');
-            let win = null;
-            win = showSettings(null, { permitted: () => onScreen() && voiceSettings.pending === win });
+            const win = showSettings(null);
             // A panel not yet visible (new, or one still loading) is this request's to show or drop.
             voiceSettings.pending = win && !win.isDestroyed() && !win.isVisible() ? win : null;
         },
