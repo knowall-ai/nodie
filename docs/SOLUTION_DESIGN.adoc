@@ -9,6 +9,10 @@ Nod.ie is a local voice assistant with an Electron overlay and a loopback browse
 
 Local mode uses the configured small transcription model on demand, the existing Ollama model and an already-running TTS service. It does not start containers, load embedding models, or schedule background inference. Availability probes check service reachability; a real recorded turn is the acceptance test.
 
+=== Thinking before answering
+
+The model reasons before replying only when it helps (Settings → Advanced → Thinking: Never, Automatic, Always). Automatic thinks first on requests for skills the fast model often skips and on multi-step questions. On other skill turns and commands it answers fast, then retries once with thinking if no tool was called or the reply claimed a result it had no tool for. Thinking is capped at 3 s, after which the fast answer is used. Hidden reasoning is never spoken, saved, logged or shown. One decision table serves both voice modes (`lib/thinking.js`, `unmute-service/thinking.py`). See link:UNMUTE.adoc#think-before-answering[Think before answering].
+
 === Trust boundaries
 
 The model receives conversation context and a bounded read-only memory excerpt. It has no Docker, shell or payment tools. Local mode has no memory-write tool; in Unmute mode `save_memory` writes only when the real current utterance addresses Nod.ie by name and asks her to remember that note, under the same fail-closed real-turn check as Home Assistant control. Update decisions use deterministic adapters and reviewed plans. Release notes and memory content are untrusted data, never executable instructions.

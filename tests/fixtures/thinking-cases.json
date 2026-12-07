@@ -1,0 +1,53 @@
+{
+  "_comment": "Shared by tests/unit/thinking.test.js (lib/thinking.js) and tests/test_thinking.py (unmute-service/thinking.py): both twins must decide alike. Invented utterances only.",
+  "plan": [
+    {"in": {"mode": "never", "text": "Nodie, turn off the kitchen lights", "aimed": true, "deepSkill": true}, "when": "never", "code": "never"},
+    {"in": {"mode": "always", "text": "Hello", "aimed": true}, "when": "first", "code": "always"},
+    {"in": {"mode": "always", "text": "Hello", "aimed": true, "supported": false}, "when": "never", "code": "unsupported"},
+    {"in": {"mode": "always", "text": "", "followUp": true}, "when": "first", "code": "always"},
+    {"in": {"mode": "auto", "text": "Nodie, turn off the kitchen lights", "aimed": true, "deepSkill": true, "followUp": true}, "when": "never", "code": "follow-up"},
+    {"in": {"mode": "auto", "text": "   ", "aimed": true}, "when": "never", "code": "empty"},
+    {"in": {"mode": "auto", "text": "And then the detective turned off the lights", "aimed": false, "deepSkill": true}, "when": "never", "code": "not-aimed"},
+    {"in": {"mode": "auto", "text": "Nodie, don't turn off the lights", "aimed": true, "deepSkill": true}, "when": "never", "code": "negated"},
+    {"in": {"mode": "auto", "text": "Do not save that", "aimed": true, "deepSkill": true}, "when": "never", "code": "negated"},
+    {"in": {"mode": "auto", "text": "Nodie, turn off the kitchen lights", "aimed": true, "deepSkill": true}, "when": "first", "code": "skill"},
+    {"in": {"mode": "auto", "text": "Why do cats purr when they are happy?", "aimed": true}, "when": "first", "code": "reasoning"},
+    {"in": {"mode": "auto", "text": "What is 17 times 23 please", "aimed": true}, "when": "first", "code": "reasoning"},
+    {"in": {"mode": "auto", "text": "Why is the server running hot today?", "aimed": true, "prefetched": true}, "when": "never", "code": "small-talk"},
+    {"in": {"mode": "auto", "text": "Why?", "aimed": true}, "when": "never", "code": "small-talk"},
+    {"in": {"mode": "auto", "text": "Is it going to rain tomorrow?", "aimed": true, "skill": true}, "when": "retry", "code": "skill"},
+    {"in": {"mode": "auto", "text": "Remind me to call the dentist", "aimed": true}, "when": "retry", "code": "request"},
+    {"in": {"mode": "auto", "text": "Nodie, switch the radio off", "aimed": true}, "when": "retry", "code": "request"},
+    {"in": {"mode": "auto", "text": "Thanks Nodie", "aimed": true}, "when": "never", "code": "small-talk"},
+    {"in": {"mode": "auto", "text": "Good morning!", "aimed": true}, "when": "never", "code": "small-talk"},
+    {"in": {"mode": "bogus", "text": "Thanks", "aimed": true}, "when": "never", "code": "small-talk"},
+    {"in": {"text": "Nodie, turn off the kitchen lights", "aimed": true, "deepSkill": true}, "when": "first", "code": "skill"}
+  ],
+  "retry": [
+    {"plan": {"when": "retry", "code": "skill"}, "reply": "It'll be dry and bright.", "toolCalled": false, "retry": true},
+    {"plan": {"when": "retry", "code": "skill"}, "reply": "", "toolCalled": true, "retry": false},
+    {"plan": {"when": "retry", "code": "skill"}, "reply": "Which day do you mean?", "toolCalled": false, "retry": false},
+    {"plan": {"when": "retry", "code": "skill"}, "reply": "<silent>", "toolCalled": false, "retry": false},
+    {"plan": {"when": "retry", "code": "request"}, "reply": "I've set a reminder for three o'clock.", "toolCalled": false, "retry": true},
+    {"plan": {"when": "retry", "code": "request"}, "reply": "Sure, have a lovely day.", "toolCalled": false, "retry": false},
+    {"plan": {"when": "retry", "code": "request"}, "reply": "I don't know who that is.", "toolCalled": false, "retry": true},
+    {"plan": {"when": "retry", "code": "skill"}, "reply": "It'll be sunny. Anything else?", "toolCalled": false, "retry": true},
+    {"plan": {"when": "retry", "code": "request"}, "reply": "Sure, it's 14 degrees.", "toolCalled": false, "retry": true},
+    {"plan": {"when": "retry", "code": "request"}, "reply": "Let me check the last 3 hours.", "toolCalled": false, "retry": false},
+    {"plan": {"when": "retry", "code": "request"}, "reply": "Done.", "toolCalled": false, "retry": true},
+    {"plan": {"when": "retry", "code": "request"}, "reply": "Should I set it to 20 degrees?", "toolCalled": false, "retry": false},
+    {"plan": {"when": "retry", "code": "request"}, "reply": "I don't have access to reminders, sorry.", "toolCalled": false, "retry": false},
+    {"plan": {"when": "first", "code": "skill"}, "reply": "Done.", "toolCalled": false, "retry": false},
+    {"plan": {"when": "never", "code": "small-talk"}, "reply": "It is 4 degrees.", "toolCalled": false, "retry": false}
+  ],
+  "strip": [
+    {"in": "<think>secret plan</think>Sure thing.", "out": "Sure thing."},
+    {"in": "Okay. <THINKING>secret plan</THINKING> The lights are off.", "out": "Okay.  The lights are off."},
+    {"in": "secret plan</think>Here you go.", "out": "Here you go.", "orphan": true},
+    {"in": "Hello <think>secret plan never closed", "out": "Hello"},
+    {"in": "< think >secret</ think >Fine.", "out": "Fine."},
+    {"in": "<reasoning>secret</reasoning>Tea is ready <think>secret again</think>now.", "out": "Tea is ready now."},
+    {"in": "2 < 3 and it is fine", "out": "2 < 3 and it is fine"},
+    {"in": "No thinking here.", "out": "No thinking here."}
+  ]
+}

@@ -35,6 +35,8 @@ events = events.replace('class SessionConfig(BaseModel):', '''class NodieTurn(Ba
     latency_ms: int | None = None
     words: int = 0
     duration_ms: int = 0
+    thought: Literal["none", "auto", "retry", "always"] | None = None
+    think_code: Literal["never", "unsupported", "follow-up", "empty", "not-aimed", "negated", "skill", "reasoning", "request", "small-talk", "always", "budget", "error"] | None = None
 
 
 class NodieTrim(BaseEvent[Literal["nodie.trim"]]):

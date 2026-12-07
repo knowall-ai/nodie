@@ -25,7 +25,7 @@ curl --fail http://127.0.0.1:11434/api/create \
 ----
 
 The alias shares Qwen's weights and fixes its context size for the OpenAI-compatible API.
-The backend adapter requests no reasoning output.
+The backend adapter requests no reasoning output, except when _Think before answering_ decides to think (see below).
 The generated `system_prompt.py` adapter passes Nodie's constant instructions once, followed by the explicitly selected language instruction. It replaces the inherited default with the application's prompt and removes the legacy wrapper for constant sessions. That wrapper added conflicting transcription-completion, memory-saving, reasoning and conversation advice around the application policy. Tool schemas and current camera/recognition context continue through their existing adapters; removing the wrapper does not remove tool support or validate recognition as identity. Other explicitly selected Unmute instruction modes remain unchanged.
 
 Run `python3 tests/test_instruction_adapter.py` to check explicit/default policies, language handling, unsupported upstream layouts and the generated method when available. The manual conversation evaluation can use the full assembled system prompt via `--prompt`; checks using only `SYSTEM-PROMPT.md` cannot establish runtime behavior when another wrapper is present. Wrapper removal reduces conflicting context but does not guarantee accurate transcription, interruption recovery or absence of repeated questions.
@@ -47,6 +47,45 @@ docker compose -f <ai-stack compose> -f unmute-service/compose.override.yml <oth
 A deployment wrapper script (for example `nodie-backend-up.sh`) must pass `--force-recreate` through in the same way. Changes such as full weather and Jellyfin tool results take effect only after this.
 ====
 Speech batching is one concurrent user, with an 8 GiB host-memory limit per speech container.
+
+[[think-before-answering]]
+== Think before answering
+
+Settings → Advanced → Thinking → _Think before answering_ sets when the model reasons before it replies, in both voice modes:
+
+[cols="1,4",options="header"]
+|===
+|Choice |What happens
+|Never |Every reply is a fast pass (`reasoning_effort: "none"`, or `think: false` in local mode).
+|Automatic (default) |She thinks only when it helps. See below.
+|Always |Every reply thinks first (`reasoning_effort: "low"`, or `think: true`), within the time cap.
+|===
+
+Why not always on: on the tool benchmark (`docs/TOOL-BENCHMARK.adoc`), `nodie-qwen3.5:9b` picked the right tool 72% of the time without thinking (p50 0.54 s, no false calls) and 91% with thinking, but with a p95 of 5.7 s and 8 false calls.
+
+*How Automatic decides* (`lib/thinking.js` for local mode, `unmute-service/thinking.py` for Unmute; `tests/fixtures/thinking-cases.json` keeps the two in step). It reuses the request heuristics the voice paths already have: the audio gate's addressing and request patterns, and each skill's own topic pattern.
+
+. *No thinking* on small talk, speech that is not aimed at her (no name, no push-to-talk and not shaped like a question or request), a negated command ("Nodie, don't turn the lights off"), or a reply to a tool result.
+. *Think first* on a request aimed at her that names a skill the fast model often skips, when that skill's tools are offered: Home Assistant devices, and family memory (remember, save, "what's our dog called?"). Also on a request that needs several steps of reasoning (why, explain, compare, plan, arithmetic), unless the facts were already looked up for the turn (server, Docker, node, now playing).
+. *Fast first, then retry with thinking* on other skill turns (weather, Jellyfin) and on commands. The fast reply is held. If a skill turn called no tool, or the reply claims a result it had no tool for ("I've set a reminder", "Done.", a number or a name; the tool benchmark's claim check), the request runs once more with thinking and that answer is used. A question back ("Which light?") is kept.
+
+*Time cap.* A thinking pass that has not started its answer within 3 s (`THINK_BUDGET_SEC` / `THINK_BUDGET_MS`) is abandoned for the fast answer, so a slow turn takes about 4 s and stays well inside the Sofa voice service's 60 s limit. Push-to-talk turns follow the same rules and cap. A model without a thinking switch (anything but the Qwen3 family) never thinks.
+
+*Hidden reasoning stays hidden.* Ollama returns it in a separate field (`reasoning` in the OpenAI API, `message.thinking` natively) that neither path reads. Any `<think>`, `<thinking>` or `<reasoning>` block a chat template leaves in the reply text is stripped before speech, history, memory or logs. This works even when a tag is split across stream chunks. A thinking pass holds its whole text, so even reasoning without an opening tag is removed.
+
+*Logs* are codes only: the turn's `thought` (`none`, `auto` for thinking first, `retry`, `always`), `thinkCode` (why, such as `skill`, `reasoning`, `small-talk`, `budget`) and a latency `bucket` (`lt1s`, `1-3s`, `3-6s`, `6s-plus`). Unmute mode adds them to the `nodie.turn` event (`voice.turn` in the log). Local mode writes `voice.think`.
+
+*Deploying.* The Unmute part is generated, so after updating this checkout regenerate the backend and recreate the container (see the note above):
+
+[source,shell]
+----
+python3 unmute-service/prepare-backend.py /path/to/unmute --with-speakers   # also runs prepare-thinking.py
+docker compose -f <ai-stack compose> -f unmute-service/compose.override.yml <other overlays> up -d --no-deps --force-recreate unmute-backend
+----
+
+`compose.override.yml` now also mounts `thinking.py`. Restart Nod.ie so the renderer sends the setting (`nodie_think` in `session.update`). Changing the setting later reconnects the session, and needs no backend restart. An older backend ignores the field. A backend run without Nod.ie uses `NODIE_THINK_MODE` from its environment, then Automatic.
+
+*Measuring it.* The tool benchmark can run `--think none` and `--think low` today. To measure Automatic, give it a `--think auto` mode that sends each case through `unmute-service/thinking.py` `think_stream()` around its own request. Then compare all three on the same cases and repetitions: right tool, false calls, fabricated replies, p50 and p95 total time, and the share of turns with each `thought`.
 
 == Testing and rollback
 

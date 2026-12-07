@@ -56,14 +56,17 @@ test('turn metrics are validated and carry no text into the diagnostic log', () 
     try {
         assert.equal(turnLogFields({ outcome: 'said', reason: 'addressed' }), null);
         assert.equal(turnLogFields({ outcome: 'gated', reason: 'because I said so' }), null);
-        const fields = turnLogFields({ type: 'nodie.turn', outcome: 'replied', reason: 'follow-up', interrupted: true, tool: true, latency_ms: 812, words: 7, duration_ms: 2100, transcript: 'secret words' });
-        assert.deepEqual(fields, { status: 'replied', code: 'follow-up', interrupted: true, tool: true, latencyMs: 812, count: 7, durationMs: 2100 });
+        const fields = turnLogFields({ type: 'nodie.turn', outcome: 'replied', reason: 'follow-up', interrupted: true, tool: true, latency_ms: 812, words: 7, duration_ms: 2100, transcript: 'secret words', thought: 'retry', think_code: 'skill' });
+        assert.deepEqual(fields, { status: 'replied', code: 'follow-up', interrupted: true, tool: true, latencyMs: 812, count: 7, durationMs: 2100, thought: 'retry', thinkCode: 'skill', bucket: 'lt1s' });
+        // Unknown thinking values never reach the log.
+        const odd = turnLogFields({ outcome: 'replied', reason: 'open', thought: 'I reasoned that...', think_code: '<think>' });
+        assert.equal(odd.thought, undefined); assert.equal(odd.thinkCode, undefined);
         const logger = new Logger(dir);
         logger.write('info', 'voice.turn', { ...fields, transcript: 'secret words', interrupted: 'yes' });
         const line = fs.readFileSync(path.join(dir, 'nodie.jsonl'), 'utf8');
         assert.doesNotMatch(line, /secret/);
         const entry = JSON.parse(line);
-        assert.equal(entry.event, 'voice.turn'); assert.equal(entry.latencyMs, 812); assert.equal(entry.tool, true);
+        assert.equal(entry.event, 'voice.turn'); assert.equal(entry.latencyMs, 812); assert.equal(entry.tool, true); assert.equal(entry.thought, 'retry'); assert.equal(entry.bucket, 'lt1s');
         assert.equal(entry.interrupted, undefined, 'only real booleans are logged');
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });

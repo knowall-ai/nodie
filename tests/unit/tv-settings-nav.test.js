@@ -164,7 +164,7 @@ test('section list: family sections first, then Advanced as a second list; deskt
     const lists = buildList(sections);
     assert.deepEqual(lists.root.map(entry => entry.name), ['People', 'Appearance', 'Questions', 'Privacy', 'Advanced']);
     assert.deepEqual(lists.root.at(-1), { type: 'group', group: 'advanced', name: 'Advanced', id: 'advanced' });
-    assert.deepEqual(lists.advanced.map(entry => entry.name), ['Name', 'Updates', 'System health', 'Activity log entries', 'Announcements']);
+    assert.deepEqual(lists.advanced.map(entry => entry.name), ['Name', 'Thinking', 'Updates', 'System health', 'Activity log entries', 'Announcements']);
     const listed = [...lists.root, ...lists.advanced].map(entry => entry.name);
     for (const name of ['Connection', 'Keyboard shortcut', 'Memory connection']) assert.ok(!listed.includes(name), `${name} is for the desktop window only`);
     for (const entry of [...lists.root, ...lists.advanced].filter(entry => entry.type === 'section')) assert.equal(sections[entry.index].name, entry.name);

@@ -27,6 +27,7 @@ The optional CPU voice uses Kokoro and two inference threads. Run `bash scripts/
 - **Camera and recognition** (opt-in): snapshot questions in Unmute mode, local face and voice recognition, and a guided enrolment that learns a face and voice with the remote alone. See [camera and recognition](docs/VISION.adoc).
 - **Skills**: Met Office weather ([weather](docs/WEATHER.adoc)), Home Assistant devices ([Home Assistant](docs/HOME-ASSISTANT.adoc)), the Jellyfin library, Sofa now playing, server health, Docker and Bitcoin/Lightning node status (read only).
 - **TV**: `--tv` mode for Sofa Launcher, TV Settings driven by the remote, screen control (open apps and cameras, picture-in-picture, home, search YouTube/Netflix/Prime, watch history and resume; see [TV screen control](docs/SOFA-SCREEN.adoc)), and a voice service for Sofa's Home-screen mic ([Sofa voice service](docs/SOFA-VOICE.adoc)).
+- **Thinking before answering**: Settings → Advanced → Thinking → _Think before answering_ chooses Never, Automatic (the default) or Always. Thinking first helps her pick the right skill, but adds a few seconds, so Automatic thinks only when a request needs it, and thinking is capped at about 3 seconds. Her hidden reasoning is never spoken, saved or logged. See [Unmute](docs/UNMUTE.adoc#think-before-answering).
 - **Updates and diagnostics**: container update monitoring and health alerts (below).
 
 ### Things to say
