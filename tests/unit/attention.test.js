@@ -219,11 +219,11 @@ test('real transcripts: "That was not for me" is never spoken; "It is for you" t
     assert.ok(isRefusal('That was not for me.')); assert.ok(isRefusal("That wasn't for me")); assert.equal(isRefusal('That is not for me to decide, but the forecast says rain all week long.'), false);
     const said = ['the lights in the lounge', 'It is for you. Can you turn the lights on in the lounge?'];
     let turn = 0;
-    const t = local({ transcript: () => said[turn++], attention: fixed('off'), reply: body => /It is for you/.test(heard(body)) ? 'Turning them on.' : 'That was not for me.' });
+    const t = local({ transcript: () => said[turn++], attention: fixed('off'), reply: body => /It is for you/.test(heard(body)) ? 'Which lights in the lounge?' : 'That was not for me.' });
     const first = await t.voice.converse(new Uint8Array(200));
     assert.equal(first.silent, true, 'the refusal is silence');
     const second = await t.voice.converse(new Uint8Array(200));
-    assert.equal(second.reply, 'Turning them on.');
+    assert.equal(second.reply, 'Which lights in the lounge?');
     assert.match(t.chats.at(-1).messages[0].content, /They have just told you the speech is for you/);
     // Not while something plays, and not "no" / "it was not".
     const now = 100000;

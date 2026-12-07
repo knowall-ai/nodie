@@ -187,4 +187,5 @@ subprocess.run([sys.executable,str(Path(__file__).with_name("prepare-interruptio
 subprocess.run([sys.executable,str(Path(__file__).with_name("prepare-now-playing.py"))],check=True)
 subprocess.run([sys.executable,str(Path(__file__).with_name("prepare-audio-gate.py"))],check=True)
 subprocess.run([sys.executable,str(Path(__file__).with_name("prepare-thinking.py"))],check=True)
+subprocess.run([sys.executable,str(Path(__file__).with_name("prepare-action-claims.py"))],check=True)
 subprocess.run([sys.executable,str(Path(__file__).with_name("prepare-opener.py"))],check=True)
