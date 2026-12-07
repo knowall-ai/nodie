@@ -393,14 +393,20 @@ test('search: unaddressed, negated, reported, non-search apps and Jellyfin reach
 
 test('search: Sofa refusals, older Sofa and slow restarts are spoken honestly', async () => {
     for (const [reply, line] of [
-        [{ ok: false, error: 'invalid' }, "I can't search that app."],
-        [{ ok: false, error: 'invalid', message: 'unknown command: search' }, 'That needs a newer Sofa.'],
-        [{ ok: false, error: 'unknown_command' }, 'That needs a newer Sofa.'],
+        // Exact shapes from Sofa's control-server.ts.
+        [{ ok: false, error: 'invalid', message: 'Unknown command' }, 'That needs a newer Sofa.'],
+        [{ ok: false, error: 'invalid', message: 'Netflix has no search Sofa can open' }, "I can't search that app."],
+        [{ ok: false, error: 'unknown_app', message: 'No tile with that id' }, LINES.unknown_app],
+        [{ ok: false, error: 'invalid', message: 'query must be 1–200 printable characters' }, "I didn't catch what to search for."],
+        [{ ok: false, error: 'failed', message: 'Netflix didn’t close in time' }, "I couldn't open that search."],
+        [{ ok: false, error: 'failed', message: 'Couldn’t restart Netflix' }, "I couldn't open that search."],
+        [{ ok: false, error: 'invalid', message: 'unknown command' }, "I can't search that app.", 'only the exact message means an older Sofa'],
+        [{ ok: false, error: 'unknown_command' }, LINES['bad-reply']],
         [{ ok: false, error: 'busy' }, LINES.busy],
         [() => {}, "The TV is still opening that search, so I'm not sure it worked yet."]
     ]) {
         const sofa = await searchSofa({ search: () => reply });
-        try { assert.equal((await new SofaScreen({ file: sofa.file, timeoutMs: 150 }).voiceCommand('Nodie, search Netflix for bluey')).say, line); }
+        try { const say = (await new SofaScreen({ file: sofa.file, timeoutMs: 150, searchTimeoutMs: 150 }).voiceCommand('Nodie, search Netflix for bluey')).say; assert.equal(say, line); assert.doesNotMatch(say, /tile with that id|printable|close in time|restart/); }
         finally { await sofa.close(); }
     }
 });
@@ -435,5 +441,16 @@ test('search in local mode: gated, the query must be spoken words, and Jellyfin 
         assert.equal(jelly.result.reply, 'Jellyfin search is a separate skill.');
         assert.match(jelly.chats[1].messages.at(-1).content, /Nothing was sent/);
         assert.deepEqual(sofa.requests.filter(r => r.cmd === 'search'), [{ v: 1, cmd: 'search', appId: 'youtube', query: 'Peppa Pig' }]);
+    } finally { await sofa.close(); }
+});
+
+test('search waits longer than other commands (Sofa may take ~8 s to restart an open app)', async () => {
+    const sofa = await searchSofa({ search: () => socket => setTimeout(() => socket.end('{"ok":true}\n'), 300) });
+    try {
+        const screen = new SofaScreen({ file: sofa.file, timeoutMs: 100, searchTimeoutMs: 1000 });
+        assert.equal((await screen.voiceCommand('Nodie, search YouTube for bluey')).say, 'Searching YouTube for bluey.');
+        const { SofaScreen: S } = require('../../lib/sofa-screen');
+        assert.equal(new S().searchTimeoutMs, 12000);
+        assert.equal(new S().timeoutMs, 5000);
     } finally { await sofa.close(); }
 });
