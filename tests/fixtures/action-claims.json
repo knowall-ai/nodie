@@ -14,16 +14,16 @@
     "Okay, done.",
     "Setting the volume to 20.",
     "I've set the volume to twenty.",
-    "YouTube is now open.",
     "Playing Bluey on the TV.",
     "Of course, I'm putting YouTube on.",
     "Alright, switching to Netflix.",
-    "The volume is now 30.",
     "Sure! Pausing it now.",
     "Okay, muting the speaker.",
     "Great question. Opening YouTube now.",
     "I'm going to put the football on.",
-    "Changing the background to snowy night."
+    "Changing the background to snowy night.",
+    "Done, YouTube is on.",
+    "Turning the volume up."
   ],
   "notClaims": [
     "Shall I open YouTube?",
@@ -49,6 +49,35 @@
     "Dune is about 60 percent done, so about 20 minutes to go.",
     "Sure, I can help with that. What would you like?",
     "Okay.",
-    "I'm not opening anything without your say-so."
+    "I'm not opening anything without your say-so.",
+    "YouTube is now open.",
+    "The volume is now 30.",
+    "Playing chess improves concentration.",
+    "Turning off unused lights saves energy.",
+    "Bluey is now playing on the TV.",
+    "Opening a window helps on hot nights.",
+    "Changing the channel can be fun.",
+    "Playing outside is good for kids.",
+    "Showing up is half the battle.",
+    "Done properly, it takes an hour."
+  ],
+  "requests": [
+    "Nodie, open YouTube",
+    "Hey nerdy open YouTube",
+    "open YouTube",
+    "Can you put the football on?",
+    "Turn it up please",
+    "Nodie, could you switch to Netflix",
+    "I want to watch Bluey",
+    "Hey Nodie, set the volume to 20",
+    "Nodie, mute yourself"
+  ],
+  "notRequests": [
+    "What's good for concentration?",
+    "How do I save energy at home?",
+    "Nodie, what day is it?",
+    "I opened a book yesterday",
+    "Is anything playing?",
+    "Tell me a joke"
   ]
 }

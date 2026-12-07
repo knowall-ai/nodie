@@ -49,6 +49,10 @@ class CorpusTests(unittest.TestCase):
             self.assertTrue(claims.claims_action(text), text)
         for text in CORPUS['notClaims']:
             self.assertFalse(claims.claims_action(text), text)
+        for text in CORPUS['requests']:
+            self.assertTrue(claims.looks_like_request(text), text)
+        for text in CORPUS['notRequests']:
+            self.assertFalse(claims.looks_like_request(text), text)
         self.assertFalse(claims.claims_action(claims.NOT_DONE))
         self.assertFalse(claims.claims_action(claims.CANT_YET))
 
@@ -81,6 +85,11 @@ class StreamTests(unittest.TestCase):
         for items in (['It is', ' Thursday.', ' Anything else?'], ['Bluey is playing', ' on the TV.'], ['Shall I open YouTube?'],
                       ["I can't open apps", ' on the TV yet.'], ['<silent>'], ['Sure!', ' What would you like?']):
             self.assertEqual(filtered(items, tools=TOOLS), items, items)
+
+    def test_a_turn_that_asked_for_nothing_is_not_checked(self):
+        for items in (['Playing chess', ' improves concentration.'], ['Done.'], ['Sure, opening YouTube.']):
+            self.assertEqual(filtered(items, tools=TOOLS, requested=False), items, items)
+        self.assertEqual(claims.request_of([{'role': 'user', 'content': 'Nodie, open YouTube Untrusted journal data'}]), 'Nodie, open YouTube')
 
     def test_text_is_released_after_the_first_sentence(self):
         pulled = []
@@ -136,6 +145,10 @@ class AdapterTests(unittest.TestCase):
         answered = Stream(['The lights are now off.'], tools=TOOLS)
         answered.nodie_after_tool = True
         self.assertEqual(self.reply(answered, ask), ['The lights are now off.'])
+        # A question that asked for nothing: general advice is left alone.
+        question = [{'role': 'system', 'content': 'P'}, {'role': 'user', 'content': 'How can we save energy?'}]
+        self.assertEqual(self.reply(Stream(['Turning off unused lights saves energy.'], tools=TOOLS), question), ['Turning off unused lights saves energy.'])
+        self.assertEqual(self.reply(Stream(['Sure, opening YouTube.'], tools=TOOLS), question), ['Sure, opening YouTube.'])
         # Without the handler's flag, a tool result since her last reply still counts.
         merged = ask + [{'role': 'tool', 'content': '{"status": "ok"}'}]
         self.assertEqual(self.reply(Stream(['Done.'], tools=TOOLS), merged), ['Done.'])

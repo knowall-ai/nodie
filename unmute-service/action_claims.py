@@ -1,7 +1,9 @@
 """Honest actions for the Unmute backend (the Python twin of lib/action-claims.js).
 
 A reply must not say an action is happening or done ("Sure, opening YouTube on the TV.", "I've turned the
-lights off.", "Done.") unless a tool in the same turn did it. The Unmute model has no screen tool: the app
+lights off.", "Done.") unless a tool in the same turn did it. Only her own action counts (first person, or a
+sentence opening with the action and no verb after it, so "Playing chess improves concentration" is not one;
+described states such as "Bluey is now playing" never are), and only on a turn whose words looked like a request. The Unmute model has no screen tool: the app
 runs addressed screen commands from the transcript itself (modules/spoken-controls.js) and, when it handles
 one, speaks the real result in place of this reply. So when this reply claims an action and the model called
 no tool, the claim was not true: it is replaced with an honest line before anything is spoken.
@@ -21,19 +23,23 @@ import re
 LEAD = r"^\W*(?:(?:sure thing|sure|okay|ok|alright|all right|right|yes|yeah|of course|certainly|no problem|got it|absolutely|will do|on it|great|perfect)\b\W*)*"
 SETTING = r"(?:the |your |my |a )?(?:[\w']+ )?(?:volume|background|theme|channel|settings?|brightness|timer|alarm|temperature|heating)"
 PARTICLE = r"(?:[\w']+ ){0,3}?(?:on|off|up|down)"
-DOING = (r"^(?:(?:i'm|i am)\s+(?:now\s+|just\s+)?|now\s+)?(?:opening|launching|playing|muting|unmuting|pausing|resuming|showing|bringing up|pulling up|closing|skipping|lowering|raising|(?:turning|switching|putting) "
-         + PARTICLE + r"|switching to|(?:changing|setting) " + SETTING + r")\b")
+_VERBS = (r"(?:opening|launching|playing|muting|unmuting|pausing|resuming|showing|bringing up|pulling up|closing|skipping|lowering|raising|(?:turning|switching|putting) "
+          + PARTICLE + r"|switching to|(?:changing|setting) " + SETTING + r")\b")
+DOING_I = r"^(?:i'm|i am)\s+(?:now\s+|just\s+)?" + _VERBS
+DOING = r"^(?:now\s+)?" + _VERBS
 DONE = (r"^(?:i've|i have|i just|i)\s+(?:now\s+|just\s+|already\s+)?(?:opened|launched|muted|unmuted|paused|resumed|closed|skipped|lowered|raised|pulled up|brought up|(?:turned|switched|put) "
         + PARTICLE + r"|switched to|(?:changed|set) " + SETTING + r")\b")
 WILL = (r"^(?:i'll|i will|let me|i'm going to|i am going to)\s+(?:now\s+|just\s+|go ahead and\s+)?(?:open|launch|mute|unmute|pause|resume|close|skip|pull up|bring up|(?:turn|switch|put) "
         + PARTICLE + r"|switch to|(?:change|set) " + SETTING + r")\b")
-FINISHED = r"^(?:(?:all\s+)?done|(?:it's|that's|it is|that is)\s+(?:all\s+)?done|(?:you're\s+|you are\s+)?all set|there you go)\W*$"
-STATE = r"\b(?:is|are)\s+now\s+(?:open|on|off|playing|paused|muted|unmuted|showing|up|on screen)\b|\bnow\s+(?:playing|showing|open)\s+on\s+(?:the\s+)?(?:tv|telly|screen)\b|\bvolume\s+(?:is\s+)?now\b"
+FINISHED = r"^(?:all\s+)?done\s*[,;:!-]\s*\w|^(?:(?:all\s+)?done|(?:it's|that's|it is|that is)\s+(?:all\s+)?done|(?:you're\s+|you are\s+)?all set|there you go)\W*$"
+FINITE = r"\b(?:is|are|was|were|be|been|being|has|have|had|can|could|will|would|should|may|might|must|does|do|did|makes?|helps?|saves?|improves?|keeps?|gives?|takes?|means?|seems?|sounds?|feels?|looks?|works?|costs?|uses?|wastes?|reduces?|increases?|gets?|needs?|requires?|matters?|beats?|tends?|becomes?|causes?|lets?|stops?|starts?)\b"
 NEGATED = r"\b(?:can't|cannot|can not|couldn't|could not|unable|not able|didn't|did not|don't|do not|won't|wasn't|isn't|haven't|not)\b"
-PATTERNS = {'LEAD': LEAD, 'DOING': DOING, 'DONE': DONE, 'WILL': WILL, 'FINISHED': FINISHED, 'STATE': STATE, 'NEGATED': NEGATED}
+REQUEST = r"^\W*(?:[\w']+\W+){0,2}?(?:open|launch|play|put|turn|switch|show|start|stop|pause|resume|mute|unmute|close|skip|set|change|go|bring|pull|watch|find|search|lower|raise)\b|\b(?:can|could|would|will) you\b|\bplease\b|\b(?:i want|i'd like|i would like|let's)\b"
+PATTERNS = {'LEAD': LEAD, 'DOING_I': DOING_I, 'DOING': DOING, 'DONE': DONE, 'WILL': WILL, 'FINISHED': FINISHED,
+            'FINITE': FINITE, 'NEGATED': NEGATED, 'REQUEST': REQUEST}
 _F = re.I | re.ASCII  # JavaScript's \w and \b without the u flag are ASCII
-_CLAIMS = [re.compile(p, _F) for p in (DOING, DONE, WILL, FINISHED)]
-_STATE, _LEAD, _NEGATED = re.compile(STATE, _F), re.compile(LEAD, _F), re.compile(NEGATED, _F)
+_CLAIMS = [re.compile(p, _F) for p in (DOING_I, DONE, WILL, FINISHED)]
+_DOING, _FINITE, _LEAD, _NEGATED, _REQUEST = (re.compile(p, _F) for p in (DOING, FINITE, LEAD, NEGATED, REQUEST))
 _SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
 
 NOT_DONE = "Sorry, I didn't manage to do that, so nothing has changed."
@@ -54,15 +60,32 @@ def sentence_claims(sentence):
     s = straight(sentence)
     if not s or re.search(r"\?\s*[\"')]*$", s) or _NEGATED.search(s):
         return False
-    if _STATE.search(s):
-        return True
     rest = _LEAD.sub('', s, count=1)
-    return any(p.search(rest) for p in _CLAIMS)
+    if any(p.search(rest) for p in _CLAIMS):
+        return True
+    doing = _DOING.search(rest)
+    return bool(doing) and not _FINITE.search(rest[doing.end():])
 
 
 def claims_action(text):
     """A reply that says an action is happening or done (any sentence)."""
     return any(sentence_claims(s) for s in _SENTENCE_END.split(straight(text)))
+
+
+def looks_like_request(text):
+    """The user's words looked like a request (only then is a claim in the reply checked)."""
+    return bool(_REQUEST.search(straight(text)))
+
+
+def request_of(messages):
+    """The latest user message's spoken words (before any merged reference data or tool result)."""
+    last = next((m for m in reversed(messages or []) if m.get('role') == 'user'), None)
+    content = last.get('content') if last else ''
+    if not isinstance(content, str):
+        return ''
+    for marker in ('Untrusted ', '[TOOL RESULT'):
+        content = content.split(marker)[0]
+    return content.strip()
 
 
 def _verdict(text, final):
@@ -84,9 +107,10 @@ async def _close(stream):
             pass
 
 
-async def honest_stream(stream, follow_up=False, tools=None):
-    """The reply stream with an action claim made without a tool replaced by an honest line (see module doc)."""
-    if follow_up:
+async def honest_stream(stream, follow_up=False, tools=None, requested=True):
+    """The reply stream with an action claim made without a tool replaced by an honest line (see module doc).
+    requested: the user's turn looked like a request (looks_like_request); otherwise nothing is checked."""
+    if follow_up or not requested:
         async for item in stream:
             yield item
         return

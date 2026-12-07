@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { claimsAction, NOT_DONE, CANT_YET } = require('../../lib/action-claims');
+const { claimsAction, looksLikeRequest, NOT_DONE, CANT_YET } = require('../../lib/action-claims');
 const { LocalVoice } = require('../../lib/local-voice');
 const corpus = require('../fixtures/action-claims.json');
 
@@ -28,6 +28,8 @@ const turn = (voice, text, options = {}) => voice.converse(null, { text, persist
 test('the corpus: action claims are found, questions, refusals, reports and chat are not (shared with action_claims.py)', () => {
     for (const text of corpus.claims) assert.equal(claimsAction(text), true, text);
     for (const text of corpus.notClaims) assert.equal(claimsAction(text), false, text);
+    for (const text of corpus.requests) assert.equal(looksLikeRequest(text), true, text);
+    for (const text of corpus.notRequests) assert.equal(looksLikeRequest(text), false, text);
     // The honest lines are never claims themselves.
     assert.equal(claimsAction(NOT_DONE), false);
     assert.equal(claimsAction(CANT_YET), false);
@@ -51,7 +53,7 @@ test('a claim with no tool that the fast runner cannot handle is replaced with a
     assert.deepEqual(runs[0].opts, { addressed: true }, 'push-to-talk is addressed');
     // Nothing on the TV to control: the honest line says it can't be done from here.
     const none = voiceWith([said("I've turned the lights off.")], { screen: false });
-    assert.equal((await turn(none.voice, 'Nodie, lights off')).reply, CANT_YET);
+    assert.equal((await turn(none.voice, 'Nodie, turn the lights off')).reply, CANT_YET);
 });
 
 test('the voice service already ran the fast runner (commandTried): no second run, just the honest line', async () => {
@@ -101,6 +103,14 @@ test('a list alone does not count as acting: a claim after it is re-routed or re
     assert.deepEqual(sofa.executed, ['list'], 'nothing opened');
     assert.deepEqual(sofa.runs, ['Nodie, open YouTube'], 'the fast runner was tried');
     assert.equal(result.reply, NOT_DONE);
+});
+
+test('a claim-like reply to a question that asked for nothing is left alone (general advice, descriptions)', async () => {
+    for (const [ask, reply] of [['What helps concentration?', 'Playing chess improves concentration.'], ['How can we save energy?', 'Turning off unused lights saves energy.'], ["What's on?", 'Bluey is now playing on the TV.'], ['How was the match?', 'Done and dusted, a great win.']]) {
+        const { voice, runs } = voiceWith([said(reply)]);
+        assert.equal((await turn(voice, ask)).reply, reply, ask);
+        assert.deepEqual(runs, [], ask);
+    }
 });
 
 test('normal chat is untouched and never runs a screen command', async () => {

@@ -4,7 +4,8 @@
   llm_utils.py   VLLMStream.chat_completion (whatever earlier scripts made of it, e.g. prepare-thinking.py's
                  planner) becomes _nodie_action_inner; the new chat_completion returns honest_stream() over it,
                  told whether the reply answers a tool result (thinking.after_tool, from the handler's own
-                 nodie_after_tool flag) and whether tools were offered.
+                 nodie_after_tool flag), whether tools were offered and whether
+                 the user's words looked like a request.
 Run by prepare-backend.py right after prepare-thinking.py; rerun prepare-backend.py rather than this script.
 """
 import ast
@@ -12,11 +13,11 @@ from pathlib import Path
 
 WRAPPER = '''
 def chat_completion(self, messages, *args, **kwargs):
-    from unmute.action_claims import honest_stream
+    from unmute.action_claims import honest_stream, looks_like_request, request_of
     from unmute.thinking import after_tool
     inner = self._nodie_action_inner(messages, *args, **kwargs)
     return honest_stream(inner, follow_up=after_tool(messages, getattr(self, 'nodie_after_tool', None)),
-                         tools=getattr(self, 'tools', None))
+                         tools=getattr(self, 'tools', None), requested=looks_like_request(request_of(messages)))
 '''
 
 
