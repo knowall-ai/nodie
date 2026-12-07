@@ -62,10 +62,6 @@ button:hover { background: #f5d99f; }
     gap: 10px; padding: 16px 0; margin-top: 20px; border-top: 1px solid var(--line); background: var(--paper);
 }
 .button-row button { min-width: 90px; }
-.avatar-status { padding: 5px 10px; border-radius: 20px; font-size: 12px; background: #f9e6bd; color: #67410b; }
-.status-available { background: #e5efd8; color: #35521e; }
-.status-unavailable { background: #fbe0d7; color: #872e20; }
-.status-static { background: #f9e6bd; color: #67410b; }
 #updates > div { border-top: 1px solid var(--line); margin-top: 16px; padding-top: 16px; }
 #updates button { margin: 4px 8px 0 0; }
 #updates p, pre { overflow-wrap: anywhere; }
@@ -84,3 +80,32 @@ pre:empty { display: none; }
 .person-link-fields label { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .person-link-fields input, .person-link-fields select { width: 100%; min-width: 0; height: 40px; }
 @media (max-width: 560px) { .person-link-fields { grid-template-columns: 1fr; } }
+
+/* One row per person (voices, faces, matched people): choosing a row offers what can be done. */
+.people { margin: 12px 0; }
+.people > p { margin: 0; }
+.person-row { display: flex; justify-content: space-between; align-items: center; width: 100%; margin: 0 0 8px; text-align: left; background: var(--card); }
+.person-row::after { content: '›'; font-size: 18px; line-height: 1; color: var(--muted); }
+.rename { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 12px; }
+.enrol-slot:empty { display: none; }
+.note { color: #9f291b; font-weight: 600; }
+.note[hidden] { display: none; }
+.group-heading { margin: 28px 0 10px; font-size: 12px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
+.section > p:first-of-type { margin-top: 0; }
+#diagnostics-items { margin: 0 0 12px; padding-left: 20px; color: var(--ink); }
+#diagnostics-items:empty { display: none; }
+#journal-events { max-height: 320px; overflow: auto; margin: 0; padding-left: 28px; color: var(--ink); }
+#journal-events:empty { display: none; }
+details summary { cursor: pointer; color: var(--muted); font-size: 12px; }
+details pre { margin-top: 10px; }
+
+/* Choices and confirmations (the TV layout shows its own overlay instead). */
+dialog.choice { width: min(420px, calc(100vw - 48px)); padding: 22px; border: 1px solid var(--line); border-radius: 16px; background: var(--card); color: var(--ink); box-shadow: 0 12px 40px #29150733; }
+dialog.choice::backdrop { background: #29150766; }
+dialog.choice h2 { margin: 0 0 10px; line-height: 1.35; }
+.choice-options { display: flex; flex-direction: column; gap: 8px; margin-top: 16px; }
+.choice-options button { text-align: left; }
+#toast { position: fixed; right: 24px; bottom: 84px; z-index: 60; max-width: calc(100vw - 48px); padding: 10px 16px; border-radius: 10px; font-weight: 700; background: var(--ink); color: var(--paper); }
+#toast[data-kind='error'] { background: #9f291b; color: #fff; }
+#toast[hidden] { display: none; }
+#updates > div:first-child { border-top: 0; margin-top: 0; padding-top: 0; }
