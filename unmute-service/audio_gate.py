@@ -112,7 +112,7 @@ NOT_FOR_YOU = re.compile(r"\b(?:no|nope|nah|not|never|nothing|wasn'?t|isn'?t|did
 
 
 def confirms_for_you(text):
-    text = text or ''
+    text = NAME_LEAD.sub('', text or '', count=1)
     return bool(FOR_YOU.search(text)) and not NOT_FOR_YOU.search(re.split(r'[.!?]', text)[0])
 # A reply can only be a clarification if it starts like one; other replies are not held for it.
 CLARIFY_STARTS = frozenset('sorry was were did do are is am oh um hmm so just that wait who'.split())
@@ -166,6 +166,8 @@ PROTECTED = ('addressed', 'push-to-talk', 'on-screen', 'confirmed')
 SOUNDALIKE_START = re.compile(_GREETING + SOUNDALIKE + r"\b[\s,.!?:;-]*(.*)$", re.I)
 WH_WORDS = frozenset("what what's whats who who's whos where where's when why how how's which whose".split())
 ASKS_FOR = re.compile(r"^\W*(?:please\W+)?(?:can|could|would|will) you\b", re.I)
+# Her name (and a greeting) before a confirmation: "Nodie, it is for you", "Hey Nodie, yes".
+NAME_LEAD = re.compile(r"^\W*(?:(?:hey|hi|ok|okay)\b\W*)?(?:" + NAME.pattern + r")[\s,.!?:;-]*", re.I)
 
 
 def words_of(text):
@@ -306,7 +308,6 @@ class AudioGate:
         # When she finished speaking her last reply: TTS done, then moved to when her page finished playing it
         # (reply_played, session.update nodie_replied). Every window after her reply counts from this one time.
         self.assistant_done_at = None
-        self.reply_due = False  # a reply finished; its playback has not been reported yet
         self.assistant_asked = False
         self.window_open = False  # her last reply answered someone who addressed her
         self.idle_window_open = False  # ... or someone whose speech looked aimed at her (quiet room)
@@ -367,11 +368,14 @@ class AudioGate:
                 self.forget()
 
     def reply_played(self):
-        """Her page finished playing a spoken reply (session.update nodie_replied): the follow-up starts now."""
-        if self.reply_due:
-            self.assistant_done_at = self.clock()
-            self.attention_replied_at = self.assistant_done_at if self.attention != 'off' else None
-        self.reply_due = False
+        """Her page finished playing her speech (session.update nodie_replied): the page is the one source of
+        "she finished speaking", whether it was a model reply or its own spoken-control acknowledgement, so the
+        follow-up starts now. The page drops a report once a later turn begins; a report that still arrives while
+        someone is speaking over her is stale (she was talked over, not heard out) and is ignored."""
+        if self.turn['started'] is not None:
+            return
+        self.assistant_done_at = self.clock()
+        self.attention_replied_at = self.assistant_done_at if self.attention != 'off' else None
 
     def forget(self):
         """History cleared, presence away or the setting off (session.update nodie_forget): drop what this
@@ -381,7 +385,6 @@ class AudioGate:
         self.silenced_text = None
         self.confirmed_text = None
         self.attention_replied_at = None
-        self.reply_due = False
 
     @property
     def clarified(self):
@@ -448,7 +451,6 @@ class AudioGate:
         self.answer_text = self.answer_keep = None
         self.dropped = []
         held_request, self.silenced_text, self.confirmed_text = self.silenced_text, None, None
-        self.reply_due = False  # a playback report arriving after this turn is stale
         duration = max(0.0, (turn['last'] or 0) - (turn['first'] or 0))
         words = max(turn['words'], len(words_of(text)))
         started = turn['started'] if turn['started'] is not None else now
@@ -502,8 +504,10 @@ class AudioGate:
             self.dropped = []
             self.last_turn['starts'] = turn['starts']
             return False, dict(metrics, outcome='gated')
-        if (reason == 'confirmed' and held_request and self.silenced_at is not None
-                and started - self.silenced_at <= CLARIFY_ANSWER_SEC):
+        # A confirmation answers the held request whatever made the turn hers: "It is for you", "Nodie, it is
+        # for you", push-to-talk or on screen (the reason is about address; this is about what it answers).
+        if (reason in PROTECTED and held_request and self.silenced_at is not None
+                and started - self.silenced_at <= CLARIFY_ANSWER_SEC and confirms_for_you(text)):
             self.confirmed_text = held_request
         if reason in PROTECTED:
             self.clarified_at = None
@@ -601,7 +605,6 @@ class AudioGate:
         self.idle_window_open = bool(self.pending and self.pending.get('renews')) and not clarifying
         self.assistant_asked = (text or '').rstrip().endswith('?') and not clarifying
         # The on-screen follow-up window (attention 'window') opens only when her page reports the reply played.
-        self.reply_due = True
         self.accepted_at = None
         self.held = []
         pending = self.pending

@@ -504,3 +504,26 @@ test('a silenced request and the follow-up window are forgotten on clear history
     assert.match(main, /if \(state === 'off' && attentionSent !== null && attentionSent !== 'off'\) forgetHeld\(\);/);
     assert.match(main, /webContents\.send\('voice-forget'\)/);
 });
+
+test('"Nodie, it is for you" or push-to-talk "yes" after a silenced request still answers that request (local)', async () => {
+    for (const [answer, options] of [['Nodie, it is for you', {}], ['Yes', { pushToTalk: true }], ['Hey Nodie, yes it was', {}]]) {
+        const said = ['turn the lights on in the lounge', answer];
+        let turn = 0;
+        const chats = [];
+        const t = local({ transcript: () => said[turn++], attention: fixed('off'), reply: body => { chats.push(body); return heard(body) === answer ? 'Turning them on.' : '<silent>'; } });
+        assert.equal((await t.voice.converse(new Uint8Array(200))).silent, true, answer);
+        const result = await t.voice.converse(new Uint8Array(200), options);
+        assert.equal(result.reply, 'Turning them on.', answer);
+        const users = chats.at(-1).messages.filter(m => m.role === 'user').map(m => m.content);
+        assert.deepEqual(users.slice(-2), ['turn the lights on in the lounge', answer], answer);
+        assert.equal(t.voice.silencedRequest, null);
+    }
+    // Her name with a new request (not a confirmation): the held request is dropped, not answered.
+    const said = ['turn the lights on in the lounge', 'Nodie, what time is it'];
+    let turn = 0;
+    const chats = [];
+    const t = local({ transcript: () => said[turn++], attention: fixed('off'), reply: body => { chats.push(body); return heard(body) === said[1] ? 'Ten.' : '<silent>'; } });
+    await t.voice.converse(new Uint8Array(200));
+    await t.voice.converse(new Uint8Array(200));
+    assert.ok(!chats.at(-1).messages.some(m => m.content === said[0]));
+});

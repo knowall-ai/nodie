@@ -417,8 +417,10 @@ class AttentionTests(unittest.TestCase):
         self.gate.assistant_finished('Done.')
         self.clock.t += 50
         self.assertEqual(self.end('so then he told her everything about the trip')[1]['reason'], 'unaddressed-idle')
+        # A report while someone is speaking over her is stale: nothing changes.
         done = self.gate.assistant_done_at
-        self.gate.reply_played()  # a stale report after a later turn ended changes nothing
+        self.gate.user_word('and', 0.0)
+        self.gate.reply_played()
         self.assertEqual(self.gate.assistant_done_at, done)
 
     def test_confirmation_window_after_was_that_for_me_starts_when_it_was_heard(self):
@@ -1233,6 +1235,46 @@ class GeneratedHandlerTests(unittest.TestCase):
         self.assertEqual(self.handler._nodie_gate.reason, 'confirmed')
         self.assertIsNone(self.handler._nodie_gate.silenced_text, 'held only until the next turn')
 
+    def test_named_or_push_to_talk_confirmation_still_answers_the_silenced_request(self):
+        for answer, ptt in (('Nodie, it is for you', False), ('yes', True)):
+            self.setUp()
+            self.words('turn the lights on in the lounge')
+            self.end_turn()
+            self.drain()
+            self.handler.chatbot.chat_history.append({'role': 'assistant', 'content': ''})
+
+            class LLM:
+                def chat_completion(self, messages):
+                    async def gen():
+                        yield '<silent>'
+                    return gen()
+            self.run_async(self.handler._generate_response_task(LLM(), [{'role': 'system', 'content': 'P'}], []))
+            self.drain()
+            if ptt:
+                self.run_async(self.handler.update_session(types.SimpleNamespace(voice=None, nodie_push_to_talk=True)))
+            self.words(answer)
+            self.end_turn()
+            users = [m['content'] for m in self.handler.chatbot.chat_history if m['role'] == 'user' and m['content']]
+            self.assertEqual(users[-2:], ['turn the lights on in the lounge', answer], answer)
+            self.assertEqual(self.handler._nodie_gate.reason, 'push-to-talk' if ptt else 'addressed')
+
+    def test_spoken_control_acknowledgement_opens_the_backend_window_before_the_suppressed_reply_ends(self):
+        gate = self.handler._nodie_gate
+        self.run_async(self.handler.update_session(types.SimpleNamespace(voice=None, nodie_push_to_talk=None, nodie_attention='window')))
+        self.words('Nodie open Netflix')
+        self.end_turn()
+        # Her page played its own "Opening Netflix" to the end before the backend's (suppressed) reply finished.
+        self.run_async(self.handler.update_session(types.SimpleNamespace(voice=None, nodie_push_to_talk=None, nodie_replied=True)))
+        self.assertIsNotNone(gate.attention_replied_at, 'the page is the source of truth: no backend gate needed')
+        gate.assistant_finished('')
+        self.assertIsNotNone(gate.attention_replied_at)
+        self.assertTrue(gate._attention_addresses(gate.clock()))
+        # A report while someone is talking over her is stale: ignored.
+        gate.attention_replied_at = None
+        self.words('and the other')
+        self.run_async(self.handler.update_session(types.SimpleNamespace(voice=None, nodie_push_to_talk=None, nodie_replied=True)))
+        self.assertIsNone(gate.attention_replied_at)
+
     def test_silent_reply_speaks_nothing_and_drops_the_user_turn(self):
         self.words('do you think he told her everything')
         self.end_turn()
@@ -1281,7 +1323,6 @@ class GeneratedHandlerTests(unittest.TestCase):
         self.assertIn('nodie_forget: bool | None = None', self.events)
         gate = self.handler._nodie_gate
         self.run_async(self.handler.update_session(types.SimpleNamespace(voice=None, nodie_push_to_talk=None, nodie_attention='window')))
-        gate.reply_due = True
         self.run_async(self.handler.update_session(types.SimpleNamespace(voice=None, nodie_push_to_talk=None, nodie_replied=True)))
         self.assertIsNotNone(gate.attention_replied_at)
         gate.silenced_text, gate.silenced_at = 'turn the lights on', 1.0
