@@ -10,6 +10,15 @@ if (!window.nodie && window.ENV_CONFIG) {
         platform: 'web',
         renderLipSegment: async (audio, trim) => { const r = await fetch('/lip/segment', { method: 'POST', headers: { 'Content-Type': 'audio/wav', ...(trim ? {'X-Nodie-Start-Frame': String(trim.startFrame), 'X-Nodie-Frame-Count': String(trim.frameCount)} : {}) }, body: audio }); if (!r.ok) throw new Error('Lip sync unavailable'); return new Uint8Array(await r.arrayBuffer()); },
         cancelLipSync: () => post('/lip/cancel'),
+        // Lip sync loads on demand (lib/lip-sync-residency.js): the page asks now and every 5 s for changes.
+        lipSyncState: () => post('/lip/state'),
+        onLipSyncState: callback => {
+            let last;
+            const timer = setInterval(async () => {
+                try { const state = await post('/lip/state'); if (state.available !== last) { last = state.available; callback(state); } } catch {}
+            }, 5000);
+            return () => clearInterval(timer);
+        },
         getConfig: async () => window.ENV_CONFIG,
         getSystemPrompt: async () => (await fetch('/system-prompt')).text(),
         transcriptSession: () => post('/transcript/session'),

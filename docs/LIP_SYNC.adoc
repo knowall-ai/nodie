@@ -33,6 +33,8 @@ Settings -> Appearance -> *Lip sync* (desktop and TV):
 * *Always on*: loaded whenever her face is shown (the old behaviour).
 * *Off*: never loaded. Turning her face off also unloads it.
 
+The browser web app (`npm run web`) has no presence signals, so there lip sync is *Always on* unless `LIP_SYNC_MODE=off` is set in `.env` (or the face is off); the page asks the local server for the state (`/lip/state`) and renders only while MuseTalk is loaded.
+
 Needed loads at once; not needed unloads after 60 seconds, so switching between apps does not reload anything. *Off* and turning her face off unload at once.
 
 The service has `POST /load` and `POST /unload` (loopback only; requests with a browser `Origin` are refused). Unloading waits for a render in progress, drops the models and returns PyTorch's cached memory to the driver; the CUDA context itself (a few hundred MiB) stays until the container stops. `/health` reports `status` (`unloaded`, `loading`, `ready`, `unloading`, `failed`), `residency: on-demand` and the device's free memory. A render while unloaded is refused at once (503). `NODIE_MUSETALK_PRELOAD=0` starts the container unloaded; the default (`1`) loads at start as before, and Nod.ie unloads it a minute later if it is not needed. Nod.ie polls `/health` every 30 seconds, so a restarted container is brought back in line.

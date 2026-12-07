@@ -295,3 +295,39 @@ test('after MuseTalk unloads, the chat model is warmed only once its old copy is
     assert.equal(h.steps.filter(s => s === 'ollama.warm').length, 1, 'no further reloads once done');
     h.residency.stop();
 });
+
+test('web app: Always on unless LIP_SYNC_MODE=off; the server reports state and refuses renders while unloaded', async () => {
+    const { webLipSync } = require('../../lib/lip-sync-residency');
+    const http = require('node:http');
+    const make = (values, calls) => webLipSync({ getConfig: key => values[key], fetchImpl: async (url, options = {}) => {
+        const path = new URL(url).pathname; calls.push(`${options.method || 'GET'} ${path}`);
+        if (path === '/health') return { ok: true, json: async () => ({ status: calls.includes('POST /load') ? 'ready' : 'unloaded', residency: 'on-demand' }) };
+        if (path === '/api/ps') return { ok: true, json: async () => ({ models: [] }) };
+        return { ok: true, json: async () => ({ done: true }) };
+    } });
+    assert.equal(webLipSync({ getConfig: () => undefined }), null, 'not configured: nothing');
+    let calls = [];
+    const always = make({ LOCAL_LIP_SYNC_URL: 'http://127.0.0.1:8768', OLLAMA_URL: 'http://127.0.0.1:11434' }, calls);
+    for (let i = 0; i < 50 && !always.available; i++) await new Promise(r => setTimeout(r, 10));
+    assert.equal(always.available, true, 'no presence in the browser: loaded straight away');
+    assert.ok(calls.includes('POST /load'));
+    always.stop();
+    calls = [];
+    const off = make({ LOCAL_LIP_SYNC_URL: 'http://127.0.0.1:8768', LIP_SYNC_MODE: 'off' }, calls);
+    await new Promise(r => setTimeout(r, 100));
+    assert.equal(off.available, false); assert.ok(!calls.includes('POST /load'), 'Off never loads it');
+    off.stop();
+    // The server: /lip/state for the bridge, and no render attempt while unavailable.
+    const lipSync = { available: false, stop() {} };
+    const server = require('../../lib/web-server').createServer({ config: { VOICE_MODE: 'unmute', getConfig: key => ({ LOCAL_LIP_SYNC_URL: 'http://127.0.0.1:1' })[key] }, lipSync });
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    const port = server.address().port, origin = `http://127.0.0.1:${port}`;
+    const post = (path, body = '') => new Promise((resolve, reject) => { const req = http.request({ host: '127.0.0.1', port, path, method: 'POST', headers: { Origin: origin, 'Content-Type': 'audio/wav' } }, res => { let text = ''; res.on('data', c => text += c); res.on('end', () => resolve({ status: res.statusCode, text })); }); req.on('error', reject); req.end(body); });
+    assert.deepEqual(JSON.parse((await post('/lip/state')).text), { available: false });
+    assert.equal((await post('/lip/segment', Buffer.alloc(100))).status, 503);
+    lipSync.available = true;
+    assert.deepEqual(JSON.parse((await post('/lip/state')).text), { available: true });
+    await new Promise(resolve => server.close(resolve));
+    const bridge = require('node:fs').readFileSync('browser-bridge.js', 'utf8');
+    assert.match(bridge, /lipSyncState: \(\) => post\('\/lip\/state'\)/); assert.match(bridge, /onLipSyncState:/);
+});
