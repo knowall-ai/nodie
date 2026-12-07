@@ -84,6 +84,11 @@ for needle in ("if data.text == '':", 'await self.interrupt_bot()', "await self.
     if segment.count(needle) != 1 or end <= start:
         raise SystemExit('Unsupported STT word handling; inspect upstream')
 loop.body[start:end + 1] = statements('await self._nodie_stt_word(stt, data)')
+# Speaker attribution records words only once they join a user turn (_nodie_user_word), so words
+# held over her reply, gated or silenced never reach recent_words or nodie.attributed_words.
+loop.body[:] = [n for n in loop.body if not (isinstance(n, ast.If) and 'self._nodie_windows.word(data.text, data.start_time)' in ast.unparse(n))]
+if '_nodie_windows.word(data.text' in ast.unparse(stt_loop):
+    raise SystemExit('Unsupported speaker-attribution word recording; inspect prepare-recognition.py')
 
 # --- Voice activity alone no longer interrupts -------------------------------------------------
 receive = method('receive')
@@ -137,11 +142,33 @@ def _nodie_media_playing(self):
     from unmute.audio_gate import media_playing
     return media_playing(getattr(self, '_nodie_now_playing', None))
 
+def _nodie_forget_words(self, starts):
+    """Held, gated and silenced words never reach speaker attribution or the model context."""
+    windows = getattr(self, '_nodie_windows', None)
+    if windows is not None and starts:
+        drop = set(starts)
+        windows.words = [w for w in windows.words if w.get('start') not in drop]
+
+def _nodie_remember_word(self, text, start_time):
+    windows = getattr(self, '_nodie_windows', None)
+    if windows is not None:
+        windows.word(text, start_time)
+
+def _nodie_last_spoken(self):
+    """Index of the user's last spoken message (not a tool result), or None."""
+    for i in range(len(self.chatbot.chat_history) - 1, 0, -1):
+        message = self.chatbot.chat_history[i]
+        content = message.get('content')
+        if message.get('role') == 'user' and isinstance(content, str) and content.strip() and not content.startswith('Untrusted reference data from [TOOL RESULT'):
+            return i
+    return None
+
 async def _nodie_user_word(self, stt, text, start_time):
     await self.output_queue.put(ora.ConversationItemInputAudioTranscriptionDelta(delta=text, start_time=start_time))
     self.stt_last_message_time = start_time
     is_new_message = await self.add_chat_message_delta(text, 'user')
     self._nodie_gate.user_word(text, start_time)
+    self._nodie_remember_word(text, start_time)
     if is_new_message:
         stt.pause_prediction.value = 0.0
         await self.output_queue.put(ora.InputAudioBufferSpeechStarted())
@@ -151,20 +178,26 @@ async def _nodie_stt_word(self, stt, data):
         await self.output_queue.put(ora.ConversationItemInputAudioTranscriptionDelta(delta=data.text, start_time=data.start_time))
         return
     gate = self._nodie_gate
-    if self.chatbot.conversation_state() == 'bot_speaking' and not self.tool_executing:
-        # Words over her reply stay out of the transcript and history until they qualify.
-        decision = gate.hold(data.text, data.start_time, self._nodie_media_playing())
+    if self.chatbot.conversation_state() == 'bot_speaking':
+        # Words over her reply (tool replies included) stay out of the transcript, history and
+        # speaker attribution until they qualify.
+        self._nodie_forget_words([data.start_time])
+        tool = self.tool_executing
+        decision = gate.hold(data.text, data.start_time, self._nodie_media_playing(), tool=tool)
         if decision == 'hold':
             return
         if decision == 'merge':
-            await self._nodie_merge()
+            spoken = self._nodie_last_spoken()
+            await self._nodie_merge(self.chatbot.chat_history[spoken]['content'] if spoken is not None else '')
         else:
             logger.info('STT-based interruption')
             await self.interrupt_bot()
+            if tool:
+                self.tool_executing = False
         for text, start_time in gate.release():
             await self._nodie_user_word(stt, text, start_time)
         return
-    if gate.held and self.chatbot.conversation_state() != 'bot_speaking':
+    if gate.held:
         for text, start_time in gate.recent_held(data.start_time, self._nodie_media_playing()):
             await self._nodie_user_word(stt, text, start_time)
     await self._nodie_user_word(stt, data.text, data.start_time)
@@ -174,16 +207,20 @@ async def _nodie_end_turn(self):
     if not message or message.get('role') != 'user' or not isinstance(message.get('content'), str):
         await self._generate_response()
         return
-    accept, metrics = self._nodie_gate.end_turn(message['content'], self._nodie_media_playing())
+    gate = self._nodie_gate
+    accept, metrics = gate.end_turn(message['content'], self._nodie_media_playing())
     if accept:
+        if gate.answer_text is not None:
+            message['content'] = gate.answer_text  # a long merged "fragment" was TV: answer the original
         await self._generate_response()
         return
     # Dropped silently: never sent to the model, and the open user message is emptied.
     logger.info('Unaddressed speech dropped by the audio gate')
     message['content'] = ''
+    self._nodie_forget_words(gate.dropped_starts())
     await self._nodie_emit_turn(metrics)
 
-async def _nodie_merge(self):
+async def _nodie_merge(self, base_text):
     """Abandon the reply that has only just started and continue the user's previous turn."""
     logger.info('Merging follow-on speech into the previous turn')
     if self._clear_queue is not None:
@@ -197,24 +234,33 @@ async def _nodie_merge(self):
     history = self.chatbot.chat_history
     if history and history[-1].get('role') == 'assistant':
         history.pop()
-    await self._nodie_emit_turn(self._nodie_gate.merged())
+    await self._nodie_emit_turn(self._nodie_gate.merged(base_text))
 
 async def _nodie_reply_done(self):
     text = self.chatbot.last_message('assistant') or ''
-    await self._nodie_emit_turn(self._nodie_gate.assistant_finished(text, more_coming=self.needs_response_after_tool))
+    more = self.needs_response_after_tool or self.tool_executing
+    await self._nodie_emit_turn(self._nodie_gate.assistant_finished(text, more_coming=more))
 
 def _nodie_reply_words(self, llm, messages):
-    from unmute.audio_gate import guard_reply, previous_reply
+    from unmute.audio_gate import asks_repeat, guard_reply, previous_reply, turn_context
+    gate = self._nodie_gate
     self._nodie_silent = False
+    spoken = self._nodie_last_spoken()
+    spoken_text = self.chatbot.chat_history[spoken]['content'] if spoken is not None else ''
+    if gate.pending is not None:
+        messages = turn_context(messages, self._nodie_media_playing(), gate.addressed_turn())
     def repeated(attempt):
         logger.info('Repeated reply suppressed before speech')
     def silent():
         self._nodie_silent = True
     return guard_reply(lambda m: rechunk_to_words(llm.chat_completion(m)), messages,
-                       previous_reply(self.chatbot.chat_history, INTERRUPTION_CHAR), repeated, silent)
+                       previous_reply(self.chatbot.chat_history, INTERRUPTION_CHAR), repeated, silent,
+                       allow_silence=gate.silence_allowed(),
+                       allow_clarify=gate.clarify_allowed() or gate.addressed_turn(),
+                       allow_repeat=asks_repeat(spoken_text))
 
 async def _nodie_silence(self):
-    """The model replied <silent>: speak nothing, keep no reply, and drop the user turn."""
+    """The model replied <silent>: speak nothing, keep no reply, and drop the user's words."""
     self._nodie_silent = False
     logger.info('Reply suppressed: speech was not for Nodie')
     await self.quest_manager.remove('tts')
@@ -222,10 +268,14 @@ async def _nodie_silence(self):
     if history and history[-1].get('role') == 'assistant':
         history.pop()
     metrics = self._nodie_gate.silenced()
-    if metrics is not None and history and history[-1].get('role') == 'user':
-        history[-1]['content'] = ''
-    elif not history or history[-1].get('role') != 'user':
-        await self.add_chat_message_delta('', 'user')
+    if metrics is not None:
+        spoken = self._nodie_last_spoken()
+        if spoken is not None:
+            history[spoken]['content'] = ''
+        self._nodie_forget_words(self._nodie_gate.dropped_starts())
+    # Leave the conversation waiting for the user (an empty user message ends the history).
+    if not history or history[-1].get('role') != 'user' or history[-1].get('content') != '':
+        history.append({'role': 'user', 'content': ''})
     await self._nodie_emit_turn(metrics)
     await self.output_queue.put(ora.ResponseAudioDone())
 ''')

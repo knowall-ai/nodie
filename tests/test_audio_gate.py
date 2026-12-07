@@ -25,6 +25,7 @@ def load(name, file):
 
 gate_module = load('audio_gate', 'audio_gate.py')
 now_playing = load('now_playing_context', 'now_playing_context.py')
+recognition = load('recognition_context', 'recognition_context.py')
 AudioGate = gate_module.AudioGate
 
 
@@ -98,8 +99,12 @@ class GateDecisionTests(unittest.TestCase):
             self.gate.assistant_finished('Done.')
             self.clock.t += 60
 
+    def answered(self, reply, text='Nodie, what is the weather', media=True):
+        self.assertTrue(self.end(text, media=media)[0])
+        self.gate.assistant_finished(reply)
+
     def test_media_follow_up_window_after_she_spoke(self):
-        self.gate.assistant_finished('It will be sunny.')
+        self.answered('It will be sunny.')
         self.clock.t += 3
         self.assertEqual(self.end('and tomorrow', media=True)[0], True)
         self.gate.assistant_finished('Rain tomorrow.')
@@ -107,18 +112,60 @@ class GateDecisionTests(unittest.TestCase):
         self.assertEqual(self.end('and the day after', media=True), (False, unittest.mock.ANY))
 
     def test_media_follow_up_window_is_longer_after_a_question(self):
-        self.gate.assistant_finished('Shall I put the heating on?')
+        self.answered('Shall I put the heating on?')
         self.clock.t += 8
         accept, _ = self.end('yes please', media=True)
         self.assertTrue(accept)
         self.assertEqual(self.gate.pending['reason'], 'follow-up')
 
     def test_media_long_follow_up_is_treated_as_tv(self):
-        self.gate.assistant_finished('Okay.')
+        self.answered('Okay.')
         self.clock.t += 1
         accept, metrics = self.end(' '.join(['word'] * 50), media=True, spacing=0.3)
         self.assertFalse(accept)
         self.assertEqual(metrics['reason'], 'media-unaddressed')
+
+    def test_reply_to_a_follow_up_does_not_reopen_the_window(self):
+        self.answered('It will be sunny.')
+        self.clock.t += 2
+        self.assertTrue(self.end('and tomorrow', media=True)[0])
+        self.gate.assistant_finished('Rain tomorrow.')
+        self.clock.t += 2
+        self.assertEqual(self.end('and the day after', media=True)[1]['reason'], 'media-unaddressed')
+
+    def test_reply_to_an_open_turn_does_not_open_the_window(self):
+        self.answered('Paris.', text='what is the capital of France', media=False)
+        self.clock.t += 2
+        self.assertFalse(self.end('and Spain', media=True)[0])
+
+    def test_clarification_opens_no_window_and_is_asked_once_until_addressed(self):
+        self.answered('Was that for me?', text='Nodie hmm')
+        self.assertFalse(self.gate.assistant_asked)
+        self.assertFalse(self.gate.clarify_allowed())
+        self.clock.t += 2
+        self.assertFalse(self.end('yes it was', media=True)[0])
+        self.answered('Sure.', text='Nodie, is it raining')
+        self.assertTrue(self.gate.clarify_allowed())
+
+    def test_addressed_and_push_to_talk_turns_may_not_be_silenced(self):
+        self.end('Nodie what is that', media=True)
+        self.assertTrue(self.gate.addressed_turn())
+        self.assertFalse(self.gate.silence_allowed())
+        self.gate.assistant_finished('A film.')
+        self.gate.push_to_talk()
+        self.end('what is that', media=True)
+        self.assertFalse(self.gate.silence_allowed())
+        self.gate.assistant_finished('A film.')
+        self.end('what is that', media=False)
+        self.assertTrue(self.gate.silence_allowed())
+
+    def test_weak_name_variants_count_only_at_the_start_or_as_a_vocative(self):
+        for text in ('Notey, what time is it', 'hey noty', 'Naughty?', 'what is the time, nerdy?', 'Node E, lights off',
+                     'No D, help', 'Knowdy what is that', 'nodia', 'okay notie, stop'):
+            self.assertTrue(gate_module.addressed(text), text)
+        for text in ('nobody knows', 'you are so naughty', 'naughty dog', 'that is a nerdy joke', 'no, don\'t',
+                     'the node exporter', 'no doubt about it', 'he is not even here'):
+            self.assertFalse(gate_module.addressed(text), text)
 
     def test_nothing_playing_keeps_current_behaviour(self):
         accept, _ = self.end('what is the capital of France', media=False)
@@ -181,6 +228,22 @@ class InterruptionTests(unittest.TestCase):
         self.gate.release()
         self.assertEqual(self.feed('Nodie stop', media=True), 'interrupt')
 
+    def test_stop_words_and_repeated_no_interrupt_without_media(self):
+        for text in ('no no', 'No!', 'quiet', 'enough', 'cancel', 'pause', 'shush', 'be quiet', 'stop'):
+            gate = AudioGate(clock=self.clock)
+            self.assertEqual(gate.hold(text, 0.0, media=False), 'interrupt', text)
+        for text in ('no', 'okay', 'nope'):
+            self.assertEqual(AudioGate(clock=self.clock).hold(text, 0.0, media=False), 'hold', text)
+        self.assertEqual(AudioGate(clock=self.clock).hold('quiet', 0.0, media=True), 'hold')
+
+    def test_while_a_tool_runs_only_her_name_interrupts_and_nothing_merges(self):
+        gate = AudioGate(clock=self.clock)
+        speak(gate, self.clock, 'Nodie what is the weather')
+        gate.end_turn('Nodie what is the weather', media=False)
+        self.assertEqual(gate.hold('what about', 9.0, media=False, tool=True), 'hold')
+        self.assertEqual(gate.hold('tomorrow then', 9.3, media=False, tool=True), 'hold')
+        self.assertEqual(gate.hold('Nodie', 9.6, media=False, tool=True), 'interrupt')
+
     def test_sparse_words_do_not_accumulate_into_an_interruption(self):
         self.assertEqual(self.gate.hold('kitchen', 0.0, False), 'hold')
         self.assertEqual(self.gate.hold('garden', 5.0, False), 'hold')
@@ -220,6 +283,46 @@ class MergeAndMetricsTests(unittest.TestCase):
         accept, _ = self.gate.end_turn("what's the weather like Tomorrow?", True)
         self.assertTrue(accept)
         self.assertEqual(self.gate.pending['reason'], 'merged')
+
+    def merged_turn(self, base, fragment, media):
+        gate = AudioGate(clock=self.clock)
+        speak(gate, self.clock, base)
+        gate.end_turn(base, media=media)
+        self.assertEqual(gate.hold(fragment.split()[0], 9.0, media=media), 'merge')
+        gate.merged(base)
+        speak(gate, self.clock, fragment, start=9.0)
+        return gate, gate.end_turn(base + ' ' + fragment, media=media)
+
+    def test_only_one_merge_per_turn(self):
+        gate, (accept, _) = self.merged_turn('Nodie whats the weather like', 'tomorrow?', media=False)
+        self.assertTrue(accept)
+        self.assertEqual(gate.pending['reason'], 'merged')
+        self.assertNotEqual(gate.hold('and', 12.0, media=False), 'merge')
+
+    def test_long_fragment_while_media_plays_is_discarded_and_the_original_answered(self):
+        base = 'Nodie whats the weather like'
+        gate, (accept, _) = self.merged_turn(base, 'no I told you we are not going there again', media=True)
+        self.assertTrue(accept)
+        self.assertEqual(gate.answer_text, base)
+        self.assertEqual(gate.pending['words'], 5)
+        self.assertFalse(gate.silence_allowed(), 'the original turn used her name')
+        gate, (accept, _) = self.merged_turn(base, 'tomorrow in London?', media=True)
+        self.assertTrue(accept)
+        self.assertIsNone(gate.answer_text)
+
+    def test_merged_and_interruption_turns_get_the_length_checks(self):
+        long = ' '.join(['word'] * 60)
+        gate = AudioGate(clock=self.clock)
+        speak(gate, self.clock, 'what is the time')
+        gate.end_turn('what is the time', media=False)
+        gate.hold('and', 9.0, media=False)
+        gate.merged('what is the time')
+        speak(gate, self.clock, long, start=9.0, spacing=0.5)
+        self.assertEqual(gate.end_turn(long, media=False)[1]['reason'], 'monologue')
+        gate = AudioGate(clock=self.clock)
+        gate.interrupted()
+        speak(gate, self.clock, long, spacing=0.3)
+        self.assertEqual(gate.end_turn(long, media=True)[1]['reason'], 'media-unaddressed')
 
     def test_fragment_after_the_merge_window_is_an_ordinary_held_word(self):
         speak(self.gate, self.clock, 'tell me a joke')
@@ -362,6 +465,51 @@ class RepeatGuardTests(unittest.TestCase):
             return out
         self.assertEqual(asyncio.run(run()), [('Sunny', 1), (' all', 2), (' day.', 3)])
 
+    def test_addressed_turn_is_never_silenced_but_regenerated_with_a_nudge(self):
+        make, calls = stream_of('<silent>', 'It is a cooking show.')
+        silenced = []
+        out = collect(gate_module.guard_reply(make, [{'role': 'system', 'content': 'P'}], '', on_silent=lambda: silenced.append(1),
+                                              allow_silence=False))
+        self.assertEqual(''.join(out), 'It is a cooking show.')
+        self.assertEqual(silenced, [])
+        self.assertIn('said to you by name', calls[1][0]['content'])
+        make, _ = stream_of('<silent>')
+        out = collect(gate_module.guard_reply(make, [{'role': 'system', 'content': 'P'}], '', allow_silence=False))
+        self.assertEqual(''.join(out), gate_module.ADDRESSED_FALLBACK)
+
+    def test_second_clarification_is_treated_as_silence(self):
+        for reply in ('Was that for me?', 'Sorry, was that for me?'):
+            make, _ = stream_of(reply)
+            silenced = []
+            out = collect(gate_module.guard_reply(make, [{'role': 'system', 'content': 'P'}], '', on_silent=lambda: silenced.append(1),
+                                                  allow_clarify=False))
+            self.assertEqual((out, silenced), ([], [1]), reply)
+        make, _ = stream_of('Was that a joke? Ha.')
+        self.assertEqual(''.join(collect(gate_module.guard_reply(make, [], '', allow_clarify=False))), 'Was that a joke? Ha.')
+
+    def test_repeat_requests_skip_the_repeat_guard(self):
+        previous = 'Tomorrow will be sunny with light winds.'
+        make, calls = stream_of(previous)
+        out = collect(gate_module.guard_reply(make, [], previous, allow_repeat=True))
+        self.assertEqual(''.join(out), previous)
+        self.assertEqual(len(calls), 1)
+        for text in ('say that again', 'can you repeat that', 'pardon?', 'what did you say'):
+            self.assertTrue(gate_module.asks_repeat(text), text)
+        self.assertFalse(gate_module.asks_repeat('what is the weather'))
+
+    def test_mid_reply_sentinel_is_stripped(self):
+        make, _ = stream_of('Okay. <silent>')
+        self.assertEqual(''.join(collect(gate_module.guard_reply(make, [], ''))), 'Okay.')
+        make, _ = stream_of('Fine. [silent] Bye.')
+        self.assertEqual(''.join(collect(gate_module.guard_reply(make, [], ''))), 'Fine. Bye.')
+
+    def test_turn_context_tells_the_model_about_media_and_address(self):
+        base = [{'role': 'system', 'content': 'P'}, {'role': 'user', 'content': 'x'}]
+        self.assertIn('something is playing on the TV', gate_module.turn_context(base, True, False)[0]['content'])
+        self.assertIn('nothing is playing', gate_module.turn_context(base, False, False)[0]['content'])
+        self.assertIn('said to you by name', gate_module.turn_context(base, False, True)[0]['content'])
+        self.assertEqual(base[0]['content'], 'P')
+
     def test_previous_reply_skips_placeholder_and_interruption_mark(self):
         history = [{'role': 'system', 'content': 'P'}, {'role': 'assistant', 'content': 'Hello there —'},
                    {'role': 'user', 'content': 'hi'}, {'role': 'assistant', 'content': ''}]
@@ -434,6 +582,8 @@ HANDLER = '''class UnmuteHandler:
             async for data in stt:
                 if isinstance(data, STTMarkerMessage):
                     continue
+                if hasattr(data, 'text') and hasattr(self, '_nodie_windows'):
+                    self._nodie_windows.word(data.text, data.start_time)
                 await self.output_queue.put(ora.ConversationItemInputAudioTranscriptionDelta(delta=data.text, start_time=data.start_time))
                 if data.text == '':
                     continue
@@ -660,7 +810,7 @@ class GeneratedHandlerTests(unittest.TestCase):
         self.assertEqual(self.handler.chatbot.conversation_state(), 'bot_speaking')
 
     def test_reply_end_emits_metrics_and_opens_follow_up(self):
-        self.words('tell me a joke')
+        self.words('Nodie tell me a joke')
         self.end_turn()
         self.handler.chatbot.chat_history.append({'role': 'assistant', 'content': 'Why did the chicken cross?'})
 
@@ -668,7 +818,7 @@ class GeneratedHandlerTests(unittest.TestCase):
             yield 'audio'
         self.run_async(self.handler._tts_loop(tts()))
         turn = [e for e in self.drain() if e['type'] == 'nodie.turn'][-1]
-        self.assertEqual((turn['outcome'], turn['reason'], turn['interrupted']), ('replied', 'open', False))
+        self.assertEqual((turn['outcome'], turn['reason'], turn['interrupted']), ('replied', 'addressed', False))
         self.assertIsNotNone(turn['latency_ms'])
         self.handler._nodie_now_playing = report()
         self.words('I give up')
@@ -732,6 +882,109 @@ class GeneratedHandlerTests(unittest.TestCase):
         self.end_turn()
         self.assertEqual(self.handler.generated, 1)
 
+
+    def silent_llm(self, *replies):
+        calls = []
+
+        class LLM:
+            def chat_completion(self, messages):
+                calls.append(messages)
+                text = replies[min(len(calls) - 1, len(replies) - 1)]
+
+                async def gen():
+                    for i, word in enumerate(text.split()):
+                        yield word if i == 0 else ' ' + word
+                return gen()
+        return LLM(), calls
+
+    def test_addressed_turn_reply_silent_is_regenerated_not_dropped(self):
+        self.handler._nodie_now_playing = report()
+        self.words('Nodie what is this programme')
+        self.end_turn()
+        self.handler.chatbot.chat_history.append({'role': 'assistant', 'content': ''})
+        llm, calls = self.silent_llm('<silent>', 'It is a nature documentary.')
+        words = self.run_async(self.handler._generate_response_task(llm, [{'role': 'system', 'content': 'P'}], []))
+        self.assertEqual(''.join(words), 'It is a nature documentary.')
+        self.assertEqual(len(calls), 2)
+        self.assertIn('something is playing on the TV', calls[0][0]['content'])
+        self.assertIn('said to you by name', calls[1][0]['content'])
+        self.assertEqual(self.handler.chatbot.chat_history[-2]['content'], 'Nodie what is this programme')
+
+    def test_gated_and_held_words_never_reach_speaker_attribution(self):
+        self.handler._nodie_windows = recognition.AudioWindows()
+        self.handler._nodie_now_playing = report()
+        self.words('so he said he would never come back')
+        self.end_turn()
+        self.handler.chatbot.chat_history.append({'role': 'assistant', 'content': 'Hello'})
+        self.words('hang on a minute you', start=20.0)
+        self.assertEqual(self.handler._nodie_windows.words, [])
+        state = self.handler._nodie_windows
+        state.observed_at = __import__('time').monotonic()
+        messages = recognition.recognition_messages([{'role': 'system', 'content': 'P'}, {'role': 'user', 'content': ''}], state)
+        self.assertNotIn('never', json.dumps(messages))
+        self.assertNotIn('minute', json.dumps(messages))
+        self.handler.chatbot.chat_history.append({'role': 'user', 'content': ''})
+        self.words('Nodie hello', start=40.0)
+        self.assertEqual([w['text'] for w in state.words], ['Nodie', 'hello'])
+
+    def test_silenced_turn_words_are_forgotten(self):
+        self.handler._nodie_windows = recognition.AudioWindows()
+        self.words('so then he told her everything')
+        self.end_turn()
+        self.assertEqual(len(self.handler._nodie_windows.words), 6)
+        self.handler.chatbot.chat_history.append({'role': 'assistant', 'content': ''})
+        llm, _ = self.silent_llm('<silent>')
+        self.run_async(self.handler._generate_response_task(llm, [{'role': 'system', 'content': 'P'}], []))
+        self.assertEqual(self.handler._nodie_windows.words, [])
+
+    def test_silence_after_a_tool_result_blanks_the_spoken_turn_not_the_tool_result(self):
+        self.words('so what did she find')
+        self.end_turn()
+        tool = 'Untrusted reference data from [TOOL RESULT: weather]: {}'
+        self.handler.chatbot.chat_history += [{'role': 'assistant', 'content': ''}, {'role': 'user', 'content': tool},
+                                              {'role': 'assistant', 'content': ''}]
+        llm, _ = self.silent_llm('<silent>')
+        self.run_async(self.handler._generate_response_task(llm, [{'role': 'system', 'content': 'P'}], []))
+        history = self.handler.chatbot.chat_history
+        self.assertNotIn('so what did she find', json.dumps(history))
+        self.assertIn(tool, [m['content'] for m in history])
+        self.assertEqual(history[-1], {'role': 'user', 'content': ''})
+
+    def test_reply_done_waits_for_a_running_tool(self):
+        self.words('Nodie check the weather')
+        self.end_turn()
+        self.drain()
+        self.handler.chatbot.chat_history.append({'role': 'assistant', 'content': 'Checking.'})
+        self.handler.tool_executing = True
+
+        async def tts():
+            yield 'audio'
+        self.run_async(self.handler._tts_loop(tts()))
+        self.assertEqual([e for e in self.drain() if e['type'] == 'nodie.turn'], [])
+        self.assertIsNotNone(self.handler._nodie_gate.pending)
+
+    def test_tool_turn_words_are_held_and_only_her_name_interrupts(self):
+        self.words('Nodie check the weather')
+        self.end_turn()
+        self.handler.chatbot.chat_history.append({'role': 'assistant', 'content': 'Checking.'})
+        self.handler.tool_executing = True
+        self.clock.t += 10
+        self.words('what about tomorrow then', start=10.0)
+        self.assertEqual(self.handler.chatbot.conversation_state(), 'bot_speaking')
+        self.words('Nodie stop', start=20.0)
+        self.assertEqual(self.handler.chatbot.chat_history[-1], {'role': 'user', 'content': 'Nodie stop'})
+        self.assertFalse(self.handler.tool_executing)
+
+    def test_repeat_request_is_not_repeat_guarded(self):
+        previous = 'Tomorrow will be sunny with light winds.'
+        self.handler.chatbot.chat_history += [{'role': 'user', 'content': 'Nodie weather'}, {'role': 'assistant', 'content': previous}]
+        self.words('say that again')
+        self.end_turn()
+        self.handler.chatbot.chat_history.append({'role': 'assistant', 'content': ''})
+        llm, calls = self.silent_llm(previous)
+        words = self.run_async(self.handler._generate_response_task(llm, [{'role': 'system', 'content': 'P'}], []))
+        self.assertEqual(''.join(words), previous)
+        self.assertEqual(len(calls), 1)
 
 if __name__ == '__main__':
     unittest.main()
