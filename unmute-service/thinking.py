@@ -19,11 +19,14 @@ answering, its answer streams as it comes.
 
 Hidden reasoning never reaches speech, history or logs: Ollama returns it in a separate field that the
 adapter ignores, and any <think> block a template leaves in the text is stripped here, also when it is
-split across stream chunks. Nothing here logs; the decision travels as codes in the nodie.turn event.
+split across stream chunks. The decision travels as codes in the nodie.turn event; the only log line here
+is the code-only `nodie.write_guard code=repeat-write` when a repeated write is refused at execution.
 """
 import asyncio
 import importlib
 import importlib.util
+import json
+import logging
 import os
 import re
 import time
@@ -70,6 +73,8 @@ LEAD = r"^\W*(?:(?:hey|hi|ok|okay|so|um|please|" + _gate.NAME.pattern + r")\W+)*
 PROHIBITION = r"^(?:don't|dont|do not|never|no need to)\b"
 NOT_PROHIBITION = r"^(?:(?:don't|dont|do not|never) forget|never mind|do not disturb|(?:don't|dont) you)\b"
 CLAUSE = r"[,.;:!?]+|\b(?:but|instead|just|then|so)\b"
+TAG_QUESTION = r"(?:,|\s)\s*(?:(?:isn't|aren't|wasn't|weren't|won't|wouldn't|don't|doesn't|didn't|can't|couldn't|shouldn't|haven't|hasn't)\s+(?:it|they|there|you|we|he|she|i|that)|right)\W*$"
+BUT = r"\bbut\b"
 PROMISE = r"\b(let me|let's|i'll|i will|i'm going to|i am going to|checking|looking|give me a)\b"
 REFUSAL = r"\b(?:i\s*(?:can't|cannot|can not|am not able|am unable|'m not able|'m unable)|i\s+(?:don't|do not) (?:have (?:access|a way)|know)|i(?:'m| am) not sure|(?:isn't|is not) available|unavailable)\b"
 ACK = r"^\W*(?:(?:okay|ok|sure|sure thing|alright|all right|right|yes|yeah|got it|of course|certainly|hmm|well|great|no problem|no worries|good question|great question|happy to help|oh|ah|sorry)\W*)+$"
@@ -117,7 +122,8 @@ def prohibits(text):
 
 def asks(text):
     """Asks for something: a request, or a question (her name before it does not count)."""
-    return is_request(text) or _gate.is_question(re.sub(r'^[\s,.!]+', '', _gate.NAME.sub(' ', straight(text))))
+    plain = re.sub(r'^[\s,.!]+', '', _gate.NAME.sub(' ', straight(text)))
+    return is_request(text) or _gate.is_question(plain) or bool(re.search(TAG_QUESTION, plain.strip(), re.I))
 
 
 def answers_question(text, previous_assistant):
@@ -154,23 +160,48 @@ def plan(mode=None, supported=True, text='', aimed=False, deep_skill=False, skil
 
 
 def first_sentence_verdict(text, final=True):
-    """lib/thinking.js firstSentenceVerdict: 'keep', 'retry', or None while no sentence is finished."""
+    """lib/thinking.js firstSentenceVerdict: 'keep', 'retry', or None while undecided. final is True (the
+    reply is complete), False (streaming: finished sentences only) or 'capped' (streaming hit its chunk limit)."""
     t = straight(text).strip()
     if _gate.is_silent(t) or _gate.is_clarification(t):
         return 'keep'
     parts = re.split(r'(?<=[.!?])\s+', t)
-    promised = False
-    for sentence in (parts if final else parts[:-1]):
-        s = sentence.strip()
-        if not s or re.match(ACK, s, re.I):
-            continue
-        if s.endswith('?') or re.search(REFUSAL, s, re.I):
-            return 'keep'
-        if re.search(PROMISE, s, re.I):
-            promised = True
-            continue
-        return 'retry'
-    return ('retry' if promised else 'keep') if final else None
+    seen = {'promised': False, 'honest': False}
+
+    def asks_back(s):
+        return s.endswith('?') or bool(re.search(TAG_QUESTION, s, re.I))
+
+    def claims(c):
+        s = c.strip()
+        return bool(s) and not re.match(ACK, s, re.I) and not asks_back(s) and not re.search(REFUSAL, s, re.I) \
+            and not re.search(PROMISE, s, re.I)
+
+    def read(sentences):
+        for sentence in sentences:
+            s = sentence.strip()
+            if not s or re.match(ACK, s, re.I):
+                continue
+            if asks_back(s):
+                return 'keep'
+            if re.search(REFUSAL, s, re.I):
+                if any(claims(c) for c in re.split(BUT, s, flags=re.I)[1:]):
+                    return 'retry'
+                seen['honest'] = True
+                continue
+            if re.search(PROMISE, s, re.I):
+                seen['promised'] = True
+                continue
+            return 'retry'
+        return None
+
+    verdict = read(parts if final is True else parts[:-1])
+    if verdict or final is False:
+        return verdict
+    if final == 'capped' and not seen['honest']:
+        last = read(parts[-1:])
+        if last:
+            return last
+    return 'retry' if seen['promised'] and not seen['honest'] else 'keep'
 
 
 def needs_retry(turn_plan, reply='', tool_called=False):
@@ -213,10 +244,31 @@ def wrote(entries):
                for name in _MARKER.findall(m['content']))
 
 
+def _since_spoken(messages):
+    """The messages from the last one with spoken user words on (a merged message counts: its tool results follow)."""
+    i = max((n for n, m in enumerate(messages) if m.get('role') == 'user' and _spoken(m.get('content'))), default=0)
+    return messages[i:]
+
+
 def after_write(messages, written=None):
     """A write already came back this turn. written is the handler's answer from its chat history after the
-    last spoken user message; without it, any write result since her last reply in `messages` (merged or not)."""
-    return bool(written) if written is not None else wrote(_since_assistant(messages))
+    last spoken user message; without it, the same look-back over `messages` (merged or not)."""
+    return bool(written) if written is not None else wrote(_since_spoken(messages))
+
+
+_log = logging.getLogger(__name__)
+REPEAT_WRITE = {'status': 'not-done', 'reason': 'A change was already made in this turn, so this one was not made. '
+                'Say only what the earlier result confirmed; ask if something else is wanted.'}
+
+
+async def guarded(llm, execute, name, *args):
+    """Run a tool call, unless it is a write and a write already came back this turn (llm.nodie_written):
+    then nothing runs, the model gets REPEAT_WRITE as JSON text, and a code-only line is logged. The hard guarantee
+    behind leaving write tools out of the request."""
+    if getattr(llm, 'nodie_written', False) and is_write(name):
+        _log.info('nodie.write_guard code=repeat-write')
+        return json.dumps(REPEAT_WRITE)  # text, like an MCP tool result
+    return await execute(name, *args)
 
 
 def read_only_tools(tools):
@@ -404,7 +456,7 @@ async def _first_sentence(stream):
         if shown:
             held.append(shown)
             text, chunks = text + shown, chunks + 1
-        verdict = first_sentence_verdict(text, chunks >= FIRST_SENTENCE_CHUNKS)
+        verdict = first_sentence_verdict(text, 'capped' if chunks >= FIRST_SENTENCE_CHUNKS else False)
         if verdict:
             return held, f, False, verdict
     rest = f.end()

@@ -170,6 +170,8 @@ class WriteGuardTests(unittest.TestCase):
         self.assertFalse(thinking.after_write([ask, {'role': 'user', 'content': self.READ}]))
         self.assertTrue(thinking.after_write([ask, {'role': 'user', 'content': self.READ}, {'role': 'user', 'content': self.WRITE}]))
         self.assertTrue(thinking.after_write([ask, {'role': 'system', 'content': '[TOOL RESULT - homeassistant.control_home_device]: Error occurred'}]))
+        # Her own words since the write do not reopen the turn: an assistant line after it still blocks.
+        self.assertTrue(thinking.after_write([ask, {'role': 'user', 'content': self.WRITE}, {'role': 'assistant', 'content': 'I turned it up.'}]))
         # A write from an earlier turn, answered since, does not block this one.
         self.assertFalse(thinking.after_write([ask, {'role': 'user', 'content': self.WRITE}, {'role': 'assistant', 'content': 'Done.'},
                                                {'role': 'user', 'content': 'Nodie, and the lamp'}]))
@@ -177,6 +179,23 @@ class WriteGuardTests(unittest.TestCase):
         self.assertFalse(thinking.after_write([{'role': 'user', 'content': self.WRITE}], written=False))
         self.assertTrue(thinking.wrote([{'role': 'user', 'content': 'x'}, {'role': 'user', 'content': self.WRITE}]))
         self.assertFalse(thinking.wrote([{'role': 'user', 'content': self.READ}]))
+
+
+    def test_a_repeated_write_is_refused_at_execution(self):
+        ran = []
+
+        async def execute(name, args):
+            ran.append(name)
+            return {'status': 'confirmed'}
+        llm = types.SimpleNamespace(nodie_written=True)
+        with self.assertLogs('nodie_thinking', 'INFO') as logs:
+            result = run(thinking.guarded(llm, execute, 'homeassistant.control_home_device', {'action': 'turn_on'}))
+        self.assertEqual((json.loads(result)['status'], ran), ('not-done', []))
+        self.assertEqual(logs.output, ['INFO:nodie_thinking:nodie.write_guard code=repeat-write'])
+        self.assertEqual(run(thinking.guarded(llm, execute, 'homeassistant.get_home_status', {})), {'status': 'confirmed'})
+        self.assertEqual(run(thinking.guarded(types.SimpleNamespace(nodie_written=False), execute, 'reverie.save_memory', {})), {'status': 'confirmed'})
+        self.assertEqual(run(thinking.guarded(types.SimpleNamespace(), execute, 'reverie.save_memory', {})), {'status': 'confirmed'})
+        self.assertEqual(ran, ['homeassistant.get_home_status', 'reverie.save_memory', 'reverie.save_memory'])
 
 
 class ThinkStreamTests(unittest.TestCase):
@@ -370,6 +389,8 @@ HANDLER = '''class UnmuteHandler:
         if hasattr(self, '_is_tool_response') and self._is_tool_response:
             self._is_tool_response = False
         llm = VLLMStream(self.openai_client, temperature=0.7, tools=None)
+        for tool_call in []:
+            tool_result = await self.mcp_manager.execute_tool(tool_name, args)
         messages = []
 
     async def update_session(self, session):
@@ -418,6 +439,7 @@ class AdapterTests(unittest.TestCase):
         self.assertNotIn('self._nodie_after_tool', self.handler, 'a local, not shared between response tasks')
         self.assertIn('llm.nodie_after_tool = _nodie_after_tool', self.handler)
         self.assertIn('_nodie_spoken = self._nodie_last_spoken()', self.handler)
+        self.assertIn("tool_result = await __import__('unmute.thinking', fromlist=['guarded']).guarded(llm, self.mcp_manager.execute_tool, tool_name, args)", self.handler)
         self.assertIn("llm.nodie_written = __import__('unmute.thinking', fromlist=['wrote']).wrote(self.chatbot.chat_history[_nodie_spoken + 1:] if _nodie_spoken is not None else [])", self.handler)
 
     def test_generated_request_switches_reasoning_and_strips_it(self):

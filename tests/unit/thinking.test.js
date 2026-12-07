@@ -39,12 +39,12 @@ test('the copied patterns stay identical to their sources and to the Python twin
         'import importlib.util, json, sys',
         `spec = importlib.util.spec_from_file_location("t", ${JSON.stringify(path.resolve(__dirname, '../../unmute-service/thinking.py'))})`,
         'm = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)',
-        'print(json.dumps({k: getattr(m, k) for k in ["HOME_TOPIC", "WEATHER_TOPIC", "MEDIA_TOPIC", "MEMORY_TOPIC", "REASONING", "PROHIBITION", "NOT_PROHIBITION", "CLAUSE", "PROMISE", "REFUSAL", "ACK", "DOWNLOAD_TOPIC", "MODES", "THOUGHTS", "CODES", "THINK_BUDGET_SEC"]}))'
+        'print(json.dumps({k: getattr(m, k) for k in ["HOME_TOPIC", "WEATHER_TOPIC", "MEDIA_TOPIC", "MEMORY_TOPIC", "REASONING", "PROHIBITION", "NOT_PROHIBITION", "CLAUSE", "PROMISE", "REFUSAL", "ACK", "TAG_QUESTION", "BUT", "DOWNLOAD_TOPIC", "MODES", "THOUGHTS", "CODES", "THINK_BUDGET_SEC"]}))'
     ].join('\n')], { encoding: 'utf8' }));
     assert.equal(py.WEATHER_TOPIC, require('../../lib/weather').WEATHER_TOPIC.source);
     assert.equal(py.MEDIA_TOPIC, require('../../lib/jellyfin').MEDIA_TOPIC.source);
     assert.equal(py.DOWNLOAD_TOPIC, require('../../lib/downloads').DOWNLOAD_TOPIC.source);
-    for (const key of ['HOME_TOPIC', 'MEMORY_TOPIC', 'REASONING', 'PROHIBITION', 'NOT_PROHIBITION', 'CLAUSE', 'PROMISE', 'REFUSAL', 'ACK']) assert.equal(py[key], thinking[key].source, key);
+    for (const key of ['HOME_TOPIC', 'MEMORY_TOPIC', 'REASONING', 'PROHIBITION', 'NOT_PROHIBITION', 'CLAUSE', 'PROMISE', 'REFUSAL', 'ACK', 'TAG_QUESTION', 'BUT']) assert.equal(py[key], thinking[key].source, key);
     assert.deepEqual(py.MODES, thinking.MODES); assert.deepEqual(py.THOUGHTS, thinking.THOUGHTS); assert.deepEqual(py.CODES, thinking.CODES);
     assert.equal(py.THINK_BUDGET_SEC * 1000, thinking.THINK_BUDGET_MS);
     // The memory save words are the Reverie bridge's own.
