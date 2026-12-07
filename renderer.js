@@ -310,6 +310,9 @@ Streaming voice trial: the speech transport is Unmute with Qwen. The current loc
 ${window.SofaScreenNote}`;
             if (window.PhotosNote && window.nodie?.photosAvailable && await window.nodie.photosAvailable().catch(() => false)) config.SYSTEM_PROMPT += `
 ${window.PhotosNote}`;
+            // Unmute's model has no volume tool either: addressed volume commands are run from the transcript (lib/volume.js).
+            if (window.VolumeNote && window.nodie?.sofaVoiceCommand) config.SYSTEM_PROMPT += `
+${window.VolumeNote}`;
             if (!this.transcript) {
                 this.transcript = new window.StreamingTranscript(window.nodie, () => this.showNotification('Conversation transcript could not be saved.', 'error'), { wordDeltas: true });
                 window.nodie.onHistoryCleared?.(data => this.transcript.reset(data));

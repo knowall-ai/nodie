@@ -40,7 +40,7 @@ The optional CPU voice uses Kokoro and two inference threads. Run `bash scripts/
   - Met Office weather ([weather](docs/WEATHER.adoc))
   - Server health, read only
   - Sofa now playing
-- **TV**: `--tv` mode for Sofa Launcher, TV Settings driven by the remote, screen control (open apps and cameras, picture-in-picture, home, search YouTube/Netflix/Prime, watch history and resume; see [TV screen control](docs/SOFA-SCREEN.adoc)), and a voice service for Sofa's Home-screen mic ([Sofa voice service](docs/SOFA-VOICE.adoc)).
+- **TV**: `--tv` mode for Sofa Launcher, TV Settings driven by the remote, screen control (open apps and cameras, picture-in-picture, home, search YouTube/Netflix/Prime, watch history and resume; see [TV screen control](docs/SOFA-SCREEN.adoc)), a voice service for Sofa's Home-screen mic ([Sofa voice service](docs/SOFA-VOICE.adoc)), and the TV's volume by voice ("Nodie, turn it up", "set the volume to 30%", "mute"; see [TV volume](docs/VOLUME.adoc)).
 - **Google account** (opt-in): sign in from the sofa with a code (YouTube read-only), then pick which subscribed channels Nodie tells you about. See [Google account](docs/GOOGLE.adoc).
 - **Thinking before answering**: Settings → Advanced → Thinking → _Think before answering_ chooses Never, Automatic (the default) or Always. Thinking first helps her pick the right skill, but can delay her first word by up to about 3 seconds, so Automatic thinks only when a request needs it, and a thinking pass that has not started answering within 3 seconds is dropped for a fast one. Her hidden reasoning is never spoken, saved or logged. See [Unmute](docs/UNMUTE.adoc#think-before-answering).
 - **Updates and diagnostics**: container update monitoring and health alerts (below).

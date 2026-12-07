@@ -63,7 +63,10 @@ function start() {
     // What every connection's local skill is built from (its manifest's local.create): the same
     // configuration, saved connections and remote switches as Settings and the bridges.
     const connectionContext = { config: voiceConfig, getConfig: env.getConfig, logger, saved: savedConfig, allowRemote: remoteConnections, allowRemoteAi: () => require('./lib/ai-endpoints').allowRemoteAi(env.getConfig) };
-    voice = new LocalVoice({ config: voiceConfig, logger, historyStore, journal, speakerRecognition, sofaScreen, connections: connectionContext, avatarEnabled: () => config().AVATAR_ENABLED, lipSyncReady: () => !lipResidency || lipResidency.available, diagnostics: () => diagnostics.status() });
+    // System volume by voice (lib/volume.js, docs/VOLUME.adoc): wpctl, else pactl, on the default sink.
+    // VOLUME_MAX caps what she sets (default 100); VOLUME_STEP is the default up/down step (default 5).
+    const volume = new (require('./lib/volume').Volume)({ logger, max: () => env.getConfig('VOLUME_MAX'), step: () => env.getConfig('VOLUME_STEP') });
+    voice = new LocalVoice({ config: voiceConfig, logger, historyStore, journal, speakerRecognition, sofaScreen, volume, connections: connectionContext, avatarEnabled: () => config().AVATAR_ENABLED, lipSyncReady: () => !lipResidency || lipResidency.available, diagnostics: () => diagnostics.status() });
     onConnectionChange = id => {
         const entry = voice.skills.find(skill => skill.id === id);
         if (entry?.skill && entry.refresh) entry.refresh(entry.skill);
@@ -375,6 +378,18 @@ function start() {
             try { return { handled: true, status: door.status, say: door.say, audio: new Uint8Array(await require('./lib/announcement-tts').synthesize(door.say, 6000, { config: (key, fallback) => config()[key] ?? env.getConfig(key, fallback) })) }; }
             catch { return { handled: true, status: door.status, say: door.say }; }
         }
+        // "Nodie, turn it up" / "mute" / "what's the volume?": the system volume, before any screen command. While
+        // something is playing the result is shown, not spoken, so she does not talk over the film. On screen in a
+        // conversation (lib/attention.js) her name is optional, as for screen and photo commands; off screen it is required.
+        const level = await volume.voiceCommand(text, { addressed: await attentionAddressed(heard) });
+        if (level.handled) {
+            let playing = false;
+            try { playing = require('./lib/now-playing').somethingPlaying(await require('./lib/now-playing').nowPlaying()); } catch { playing = false; }
+            const result = { handled: true, status: level.status, say: level.say, action: 'volume' };
+            if (playing) return result;
+            try { return { ...result, audio: new Uint8Array(await require('./lib/announcement-tts').synthesize(level.say, 6000, { config: (key, fallback) => config()[key] ?? env.getConfig(key, fallback) })) }; }
+            catch { return result; }
+        }
         // Why a window transcript did not change the screen, as codes only (no text): not-addressed, not-command, echo, fell-through.
         // On screen in a conversation (lib/attention.js), her name is optional; the parser's guards still apply.
         const result = await sofaScreen.voiceCommand(text, { addressed: await attentionAddressed(heard), report: (status, code) => logger.write('info', 'sofa.voice', { status, ...(code ? { code: String(code) } : {}) }) });
@@ -472,7 +487,7 @@ function start() {
         // as they are spoken: on unless NODIE_VOICE_PARTIALS=0, due every NODIE_VOICE_PARTIAL_MS (default 400 ms).
         partials: require('./lib/voice-service').partialsEnabled(env.getConfig('NODIE_VOICE_PARTIALS')),
         timeouts: { partialMs: require('./lib/voice-service').partialInterval(env.getConfig('NODIE_VOICE_PARTIAL_MS')) },
-        voice, sofaScreen, logger, debug,
+        voice, sofaScreen, volume, logger, debug,
         // Busy while a local voice turn runs, or while she is here with her window on screen and its mic live.
         // Away, hidden or minimised is never a conversation, even if her mic was left on.
         // ask/transcribe are not gated on presenceGate.mayCapture: Sofa supplies the audio and her own devices stay closed.
