@@ -72,7 +72,17 @@ they do not update running containers or expand the supported Docker contexts.
 `tests/unit/announcements.test.js` covers argv/additionalData precedence, cleaned text
 boundaries, single-instance forwarding and cold exit codes, no window activation on
 forwarded commands, five-second admission, the persisted settings gate, bounded
-conversation deferral, expiry/disable during synthesis, and concurrent pulls.
+conversation deferral, expiry/disable during synthesis, and concurrent pulls. Presence:
+away holds (main never hands one over, nothing synthesized), here plays held ones in
+order with the lead-in, `expired-away` after the hold, duplicate text, the five-item cap,
+going away during synthesis, and the renderer poll idling (no IPC) while away. Follow-ups:
+a 1 ms presence flap gives no lead-in while a 3 s absence does, an interrupted announcement
+is given back once then dropped, an unplayed one handed to the page is held again on away,
+blank `ANNOUNCEMENTS_HOLD_MINUTES` means 15, and the cap of five includes put-back items.
+`tests/unit/announcement-banner.test.js` drives the off-screen pop-up against a fake Sofa
+socket: the exact `notify` request, every reply (ok, locked, rate_limited, invalid, Unknown
+command, no socket), sanitising and the 140-character limit, the *Wait until I'm back* setting,
+and that one being sent as a banner is never also spoken.
 Mock HTTP/WebSocket TTS checks assert verbatim text, Kyutai Ready/Text/Eos/PCM framing,
 WAV conversion, unavailable/malformed/timeout recovery, and no conversation request.
 The output-only renderer harness mocks media paths and verifies speaker mute,

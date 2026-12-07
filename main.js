@@ -10,7 +10,7 @@ const { SecurityMonitor } = require('./security/monitor');
 const { Logger } = require('./lib/logger');
 const { Diagnostics } = require('./lib/diagnostics');
 const { dragPosition } = require('./lib/window-drag');
-const { launch, parseSay, Announcements } = require('./lib/announcements');
+const { launch, parseSay, Announcements, holdMinutes } = require('./lib/announcements');
 const { parsePresence, PresenceGate, followWindow } = require('./lib/presence');
 launch(app, process.argv, start);
 function start() {
@@ -52,6 +52,13 @@ function start() {
     const config = () => normalize({ ...env, ...Object.fromEntries(Object.entries(aliases).map(([key, alias]) => [key, store.get(alias) ?? env[key]])) });
     const announcements = new Announcements({
         enabled: () => config().ANNOUNCEMENTS_ENABLED,
+        // Off screen (presence away): held, not spoken, until she is back on screen (lib/announcements.js).
+        away: () => presenceGate.away,
+        holdMs: holdMinutes(env.getConfig('ANNOUNCEMENTS_HOLD_MINUTES')) * 60000,
+        // Off screen: a silent pop-up through Sofa (docs/SOFA-SCREEN.adoc), unless the setting says wait.
+        // null = do not try (held as before). Codes only are logged, never the text.
+        banner: text => config().ANNOUNCEMENTS_AWAY === 'popup' ? sofaScreen.notify(text) : null,
+        onBanner: code => logger.write('info', 'announcement.banner', { code }),
         synthesize: (text, timeout) => require('./lib/announcement-tts').synthesize(text, timeout, { config: (key, fallback) => config()[key] ?? env.getConfig(key, fallback) }),
         log: code => {
             logger.write('info', 'announcement.dropped', { code });
@@ -196,16 +203,22 @@ function start() {
     handle('presence-get', () => presenceGate.value);
     handle('announcement-pending', () => announcements.hasPending());
     handle('announcement-take', busy => announcements.take(busy));
+    handle('announcement-give-back', (id, reason) => announcements.giveBack(id, reason));
+    handle('announcement-waiting', () => announcements.waiting(), true);
     handle('voice-health', () => voice.health());
     // Unmute mode: the renderer forwards each real speech transcript; main parses, gates on direct
     // address and executes it here. The backend container never sees the Sofa socket.
     handle('sofa-voice-command', async text => {
         if (typeof text !== 'string' || text.length > 1000) return { handled: false };
-        const result = await sofaScreen.voiceCommand(text);
+        // Why a window transcript did not change the screen, as codes only (no text): not-addressed, not-command, echo, fell-through.
+        const result = await sofaScreen.voiceCommand(text, { report: (status, code) => logger.write('info', 'sofa.voice', { status, ...(code ? { code: String(code) } : {}) }) });
         if (!result.handled || !result.say) return result;
         try { return { ...result, audio: new Uint8Array(await require('./lib/announcement-tts').synthesize(result.say, 6000, { config: (key, fallback) => config()[key] ?? env.getConfig(key, fallback) })) }; }
         catch { return result; }
     });
+    // Whether Sofa Launcher's control socket is there and trusted (the same owner and permission check as
+    // every request), so the Unmute prompt can say screen changes are made for her. Checked each session.
+    handle('sofa-screen-available', () => sofaScreen.available());
     handle('now-playing', () => require('./lib/now-playing').readNowPlaying());
     // Unmute mode: text-free per-turn metrics from the backend audio gate (outcome, reason, flags, counts).
     handle('turn-metrics', metrics => {
@@ -226,11 +239,14 @@ function start() {
     // Every change of the result (launcher or window) is logged and told to her page.
     presenceGate.onChange = (value, reason) => {
         logger.write('info', `presence.${value}`, { code: reason });
+        // Times the absence exactly, so a flap is not "While you were away:" (lib/announcements.js).
+        announcements.presenceChanged(value);
         if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('presence', value);
     };
     const voiceService = new (require('./lib/voice-service').VoiceService)({
         presence: { get: () => presenceGate.value, set: applyPresence },
-        // Audio and transcripts go only to services on this machine or the home network, unless NODIE_ALLOW_REMOTE_AI=1.
+        // Speech (STT), model (Ollama) and voice (TTS) services must be on this machine or the home network, unless
+        // NODIE_ALLOW_REMOTE_AI=1; otherwise the request is refused before any audio is sent.
         endpointCheck: async type => {
             const { endpointRefusal, allowRemoteAi } = require('./lib/ai-endpoints');
             const tts = config().VOICE_MODE === 'local' ? env.getConfig('LOCAL_TTS_URL') : env.getConfig('KYUTAI_TTS_URL', 'ws://127.0.0.1:8089');
@@ -240,7 +256,15 @@ function start() {
             }
             return null;
         },
-        // Partial captions while listening re-run transcription about every 1.2 s: off unless NODIE_VOICE_PARTIALS=1.
+        // Memory recall sends the transcript to Reverie's Neo4j database: when that is not local, answer without recall.
+        recallCheck: async () => {
+            const { endpointRefusal, allowRemoteAi } = require('./lib/ai-endpoints');
+            if (allowRemoteAi(env.getConfig)) return null;
+            let credentials;
+            try { credentials = await voice.memoryCredentials(); } catch { return 'not-configured'; }
+            return credentials ? endpointRefusal(credentials.NEO4J_URI) : null;
+        },
+        // Partial captions while listening (push and transcribe only) re-run transcription about every 1.2 s: off unless NODIE_VOICE_PARTIALS=1.
         partials: ['1', 'true', 'yes'].includes(String(env.getConfig('NODIE_VOICE_PARTIALS') || '').toLowerCase()),
         voice, sofaScreen, logger, debug,
         // Busy while a local voice turn runs, or while she is here with her window on screen and its mic live.

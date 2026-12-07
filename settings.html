@@ -161,13 +161,28 @@
     <div class="section" id="sec-updates" data-tv-name="Updates" data-tv-group="advanced">
         <h2>Updates</h2>
         <p>Nodie checks for updates by herself. Nothing is installed until you say so.</p>
-        <div class="setting-row">
-            <div class="setting-label"><p id="scan-status" role="status"></p></div>
+        <div class="setting-row update-summary">
+            <div class="setting-label">
+                <h3 id="scan-status" class="update-status" role="status"></h3>
+                <p id="scan-detail"></p>
+            </div>
             <button id="scan">Check now</button>
         </div>
+        <p id="update-result" class="update-result" role="status" hidden></p>
         <div id="updates"></div>
-        <pre id="update-plan"></pre>
-        <button id="apply" hidden>Install update</button>
+        <!-- Moved into the card of the update being looked at (settings.js). -->
+        <div id="update-plan" class="update-plan" hidden>
+            <h4 id="update-plan-title"></h4>
+            <p id="update-plan-intro"></p>
+            <ol id="update-plan-steps"></ol>
+            <p id="update-plan-note"></p>
+            <p id="update-progress" class="update-progress" role="status" hidden></p>
+            <div class="update-actions">
+                <button id="apply">Install update</button>
+                <button id="update-close">Not now</button>
+            </div>
+        </div>
+        <div id="update-others"></div>
     </div>
 
     <div class="section" id="sec-health" data-tv-name="System health" data-tv-group="advanced">
@@ -222,6 +237,17 @@
             </div>
             <input type="checkbox" id="announcementsEnabled">
         </div>
+        <div class="setting-row">
+            <div class="setting-label">
+                <h3><label for="announcementsAway">When I'm off screen</label></h3>
+                <p>Show it as a silent pop-up on the TV, or wait and say it when Nodie is back on screen.</p>
+            </div>
+            <select id="announcementsAway" data-title="When I'm off screen">
+                <option value="popup">Show a pop-up</option>
+                <option value="wait">Wait until I'm back</option>
+            </select>
+        </div>
+        <p id="announcements-waiting" role="status" hidden></p>
     </div>
 
     <div class="section" id="sec-connection" data-tv-name="Connection" data-tv-group="advanced" data-tv-hide>

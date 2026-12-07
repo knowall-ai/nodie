@@ -145,7 +145,18 @@ startup, which enables listening. Forwarded announcements return before window-m
 focus or keep-awake handling. No HTTP command listener or additional dependency is added.
 
 The main process owns the persisted default-on settings gate, five-second admission
-limit and single-slot ten-second queue. A desktop-only output player polls availability,
+limit and a small queue (five, oldest first, identical text de-duplicated) with a
+ten-second start deadline while on screen. While presence is `away` the queue holds
+instead (`ANNOUNCEMENTS_HOLD_MINUTES`, default 15, then `expired-away`) and main refuses
+to hand one over; it reads `presenceGate.away` lazily, so it follows whatever decides
+presence (launcher or window). On return held items are re-armed with staggered
+deadlines and the first carries a fixed "While you were away:" lead-in when more than
+one was held through a real absence (`ABSENT_MS`, 3 s, timed from `presenceGate.onChange`
+via `presenceChanged()`, so a flap does not count). Each handed-over item carries an id;
+on `away` the page gives back one it holds unplayed (`away`, held again) or cuts off
+mid-sentence (`interrupted`, held again once). Put-back items go to the front and the
+five-item cap still holds by dropping the newest. A desktop-only output player polls
+availability (doing nothing while the page's presence is away),
 claims only between conversation utterances, and rechecks busy/expiry/settings after
 synthesis. Playback starts are also spaced by at least five seconds so deferral cannot
 bunch announcements. Realtime buffered PCM duration and decoder settling are included

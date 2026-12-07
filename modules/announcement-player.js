@@ -1,4 +1,8 @@
-/** Output-only playback: never starts capture, reconnects voice, or resumes listening. */
+/**
+ * Output-only playback: never starts capture, reconnects voice, or resumes listening.
+ * Off screen (renderer presence away) the poll does nothing at all: main holds announcements
+ * until she is back (lib/announcements.js), and one already playing stops and goes back to main (interrupt()).
+ */
 class AnnouncementPlayer {
     constructor(renderer) { this.renderer = renderer; this.active = false; this.disposed = false; }
     busy() {
@@ -7,9 +11,10 @@ class AnnouncementPlayer {
             (local && local.state !== 'idle') || Boolean(lips?.sources.size || lips?.jobs.length || lips?.ready.length) ||
             Boolean(playback?.announcementBusy?.());
     }
+    away() { return Boolean(this.renderer.presence?.away); }
     start() { this.timer = setInterval(() => { void this.tick(); }, 100); }
     async tick() {
-        if (this.pulling || this.active || this.disposed) return;
+        if (this.pulling || this.active || this.disposed || this.away()) return;
         this.pulling = true;
         try {
             if (!this.item && !await window.nodie.announcementPending()) return;
@@ -22,8 +27,9 @@ class AnnouncementPlayer {
             if (!item || this.disposed) return;
             if (item.unavailable) { this.renderer.showNotification('Announcement unavailable: speech backend could not be reached.', 'error'); return; }
             if (Date.now() >= item.deadline || window.CONFIG?.ANNOUNCEMENTS_ENABLED === false) { this.item = null; return; }
+            if (this.away()) { this.giveBack(item, 'away'); return; }
             if (this.busy()) { this.item = item; return; }
-            this.item = null;
+            this.item = null; this.playing = item;
             this.url = URL.createObjectURL(new Blob([item.audio], { type: 'audio/wav' }));
             this.lastStarted = Date.now();
             const player = this.player = new Audio(this.url);
@@ -36,13 +42,25 @@ class AnnouncementPlayer {
                 Promise.resolve(player.play()).catch(reject);
             });
         } catch { if (!this.disposed) this.renderer.showNotification('Announcement unavailable: speech playback failed.', 'error'); }
-        finally { this.release(); this.active = false; this.pulling = false; }
+        finally { this.playing = null; this.release(); this.active = false; this.pulling = false; }
     }
     release() {
         clearTimeout(this.playbackTimer);
         if (this.player) { this.player.onended = null; this.player.onerror = null; this.player.pause(); this.player.removeAttribute('src'); this.player.load(); this.player = null; }
         if (this.url) URL.revokeObjectURL(this.url);
         this.url = null; this.complete?.(); this.complete = null;
+    }
+    /** Hand one back to main (held again there) instead of keeping it on the ten-second deadline. */
+    giveBack(item, reason) {
+        if (item?.id !== undefined) Promise.resolve(window.nodie.giveBackAnnouncement?.(item.id, reason)).catch(() => {});
+    }
+    /**
+     * Gone off screen: stop speaking now rather than talk over whatever is showing. One cut off
+     * goes back to main ('interrupted', once); one waiting here unplayed goes back too ('away').
+     */
+    interrupt() {
+        if (this.item) { const item = this.item; this.item = null; this.giveBack(item, 'away'); }
+        if (this.player) { const item = this.playing; this.playing = null; this.giveBack(item, 'interrupted'); this.release(); }
     }
     dispose() { this.disposed = true; clearInterval(this.timer); this.item = null; this.release(); }
 }

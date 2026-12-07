@@ -270,15 +270,18 @@ test('curiosity holds back while away', () => {
     assert.equal(session.reason(), 'off screen');
 });
 
-test('--say while away speaks but never opens the microphone', async () => {
-    const players = []; let mics = 0;
-    const context = { window: { CONFIG: {}, nodie: { announcementPending: async () => true, takeAnnouncement: async () => ({ audio: new Uint8Array(44), deadline: Date.now() + 10000 }) } }, navigator: { mediaDevices: { getUserMedia: () => { mics++; throw Error('microphone opened'); } } }, Audio: class { constructor() { players.push(this); } play() { return Promise.resolve(); } pause() {} removeAttribute() {} load() {} }, Blob, Date, URL: { createObjectURL: () => 'blob:test', revokeObjectURL() {} }, setTimeout, clearTimeout, setInterval, clearInterval, Promise };
+test('--say while away waits for here, then speaks but never opens the microphone', async () => {
+    const players = []; let mics = 0, asks = 0;
+    const context = { window: { CONFIG: {}, nodie: { announcementPending: async () => { asks++; return true; }, takeAnnouncement: async () => ({ audio: new Uint8Array(44), deadline: Date.now() + 10000 }) } }, navigator: { mediaDevices: { getUserMedia: () => { mics++; throw Error('microphone opened'); } } }, Audio: class { constructor() { players.push(this); } play() { return Promise.resolve(); } pause() {} removeAttribute() {} load() {} }, Blob, Date, URL: { createObjectURL: () => 'blob:test', revokeObjectURL() {} }, setTimeout, clearTimeout, setInterval, clearInterval, Promise };
     vm.runInNewContext(fs.readFileSync('modules/announcement-player.js', 'utf8'), context);
-    const presence = new PresenceState({ micOn: () => false, micOff() {}, micRestore: () => assert.fail('restored'), cameraOn: () => false, cameraOff() {}, cameraRestore() {} });
+    const presence = new PresenceState({ micOn: () => false, micOff() {}, micRestore() {}, cameraOn: () => false, cameraOff() {}, cameraRestore() {} });
     presence.setAway();
     const renderer = { state: { isLoading: false, speakerMuted: false }, presence, mayCapture: (k, s) => presence.mayCapture(k, s), showNotification() {} };
     const player = new context.window.AnnouncementPlayer(renderer);
+    await player.tick();
+    assert.equal(players.length, 0); assert.equal(asks, 0, 'idle while away');
+    presence.setHere();
     const pending = player.tick(); await new Promise(resolve => setImmediate(resolve));
     assert.equal(players.length, 1); players[0].onended(); await pending;
-    assert.equal(mics, 0); assert.equal(presence.away, true);
+    assert.equal(mics, 0);
 });
