@@ -23,12 +23,14 @@ import re
 from pathlib import Path
 
 try:  # In the Unmute container both files sit in the unmute package.
-    from unmute.audio_gate import NAME_LEAD
+    from unmute.audio_gate import NAME, NAME_LEAD, SOUNDALIKE
 except ImportError:  # Tests and tools load this file on its own: use the audio gate beside it.
     _spec = importlib.util.spec_from_file_location('nodie_audio_gate_names', Path(__file__).with_name('audio_gate.py'))
     _gate = importlib.util.module_from_spec(_spec)
     _spec.loader.exec_module(_gate)
-    NAME_LEAD = _gate.NAME_LEAD
+    NAME, NAME_LEAD, SOUNDALIKE = _gate.NAME, _gate.NAME_LEAD, _gate.SOUNDALIKE
+# A greeting and her name or a misheard one ("Hey nerdy, YouTube please"): the only words allowed before a bare target.
+_ADDRESS_PREFIX = re.compile(r"^\W*(?:(?:hey|hi|okay|ok)\b\W*)?(?:(?:" + NAME.pattern + '|' + SOUNDALIKE + r")\b\W*)?", re.I)
 
 LEAD = r"^\W*(?:(?:sure thing|sure|okay|ok|alright|all right|right|yes|yeah|of course|certainly|no problem|got it|absolutely|will do|on it|great|perfect)\b\W*)*"
 SETTING = r"(?:the |your |my |a )?(?:[\w']+ )?(?:volume|background|theme|channel|settings?|brightness|timer|alarm|temperature|heating)"
@@ -199,16 +201,14 @@ def claims_action(text, request='', names=()):
 def _actionable_request(said, names=()):
     """An action verb in the request acts on a target: a target word or known name, or a pronoun (or nothing) after a
     device-only verb ("pause it", "mute yourself"). "Tell me a story", "give me an example" never do."""
-    # A bare target is an elliptical command: "YouTube please", "The lights, please".
-    bare = _TARGET.sub(' ', said)
+    # A bare target is an elliptical command: "YouTube please", "The lights, please", "Nodie, back please". Only a
+    # greeting and her (possibly misheard) name may come before it, so "Describe your home please" is not one.
+    target = _ADDRESS_PREFIX.sub('', said, count=1)
+    bare = _TARGET.sub(' ', target)
     for name in names or ():
         if isinstance(name, str) and len(name.strip()) > 1:
             bare = re.sub(r"(?:^|\W)" + re.escape(name.strip()) + r"(?=\W|$)", ' ', bare, flags=re.I)
-    # Up to two words before it, as the request pattern allows (a misheard name: "Hey nerdy, YouTube please").
-    if bare != said and any(_PRONOUN_ONLY.search(re.sub(r"^\W*(?:[\w']+\W+){%d}" % n, '', bare)) for n in (0, 1, 2)):
-        return True
-    # A bare navigation word: "Nodie, back please", "no dear, home!".
-    if any(_NAV_ONLY.search(re.sub(r"^\W*(?:[\w']+\W+){%d}" % n, '', said)) for n in (0, 1, 2)):
+    if (bare != target and _PRONOUN_ONLY.search(bare)) or _NAV_ONLY.search(target):
         return True
     for verb in _REQUEST_VERB_WORD.finditer(said):
         rest = said[verb.end():]

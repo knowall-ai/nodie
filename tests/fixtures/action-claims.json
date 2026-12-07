@@ -109,7 +109,9 @@
     "Can you tell me a short bedtime story?",
     "Give me an example of a simile",
     "Can you explain how rainbows form?",
-    "Can you tell me about the TV?"
+    "Can you tell me about the TV?",
+    "Describe your home please",
+    "Describe your TV please"
   ],
   "pairs": [
     [
@@ -286,6 +288,14 @@
     [
       "Can you show me how to clean a sofa?",
       "Sure, I'll show you: vacuum the sofa, then dab stains with soapy water."
+    ],
+    [
+      "Describe your home please",
+      "It's a cosy little server in the corner of the lounge. There you go."
+    ],
+    [
+      "Describe your TV please",
+      "It's a big screen on the wall with Sofa on it. There you go."
     ]
   ]
 }
