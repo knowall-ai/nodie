@@ -7,7 +7,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { SofaScreen, notifyText, NOTIFY_MAX } = require('../../lib/sofa-screen');
-const { Announcements } = require('../../lib/announcements');
+const { Announcements, BANNER_BURST, BANNER_REFILL_MS } = require('../../lib/announcements');
 const schema = require('../../lib/config-schema');
 // Never touch a real Sofa socket from the developer's session.
 process.env.XDG_RUNTIME_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'sofa-runtime-'));
@@ -150,4 +150,67 @@ test('the off-screen setting defaults to a pop-up and accepts only popup or wait
     const main = fs.readFileSync('main.js', 'utf8');
     assert.match(main, /banner: text => config\(\)\.ANNOUNCEMENTS_AWAY === 'popup' \? sofaScreen\.notify\(text\) : null/);
     assert.match(main, /onBanner: code => logger\.write\('info', 'announcement\.banner', \{ code \}\)/);
+});
+
+/** A queue with fake time and timers; the banner records what it was asked to show. */
+function budgeted({ reply = () => Promise.resolve({ ok: true }), mode = 'popup' } = {}) {
+    let presence = 'here', time = 0;
+    const sent = [], banners = [], timers = [], spoken = [];
+    const q = new Announcements({
+        enabled: () => true, now: () => time, away: () => presence === 'away',
+        synthesize: async text => { spoken.push(text); return new Uint8Array(44); },
+        banner: text => { if (mode !== 'popup') return null; sent.push(text); return reply(text); },
+        onBanner: code => banners.push(code),
+        timers: { setTimeout: (fn, ms) => { const timer = { fn, at: time + ms }; timers.push(timer); return timer; }, clearTimeout() {} }
+    });
+    const flush = async () => { for (let i = 0; i < 10; i++) await new Promise(resolve => setImmediate(resolve)); };
+    const tick = async ms => {
+        time += ms;
+        for (const timer of timers.splice(0).filter(t => { if (t.at <= time) return true; timers.push(t); return false; })) timer.fn();
+        await flush();
+    };
+    return { q, sent, banners, spoken, timers, flush, tick, at: value => time = value, away: () => { presence = 'away'; q.presenceChanged('away'); }, here: () => { presence = 'here'; q.presenceChanged('here'); } };
+}
+
+test('going away offers what is already waiting as pop-ups, oldest first, within Sofa\'s budget', async () => {
+    const h = budgeted();
+    // Two waiting while she is on screen (deferred: she was busy).
+    h.q.offer('one'); h.at(5000); h.q.offer('two');
+    await h.flush(); assert.deepEqual(h.sent, [], 'on screen: no pop-ups');
+    h.at(6000); h.away(); await h.flush();
+    assert.equal(BANNER_BURST, 2); assert.equal(BANNER_REFILL_MS, 15000);
+    assert.deepEqual(h.sent, ['one', 'two'], 'oldest first, a burst of two');
+    // A third while away: the budget is spent, so it waits for a token instead of being refused by Sofa.
+    h.at(10000); h.q.offer('three'); await h.flush();
+    assert.deepEqual(h.sent, ['one', 'two']); assert.equal(h.timers.length, 1);
+    assert.equal(h.timers[0].at, 21000, 'when the next token is back');
+    await h.tick(10999); assert.deepEqual(h.sent, ['one', 'two']);
+    await h.tick(1);
+    assert.deepEqual(h.sent, ['one', 'two', 'three']);
+    assert.equal(h.q.waiting(), 0); assert.deepEqual(h.banners, ['shown', 'shown', 'shown']);
+});
+
+test('no more than four pop-ups a minute, and the rest are held and spoken on return', async () => {
+    const h = budgeted(); h.away();
+    for (let i = 0; i < 5; i++) { h.at(i * 5000); h.q.offer(`message ${i}`); await h.flush(); }
+    // 0 s, 5 s, then a token every 15 s: by 20 s three have gone, the rest wait for tokens.
+    assert.deepEqual(h.sent, ['message 0', 'message 1', 'message 2']);
+    h.here();
+    for (let i = 0; i < 2; i++) await h.q.take(false);
+    assert.deepEqual(h.spoken, ['While you were away: message 3', 'message 4']);
+    await h.tick(60000);
+    assert.deepEqual(h.sent, ['message 0', 'message 1', 'message 2'], 'back on screen: no more pop-ups');
+});
+
+test('each waiting one is tried as a pop-up once; a refused one is held, not retried', async () => {
+    const h = budgeted({ reply: () => Promise.reject(Object.assign(Error('locked'), { code: 'locked' })) });
+    h.q.offer('Dinner is ready'); h.away(); await h.flush();
+    await h.tick(60000); h.away(); await h.flush();
+    assert.deepEqual(h.sent, ['Dinner is ready']); assert.deepEqual(h.banners, ['locked']); assert.equal(h.q.waiting(), 1);
+});
+
+test('"Wait until I\'m back" sends nothing when she goes away and keeps the budget', async () => {
+    const h = budgeted({ mode: 'wait' });
+    h.q.offer('one'); h.at(5000); h.q.offer('two'); h.away(); await h.flush();
+    assert.deepEqual(h.sent, []); assert.equal(h.q.waiting(), 2); assert.equal(h.q.tokens, BANNER_BURST);
 });

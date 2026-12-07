@@ -77,8 +77,9 @@ function start() {
     presenceGate.set(launchFlags.initialPresence(process.argv, parsePresence(process.argv)));
     const isLocalFrame = (event, file) => event.senderFrame === event.sender.mainFrame && event.senderFrame.url === pathToFileURL(path.join(__dirname, file)).href;
     const trusted = event => [mainWindow, settingsWindow].some(win => win && !win.isDestroyed() && event.sender === win.webContents) && (isLocalFrame(event, 'index.html') || isLocalFrame(event, 'settings.html'));
-    const handle = (channel, callback, settingsOnly = false) => ipcMain.handle(channel, (event, ...args) => {
-        if (!trusted(event) || (settingsOnly && event.sender !== settingsWindow?.webContents)) throw new Error('Untrusted IPC sender');
+    // only: true = Settings window only; 'avatar' = her own (main) window only.
+    const handle = (channel, callback, only = false) => ipcMain.handle(channel, (event, ...args) => {
+        if (!trusted(event) || (only === true && event.sender !== settingsWindow?.webContents) || (only === 'avatar' && event.sender !== mainWindow?.webContents)) throw new Error('Untrusted IPC sender');
         return callback(...args);
     });
     // Guided enrolment handles camera frames and microphone clips: the avatar window only.
@@ -94,10 +95,13 @@ function start() {
         win.loadFile(file);
         return win;
     }
-    // Sections Nod.ie may open Settings at (her spoken "add my voice/face" command).
-    const SETTINGS_SECTIONS = ['voices', 'faces'];
+    // Sections Nod.ie may open Settings at (her spoken "open the people settings" command).
+    const SETTINGS_SECTIONS = ['people'];
+    // Older spoken names for People ("open faces", "open voices"): voices and faces are one section now.
+    const SETTINGS_SECTION_ALIASES = { voices: 'people', faces: 'people' };
     let pendingSettingsSection = null;
     function showSettings(section = null) {
+        if (section !== null && Object.hasOwn(SETTINGS_SECTION_ALIASES, section)) section = SETTINGS_SECTION_ALIASES[section];
         if (section !== null && !SETTINGS_SECTIONS.includes(section)) throw new Error('Unknown settings section');
         if (settingsWindow && !settingsWindow.isDestroyed()) {
             if (section) settingsWindow.webContents.send('settings-section', section);
@@ -200,7 +204,9 @@ function start() {
     handle('presence-get', () => presenceGate.value);
     handle('announcement-pending', () => announcements.hasPending());
     handle('announcement-take', busy => announcements.take(busy));
-    handle('announcement-give-back', (id, reason) => announcements.giveBack(id, reason));
+    // Only her own window plays announcements, so only it may give one back or say it was played.
+    handle('announcement-give-back', (id, reason) => announcements.giveBack(id, reason), 'avatar');
+    handle('announcement-played', id => announcements.played(id), 'avatar');
     handle('announcement-waiting', () => announcements.waiting(), true);
     handle('voice-health', () => voice.health());
     // Unmute mode: the renderer forwards each real speech transcript; main parses, gates on direct
@@ -297,22 +303,34 @@ function start() {
     handle('person-options',async()=>{
         const [registry,faceStatus,voiceStatus]=await Promise.all([people.read(),faces.store.status(),speakerRecognition.store.status()]);
         let memories=[],memoryAvailable=true;try{memories=await memoryOptions();}catch{memoryAvailable=false;}
+        // The TV is a shared screen: no memory names on it (as memory-overview and memory-search).
+        if(launchMode!=='compact')memories=[];
         return {people:registry.people,faces:faceStatus.profiles.filter(p=>p.name),voices:voiceStatus.profiles.filter(p=>p.name),memories,memoryAvailable};
     },true);
     handle('person-save',choice=>identityChange(async()=>{
         if(!choice||Object.keys(choice).some(k=>!['id','name','faceId','voiceId','memoryId'].includes(k)))throw Error('Invalid person link');
         let memory=null;
-        if(choice.memoryId!==null){memory=(await memoryOptions()).find(m=>m.id===choice.memoryId);if(!memory)throw Error('Memory changed; refresh and select again');}
+        // Keeping a person's existing memory link needs no lookup, so matching works while memory is offline.
+        const existing=choice.id?(await people.read()).people.find(p=>p.id===choice.id):null;
+        if(choice.memoryId!==null&&existing?.memory?.id===choice.memoryId)memory=existing.memory;
+        else if(choice.memoryId!==null){memory=(await memoryOptions()).find(m=>m.id===choice.memoryId);if(!memory)throw Error('Memory changed; refresh and select again');}
         const [f,v]=await Promise.all([faces.store.status(),speakerRecognition.store.status()]);
         return people.save({...choice,memory}, {faces:f.profiles,voices:v.profiles});
     }),true);
     handle('person-remove',id=>people.remove(id),true);
+    // Settings → People: rename someone everywhere (their face, voice and the link), or forget them.
+    const personEdits=require('./lib/person-edits');
+    const personStores=()=>({faces:faces.store,voices:speakerRecognition.store,people,unlink:unlinkPeople,record:event=>recorder.record(event)});
+    handle('person-rename',(id,name)=>identityChange(()=>personEdits.renamePerson(personStores(),id,name)),true);
+    handle('person-forget',id=>identityChange(()=>personEdits.forgetPerson(personStores(),id)),true);
     // Read-only Memory overview in Settings: counts, latest names and a names-only search.
     // The TV layouts are a shared screen: they get the counts only (no names, no version).
     const memoryOverviewLib=require('./lib/memory-overview');
     const memoryOverview=memoryOverviewLib.createMemoryOverview(()=>voice.memory());
     const sharedScreen=()=>launchMode!=='compact';
     handle('memory-overview',refresh=>memoryOverview.overview(refresh===true).then(value=>sharedScreen()?memoryOverviewLib.forSharedScreen(value):value),true);
+    // People rows: how many memories are linked to each matched person. Counts only, so the TV may show them too.
+    handle('memory-person-counts',async()=>memoryOverview.personCounts((await people.read()).people.filter(p=>p.memory).map(p=>({personId:p.id,memory:p.memory}))),true);
     handle('memory-search',query=>sharedScreen()?memoryOverviewLib.SHARED_SCREEN_SEARCH:memoryOverview.search(query),true);
     // Guided face + voice enrolment. Its own short-lived face worker keeps live recognition unblocked.
     let enrolWorker = null;
