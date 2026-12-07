@@ -253,3 +253,31 @@ test('local voice offers Jellyfin tools only when configured and feeds results b
     assert.equal(result.reply, "Yes, we've got Inception from 2010.");
     assert.equal(chats, 2);
 });
+test('requiresMedia matches media topics and short follow-ups to one, not other questions', () => {
+    const { requiresMedia } = require('../../lib/jellyfin');
+    for (const text of ['Have we got Inception?', 'What films have we got?', 'Any new TV shows?', "What's new on Jellyfin?", 'Play some music', 'What did we watch last?', 'Do we have anything by Radiohead?', 'Which episode were we on?', 'Something to watch tonight?', 'What albums are in the library?']) assert.equal(requiresMedia(text), true, text);
+    for (const text of ['Is Docker OK?', 'Will it rain tomorrow?', 'How is the Lightning node?', 'Hello Nodie', 'Open settings', 'Is the server healthy?']) assert.equal(requiresMedia(text), false, text);
+    assert.equal(requiresMedia('What year was it?', [{ role: 'user', content: 'Have we got Inception?' }]), true, 'short follow-up');
+    assert.equal(requiresMedia('What year was it?', [{ role: 'user', content: 'Is Docker OK?' }]), false);
+    assert.equal(requiresMedia('Tell me more about the containers and which of them restarted most recently please', [{ role: 'user', content: 'Have we got Inception?' }]), false, 'long new question');
+});
+test('local voice offers Jellyfin tools only on media turns, keeping other turns small', async () => {
+    const config = (k, f) => ({ LOCAL_STT_URL: 'http://stt', LOCAL_TTS_URL: 'http://tts', OLLAMA_URL: 'http://llm', LOCAL_LLM_MODEL: 'test-model' })[k] || f;
+    const wav = Buffer.alloc(44); wav.write('RIFF');
+    const jellyfin = { tools: TOOLS.map(t => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.inputSchema } })), handles: name => TOOLS.some(t => t.name === name), call: async () => { called++; return { status: 'ok', items: [] }; } };
+    const sofaScreen = { available: async () => true, execute: async () => ({ status: 'ok', tiles: [] }) };
+    let heard, offered, call, called = 0;
+    const voice = new LocalVoice({ config, jellyfin, sofaScreen, nodeSnapshot: async () => ({}), dockerStatus: async () => ({}), nowPlaying: async () => ({ state: 'idle' }), serverHealth: async () => ({}), fetchImpl: async (url, options) => {
+        if (url.includes('transcriptions')) return Response.json({ text: heard });
+        if (url.includes('/api/chat')) { const body = JSON.parse(options.body); if (!body.tools) return Response.json({ message: { content: 'OK.' } }); offered = body.tools.map(t => t.function.name); return Response.json({ message: { tool_calls: [{ function: call }] } }); }
+        return new Response(wav);
+    } });
+    const reply = { name: 'respond_to_user', arguments: { reply: 'Hello.' } };
+    heard = 'Hello Nodie'; call = reply; await voice.converse(new Uint8Array(200));
+    assert.deepEqual(offered, ['get_node_status', 'get_docker_status', 'get_server_health', 'get_now_playing', 'respond_to_user', 'set_voice_controls', 'sofa_screen']);
+    heard = 'Have we got Inception?'; voice.history = []; call = { name: 'search_library', arguments: { query: 'Inception' } }; await voice.converse(new Uint8Array(200));
+    assert.deepEqual(offered, ['get_node_status', 'get_docker_status', 'get_server_health', 'get_now_playing', ...TOOLS.map(t => t.name), 'respond_to_user', 'set_voice_controls', 'sofa_screen']);
+    assert.equal(called, 1);
+    heard = 'Is Docker OK?'; voice.history = []; await assert.rejects(voice.converse(new Uint8Array(200)), 'a Jellyfin call on a non-media turn is refused');
+    assert.ok(!offered.includes('search_library')); assert.equal(called, 1);
+});
