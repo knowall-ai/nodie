@@ -25,7 +25,7 @@ The optional CPU voice uses Kokoro and two inference threads. Run `bash scripts/
 - **Conversation** in two voice modes: Unmute realtime streaming, or local push-to-talk/continuous listening with Whisper, Ollama and local speech synthesis. See [Unmute](docs/UNMUTE.adoc) and [installation](docs/INSTALLATION.adoc).
 - **Memory** through Reverie: recall in both modes, bounded confirmed saves in Unmute mode when you ask her by name to remember something, a read-only overview in Settings → Advanced → Memory, and a desktop-only memory connection with the password in the OS keyring. See [memory](docs/MEMORY.adoc).
 - **Camera and recognition** (opt-in): snapshot questions in Unmute mode, local face and voice recognition, and a guided enrolment that learns a face and voice with the remote alone. See [camera and recognition](docs/VISION.adoc).
-- **Skills**: Met Office weather ([weather](docs/WEATHER.adoc)), Home Assistant devices ([Home Assistant](docs/HOME-ASSISTANT.adoc)) and doorbell and parcel announcements ([doorbell](docs/DOORBELL.adoc)), the Jellyfin library, download progress ([downloads](docs/DOWNLOADS.adoc), read only), Sofa now playing, server health, Docker and Bitcoin/Lightning node status (read only).
+- **Skills**: Met Office weather ([weather](docs/WEATHER.adoc)), Home Assistant devices and music in any room ([Home Assistant](docs/HOME-ASSISTANT.adoc)) and doorbell and parcel announcements ([doorbell](docs/DOORBELL.adoc)), the Jellyfin library, download progress ([downloads](docs/DOWNLOADS.adoc), read only), Sofa now playing, server health, Docker and Bitcoin/Lightning node status (read only).
 - **TV**: `--tv` mode for Sofa Launcher, TV Settings driven by the remote, screen control (open apps and cameras, picture-in-picture, home, search YouTube/Netflix/Prime, watch history and resume; see [TV screen control](docs/SOFA-SCREEN.adoc)), and a voice service for Sofa's Home-screen mic ([Sofa voice service](docs/SOFA-VOICE.adoc)).
 - **Updates and diagnostics**: container update monitoring and health alerts (below).
 
@@ -42,6 +42,7 @@ Controls need her name at the start of the sentence; ordinary questions do not. 
 | "Nodie, open Netflix" / "Nodie, go home" / "Nodie, search YouTube for bluey" | Sofa screen control |
 | "Nodie, what was I watching on YouTube?" / "Nodie, put it back on" | Sofa watch history |
 | "Will it rain tomorrow?" / "Nodie, turn the lounge lights off" | Weather / Home Assistant, where configured |
+| "Nodie, play some jazz in the kitchen" / "pause the music" | Music through Home Assistant speakers, where allowed |
 
 ## Appearance
 
