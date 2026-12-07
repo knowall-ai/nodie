@@ -90,3 +90,6 @@ __pycache__/
 
 .venv-face/
 recognition-models/
+
+# Tool-calling benchmark output
+tools/toolbench/results/

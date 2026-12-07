@@ -113,4 +113,4 @@ Guided enrolment (see VISION.adoc, _Lighting and the room setting_) is the one p
 * Scene and group membership is checked when the request is made. If a scene or group is edited in Home Assistant between that check and activation, a moment later, the new members are not checked. Keep security devices out of scenes, or list them in `exclude`.
 * `prepare-memory.cjs` also writes the Home Assistant entry, from the default `~/.config/nodie/home-assistant.json` only, and leaves it out when that file is absent. If you prepared it from a custom config path or Docker hostname, run `prepare-home-assistant.cjs` again after regenerating the memory configuration.
 * In Unmute mode the latest turn is shared through the backend process environment. The design assumes one household session at a time.
-* State subscriptions, Debug and journal events, and mower or vacuum control are not implemented yet.
+* Doorbell and parcel announcements use a state subscription for chosen entities: see `DOORBELL.adoc`. Other state subscriptions, Debug and journal events, and mower or vacuum control are not implemented yet.

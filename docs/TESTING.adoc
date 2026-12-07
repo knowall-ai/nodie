@@ -82,7 +82,7 @@ blank `ANNOUNCEMENTS_HOLD_MINUTES` means 15, and the cap of five includes put-ba
 `tests/unit/announcement-banner.test.js` drives the off-screen pop-up against a fake Sofa
 socket: the exact `notify` request, every reply (ok, locked, rate_limited, invalid, Unknown
 command, no socket), sanitising and the 140-character limit, the *Wait until I'm back* setting,
-and that one being sent as a banner is never also spoken. It also checks that going away offers the announcements already waiting, oldest first, within the 4-a-minute budget (2 at once, then one every 15 s), and that each is tried once. Announcements already waiting go only after she has been away 3 s, so a 1 ms flap puts up no pop-up, while one that arrives while she is away goes at once. The wait timer is cleared when she comes back and by `dispose()`.
+and that one being sent as a banner is never also spoken. It also checks that going away offers the announcements already waiting, oldest first, within Sofa's sliding limits (at most 2 in any 10 s and 4 in any 60 s; offers at 0, 5, 16, 31 and 46 s send the fifth at 60.25 s), and that each is tried once. Announcements already waiting go only after she has been away 3 s, so a 1 ms flap puts up no pop-up, while one that arrives while she is away goes at once. The wait timer is cleared when she comes back and by `dispose()`.
 `announcements.test.js` checks that main forgets an announcement once the page reports it played, failed or dropped, so a later give-back is refused. It also checks that give-back and played are accepted only from her own window, not from Settings.
 Mock HTTP/WebSocket TTS checks assert verbatim text, Kyutai Ready/Text/Eos/PCM framing,
 WAV conversion, unavailable/malformed/timeout recovery, and no conversation request.
