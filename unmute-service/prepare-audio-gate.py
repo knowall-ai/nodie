@@ -225,6 +225,11 @@ async def _nodie_end_turn(self):
     gate = self._nodie_gate
     accept, metrics = gate.end_turn(message['content'], self._nodie_media_playing())
     if accept:
+        if gate.confirmed_text:
+            # "It is for you" just after she kept silent: answer the request she dropped (held in memory only).
+            history = self.chatbot.chat_history
+            history.insert(len(history) - 1, {'role': 'user', 'content': gate.confirmed_text})
+            gate.confirmed_text = None
         if gate.answer_text is not None:
             # A long merged "fragment" was TV: answer the original only, forget the fragment's words
             # for speaker attribution, and tell the client to keep only the original's words.
@@ -293,6 +298,7 @@ async def _nodie_silence(self):
     if metrics is not None:
         spoken = self._nodie_last_spoken()
         if spoken is not None:
+            self._nodie_gate.remember_silenced(history[spoken]['content'])
             history[spoken]['content'] = ''
         self._nodie_forget_words(self._nodie_gate.dropped_starts())
     # Leave the conversation waiting for the user (an empty user message ends the history).

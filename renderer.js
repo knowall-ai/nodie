@@ -316,6 +316,16 @@ ${window.PhotosNote}`;
         if (!this.attentionWatched && window.nodie.onAttention) { this.attentionWatched = true; window.nodie.onAttention(value => { this.attentionState = value; this.sendAttention(); }); }
         window.nodie.attention().then(value => { this.attentionState = value; this.sendAttention(); }).catch(() => {});
     },
+    /** Tell main she finished a spoken reply once its audio has been decoded and played (at most 60 s later). */
+    repliedWhenDrained({ poll = 200, limit = 60000 } = {}) {
+        const token = this.drainToken = (this.drainToken || 0) + 1, started = Date.now();
+        const check = () => {
+            if (token !== this.drainToken) return;
+            if (this.state.audioPlayback?.announcementBusy?.() === true && Date.now() - started < limit) { setTimeout(check, poll); return; }
+            window.nodie?.attentionReplied?.();
+        };
+        check();
+    },
     sendAttention() {
         if (this.localVoice || !this.state.isConnected || !this.state.wsHandler) return;
         this.state.wsHandler.send({ type: 'session.update', session: { allow_recording: false, nodie_attention: ['on-screen', 'window'].includes(this.attentionState) ? this.attentionState : 'off' } });
@@ -344,9 +354,10 @@ ${window.PhotosNote}`;
                 if (['input_audio_buffer.speech_stopped', 'response.done', 'error'].includes(data.type)) this.setAnnouncementUserSpeaking(false);
                 // She finished speaking a reply: the on-screen follow-up window starts (lib/attention.js). Only a
                 // reply that produced speech counts: the audio gate also ends a suppressed (<silent>) reply with audio.done.
-                if (data.type === 'response.created' || (data.type === 'nodie.turn' && ['gated', 'silent'].includes(data.outcome))) this.replyAudible = false;
+                // audio.done is the end of the incoming audio, not of playback: main is told once playback drains.
+                if (data.type === 'response.created' || (data.type === 'nodie.turn' && ['gated', 'silent'].includes(data.outcome))) { this.replyAudible = false; this.drainToken = (this.drainToken || 0) + 1; }
                 if (data.type === 'response.audio.delta' && data.delta) this.replyAudible = true;
-                if (data.type === 'response.audio.done') { if (this.replyAudible) window.nodie?.attentionReplied?.(); this.replyAudible = false; }
+                if (data.type === 'response.audio.done') { if (this.replyAudible) this.repliedWhenDrained(); this.replyAudible = false; }
                 if(['input_audio_buffer.speech_started','conversation.item.input_audio_transcription.delta','response.created','response.audio.delta'].includes(data.type)){this.lastUserSpeech=Date.now();if(!this.lastJournalCancel||Date.now()-this.lastJournalCancel>=1000){this.lastJournalCancel=Date.now();window.nodie?.cancelJournal?.().catch(()=>{});}}
                 // Guided enrolment pauses the conversation: read-aloud phrases and the spoken name are
                 // not requests, so replies are dropped and only the guide sees the transcript.

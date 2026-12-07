@@ -303,6 +303,9 @@ class AudioGate:
         self.last_clarifying = False  # her last reply was "Was that for me?"
         self.clarified_at = None  # when she last asked "Was that for me?" (None once she is addressed)
         self.silenced_at = None  # when she last kept silent on a turn (the model judged it not for her)
+        # That turn's words, in memory only until the next turn ends: a confirmation ("It is for you") answers them.
+        self.silenced_text = None
+        self.confirmed_text = None  # set by end_turn: the request a 'confirmed' turn also answers
         self.attention = 'off'  # lib/attention.js state from her window (session.update nodie_attention)
         self.attention_replied_at = None  # when she finished a reply while visible ('on-screen' or 'window')
         self.ptt_until = float('-inf')
@@ -336,6 +339,11 @@ class AudioGate:
 
     def push_to_talk(self):
         self.ptt_until = self.clock() + PUSH_TO_TALK_SEC
+
+    def remember_silenced(self, text):
+        """The words of the turn just silenced, held in memory only until the next turn ends."""
+        if self.silenced_at is not None and isinstance(text, str) and text.strip():
+            self.silenced_text = text.strip()[:1000]
 
     def set_attention(self, value):
         """Her window's attention state; anything unknown is 'off' (her name needed)."""
@@ -407,6 +415,7 @@ class AudioGate:
         self.held = []
         self.answer_text = self.answer_keep = None
         self.dropped = []
+        held_request, self.silenced_text, self.confirmed_text = self.silenced_text, None, None
         duration = max(0.0, (turn['last'] or 0) - (turn['first'] or 0))
         words = max(turn['words'], len(words_of(text)))
         started = turn['started'] if turn['started'] is not None else now
@@ -460,6 +469,9 @@ class AudioGate:
             self.dropped = []
             self.last_turn['starts'] = turn['starts']
             return False, dict(metrics, outcome='gated')
+        if (reason == 'confirmed' and held_request and self.silenced_at is not None
+                and started - self.silenced_at <= CLARIFY_ANSWER_SEC):
+            self.confirmed_text = held_request
         if reason in PROTECTED:
             self.clarified_at = None
             self.silenced_at = None

@@ -381,6 +381,24 @@ class AttentionTests(unittest.TestCase):
         self.assertTrue(self.end(' '.join(['and what about the capital city of Spain then'] * 2), spacing=0.3)[0])
         self.assertEqual(self.gate.pending['reason'], 'on-screen')
 
+    def test_silenced_request_is_held_only_for_the_confirmation_window(self):
+        self.end('turn the lights on in the lounge')
+        self.gate.silenced()
+        self.gate.remember_silenced('turn the lights on in the lounge')
+        self.clock.t += 2
+        self.end('It is for you')
+        self.assertEqual(self.gate.pending['reason'], 'confirmed')
+        self.assertEqual(self.gate.confirmed_text, 'turn the lights on in the lounge')
+        self.gate.assistant_finished('Done.')
+        # Too late, or any other turn first: the request is gone.
+        self.end('turn the lights on in the lounge')
+        self.gate.silenced()
+        self.gate.remember_silenced('turn the lights on in the lounge')
+        self.clock.t += gate_module.CLARIFY_ANSWER_SEC + 5
+        self.end('it is for you')
+        self.assertIsNone(self.gate.confirmed_text)
+        self.assertIsNone(self.gate.silenced_text)
+
     def test_session_flag_wiring_tolerates_older_clients(self):
         self.gate.set_attention('on-screen')
         self.gate.set_attention(None)
@@ -1124,6 +1142,28 @@ class GeneratedHandlerTests(unittest.TestCase):
                 return gen()
         words = self.run_async(self.handler._generate_response_task(LLM(), [{'role': 'system', 'content': 'P'}], []))
         self.assertEqual(''.join(words), gate_module.REPEAT_FALLBACK)
+
+    def test_confirmation_after_a_silenced_request_answers_that_request(self):
+        self.words('turn the lights on in the lounge')
+        self.end_turn()
+        self.drain()
+        self.handler.chatbot.chat_history.append({'role': 'assistant', 'content': ''})
+
+        class LLM:
+            def chat_completion(self, messages):
+                async def gen():
+                    yield '<silent>'
+                return gen()
+        self.run_async(self.handler._generate_response_task(LLM(), [{'role': 'system', 'content': 'P'}], []))
+        history = self.handler.chatbot.chat_history
+        self.assertNotIn('lights', json.dumps(history), 'dropped from the conversation')
+        self.drain()
+        self.words('it is for you')
+        self.end_turn()
+        users = [m['content'] for m in self.handler.chatbot.chat_history if m['role'] == 'user' and m['content']]
+        self.assertEqual(users[-2:], ['turn the lights on in the lounge', 'it is for you'])
+        self.assertEqual(self.handler._nodie_gate.reason, 'confirmed')
+        self.assertIsNone(self.handler._nodie_gate.silenced_text, 'held only until the next turn')
 
     def test_silent_reply_speaks_nothing_and_drops_the_user_turn(self):
         self.words('do you think he told her everything')

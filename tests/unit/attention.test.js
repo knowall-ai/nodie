@@ -237,7 +237,7 @@ test('Unmute mode: main passes attention to screen and photo commands; her page 
     assert.match(main, /photoCommand\(text, \{ addressed: await attentionAddressed\(heard\) \}\)/);
     assert.match(main, /attention\.addressed\(\{ mediaPlaying: await mediaPlayingNow\(\), at: Date\.now\(\) - since \}\)/);
     assert.match(renderer, /nodie_attention: \['on-screen', 'window'\]\.includes\(this\.attentionState\)/);
-    assert.match(renderer, /if \(this\.replyAudible\) window\.nodie\?\.attentionReplied/);
+    assert.match(renderer, /if \(this\.replyAudible\) this\.repliedWhenDrained\(\)/);
     const adapter = fs.readFileSync('unmute-service/prepare-audio-gate.py', 'utf8');
     assert.match(adapter, /nodie_attention: Literal\["on-screen", "window", "off"\] \| None = None/);
     assert.match(adapter, /allow_clarify=gate\.may_clarify\(\)/);
@@ -315,7 +315,10 @@ test('Unmute: a suppressed (<silent>) reply opens no follow-up window; a spoken 
     const context = { window: { addEventListener() {}, nodie: { logTurn: async () => {}, attentionReplied: () => { replied++; } } }, document: { readyState: 'loading', addEventListener() {} }, console: { debug() {}, log() {}, error() {}, warn() {} }, module: { exports: {} }, setTimeout, clearTimeout };
     vm.runInNewContext(fs.readFileSync('renderer.js', 'utf8'), context);
     const renderer = context.module.exports;
+    let busy = false;
+    renderer.state.audioPlayback = { announcementBusy: () => busy, beginResponse() {}, setMuted() {}, initialize: async () => {}, processAudioDelta: async () => {}, stop: async () => {} };
     const send = async data => { try { await renderer.handleRealtimeMessage(data); } catch { /* playback is not available here */ } };
+    const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
     // The gate suppresses the reply: a silent turn, then audio.done with no speech.
     await send({ type: 'response.created' });
     await send({ type: 'nodie.turn', outcome: 'silent', reason: 'open' });
@@ -325,10 +328,24 @@ test('Unmute: a suppressed (<silent>) reply opens no follow-up window; a spoken 
     await send({ type: 'response.created' });
     await send({ type: 'response.audio.done' });
     assert.equal(replied, 0);
-    // A spoken reply.
+    // A spoken reply: main is told when playback drains, not when the last audio arrives.
     await send({ type: 'response.created' });
     await send({ type: 'response.audio.delta', delta: 'AAAA' });
+    busy = true;
     await send({ type: 'response.audio.done' });
+    await wait(250);
+    assert.equal(replied, 0, 'still playing buffered audio');
+    busy = false;
+    await wait(250);
+    assert.equal(replied, 1);
+    // A new response before the old one drained supersedes it.
+    await send({ type: 'response.created' });
+    await send({ type: 'response.audio.delta', delta: 'AAAA' });
+    busy = true;
+    await send({ type: 'response.audio.done' });
+    await send({ type: 'response.created' });
+    busy = false;
+    await wait(250);
     assert.equal(replied, 1);
 });
 
@@ -339,4 +356,40 @@ test('refusal: only a whole "That wasn\'t for me" is a refusal, never "That wasn
     assert.ok(isRefusal('Sorry, that was not meant for me'));
     const t = local({ transcript: 'what about tomorrow', attention: fixed('off'), reply: "That wasn't for me to decide, but it looks like rain." });
     assert.equal((await t.voice.converse(new Uint8Array(200))).reply, "That wasn't for me to decide, but it looks like rain.");
+});
+
+test('"Turn the lights on in the lounge" kept silent, then "It is for you": the model gets the request; checks still apply', async () => {
+    let ctx;
+    const homeAssistant = { tools: () => [{ type: 'function', function: { name: 'homeassistant.control', description: 'x', parameters: { type: 'object', properties: {} } } }], handles: name => name === 'homeassistant.control', call: async (_name, _args, context) => { ctx = context; return { status: 'refused' }; } };
+    const said = ['turn the lights on in the lounge', 'It is for you'];
+    let turn = 0;
+    const t = local({ transcript: () => said[turn++], attention: fixed('off'), homeAssistant, reply: '<silent>' });
+    t.voice.skills.find(entry => entry.id === 'home-assistant').topic = null;
+    assert.equal((await t.voice.converse(new Uint8Array(200))).silent, true);
+    assert.equal(t.voice.history.length, 0, 'the silenced request is not saved');
+    const calls = [];
+    t.voice.fetch = async (url, request) => {
+        if (url.includes('transcriptions')) return Response.json({ text: said[1] });
+        if (url.includes('/api/chat')) { const body = JSON.parse(request.body); calls.push(body); return Response.json(calls.length === 1 ? { message: { tool_calls: [{ function: { name: 'homeassistant.control', arguments: {} } }] } } : { message: { content: 'I need you to ask me by name for that.' } }); }
+        return wav();
+    };
+    await t.voice.converse(new Uint8Array(200));
+    const users = calls[0].messages.filter(m => m.role === 'user').map(m => m.content);
+    assert.deepEqual(users.slice(-2), ['turn the lights on in the lounge', 'It is for you']);
+    assert.equal(ctx.turn.previousUser, 'turn the lights on in the lounge');
+    assert.equal(ctx.turn.utterance, 'It is for you');
+    assert.equal(ctx.addressed, false, 'not her name: Home Assistant\'s own intent check still decides');
+    assert.equal(ctx.recognised, false);
+    assert.ok(!t.voice.history.some(m => m.content === 'turn the lights on in the lounge'), 'never saved to history');
+    assert.equal(t.voice.silencedRequest, null, 'dropped after use');
+});
+
+test('a silenced request is dropped once the confirmation window ends', async () => {
+    const said = ['turn the lights on in the lounge', 'It is for you'];
+    let turn = 0;
+    const t = local({ transcript: () => said[turn++], attention: fixed('off'), reply: body => heard(body) === 'It is for you' ? (body.messages.some(m => m.role === 'user' && /lights/.test(m.content)) ? 'Lights.' : 'What can I do?') : '<silent>' });
+    assert.equal((await t.voice.converse(new Uint8Array(200))).silent, true);
+    t.voice.silencedRequest.at -= 60000; t.voice.silencedAt -= 60000;
+    const result = await t.voice.converse(new Uint8Array(200));
+    assert.equal(result.reply, 'What can I do?');
 });
