@@ -2,21 +2,24 @@
  * Lightweight local energy endpointing; no additional model or idle microphone.
  * Used by Nod.ie's own local voice session and, on 16 kHz PCM, by the Sofa voice service (trailingMs 1000, noSpeechMs 4000, gapMs 100).
  * gapMs: a voiced run of 250 ms may contain quiet gaps up to this long (clipped or bursty delivery).
+ * minVoiced: the quietest level that can count as voiced (0.012 for a room mic; lower for a quiet line whose
+ * speaker level is known, such as Sofa's echo-cancelled mic after the wake phrase). noiseFloor: a starting floor
+ * measured before listening began (the ambient line), instead of a guess.
  */
 class EndOfSpeech {
-    constructor(startedAt, { trailingMs = 900, noSpeechMs = 10000, gapMs = 0 } = {}) {
-        this.trailingMs = trailingMs; this.noSpeechMs = noSpeechMs; this.gapMs = gapMs;
+    constructor(startedAt, { trailingMs = 900, noSpeechMs = 10000, gapMs = 0, minVoiced = 0.012, noiseFloor = 0.003 } = {}) {
+        this.trailingMs = trailingMs; this.noSpeechMs = noSpeechMs; this.gapMs = gapMs; this.minVoiced = minVoiced;
         this.startedAt = startedAt;
         this.previousAt = startedAt;
         this.voiceMs = 0;
         this.heardSpeech = false;
         this.lastVoiceAt = startedAt;
-        this.noiseFloor = 0.003;
+        this.noiseFloor = noiseFloor;
     }
     observe(rms, now) {
         const elapsed = Math.max(0, Math.min(now - this.previousAt, 100));
         this.previousAt = now;
-        const voiced = Number.isFinite(rms) && rms >= Math.max(0.012, this.noiseFloor * 3);
+        const voiced = Number.isFinite(rms) && rms >= Math.max(this.minVoiced, this.noiseFloor * 3);
         if (voiced) {
             this.voiceMs += elapsed;
             this.lastVoiceAt = now;
