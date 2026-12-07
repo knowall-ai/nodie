@@ -43,6 +43,16 @@ test('every claim verb is also a request verb (one table), and paired requests a
     }
 });
 
+test('a home device said to be on or off is a claim only after a request that named such a device (shared corpus)', () => {
+    for (const [request, reply] of corpus.deviceStatePairs) {
+        assert.equal(looksLikeRequest(request), true, request);
+        assert.equal(claimsAction(reply, { request }), true, reply);
+        assert.equal(claimsAction(reply), false, `${reply} (no request: a described state)`);
+    }
+    for (const [request, reply] of corpus.deviceStateNotClaims) assert.equal(claimsAction(reply, { request }), false, reply);
+    assert.equal(claimsAction('The heating is on.', { request: 'Nodie, tell me a joke' }), false, 'no device in the request');
+});
+
 test('"Nodie, record the match" then "I\'ll record the match for you." with no tool gets the honest line', async () => {
     const { voice } = voiceWith([said("I'll record the match for you.")]);
     assert.equal((await turn(voice, 'Nodie, record the match')).reply, NOT_DONE);

@@ -118,13 +118,21 @@ _ALL_VERBS = VERBS + NAV_VERBS + PARTICLE_VERBS + SETTING_VERBS
 VERB_WORD = r"\b(?:" + '|'.join(_forms(_ALL_VERBS)) + r")\b"
 INHERENT_WORD = r"^(?:" + '|'.join(_forms([v for v in _ALL_VERBS if v[0] in INHERENT])) + r")$"
 REQUEST_VERB_WORD = r"\b(?:" + '|'.join(_forms(_ALL_VERBS) + REQUEST_EXTRA) + r")\b"
+# A home device said to be in a state ("The lounge lights are back on."): a claim only when the request named such a
+# device (see lib/action-claims.js STATE).
+DEVICE = r"(?:light|lamp|heating|heater|radiator|fan|plug|socket|blind|curtain)"
+DEVICE_REQUEST = r"\b" + DEVICE + r"s?\b"
+STATE_REST = r"(?:now\s+|back\s+|all\s+|both\s+|switched\s+|turned\s+)*(?:on|off)\b(?!\s+(?:a|an|the|your|my|at|by|for|until|from|and off)\b)"
+STATE = (r"^(?:(?:the|your|all(?: of)?(?: the)?|both(?: of)?(?: the)?)\s+)?(?:[\w'-]+\s+){0,3}?" + DEVICE + r"(?:s?\s+(?:is|are|has been|have been)\s+|'s\s+)" + STATE_REST
+         + r"|^(?:they're|they are|they have been|it's|it is|it has been|both are|all are|both of them are|all of them are)\s+" + STATE_REST)
 PATTERNS = {'BARE_LEAD': BARE_LEAD, 'REQUEST_VERB_WORD': REQUEST_VERB_WORD, 'LEAD': LEAD, 'DOING_I': DOING_I, 'DOING': DOING, 'DONE': DONE, 'WILL': WILL, 'FINISHED': FINISHED,
             'FINITE': FINITE, 'HERE': HERE, 'NEGATED': NEGATED, 'REQUEST': REQUEST, 'CLAUSE': CLAUSE,
-            'TARGET': TARGET, 'PRONOUN_ONLY': PRONOUN_ONLY, 'NAV_ONLY': NAV_ONLY, 'VERB_WORD': VERB_WORD, 'INHERENT_WORD': INHERENT_WORD}
+            'TARGET': TARGET, 'PRONOUN_ONLY': PRONOUN_ONLY, 'NAV_ONLY': NAV_ONLY, 'VERB_WORD': VERB_WORD, 'INHERENT_WORD': INHERENT_WORD, 'STATE': STATE, 'DEVICE_REQUEST': DEVICE_REQUEST}
 _F = re.I | re.ASCII  # JavaScript's \w and \b without the u flag are ASCII
 _CLAIMS = [re.compile(p, _F) for p in (DOING_I, DONE, WILL)]
 _FINISHED, _TARGET, _PRONOUN_ONLY, _NAV_ONLY, _VERB_WORD, _INHERENT_WORD, _REQUEST_VERB_WORD = (re.compile(p, _F) for p in (FINISHED, TARGET, PRONOUN_ONLY, NAV_ONLY, VERB_WORD, INHERENT_WORD, REQUEST_VERB_WORD))
 _DOING, _FINITE, _HERE, _LEAD, _NEGATED, _REQUEST, _CLAUSE = (re.compile(p, _F) for p in (DOING, FINITE, HERE, LEAD, NEGATED, REQUEST, CLAUSE))
+_STATE, _DEVICE_REQUEST = re.compile(STATE, _F), re.compile(DEVICE_REQUEST, _F)
 _SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
 
 NOT_DONE = "Sorry, I didn't manage to do that, so nothing has changed."
@@ -173,6 +181,8 @@ def _rest_claims(rest, request='', names=()):
     finished = _FINISHED.search(rest)
     if finished:
         return not _NEGATED.search(finished.group(0))
+    if _STATE.search(rest) and _DEVICE_REQUEST.search(straight(request)):
+        return True
     claimed = next((m for m in (p.search(rest) for p in _CLAIMS) if m), None)
     if claimed:
         return not _NEGATED.search(claimed.group(0)) and _acts_on_target(clause, request, names)

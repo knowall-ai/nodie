@@ -147,6 +147,24 @@ test('local voice: the real skill runs the intent check; a refusal changes nothi
     }
 });
 
+test('local voice: off confirmed, then "back on" refused by the intent check: "The lounge lights are back on." is never spoken (production 21:54)', async () => {
+    const fake = fakeHomeAssistant(), intents = [];
+    const skill = new HomeAssistantSkill({ load: () => ({ url: 'http://127.0.0.1:8123', token: 'synthetic-token-abcdefghijklmnopqrstuvwxyz', exclude: [] }), fetchImpl: fake.fetchImpl, sleep: async () => {}, intent: async options => { intents.push(options); return intents.length === 1; }, logger: { write: () => {} } });
+    const toolCall = { message: { content: '', tool_calls: [{ function: { name: 'control_home_device', arguments: { action: 'turn_on', target: 'lounge lights', all: true } } }] } };
+    const replies = [toolCall, { message: { content: 'The lounge lights are back on.' } }];
+    const v = localVoice({ homeAssistant: skill, chat: () => Response.json(replies.shift() ?? { message: { content: 'The lounge lights are back on.' } }) });
+    const ask = text => v.voice.converse(null, { text, pushToTalk: true, speak: false, controls: false });
+    assert.equal((await ask('Turn the lounge lights off')).reply, 'The lounge lights are off.');
+    assert.deepEqual(fake.services.sort(), ['turn_off:light.lounge_ceiling', 'turn_off:light.lounge_lamp']);
+    const { reply } = await ask('Turn the lounge lights back on');
+    assert.equal(intents.length, 2, 'the model asked for the change and the intent check refused it');
+    assert.equal(intents[1].turn.previousAssistant, 'The lounge lights are off.', 'the earlier turns reached the check');
+    assert.deepEqual(fake.services.sort(), ['turn_off:light.lounge_ceiling', 'turn_off:light.lounge_lamp'], 'nothing was turned back on');
+    assert.doesNotMatch(reply, /back on|lights are on/i);
+    assert.match(reply, /nothing has changed|can't do that/);
+    assert.ok(v.logs.some(l => l.event === 'voice.action-claim' && l.code === 'replaced'), 'the false claim is logged');
+});
+
 test('local voice: the same confirmed command twice in a row is answered both times, not suppressed as a repeat', async () => {
     const skill = fakeSkill({ status: 'confirmed' });
     const v = localVoice({ homeAssistant: skill });

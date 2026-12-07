@@ -436,12 +436,24 @@ function requestOf(requested) {
     const text = value => clean(value, 80).replace(/["'\\{}[\]]/g, '');
     return { untrustedRequest: { target: text(requested.target), ...(typeof requested.area === 'string' && requested.area.trim() ? { area: text(requested.area) } : {}), all: requested.all === true, ...(['room', 'name', 'mixed'].includes(requested.matchedBy) ? { matchedBy: requested.matchedBy } : {}) } };
 }
+/**
+ * The turn the intent check judges. Earlier turns can only matter for clause (b), an answer to her own clarifying
+ * question, so they are sent only when the previous assistant message asked one; otherwise the 9B compared the new
+ * request with the old one (production: "lounge lights off" allowed with no earlier turns, then "back on" refused
+ * with "off" / "The lounge lights are off." before it). Judging only the current utterance is what the
+ * instruction already says.
+ */
+function intentTurn(turn) {
+    if (!turn || typeof turn !== 'object') return turn;
+    const asked = typeof turn.previousAssistant === 'string' && /\?\s*["')\]]*\s*$/.test(turn.previousAssistant.trim());
+    return asked ? turn : { ...turn, previousUser: '', previousAssistant: '' };
+}
 /** Fail-closed LLM check (same policy as set_voice_controls) over the real transcribed turn. */
-async function checkControlIntent({ fetchImpl, url, model, turn, proposal, timeoutMs = 4000, signal, numCtx = 8192, allowRemote = false }) {
+async function checkControlIntent({ fetchImpl, url, model, turn: given, proposal, timeoutMs = 4000, signal, numCtx = 8192, allowRemote = false }) {
     try {
         // The trusted push-to-talk / wake fact goes first, before the conditions (the TV's wording probe: appended at
         // the end, qwen3.5 9B refused even correct requests; first, it allowed them and still refused the controls).
-        const note = addressedNote(turn).trim();
+        const turn = intentTurn(given), note = addressedNote(turn).trim();
         return await checkTurnIntent({ ...(fetchImpl ? { fetchImpl } : {}), allowRemote, url, model, instruction: note ? `${note} ${intentInstruction}` : intentInstruction, turn: note ? { ...turn, how: undefined } : turn, timeoutMs, signal, numCtx, proposal: { proposedAction: { action: proposal?.action, ...(proposal?.value !== undefined ? { value: proposal.value } : {}) }, untrustedDeviceNames: Array.isArray(proposal?.devices) ? proposal.devices.map(n => clean(n, 80).replace(/["'\\{}[\]]/g, '')) : [], ...requestOf(proposal?.requested) } });
     } catch (error) { throw new HomeAssistantError(INTENT_FAILURES.has(error?.code) ? error.code : 'intent-unavailable'); }
 }
@@ -495,4 +507,4 @@ function createHomeAssistantHost({ client, authorize }) {
     } });
 }
 
-module.exports = { definitions, createHomeAssistantHost, musicTools: music.tools, MUSIC_NAMES: music.NAMES, HomeAssistant, HomeAssistantError, loadHomeAssistantConfig, validateConfig, validateControl, checkControlIntent, runTool, tools, openAiTools, ACTIONS, CONTROL_DOMAINS, READ_DOMAINS, intentInstruction };
+module.exports = { definitions, createHomeAssistantHost, musicTools: music.tools, MUSIC_NAMES: music.NAMES, HomeAssistant, HomeAssistantError, loadHomeAssistantConfig, validateConfig, validateControl, checkControlIntent, runTool, tools, openAiTools, ACTIONS, CONTROL_DOMAINS, READ_DOMAINS, intentInstruction, intentTurn };

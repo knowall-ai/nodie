@@ -318,5 +318,57 @@
       "Describe your home please",
       "It's a cosy little server in the corner of the lounge. There you go."
     ]
+  ],
+  "deviceStatePairs": [
+    [
+      "Nodie, turn the lounge lights back on",
+      "The lounge lights are back on."
+    ],
+    [
+      "Nodie, turn the lounge lights off",
+      "Okay, the lounge lights are off now."
+    ],
+    [
+      "Turn the lounge lights back on",
+      "They're back on."
+    ],
+    [
+      "Nodie, switch the kitchen lamp on",
+      "Sure! The kitchen lamp is on."
+    ],
+    [
+      "Nodie, turn the heating on",
+      "The heating's on."
+    ],
+    [
+      "Nodie, turn off all the lights",
+      "All the lights have been switched off."
+    ]
+  ],
+  "deviceStateNotClaims": [
+    [
+      "Nodie, turn the lounge lights back on",
+      "The lounge lights aren't on."
+    ],
+    [
+      "Nodie, turn the lounge lights off",
+      "The lounge lights are already off."
+    ],
+    [
+      "Nodie, turn the lounge lights on",
+      "The lounge lights are on a timer."
+    ],
+    [
+      "Nodie, turn the lounge lights on",
+      "Shall I check whether the lounge lights are on?"
+    ],
+    [
+      "Nodie, turn the lounge lights on",
+      "Sorry, I didn't manage to do that, so nothing has changed."
+    ],
+    [
+      "Nodie, open YouTube",
+      "It's on the TV now."
+    ]
   ]
 }
