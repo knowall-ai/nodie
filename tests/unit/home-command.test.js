@@ -75,7 +75,7 @@ test('local voice: a confirmed command is spoken from the parse, with no model t
     assert.ok(v.logs.some(l => l.event === 'voice.stage' && l.stage === 'home-assistant'));
 });
 
-test('local voice: an ambiguous match asks which one; not found or unavailable goes to the model unchanged', async () => {
+test('local voice: an ambiguous match asks which one; not found or an unavailable device goes to the model; a possibly sent change is not retried', async () => {
     const ambiguous = localVoice({ homeAssistant: fakeSkill({ status: 'ambiguous', candidates: [{ name: 'Ceiling light' }, { name: 'Floor lamp' }, { name: 'Reading lamp' }, { name: 'Lamp four' }], more: 0 }) });
     assert.equal((await ambiguous.push('turn the lights off')).reply, 'Which one do you mean: Ceiling light, Floor lamp, Reading lamp, or another one?');
     assert.equal(ambiguous.requests.length, 0);
@@ -88,6 +88,11 @@ test('local voice: an ambiguous match asks which one; not found or unavailable g
     // Sent but not seen to change: never claimed as done, and the model does not send it again.
     const unconfirmed = localVoice({ homeAssistant: fakeSkill({ status: 'unconfirmed' }) });
     assert.match((await unconfirmed.push('lounge lights off')).reply, /couldn't confirm/); assert.equal(unconfirmed.requests.length, 0);
+    // A deadline or error after the request may have been sent (the kit's "not confirmed" unavailable): never sent again.
+    const timedOut = localVoice({ homeAssistant: fakeSkill({ status: 'unavailable', reason: 'The service took too long to answer.', note: 'The change was not confirmed; do not say it happened.' }) });
+    assert.match((await timedOut.push('lounge lights off')).reply, /not sure that changed/); assert.equal(timedOut.requests.length, 0);
+    const thrown = localVoice({ homeAssistant: { tools: () => [haTool], handles: () => true, call: async () => { throw new Error('boom'); } } });
+    assert.match((await thrown.push('lounge lights off')).reply, /not sure that changed/); assert.equal(thrown.requests.length, 0);
 });
 
 test('local voice: the fast path is only for push, wake or named turns, uses NODIE_ROOM, and leaves other speech alone', async () => {
