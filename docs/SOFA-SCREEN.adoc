@@ -72,6 +72,16 @@ The first request reads the current background and the options (`{"ok":true,"val
 |No socket or an untrusted socket |Nothing is sent; the request goes to the model, as for other screen commands.
 |===
 
+=== Her background or Sofa's
+
+Nodie has a background of her own too: her Theme (Standard, Christmas, Automatic) and, in the Christmas theme, the Christmas background (Snowy night, Falling snow, Snowy evening by the tree). Both lists come from `lib/themes.js`. She changes them by voice with no model turn, in the same three routes, and saves them through the same settings path as the Settings page (`validateSettingsPatch`), so they persist. The code is `lib/own-background.js`; `SofaScreen.backgroundCommand` decides whose background is meant:
+
+* *Said outright.* "Your background", "Nodie's background", "your theme" and "make yourself Christmassy" mean hers. A theme is always hers, because Sofa has none. "Sofa's", "the launcher", "the home screen", "the TV" or "the menu" background means Sofa's.
+* *A name only one has.* "Fairy lights" and "nebula" (only Sofa's) go to Sofa, and "falling snow" (only hers) goes to her, without asking.
+* *Otherwise* ("Christmas" and "snowy night" exist in both, and "next background" names nothing): hers while she is on screen, and Sofa's while she is away (or hidden) and Sofa's home screen is showing. Anything else gets "Mine or Sofa's?". A short answer within 20 seconds ("yours", "Sofa's", "the first one") picks one. As with "X or Y?", a negated answer ("not yours") re-asks "OK, which one then?" once and then drops the question, "no" or "never mind" drops it, and unrelated talk ends it and goes the normal way.
+* *Without Sofa* (no control socket) a plain "the background" is hers. "Sofa's background" then goes to the model, as other screen commands do.
+* *Her replies.* "Falling snow it is.", "Christmas theme on, with the snowy night." (a Christmas background chosen while the theme is Standard, or Automatic outside December, turns the Christmas theme on too), "Standard theme on.", "My Christmas theme is already on.", "I'm on my Christmas theme, with the snowy night."
+
 === Pop-up banners for announcements
 
 While Nod.ie is off screen (presence `away`), a `--say` announcement is shown as a silent pop-up banner on the TV rather than spoken over whatever is playing. This needs Sofa 0.9.16 or later, which adds the `notify` command. Sofa 0.9.15 and earlier reply "Unknown command", so the announcement is held instead. Settings → Advanced → Announcements → _When I'm off screen_ chooses between *Show a pop-up* (the default) and *Wait until I'm back*, which holds the announcement and speaks it on return, as before. While she is on screen, announcements are spoken and no banner is sent. When she goes off screen, announcements already waiting to be spoken are offered as banners too, but only after she has been away for 3 seconds. A brief flicker of presence therefore never puts up a pop-up while she is on screen. An announcement that arrives while she is away is sent straight away.
