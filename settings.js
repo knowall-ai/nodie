@@ -56,6 +56,7 @@ async function loadAnnouncementsWaiting() {
 async function load() {
     const config = await api.getConfig();
     el('announcementsEnabled').checked = config.ANNOUNCEMENTS_ENABLED;
+    el('announcementsAway').value = config.ANNOUNCEMENTS_AWAY;
     loadAnnouncementsWaiting().catch(() => {});
     el('curiosityLevel').value = config.CURIOSITY_LEVEL;
     el('avatarEnabled').checked = config.AVATAR_ENABLED;
@@ -225,7 +226,7 @@ el('cancel').onclick = () => window.close();
 el('save').onclick = async () => {
     el('settings-error').textContent = '';
     el('save').disabled = true;
-    try { await api.saveSettings({ ANNOUNCEMENTS_ENABLED: el('announcementsEnabled').checked, CURIOSITY_LEVEL: el('curiosityLevel').value, AVATAR_ENABLED: el('avatarEnabled').checked, AVATAR_IDLE_ENABLED: el('avatarIdleEnabled').checked, NODIE_ROOM: el('room').value, ASSISTANT_NAME: el('assistantName').value, UNMUTE_BACKEND_URL: el('unmuteBackendUrl').value, VOICE_MODEL: el('voiceModel').value, GLOBAL_HOTKEY: el('globalHotkey').value }); window.close(); }
+    try { await api.saveSettings({ ANNOUNCEMENTS_ENABLED: el('announcementsEnabled').checked, ANNOUNCEMENTS_AWAY: el('announcementsAway').value, CURIOSITY_LEVEL: el('curiosityLevel').value, AVATAR_ENABLED: el('avatarEnabled').checked, AVATAR_IDLE_ENABLED: el('avatarIdleEnabled').checked, NODIE_ROOM: el('room').value, ASSISTANT_NAME: el('assistantName').value, UNMUTE_BACKEND_URL: el('unmuteBackendUrl').value, VOICE_MODEL: el('voiceModel').value, GLOBAL_HOTKEY: el('globalHotkey').value }); window.close(); }
     catch (err) { error(err); }
     finally { el('save').disabled = false; }
 };

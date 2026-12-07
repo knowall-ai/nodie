@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const { EventEmitter } = require('node:events');
-const { validateSay, parseSay, launch, Announcements, MAX_QUEUE, holdMinutes } = require('../../lib/announcements');
+const { validateSay, parseSay, launch, Announcements, MAX_QUEUE, ABSENT_MS, holdMinutes } = require('../../lib/announcements');
 const { parsePresence, PresenceGate } = require('../../lib/presence');
 const { synthesize, packText, unpack } = require('../../lib/announcement-tts');
 const schema = require('../../lib/config-schema');
@@ -181,7 +181,7 @@ test('actual second-instance handler routes say without showing a window or appl
     const sent = [], window = { isDestroyed: () => false, webContents: { send: (...args) => sent.push(args) }, show: () => assert.fail('presence showed the window'), focus: () => assert.fail('presence focused the window') };
     const presenceGate = new PresenceGate({ visible: true }); // her window is on screen
     const applyPresence = source.slice(source.indexOf('    /**\n     * The TV launcher says whether Nod.ie is on screen'), source.indexOf("    const voiceService = new"));
-    vm.runInNewContext(applyPresence + handler, { app, parseSay, parsePresence, presenceGate, mainWindow: window, announcements: { offer: text => offered.push(text) }, logger: { write: (...args) => logs.push(args) } });
+    vm.runInNewContext(applyPresence + handler, { app, parseSay, parsePresence, presenceGate, mainWindow: window, announcements: { offer: text => offered.push(text), presenceChanged() {} }, logger: { write: (...args) => logs.push(args) } });
     app.emit('second-instance', {}, ['nodie', '--say', 'fallback', '--tv', '--keep-awake'], '.', { say: 'doorbell' });
     app.emit('second-instance', {}, ['nodie', '--say=argv'], '.', {});
     app.emit('second-instance', {}, ['nodie', '--say'], '.', {});
@@ -398,4 +398,136 @@ test('renderer stops a playing announcement when presence goes away', () => {
     const source = fs.readFileSync('renderer.js', 'utf8');
     const apply = source.slice(source.indexOf('        const apply = value => {'), source.indexOf("const changed = value === 'away'"));
     assert.match(apply, /this\.announcements\?\.interrupt\?\.\(\)/);
+});
+
+// --- Follow-ups: flapping, giving back, blank hold, cap with requeues ---
+
+/** Two waiting (deferred while busy), then away for `ms`; main is told of each change like presenceGate.onChange. */
+function flap(ms) {
+    const h = queue();
+    h.q.offer('Dinner is ready'); h.at(5000); h.q.offer('Someone is at the door');
+    h.presence('away'); h.q.presenceChanged('away');
+    h.at(5000 + ms); h.presence('here'); h.q.presenceChanged('here');
+    return h;
+}
+test('a 1 ms presence flap is not an absence: no "While you were away:"', async () => {
+    const h = flap(1);
+    await h.q.take(false); h.at(11000); await h.q.take(false);
+    assert.deepEqual(h.spoken, ['Dinner is ready', 'Someone is at the door']);
+    assert.equal(ABSENT_MS, 3000);
+});
+test('a real absence (three seconds or more) still gets the lead-in', async () => {
+    const h = flap(ABSENT_MS);
+    await h.q.take(false);
+    assert.deepEqual(h.spoken, ['While you were away: Dinner is ready']);
+});
+test('an absence seen only lazily (no presenceChanged) is timed from when main first saw it', async () => {
+    const h = queue(); h.presence('away');
+    h.q.offer('one'); h.at(5000); h.q.offer('two');
+    h.at(5001); h.presence('here'); await h.q.take(false);
+    assert.deepEqual(h.spoken, ['While you were away: one']);
+});
+
+test('an announcement cut off by away is given back once (interrupted), then dropped if cut off again', async () => {
+    const h = queue();
+    h.q.offer('Someone is at the door'); const first = await h.q.take(false);
+    assert.equal(typeof first.id, 'number');
+    h.presence('away');
+    assert.equal(h.q.giveBack(first.id + 99, 'interrupted'), false, 'a stale id is ignored');
+    assert.equal(h.q.giveBack(first.id, 'interrupted'), true);
+    assert.deepEqual(h.logs, ['interrupted']);
+    h.at(60000); assert.equal(h.q.waiting(), 1, 'held with the away hold, not the ten-second deadline');
+    assert.equal(h.q.hasPending(), false);
+    h.presence('here'); const again = await h.q.take(false); assert.ok(again.audio);
+    h.presence('away'); assert.equal(h.q.giveBack(again.id, 'interrupted'), false);
+    assert.equal(h.q.giveBack(again.id, 'interrupted'), false, 'already given back');
+    assert.deepEqual(h.logs, ['interrupted', 'interrupted-again']); assert.equal(h.q.waiting(), 0);
+    assert.deepEqual(h.spoken, ['Someone is at the door', 'Someone is at the door']);
+});
+
+test('one handed to the page but not played when she goes away is held again, as often as needed', async () => {
+    const h = queue();
+    h.q.offer('Dinner is ready'); let item = await h.q.take(false);
+    for (let i = 0; i < 3; i++) {
+        h.presence('away'); assert.equal(h.q.giveBack(item.id, 'away'), true);
+        h.at(h.q.now() + 2 * 60000); assert.equal(h.q.waiting(), 1);
+        h.presence('here'); item = await h.q.take(false); assert.ok(item.audio);
+    }
+    assert.deepEqual(h.logs, []);
+    // Past the away hold it is dropped rather than held again.
+    h.presence('away'); h.at(16 * 60000); assert.equal(h.q.giveBack(item.id, 'away'), false); assert.deepEqual(h.logs, ['expired-away']);
+    assert.equal(h.q.giveBack(item.id, 'played'), false);
+});
+
+test('blank or whitespace ANNOUNCEMENTS_HOLD_MINUTES falls back to 15', () => {
+    assert.deepEqual([holdMinutes('   '), holdMinutes('\t'), holdMinutes(' 30 '), holdMinutes('0')], [15, 15, 30, 0]);
+});
+
+test('the cap of five includes items given back: the newest waiting one is dropped', async () => {
+    const h = queue();
+    h.q.offer('first'); const item = await h.q.take(false);
+    h.presence('away');
+    for (let i = 0; i < MAX_QUEUE; i++) { h.at((i + 1) * 5000); assert.equal(h.q.offer(`later ${i}`), true); }
+    assert.equal(h.q.giveBack(item.id, 'away'), true);
+    assert.equal(h.q.waiting(), MAX_QUEUE); assert.deepEqual(h.logs, ['queue-full']);
+    h.presence('here'); h.q.presenceChanged('here');
+    for (let i = 0; i < MAX_QUEUE; i++) await h.q.take(false);
+    assert.deepEqual(h.spoken.slice(1), ['While you were away: first', 'later 0', 'later 1', 'later 2', 'later 3']);
+});
+
+test('going away during synthesis respects the cap too', async () => {
+    const h = queue(); let finish;
+    h.q.offer('first');
+    h.q.synthesize = () => new Promise(resolve => finish = resolve);
+    const pending = h.q.take(false);
+    h.presence('away');
+    for (let i = 0; i < MAX_QUEUE; i++) { h.at((i + 1) * 5000); h.q.offer(`later ${i}`); }
+    finish(new Uint8Array(44)); assert.equal(await pending, null);
+    assert.equal(h.q.waiting(), MAX_QUEUE); assert.deepEqual(h.logs, ['queue-full']);
+});
+
+test('the page gives back what it holds when she goes away: unplayed as away, mid-sentence as interrupted', async () => {
+    const given = [];
+    // Playing when away arrives.
+    let h = playerHarness(); h.context.window.nodie.giveBackAnnouncement = async (id, reason) => given.push([id, reason]);
+    h.context.window.nodie.takeAnnouncement = async () => ({ id: 7, audio: new Uint8Array(44), deadline: Date.now() + 10000 });
+    let playing = h.player.tick(); await new Promise(resolve => setImmediate(resolve));
+    assert.equal(h.players.length, 1);
+    h.renderer.presence = { away: true }; h.player.interrupt(); await playing;
+    assert.deepEqual(given, [[7, 'interrupted']]); assert.equal(h.player.url, null);
+    // Waiting in the page (busy) when away arrives: back to main, not left on its ten-second deadline.
+    given.length = 0; h = playerHarness(); h.context.window.nodie.giveBackAnnouncement = async (id, reason) => given.push([id, reason]);
+    h.context.window.nodie.takeAnnouncement = async () => { h.renderer.isAssistantSpeaking = true; return { id: 8, audio: new Uint8Array(44), deadline: Date.now() + 10000 }; };
+    await h.player.tick(); assert.equal(h.player.item.id, 8);
+    h.renderer.presence = { away: true }; h.player.interrupt();
+    assert.deepEqual(given, [[8, 'away']]); assert.equal(h.player.item, null); assert.equal(h.players.length, 0);
+    // Arriving after she has gone away (synthesis finished just before): straight back.
+    given.length = 0; h = playerHarness(); h.context.window.nodie.giveBackAnnouncement = async (id, reason) => given.push([id, reason]);
+    h.context.window.nodie.takeAnnouncement = async () => { h.renderer.presence = { away: true }; return { id: 9, audio: new Uint8Array(44), deadline: Date.now() + 10000 }; };
+    await h.player.tick();
+    assert.deepEqual(given, [[9, 'away']]); assert.equal(h.player.item, undefined); assert.equal(h.players.length, 0);
+    // A finished announcement is not given back by a later away.
+    given.length = 0; h = playerHarness(); h.context.window.nodie.giveBackAnnouncement = async (id, reason) => given.push([id, reason]);
+    h.context.window.nodie.takeAnnouncement = async () => ({ id: 10, audio: new Uint8Array(44), deadline: Date.now() + 10000 });
+    playing = h.player.tick(); await new Promise(resolve => setImmediate(resolve)); h.players[0].onended(); await playing;
+    h.player.interrupt(); assert.deepEqual(given, []);
+});
+
+test('main tells the queue about presence changes and exposes give-back over IPC', () => {
+    const source = fs.readFileSync('main.js', 'utf8');
+    const onChange = source.slice(source.indexOf('presenceGate.onChange = '), source.indexOf('const voiceService = new'));
+    assert.match(onChange, /announcements\.presenceChanged\(value\)/);
+    assert.match(source, /handle\('announcement-give-back', \(id, reason\) => announcements\.giveBack\(id, reason\)\)/);
+    assert.match(fs.readFileSync('preload.js', 'utf8'), /giveBackAnnouncement: \(id, reason\) => ipcRenderer\.invoke\('announcement-give-back', id, reason\)/);
+});
+
+test('an old absence does not give a lead-in to items put back later while here', async () => {
+    const h = queue(); h.presence('away'); h.q.presenceChanged('away');
+    h.at(60000); h.presence('here'); h.q.presenceChanged('here');
+    h.q.offer('one'); h.at(65000); h.q.offer('two');
+    const first = await h.q.take(false);
+    // The page wrongly thought she was away (e.g. presence not known yet) and gives it back.
+    assert.equal(h.q.giveBack(first.id, 'away'), true);
+    await h.q.take(false);
+    assert.deepEqual(h.spoken, ['one', 'one']);
 });
