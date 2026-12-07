@@ -303,7 +303,10 @@ class AudioGate:
     def __init__(self, clock=time.monotonic):
         self.clock = clock
         self.held = []  # [(text, stt_start)] heard while Nodie speaks, not yet a turn
+        # When she finished speaking her last reply: TTS done, then moved to when her page finished playing it
+        # (reply_played, session.update nodie_replied). Every window after her reply counts from this one time.
         self.assistant_done_at = None
+        self.reply_due = False  # a reply finished; its playback has not been reported yet
         self.assistant_asked = False
         self.window_open = False  # her last reply answered someone who addressed her
         self.idle_window_open = False  # ... or someone whose speech looked aimed at her (quiet room)
@@ -314,11 +317,9 @@ class AudioGate:
         self.silenced_text = None
         self.confirmed_text = None  # set by end_turn: the request a 'confirmed' turn also answers
         self.attention = 'off'  # lib/attention.js state from her window (session.update nodie_attention)
-        # When her last spoken reply finished playing in her window while visible (session.update nodie_replied,
-        # sent when the page's playback drains), not when TTS finished producing it: the 'window' follow-up starts then.
+        # assistant_done_at of her last reply heard while she was visible ('on-screen' or 'window'), once its
+        # playback was reported: the 'window' follow-up counts from it.
         self.attention_replied_at = None
-        self.attention_reply_due = False  # a reply finished while visible; waiting for its playback to drain
-        self.reply_heard_at = None  # when her page finished playing her last reply (None until it says so)
         self.ptt_until = float('-inf')
         self.accepted_at = None  # when the last accepted turn ended and its reply began
         self.pending = None  # metrics of the turn whose reply is in progress
@@ -362,16 +363,15 @@ class AudioGate:
         was, self.attention = self.attention, value if value in ATTENTION else 'off'
         if self.attention == 'off':
             self.attention_replied_at = None
-            self.attention_reply_due = False
             if was != 'off':
                 self.forget()
 
     def reply_played(self):
         """Her page finished playing a spoken reply (session.update nodie_replied): the follow-up starts now."""
-        self.reply_heard_at = self.clock()
-        if self.attention_reply_due and self.attention != 'off':
-            self.attention_replied_at = self.reply_heard_at
-        self.attention_reply_due = False
+        if self.reply_due:
+            self.assistant_done_at = self.clock()
+            self.attention_replied_at = self.assistant_done_at if self.attention != 'off' else None
+        self.reply_due = False
 
     def forget(self):
         """History cleared, presence away or the setting off (session.update nodie_forget): drop what this
@@ -381,7 +381,7 @@ class AudioGate:
         self.silenced_text = None
         self.confirmed_text = None
         self.attention_replied_at = None
-        self.attention_reply_due = False
+        self.reply_due = False
 
     @property
     def clarified(self):
@@ -448,6 +448,7 @@ class AudioGate:
         self.answer_text = self.answer_keep = None
         self.dropped = []
         held_request, self.silenced_text, self.confirmed_text = self.silenced_text, None, None
+        self.reply_due = False  # a playback report arriving after this turn is stale
         duration = max(0.0, (turn['last'] or 0) - (turn['first'] or 0))
         words = max(turn['words'], len(words_of(text)))
         started = turn['started'] if turn['started'] is not None else now
@@ -468,9 +469,7 @@ class AudioGate:
         long_media = media and duration > FOLLOW_UP_MEDIA_MAX_SEC
         monologue = not media and duration >= MONOLOGUE_MIN_SEC and words >= MONOLOGUE_MIN_WORDS
         # "Yes" / "It is for you" soon after her "Was that for me?" or a turn she kept silent on.
-        # Her question is answered from when it was heard: playback drained if her page said so, else TTS done.
-        heard = started - max(self.assistant_done_at, self.reply_heard_at or float('-inf')) if self.assistant_done_at is not None else since
-        unanswered = ((self.last_clarifying and heard <= CLARIFY_ANSWER_SEC)
+        unanswered = ((self.last_clarifying and since <= CLARIFY_ANSWER_SEC)
                       or (self.silenced_at is not None and started - self.silenced_at <= CLARIFY_ANSWER_SEC))
         if started <= self.ptt_until:
             reason = 'push-to-talk'
@@ -601,10 +600,8 @@ class AudioGate:
         self.window_open = bool(self.pending and self.pending.get('opens')) and not clarifying
         self.idle_window_open = bool(self.pending and self.pending.get('renews')) and not clarifying
         self.assistant_asked = (text or '').rstrip().endswith('?') and not clarifying
-        # The on-screen follow-up window (attention 'window'): only a reply given while she was visible, and
-        # only from when its audio finished playing in her window (reply_played).
-        self.attention_reply_due = self.attention != 'off'
-        self.reply_heard_at = None
+        # The on-screen follow-up window (attention 'window') opens only when her page reports the reply played.
+        self.reply_due = True
         self.accepted_at = None
         self.held = []
         pending = self.pending

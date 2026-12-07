@@ -417,8 +417,9 @@ class AttentionTests(unittest.TestCase):
         self.gate.assistant_finished('Done.')
         self.clock.t += 50
         self.assertEqual(self.end('so then he told her everything about the trip')[1]['reason'], 'unaddressed-idle')
-        self.gate.reply_played()  # late, after a turn already ended: still only one window, from now
-        self.assertFalse(self.gate.attention_reply_due)
+        done = self.gate.assistant_done_at
+        self.gate.reply_played()  # a stale report after a later turn ended changes nothing
+        self.assertEqual(self.gate.assistant_done_at, done)
 
     def test_confirmation_window_after_was_that_for_me_starts_when_it_was_heard(self):
         self.end('what about that one')
@@ -1280,7 +1281,7 @@ class GeneratedHandlerTests(unittest.TestCase):
         self.assertIn('nodie_forget: bool | None = None', self.events)
         gate = self.handler._nodie_gate
         self.run_async(self.handler.update_session(types.SimpleNamespace(voice=None, nodie_push_to_talk=None, nodie_attention='window')))
-        gate.attention_reply_due = True
+        gate.reply_due = True
         self.run_async(self.handler.update_session(types.SimpleNamespace(voice=None, nodie_push_to_talk=None, nodie_replied=True)))
         self.assertIsNotNone(gate.attention_replied_at)
         gate.silenced_text, gate.silenced_at = 'turn the lights on', 1.0

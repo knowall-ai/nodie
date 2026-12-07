@@ -314,7 +314,7 @@ test('Unmute: her page sends how long ago the turn began, so main judges the win
 test('Unmute: a suppressed (<silent>) reply opens no follow-up window; a spoken one does', async () => {
     const vm = require('node:vm');
     let replied = 0;
-    const context = { window: { addEventListener() {}, nodie: { logTurn: async () => {}, attentionReplied: () => { replied++; } } }, document: { readyState: 'loading', addEventListener() {} }, console: { debug() {}, log() {}, error() {}, warn() {} }, module: { exports: {} }, setTimeout, clearTimeout };
+    const context = { window: { addEventListener() {}, nodie: { logTurn: async () => {}, attentionReplied: () => { replied++; } } }, document: { readyState: 'loading', addEventListener() {} }, console: { debug() {}, log() {}, error() {}, warn() {} }, module: { exports: {} }, setTimeout, clearTimeout, atob, Uint8Array };
     vm.runInNewContext(fs.readFileSync('renderer.js', 'utf8'), context);
     const renderer = context.module.exports;
     let busy = false;
@@ -424,12 +424,63 @@ test('a confirmed request is routed by its own words: the real Jellyfin topic of
     assert.ok(t.chats.filter(c => heard(c) === 'It is for you').some(c => (c.tools || []).some(tool => tool.function.name === 'jellyfin.search')));
 });
 
-test('local: the follow-up opens when her window finishes playing the reply; Unmute relays the drain to the backend', () => {
-    const session = require('node:fs').readFileSync(require('node:path').join(__dirname, '../../modules/local-voice-session.js'), 'utf8');
-    assert.match(session, /player\.onended = \(\) => \{\s*if \(this\.player !== player\) return;[^]*?attentionReplied/);
-    const renderer = require('node:fs').readFileSync(require('node:path').join(__dirname, '../../renderer.js'), 'utf8');
-    assert.match(renderer, /attentionReplied\?\.\(\);[^]*?this\.sendSession\(\{ nodie_replied: true \}\)/);
+test('one "she finished speaking" source: herSpeechEnded() tells main and the Unmute gate; every playback path calls it', () => {
+    const read = file => require('node:fs').readFileSync(require('node:path').join(__dirname, '../..', file), 'utf8');
+    const renderer = read('renderer.js');
+    assert.match(renderer, /herSpeechEnded\(\) \{\s*window\.nodie\?\.attentionReplied\?\.\(\);\s*this\.sendSession\(\{ nodie_replied: true \}\);/);
+    assert.equal((renderer.match(/attentionReplied/g) || []).length, 1, 'main is told in one place only');
+    assert.equal((renderer.match(/nodie_replied/g) || []).length, 1);
+    assert.match(read('modules/local-voice-session.js'), /player\.onended = \(\) => \{\s*if \(this\.player !== player\) return;[^]*?this\.renderer\.herSpeechEnded\?\.\(\)/);
+    assert.match(read('modules/spoken-controls.js'), /player\.onended=\(\)=>\{release\(\);this\.renderer\.herSpeechEnded\?\.\(\);\}/);
     assert.match(renderer, /onVoiceForget\?\.\(\(\) => \{[^}]*this\.sendSession\(\{ nodie_forget: true \}\)/);
+});
+
+test('Unmute: audio dropped by the enrolment or control-only guards opens no follow-up window', async () => {
+    const vm = require('node:vm');
+    let replied = 0;
+    const context = { window: { addEventListener() {}, nodie: { logTurn: async () => {}, attentionReplied: () => { replied++; } } }, document: { readyState: 'loading', addEventListener() {} }, console: { debug() {}, log() {}, error() {}, warn() {} }, module: { exports: {} }, setTimeout, clearTimeout, atob, Uint8Array };
+    vm.runInNewContext(fs.readFileSync('renderer.js', 'utf8'), context);
+    const renderer = context.module.exports;
+    renderer.state.audioPlayback = { announcementBusy: () => false, beginResponse() {}, setMuted() {}, initialize: async () => {}, processAudioDelta: async () => {}, stop: async () => {}, interrupt() {} };
+    const send = async data => { try { await renderer.handleRealtimeMessage(data); } catch { /* playback is not available here */ } };
+    // A control-only response: the spoken control handled it, the model's audio is discarded.
+    renderer.spokenControls = { event: async data => data.type === 'response.created' };
+    await send({ type: 'response.created' });
+    await send({ type: 'response.audio.delta', delta: 'AAAA' });
+    await send({ type: 'response.audio.done' });
+    assert.equal(replied, 0);
+    // Guided enrolment: replies are dropped.
+    renderer.spokenControls = { event: async () => false };
+    renderer.enrolment = { active: true, voiceEvent() {} };
+    await send({ type: 'response.created' });
+    await send({ type: 'response.audio.delta', delta: 'AAAA' });
+    await send({ type: 'response.audio.done' });
+    assert.equal(replied, 0);
+    // A spoken-control acknowledgement that played to the end does count (herSpeechEnded from SpokenControls.play).
+    renderer.herSpeechEnded();
+    assert.equal(replied, 1);
+});
+
+test('Unmute: a turn starts at VAD speech_started, not at its first transcribed words', async () => {
+    const controls = new SpokenControls({ state: {} });
+    controls.accept = async () => false;
+    const realNow = Date.now;
+    let now = 1000000;
+    Date.now = () => now;
+    try {
+        await controls.event({ type: 'input_audio_buffer.speech_started' });
+        now += 1800; // ASR latency before the first words
+        await controls.event({ type: 'conversation.item.input_audio_transcription.delta', delta: 'open' });
+        now += 500;
+        assert.equal(controls.heard().sinceMs, 2300);
+        // No speech_started (or a stale one from noise): the words' arrival.
+        await controls.event({ type: 'input_audio_buffer.speech_started' });
+        controls.text = '';
+        now += 60000;
+        await controls.event({ type: 'conversation.item.input_audio_transcription.delta', delta: 'go home' });
+        now += 200;
+        assert.equal(controls.heard().sinceMs, 200);
+    } finally { Date.now = realNow; }
 });
 
 test('a silenced request and the follow-up window are forgotten on clear history, presence away and the setting off', async () => {

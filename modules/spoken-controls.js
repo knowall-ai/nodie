@@ -26,12 +26,16 @@ function addressedIntent(text) {
     if(/^(?:open(?: yourself)?|show yourself|come back|reappear|bring yourself back)$/.test(request))return 'show';
     return null;
 }
+// A speech_started older than this before any words is VAD noise, not this turn's start.
+const ONSET_MAX_MS=30000;
 class SpokenControls {
     constructor(renderer){this.renderer=renderer;this.text='';this.pendingControl=false;}
     async event(data){
         if(data.type==='nodie.turn'&&['gated','silent'].includes(data.outcome)){this.text='';this.pendingControl=false;return false;}
-        // When this turn's speech began: main judges the on-screen follow-up window (lib/attention.js) from then.
-        if(data.type==='conversation.item.input_audio_transcription.delta'){if(!this.text)this.startedAt=Date.now();this.text=(this.text+' '+(data.delta||'')).trim().slice(-1000);}
+        // When this turn's speech began (the one "user started speaking" time): the latest VAD speech_started
+        // before its first words, else when the words arrived. Main judges the follow-up window from it.
+        if(data.type==='input_audio_buffer.speech_started')this.onsetAt=Date.now();
+        if(data.type==='conversation.item.input_audio_transcription.delta'){if(!this.text){const onset=this.onsetAt;this.startedAt=Number.isFinite(onset)&&Date.now()-onset<=ONSET_MAX_MS?onset:Date.now();this.onsetAt=null;}this.text=(this.text+' '+(data.delta||'')).trim().slice(-1000);}
         if(data.type==='conversation.item.input_audio_transcription.completed'){const text=data.transcript||this.text;const heard=this.heard();this.text='';this.pendingControl=await this.accept(text,heard);return this.pendingControl;}
         if(data.type==='response.created'){const text=this.text;const heard=this.heard();this.text='';const handled=this.pendingControl;this.pendingControl=false;return handled || this.accept(text,heard);}
     }
@@ -86,7 +90,9 @@ class SpokenControls {
     play(audio){
         const url=URL.createObjectURL(new Blob([audio],{type:'audio/wav'}));const player=new Audio(url);
         player.muted=Boolean(this.renderer.state?.speakerMuted);
-        const release=()=>URL.revokeObjectURL(url);player.onended=release;player.onerror=release;
+        const release=()=>URL.revokeObjectURL(url);player.onerror=release;
+        // Heard to the end: she finished speaking (renderer.herSpeechEnded starts the follow-up window).
+        player.onended=()=>{release();this.renderer.herSpeechEnded?.();};
         return Promise.resolve(player.play()).catch(error=>{release();throw error;});
     }
 }

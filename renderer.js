@@ -347,15 +347,22 @@ ${window.PhotosNote}`;
         }
         window.nodie.attention().then(value => { this.attentionState = value; this.sendAttention(); }).catch(() => {});
     },
-    /** Tell main she finished a spoken reply once its audio has been decoded and played (at most 60 s later). */
+    /**
+     * The one place that says "she finished speaking at T": called only when her speech has actually finished
+     * playing (a streamed Unmute reply once playback drains, a spoken-control acknowledgement, a local-voice reply).
+     * Main's follow-up window (lib/attention.js) and the Unmute audio gate (audio_gate.py reply_played) both start now.
+     */
+    herSpeechEnded() {
+        window.nodie?.attentionReplied?.();
+        this.sendSession({ nodie_replied: true });
+    },
+    /** A streamed Unmute reply: wait until its decoded audio has played (at most 60 s), then herSpeechEnded(). */
     repliedWhenDrained({ poll = 200, limit = 60000 } = {}) {
         const token = this.drainToken = (this.drainToken || 0) + 1, started = Date.now();
         const check = () => {
             if (token !== this.drainToken) return;
             if (this.state.audioPlayback?.announcementBusy?.() === true && Date.now() - started < limit) { setTimeout(check, poll); return; }
-            window.nodie?.attentionReplied?.();
-            // The backend audio gate's follow-up window starts now too (audio_gate.py reply_played).
-            this.sendSession({ nodie_replied: true });
+            this.herSpeechEnded();
         };
         check();
     },
@@ -395,11 +402,10 @@ ${window.PhotosNote}`;
                 await this.playbackStopping;
                 if (data.type === 'input_audio_buffer.speech_started') this.setAnnouncementUserSpeaking(true);
                 if (['input_audio_buffer.speech_stopped', 'response.done', 'error'].includes(data.type)) this.setAnnouncementUserSpeaking(false);
-                // She finished speaking a reply: the on-screen follow-up window starts (lib/attention.js). Only a
-                // reply that produced speech counts: the audio gate also ends a suppressed (<silent>) reply with audio.done.
-                // audio.done is the end of the incoming audio, not of playback: main is told once playback drains.
+                // She finished speaking a reply: herSpeechEnded() once playback drains. Only a reply whose audio was
+                // actually handed to playback counts (replyAudible is set there, after the enrolment and
+                // control-only guards); a suppressed (<silent>) reply also ends with audio.done.
                 if (data.type === 'response.created' || (data.type === 'nodie.turn' && ['gated', 'silent'].includes(data.outcome))) { this.replyAudible = false; this.drainToken = (this.drainToken || 0) + 1; }
-                if (data.type === 'response.audio.delta' && data.delta) this.replyAudible = true;
                 if (data.type === 'response.audio.done') { if (this.replyAudible) this.repliedWhenDrained(); this.replyAudible = false; }
                 if(['input_audio_buffer.speech_started','conversation.item.input_audio_transcription.delta','response.created','response.audio.delta'].includes(data.type)){this.lastUserSpeech=Date.now();if(!this.lastJournalCancel||Date.now()-this.lastJournalCancel>=1000){this.lastJournalCancel=Date.now();window.nodie?.cancelJournal?.().catch(()=>{});}}
                 // Guided enrolment pauses the conversation: read-aloud phrases and the spoken name are
@@ -503,6 +509,7 @@ ${window.PhotosNote}`;
                     }
 
                     if (this.state.audioPlayback) {
+                        this.replyAudible = true;
                         await this.state.audioPlayback.processAudioDelta(bytes);
                     }
 
@@ -594,7 +601,9 @@ ${window.PhotosNote}`;
             },
             cameraOn: () => Boolean(camera()?.active || camera()?.starting),
             cameraOff: () => camera()?.stop(),
-            cameraRestore: () => { void camera()?.start(); },
+            // The person's camera comes back as it was. Her own on-screen camera is left to
+            // cameraDefault.arrive(), which also knows about the corner and the setting.
+            cameraRestore: () => { if (!this.controls?.cameraAuto) this.controls?.startCamera(false); },
             blocked: (kind, source) => {
                 const key = `${kind}:${source}`;
                 if (!blockedSeen.has(key)) { blockedSeen.add(key); console.log(`👀 Off screen: ${source} may not open the ${kind}`); }
@@ -610,6 +619,10 @@ ${window.PhotosNote}`;
                 try { this.announcements?.interrupt?.(); } catch {}
             }
             const changed = value === 'away' ? this.presence.setAway() : value === 'here' ? this.presence.setHere() : false;
+            // Camera on when she is on screen (Settings → Privacy): after setHere(), so a camera the
+            // person had on is restored first and kept as theirs.
+            if (value === 'away') this.cameraDefault?.leave();
+            if (value === 'here') this.cameraDefault?.arrive();
             // Back on screen: tell the backend what the TV shows before she greets anyone.
             if (value === 'here') this.refreshNowPlaying();
             // Full-screen backdrop animation (ambient-backdrop.css, theme particles) stops while she is off screen.
@@ -641,10 +654,32 @@ ${window.PhotosNote}`;
     presenceUserToggle(kind) {
         const next = this.presence?.userToggle(kind);
         if (next === null || next === undefined) return false;
+        // A camera switched on while away comes back as the person's (full vision); switched off,
+        // it stays off for the next visit too.
+        if (kind === 'camera') { if (next && this.controls) this.controls.cameraAuto = false; this.cameraDefault?.userSwitched(next); }
         const what = kind === 'mic' ? 'Microphone' : 'Camera';
         this.showNotification(`${what} stays off while Nod.ie is off screen${next ? '; it turns on when she is back' : ''}.`, 'info');
         this.controls?.update();
         return true;
+    },
+    /**
+     * Camera on when she is on screen (modules/camera-default.js), like the microphone: only in the
+     * app, where presence says when she is on screen; a browser tab keeps its explicit button.
+     */
+    setupCameraDefault() {
+        if (this.cameraDefault || !window.CameraDefault || !this.controls?.cameraSource || !window.nodie?.onPresence) return;
+        this.cameraDefault = new window.CameraDefault({
+            enabled: () => window.CONFIG?.CAMERA_ON_SCREEN !== false && !this.localVoice,
+            here: () => Boolean(this.presence && this.presenceKnown && !this.presence.away),
+            // Sofa's screen-in-screen corner: a TV window that is not full screen. modules/window-controls.js
+            // sets the class from the same window-mode message, and subscribed first, so it is current here.
+            corner: () => Boolean(document.body?.classList.contains('tv-corner')),
+            cameraOn: () => Boolean(this.controls.cameraSource.active || this.controls.cameraSource.starting),
+            cameraAuto: () => this.controls.cameraAuto,
+            startAuto: () => this.controls.startCamera(true),
+            stop: () => this.controls.cameraSource.stop(),
+        });
+        window.nodie.onWindowMode?.(() => this.cameraDefault.evaluate());
     },
     stopPlayback() {
         const lipStop = this.streamingLips?.cancel();
@@ -808,7 +843,10 @@ ${window.PhotosNote}`;
         } catch (error) { this.showNotification(error.message, 'error'); }
         if (window.nodie) {
             window.nodie.onToggleMute(() => this.toggleMute());
+            this.setupCameraDefault();
             await this.setupPresence();
+            // Already on screen at start (no 'here' push): the camera comes on like the microphone.
+            if (this.presenceKnown && this.presence && !this.presence.away) this.cameraDefault?.arrive();
             // A subtle version number, bottom right on the full-screen (TV) layout.
             window.nodie.appVersion?.().then(version => { const label = document.getElementById('app-version'); if (label && typeof version === 'string' && /^[0-9][0-9A-Za-z.+-]{0,30}$/.test(version)) { label.textContent = `Nodie v${version}`; label.hidden = false; } }).catch(() => {});
             window.nodie.onQuit(() => this.cleanup());
@@ -816,6 +854,10 @@ ${window.PhotosNote}`;
                 const previous = this.appliedConfig;
                 window.CONFIG = window.NodieConfig = config;
                 this.setupTheme(config);
+                // "Camera on when Nodie is on screen" switched: follow it now. Only that changed:
+                // nothing else to redo, so the microphone and the conversation carry on.
+                this.cameraDefault?.evaluate();
+                if (previous && Object.keys({ ...previous, ...config }).every(key => key === 'CAMERA_ON_SCREEN' || previous[key] === config[key])) return;
                 // A look-only change (the theme) must not drop the microphone or the conversation.
                 if (window.NodieThemeManager?.lookOnlyChange(previous, config)) return;
                 this.state.avatarEnabled = config.AVATAR_ENABLED;
