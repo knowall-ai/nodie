@@ -228,6 +228,7 @@ test('a woken turn: a misheard wake phrase in front of a whole command is droppe
     assert.equal(parseHomeCommand('Hey no dear lights off', { woken: true, defaultArea: 'Lounge' }), null, '"dear lights" or the lights?');
     const lounge = parseHomeCommand('Hey nobody lounge lights off', { woken: true, defaultArea: 'Bedroom' })?.args;
     assert.ok(!lounge || (lounge.area !== 'Bedroom' && /lounge/.test(lounge.target)), `never trade the lounge for the default room: ${JSON.stringify(lounge)}`);
+    assert.deepEqual(parseHomeCommand('Hey kitchen lights off', { woken: true, defaultArea: 'Bedroom' })?.args, { action: 'turn_off', target: 'kitchen lights', all: true }, 'a room right after the greeting is kept');
     assert.deepEqual(parseHomeCommand('Hey the kitchen lights off', { woken: true })?.args, { action: 'turn_off', target: 'kitchen lights', all: true }, 'an article is never a wake phrase');
     assert.deepEqual(parseHomeCommand('Hey naughty lights on', { woken: true, defaultArea: 'Lounge' })?.args, { action: 'turn_on', target: 'lights', area: 'Lounge', all: true });
     assert.deepEqual(parseHomeCommand('Hey naughty lounge lights on', { woken: true })?.args, { action: 'turn_on', target: 'lounge lights', all: true });
