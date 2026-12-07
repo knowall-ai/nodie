@@ -11,6 +11,7 @@ const kit = require('./kit/index.cjs');
 // Unit-test fakes reach the transport only through kit.transportFor ({} outside tests).
 const seams = kit.transportFor;
 const { checkTurnIntent, INTENT_FAILURES, notChecked } = kit;
+const { addressedNote } = require('./kit/intent.cjs');
 const music = require('./home-assistant-music.cjs');
 
 const READ_DOMAINS = new Set(['light', 'switch', 'fan', 'climate', 'media_player', 'cover', 'scene', 'sensor', 'binary_sensor', 'lock', 'alarm_control_panel', 'weather', 'person', 'vacuum', 'lawn_mower', 'water_heater', 'humidifier', 'valve', 'event', 'input_boolean', 'sun']);
@@ -438,7 +439,10 @@ function requestOf(requested) {
 /** Fail-closed LLM check (same policy as set_voice_controls) over the real transcribed turn. */
 async function checkControlIntent({ fetchImpl, url, model, turn, proposal, timeoutMs = 4000, signal, numCtx = 8192, allowRemote = false }) {
     try {
-        return await checkTurnIntent({ ...(fetchImpl ? { fetchImpl } : {}), allowRemote, url, model, instruction: intentInstruction, turn, timeoutMs, signal, numCtx, proposal: { proposedAction: { action: proposal?.action, ...(proposal?.value !== undefined ? { value: proposal.value } : {}) }, untrustedDeviceNames: Array.isArray(proposal?.devices) ? proposal.devices.map(n => clean(n, 80).replace(/["'\\{}[\]]/g, '')) : [], ...requestOf(proposal?.requested) } });
+        // The trusted push-to-talk / wake fact goes first, before the conditions (the TV's wording probe: appended at
+        // the end, qwen3.5 9B refused even correct requests; first, it allowed them and still refused the controls).
+        const note = addressedNote(turn).trim();
+        return await checkTurnIntent({ ...(fetchImpl ? { fetchImpl } : {}), allowRemote, url, model, instruction: note ? `${note} ${intentInstruction}` : intentInstruction, turn: note ? { ...turn, how: undefined } : turn, timeoutMs, signal, numCtx, proposal: { proposedAction: { action: proposal?.action, ...(proposal?.value !== undefined ? { value: proposal.value } : {}) }, untrustedDeviceNames: Array.isArray(proposal?.devices) ? proposal.devices.map(n => clean(n, 80).replace(/["'\\{}[\]]/g, '')) : [], ...requestOf(proposal?.requested) } });
     } catch (error) { throw new HomeAssistantError(INTENT_FAILURES.has(error?.code) ? error.code : 'intent-unavailable'); }
 }
 
