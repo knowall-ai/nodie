@@ -523,3 +523,17 @@ test('prepare-memory gets the Home Assistant entry only from a private config', 
         assert.deepEqual(entry.args, ['/app/nodie/home-assistant-mcp.cjs']); assert.equal(entry.env.HA_URL, 'http://host.docker.internal:8123');
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('a change whose intent check cannot run (model server outside the home network on plain http) is refused, logged and said', async () => {
+    const fake = fakeHomeAssistant(), logs = [];
+    // The real check through the kit: the https default refuses the model server before the turn is sent.
+    const intent = ({ fetchImpl: _unused, ...options }) => ha.checkControlIntent({ ...options, url: 'http://203.0.113.9:11434', allowRemote: true });
+    const skill = new HomeAssistantSkill({ load: () => ({ url: 'http://127.0.0.1:8123', token: TOKEN, exclude: [] }), fetchImpl: fake.fetchImpl, sleep: async () => {}, intent, logger: { write: (level, event, fields) => logs.push({ level, event, fields }) } });
+    const before = fake.states.get('light.kitchen_ceiling').state;
+    const result = JSON.parse(await skill.call('control_home_device', { action: 'turn_off', target: 'kitchen ceiling light' }, { utterance: 'Nodie, turn off the kitchen ceiling light', ollamaUrl: 'http://llm', model: 'test-model' }));
+    assert.equal(result.status, 'not-checked');
+    assert.equal(result.code, 'intent-insecure-remote');
+    assert.match(result.reason, /couldn't be checked/);
+    assert.equal(fake.states.get('light.kitchen_ceiling').state, before, 'nothing was changed');
+    assert.ok(logs.some(l => l.level === 'warn' && l.event === 'home-assistant.intent' && l.fields.code === 'intent-insecure-remote'), JSON.stringify(logs));
+});

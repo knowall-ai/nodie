@@ -198,9 +198,19 @@ test('remote hosts are refused without contacting them unless the owner opted in
     const publicByName = await createDownloads({ config: { radarr: { url: 'http://nas:7878', apiKey: RADARR_KEY } }, fetchImpl: impl, lookup: async () => [{ address: '8.8.8.8' }] }).call('download_progress', {});
     assert.equal(publicByName.status, 'unavailable');
     assert.deepEqual(calls, []);
-    const allowed = await createDownloads({ config: remote, fetchImpl: impl, allowRemote: true }).call('download_progress', {});
+    const allowed = await createDownloads({ config: remote, fetchImpl: impl, allowRemote: true, lookup: async () => [{ address: '93.184.216.34', family: 4 }] }).call('download_progress', {});
     assert.equal(allowed.status, 'ok');
     assert.equal(calls.length, 1);
+    // Even with the switch, a server outside the home network is used over https only: the key is never sent over plain http.
+    for (const url of ['http://8.8.8.8:7878', 'http://radarr.example.com:7878']) {
+        const insecure = await createDownloads({ config: { radarr: { url, apiKey: RADARR_KEY } }, fetchImpl: impl, allowRemote: true, lookup: async () => [{ address: '93.184.216.34', family: 4 }] }).call('download_progress', {});
+        assert.equal(insecure.status, 'unavailable', url);
+        assert.match(insecure.reason, /not https/, url);
+    }
+    assert.equal(calls.length, 1);
+    // A home-network server under the switch keeps plain http.
+    const lan = await createDownloads({ config: { radarr: { url: 'http://nas:7878', apiKey: RADARR_KEY } }, fetchImpl: impl, allowRemote: true, lookup: async () => [{ address: '192.168.1.20', family: 4 }] }).call('download_progress', {});
+    assert.equal(lan.status, 'ok');
     const local = await createDownloads({ config: { radarr: { url: 'http://localhost:7878', apiKey: RADARR_KEY } }, fetchImpl: impl }).call('download_progress', {});
     assert.equal(local.status, 'ok');
     const gateway = await createDownloads({ config: { radarr: { url: 'http://host.docker.internal:7878', apiKey: RADARR_KEY } }, fetchImpl: impl, lookup: async () => [{ address: '172.17.0.1' }] }).call('download_progress', {});
@@ -288,7 +298,7 @@ test('requiresDownloads matches download questions and short follow-ups, not oth
 
 test('local voice offers the tool only when configured and on download turns, and feeds results back', async t => {
     assert.equal(createDownloadsSkill({ config: () => undefined }), null);
-    const file = privateConfig(t, { radarr: { url: 'http://radarr.local:7878', apiKey: RADARR_KEY } });
+    const file = privateConfig(t, { radarr: { url: 'http://127.0.0.1:7878', apiKey: RADARR_KEY } });
     const values = { LOCAL_STT_URL: 'http://stt', LOCAL_TTS_URL: 'http://tts', OLLAMA_URL: 'http://llm', LOCAL_LLM_MODEL: 'test-model', DOWNLOADS_CONFIG_PATH: file, NODIE_ALLOW_REMOTE_AI: '1' };
     const config = (key, fallback) => values[key] || fallback;
     const wav = Buffer.alloc(44); wav.write('RIFF');
@@ -296,7 +306,7 @@ test('local voice offers the tool only when configured and on download turns, an
     // Integration skills use the kit's pinned fetch, never local voice's; the fake reaches them explicitly.
     const fetchImpl = async (url, options) => {
         if (url.includes('transcriptions')) return Response.json({ text: spoken });
-        if (url.startsWith('http://radarr.local')) return Response.json({ records: [film()] });
+        if (url.startsWith('http://127.0.0.1:7878')) return Response.json({ records: [film()] });
         if (url.includes('/api/chat')) {
             chats++;
             const body = JSON.parse(options.body);

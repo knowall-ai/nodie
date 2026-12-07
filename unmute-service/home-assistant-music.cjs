@@ -35,6 +35,7 @@ const NAMES = new Set(tools.map(t => t.name));
 
 // ---- Private-network guard: the kit's lookup-free check (every request also runs the full one) ----
 const { staticRefusal } = require('./kit/hosts.cjs');
+const { notChecked } = require('./kit/intent.cjs');
 /** True for loopback, home-network, .local, single-label and Docker host-alias hosts. Hostnames are not resolved. */
 const privateHost = value => !staticRefusal(value);
 
@@ -172,7 +173,7 @@ async function play(ha, args, { authorize, signal }) {
     // Stripped of quotes and brackets: the query is spoken text, but it is only a label to the checker.
     const proposal = { action: 'play_music', value: query.replace(/["'\\{}[\]]/g, ''), devices: [clean(player.area ? `${player.name} (${player.area})` : player.name, 80).replace(/["'\\{}[\]]/g, '')] };
     let allowed = false;
-    try { allowed = (await authorize(proposal)) === true; } catch { allowed = false; }
+    try { allowed = (await authorize(proposal)) === true; } catch (error) { const unchecked = notChecked(error); if (unchecked) return unchecked; allowed = false; }
     if (!allowed) return { status: 'not-authorized', reason: 'This was not a clear, direct request to you by name to play this music, so nothing was changed. Ask a brief clarification if music is still wanted.' };
     if (left() < 2500) return reason('not-sent', 'Checking took too long, so nothing was changed. Ask the person to try again.');
     const abort = new AbortController(), timer = setTimeout(() => abort.abort(), Math.max(0, left()));

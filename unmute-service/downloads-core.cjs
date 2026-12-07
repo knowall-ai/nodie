@@ -178,7 +178,7 @@ const words = text => String(text).toLowerCase().normalize('NFKD').replace(/\p{M
 function downloadsCode(code) {
     if (code === 'http-401' || code === 'http-403') return 'auth';
     if (code === 'too-large') return 'oversized';
-    if (code === 'remote-host' || code === 'invalid-response') return code;
+    if (code === 'remote-host' || code === 'insecure-remote' || code === 'invalid-response') return code;
     return /^http-|^redirect$/.test(code) ? 'http' : 'unreachable';
 }
 
@@ -252,7 +252,7 @@ function createDownloads({ config, fetchImpl, timeoutMs = 4000, allowRemote = fa
         return { status: 'ok', via, total, ...(speed !== undefined ? { speedMegabytesPerSecond: speed } : {}), results, ...(note ? { note } : {}) };
     }
 
-    const REASONS = { 'not-configured': 'Downloads are not set up on this device.', 'not-private': 'The downloads credentials file must be private (chmod 600).', 'invalid-config': 'The downloads settings are invalid.', auth: 'The download service rejected the credentials.', oversized: 'The download service sent a reply that was too large, so it was ignored.', 'invalid-response': 'The download service sent a reply that could not be understood.', 'remote-host': 'The download service is not on the local network, so it was not contacted.' };
+    const REASONS = { 'not-configured': 'Downloads are not set up on this device.', 'not-private': 'The downloads credentials file must be private (chmod 600).', 'invalid-config': 'The downloads settings are invalid.', auth: 'The download service rejected the credentials.', oversized: 'The download service sent a reply that was too large, so it was ignored.', 'invalid-response': 'The download service sent a reply that could not be understood.', 'remote-host': 'The download service is not on the local network, so it was not contacted.', 'insecure-remote': 'The download service is outside the home network and its address is not https, so it was not contacted.' };
     /** Run one tool. Always resolves to a bounded, untrusted-framed object; never throws or leaks credentials. */
     async function call(name, args, { signal, deadline } = {}) {
         args = normaliseArgs(args);

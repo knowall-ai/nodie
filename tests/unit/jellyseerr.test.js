@@ -157,6 +157,11 @@ test('auth failure, timeouts, redirects and non-JSON become short spoken-safe st
     assert.equal(notJson.status, 'unavailable');
     const missing = await createJellyseerrHost({ config: () => ({ state: 'missing' }) }).call('search_requestable', { query: 'Dune' });
     assert.equal(missing.code, 'not-configured');
+    // With the owner's switch, a public address over plain http is refused unsent, in its own words.
+    let sent = 0;
+    const insecure = await createJellyseerrHost({ config: () => ok({ ...cfg, url: 'http://203.0.113.9:5055' }), allowRemote: true, fetchImpl: async () => { sent++; return Response.json({}); } }).call('search_requestable', { query: 'Dune' });
+    assert.equal(insecure.status, 'unavailable'); assert.equal(insecure.code, 'insecure-remote'); assert.match(insecure.reason, /not https/);
+    assert.equal(sent, 0);
 });
 
 test('oversized and hostile responses are refused or reduced to validated, cleaned, bounded fields', async () => {
@@ -225,10 +230,10 @@ test('request_media sends only with a fresh turn, her whole ask line and an allo
         out = await run(yesTurn(said));
         assert.equal(out.result.status, 'not-confirmed', said); assert.equal(posts(out.calls).length, 0); assert.equal(out.proposals.length, 0);
     }
-    // Ask line present, but the checker says no or fails: refused.
-    for (const verdict of [false, new Error('down')]) {
+    // Ask line present, but the checker says no (not-authorized) or cannot run (not-checked, so she says it couldn't be checked): refused.
+    for (const [verdict, status] of [[false, 'not-authorized'], [new Error('down'), 'not-checked']]) {
         out = await run(yesTurn(), verdict);
-        assert.equal(out.result.status, 'not-authorized'); assert.equal(posts(out.calls).length, 0);
+        assert.equal(out.result.status, status); assert.equal(posts(out.calls).length, 0);
     }
     // Ask line present and the checker agrees: one POST sent AS user 7 (X-API-User, no body userId), never 4K, left pending.
     out = await run(yesTurn());

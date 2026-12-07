@@ -96,8 +96,11 @@ async function callBridge(fixture, env, name, args, { dns, ports, routes } = {})
     const started = Date.now();
     try {
         await client.connect(transport);
+        // callMs times the tool call alone, from the request to the answer, so a slow process start
+        // under a loaded machine does not count against the host's own per-call deadline.
+        const callStarted = Date.now();
         const reply = await client.callTool({ name, arguments: args }, undefined, { timeout: 15000 });
-        const ms = Date.now() - started;
+        const ms = Date.now() - started, callMs = Date.now() - callStarted;
         const text = reply.content?.[0]?.text || '';
         let result = null;
         try { result = JSON.parse(text); } catch { /* reported by the caller */ }
@@ -105,7 +108,7 @@ async function callBridge(fixture, env, name, args, { dns, ports, routes } = {})
         await new Promise(resolve => setTimeout(resolve, 100));
         let remaining = null;
         try { remaining = JSON.parse(fs.readFileSync(report, 'utf8')).remaining; } catch { /* missing report */ }
-        return { result, text, isError: Boolean(reply.isError), ms, stderr, remaining };
+        return { result, text, isError: Boolean(reply.isError), ms, callMs, stderr, remaining };
     } finally {
         await client.close().catch(() => {});
         fs.rmSync(dir, { recursive: true, force: true });

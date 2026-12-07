@@ -10,7 +10,7 @@ const fs = require('node:fs');
 const kit = require('./kit/index.cjs');
 // Unit-test fakes reach the transport only through kit.transportFor ({} outside tests).
 const seams = kit.transportFor;
-const { checkTurnIntent } = kit;
+const { checkTurnIntent, INTENT_FAILURES, notChecked } = kit;
 const music = require('./home-assistant-music.cjs');
 
 const READ_DOMAINS = new Set(['light', 'switch', 'fan', 'climate', 'media_player', 'cover', 'scene', 'sensor', 'binary_sensor', 'lock', 'alarm_control_panel', 'weather', 'person', 'vacuum', 'lawn_mower', 'water_heater', 'humidifier', 'valve', 'event', 'input_boolean', 'sun']);
@@ -112,7 +112,7 @@ class HomeAssistant {
             if (code === 'http-401' || code === 'http-403') throw new HomeAssistantError('unauthorized');
             if (code === 'http-400') throw new HomeAssistantError('rejected');
             if (/^http-\d+$/.test(code || '')) throw new HomeAssistantError(code);
-            throw new HomeAssistantError(code === 'too-large' ? 'oversized' : code === 'remote-host' ? 'remote-host' : 'unreachable');
+            throw new HomeAssistantError(code === 'too-large' ? 'oversized' : ['remote-host', 'insecure-remote'].includes(code) ? code : 'unreachable');
         }
         if (text) return response.text();
         try { return JSON.parse(response.text()); } catch { throw new HomeAssistantError('invalid-response'); }
@@ -333,7 +333,7 @@ class HomeAssistant {
         // Device names are untrusted: quotes and brackets are stripped before they reach the checker.
         const proposal = { action, ...(value !== undefined ? { value } : {}), devices: targets.map(e => clean(e.area ? `${e.name} (${e.area})` : e.name, 80).replace(/["'\\{}[\]]/g, '')) };
         let allowed = false;
-        try { allowed = (await authorize(proposal)) === true; } catch { allowed = false; }
+        try { allowed = (await authorize(proposal)) === true; } catch (error) { const unchecked = notChecked(error); if (unchecked) return unchecked; allowed = false; }
         if (!allowed) return { status: 'not-authorized', reason: 'This was not a clear, direct request to you by name for this device change, so nothing was changed. Ask a brief clarification if a change is still wanted.' };
         if (left() < 1500) return { status: 'not-sent', reason: 'Checking took too long, so nothing was changed. Ask the person to try again.' };
         // Send everything at once, then verify all targets in one shared window; never act after the deadline.
@@ -412,7 +412,7 @@ const intentInstruction = 'Decide whether the assistant Nod.ie (pronounced Nodey
 async function checkControlIntent({ fetchImpl, url, model, turn, proposal, timeoutMs = 4000, signal, numCtx = 8192, allowRemote = false }) {
     try {
         return await checkTurnIntent({ ...(fetchImpl ? { fetchImpl } : {}), allowRemote, url, model, instruction: intentInstruction, turn, timeoutMs, signal, numCtx, proposal: { proposedAction: { action: proposal?.action, ...(proposal?.value !== undefined ? { value: proposal.value } : {}) }, untrustedDeviceNames: Array.isArray(proposal?.devices) ? proposal.devices.map(n => clean(n, 80).replace(/["'\\{}[\]]/g, '')) : [] } });
-    } catch (error) { throw new HomeAssistantError(error?.code === 'intent-invalid' ? 'intent-invalid' : 'intent-unavailable'); }
+    } catch (error) { throw new HomeAssistantError(INTENT_FAILURES.has(error?.code) ? error.code : 'intent-unavailable'); }
 }
 
 const tools = [
@@ -441,7 +441,7 @@ async function runTool(ha, name, rawArgs, { authorize, signal }) {
         return { status: 'invalid', reason: 'Unknown tool.' };
     } catch (error) {
         const code = error instanceof HomeAssistantError ? error.code : 'unavailable';
-        return { status: 'unavailable', reason: code === 'unauthorized' ? 'Home Assistant rejected the access token.' : code === 'remote-host' ? 'Home Assistant is not on the local network, so it was not contacted.' : 'Home Assistant could not be reached.', ...(name === 'control_home_device' || name === 'play_music' || name === 'control_music' ? { note: 'The change was not confirmed; do not say it happened.' } : {}) };
+        return { status: 'unavailable', reason: code === 'unauthorized' ? 'Home Assistant rejected the access token.' : code === 'remote-host' ? 'Home Assistant is not on the local network, so it was not contacted.' : code === 'insecure-remote' ? 'Home Assistant is outside the home network and its address is not https, so it was not contacted.' : 'Home Assistant could not be reached.', ...(name === 'control_home_device' || name === 'play_music' || name === 'control_music' ? { note: 'The change was not confirmed; do not say it happened.' } : {}) };
     }
 }
 

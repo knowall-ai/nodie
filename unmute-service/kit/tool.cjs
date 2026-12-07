@@ -29,7 +29,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { deadline: makeDeadline, KitError } = require('./safe-fetch.cjs');
 const { envelope } = require('./untrusted.cjs');
-const { intentGatedWrite } = require('./intent.cjs');
+const { intentGatedWrite, INTENT_FAILURES, NOT_CHECKED } = require('./intent.cjs');
 
 const EFFECTS = new Set(['read', 'write']);
 const SENSITIVITY = ['public', 'household', 'private'];
@@ -106,17 +106,28 @@ const { withFileLock } = require('./file-lock.cjs');
  * exists but is a link, not a folder, owned by someone else, or writable by group or others (another
  * user could otherwise replace the file or the lock and reset the limit).
  */
+/** Create each missing folder of `dir` as 700 (chmod after mkdir, so the umask cannot widen it). */
+function makePrivateFolders(dir) {
+    const missing = [];
+    for (let at = path.resolve(dir); !fs.existsSync(at); at = path.dirname(at)) { missing.unshift(at); if (path.dirname(at) === at) break; }
+    for (const folder of missing) {
+        try { fs.mkdirSync(folder, { mode: 0o700 }); }
+        catch (error) { if (error.code === 'EEXIST') continue; throw error; }
+        if (process.platform !== 'win32') fs.chmodSync(folder, 0o700);
+    }
+}
 function privateFolder(dir) {
-    try { fs.mkdirSync(dir, { recursive: true, mode: 0o700 }); } catch { return false; }
+    try { makePrivateFolders(dir); } catch { return false; }
     let stat;
     try { stat = fs.lstatSync(dir); } catch { return false; }
     if (!stat.isDirectory()) return false;
     if (process.platform === 'win32') return true;
     if (!((typeof process.getuid !== 'function' || stat.uid === process.getuid()) && (stat.mode & 0o022) === 0)) return false;
-    // A parent anyone can write to, without the sticky bit (as /tmp has), lets anyone swap the folder.
+    // A parent others can write to (group or anyone), without the sticky bit as /tmp has, lets them
+    // swap the folder.
     let parent;
     try { parent = fs.statSync(path.dirname(path.resolve(dir))); } catch { return false; }
-    return (parent.mode & 0o002) === 0 || (parent.mode & 0o1000) !== 0;
+    return (parent.mode & 0o022) === 0 || (parent.mode & 0o1000) !== 0;
 }
 function fileRateStore(file) {
     return { take(name, { max, perMs }, now = Date.now()) {
@@ -239,7 +250,7 @@ function createToolHost({ id, tools, source, context, call, trust, maxChars = 24
                         ctx.prepared = prepared.data;
                     } else proposal = tool.intent.proposal(args, ctx);
                     const gate = await intentGatedWrite({ turn: ctx.turn, instruction: tool.intent.instruction, proposal, settings: intent.settings || {}, deadline: dl, ...(intent.check ? { check: intent.check } : {}), ...(intent.fetchImpl ? { fetchImpl: intent.fetchImpl } : {}), write: () => allowance() ? tool.handler(args, ctx) : limited });
-                    if (!gate.allowed) return wrap({ status: 'not-authorized', code: gate.code, reason: 'The request could not be confirmed as yours, so nothing was changed.' }, tool);
+                    if (!gate.allowed) return wrap(INTENT_FAILURES.has(gate.code) ? { status: 'not-checked', code: gate.code, reason: NOT_CHECKED } : { status: 'not-authorized', code: gate.code, reason: 'The request could not be confirmed as yours, so nothing was changed.' }, tool);
                     return wrap(gate.result, tool);
                 }
                 return wrap(allowance() ? await tool.handler(args, ctx) : limited, tool);
@@ -288,6 +299,8 @@ function createMcpServer(host, { name = `nodie-${host.id}`, version = '1.0.0', t
 
 /** Connect a server to stdio and exit cleanly when Unmute closes the pipe or stops the process. */
 async function serveStdio(server, { label = 'Nodie bridge' } = {}) {
+    // This process is a bridge: the prepare step's overlay marker now counts (kit/hosts.cjs).
+    require('./hosts.cjs').enterBridge();
     const { StdioServerTransport } = require('@modelcontextprotocol/sdk/server/stdio.js');
     const close = () => process.exit(0);
     process.on('SIGTERM', close); process.on('SIGINT', close); process.stdin.on('end', close);

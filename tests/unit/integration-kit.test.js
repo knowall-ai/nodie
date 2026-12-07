@@ -36,6 +36,16 @@ test('safeFetch returns JSON from a local service and refuses public hosts witho
         // The owner's switch, and "remote only over https".
         assert.equal(await code(kit.safeJson('http://203.0.113.9:9/x', { allowRemote: true, httpsForRemote: true })), 'insecure-remote');
         assert.equal(await code(kit.safeJson('http://pay.example.com/x', { allowRemote: true, httpsForRemote: true, ...seams({ lookup: PUBLIC }) })), 'insecure-remote');
+        // That is the default for every caller: the switch alone never sends plain http across the internet.
+        assert.equal(await code(kit.safeJson('http://203.0.113.9:9/x', { allowRemote: true })), 'insecure-remote');
+        assert.equal(await code(kit.safeJson('http://media.example.com/x', { allowRemote: true, ...seams({ lookup: PUBLIC }) })), 'insecure-remote');
+        assert.equal(await code(kit.fetchLike({ allowRemote: true })('http://203.0.113.9:9/x')), 'insecure-remote');
+        assert.equal((await kit.checkHost('http://media.example.com/', { allowRemote: true, lookup: PUBLIC })).refusal, 'insecure-remote');
+        assert.equal((await kit.checkedEndpoint('ws://bell.example.com/', { allowRemote: true, lookup: PUBLIC })).refusal, 'insecure-remote');
+        assert.equal((await kit.checkedEndpoint('wss://bell.example.com/', { allowRemote: true, lookup: PUBLIC })).refusal, null);
+        // Home-network names keep plain http under the switch; only an explicit false opts out.
+        assert.deepEqual(await kit.safeJson(`http://nas.lan:${s.port}/x`, { allowRemote: true, ...seams({ lookup: async () => [{ address: '127.0.0.1', family: 4 }] }) }), { hello: 'world' });
+        assert.equal((await kit.checkHost('http://media.example.com/', { allowRemote: true, httpsForRemote: false, lookup: PUBLIC })).refusal, null);
         // No option skips the check: a forged "checked" value, and an invalid header, are codes.
         assert.equal(await code(kit.safeJson(s.url + '/x', { checked: { refusal: null, lookup: null } })), 'bad-check');
         assert.equal(await code(kit.safeJson(s.url + '/x', { pinned: () => {}, fetchImpl: async () => { throw new Error('used'); } })), 'ok');
@@ -43,7 +53,7 @@ test('safeFetch returns JSON from a local service and refuses public hosts witho
         assert.equal(await code(kit.safeJson(s.url + '/x', { signal: AbortSignal.abort() })), 'aborted');
         assert.equal(await code(kit.safeJson('ftp://127.0.0.1/x')), 'bad-url');
         assert.equal(await code(kit.safeJson('http://user:pw@127.0.0.1/x')), 'bad-url');
-        assert.equal(s.requests.length, 3);
+        assert.equal(s.requests.length, 4);
     } finally { await s.close(); }
 });
 
@@ -322,6 +332,13 @@ test('fileRateStore refuses a folder that is not private to this user', { skip: 
         const fresh = path.join(dir, 'fresh');
         assert.equal(kit.fileRateStore(path.join(fresh, 'rate.json')).take('t', rule), true);
         assert.equal(fs.statSync(fresh).mode & 0o777, 0o700);
+        // Missing parents too, whatever the umask: 0o277 would leave owner-unwritable 500 folders.
+        const before = process.umask(0o277);
+        try {
+            const deep = path.join(dir, 'a', 'b', 'c');
+            assert.equal(kit.fileRateStore(path.join(deep, 'rate.json')).take('t', rule), true);
+            for (const folder of [path.join(dir, 'a'), path.join(dir, 'a', 'b'), deep]) assert.equal(fs.statSync(folder).mode & 0o777, 0o700, folder);
+        } finally { process.umask(before); }
         // An existing folder anyone can write to is refused, not used as it is.
         const open = path.join(dir, 'open');
         fs.mkdirSync(open); fs.chmodSync(open, 0o777);
@@ -329,13 +346,17 @@ test('fileRateStore refuses a folder that is not private to this user', { skip: 
         assert.ok(!fs.existsSync(path.join(open, 'rate.json')));
         fs.chmodSync(open, 0o770);
         assert.equal(kit.fileRateStore(path.join(open, 'rate.json')).take('t', rule), false, 'group-writable');
-        // A private folder inside a parent anyone can write to (and swap it in) is refused, unless
+        // A private folder inside a parent others can write to (and swap it in) is refused, unless
         // the parent has the sticky bit, as /tmp does.
         const shared = path.join(dir, 'shared'), inside = path.join(shared, 'nodie');
         fs.mkdirSync(inside, { recursive: true, mode: 0o700 }); fs.chmodSync(inside, 0o700); fs.chmodSync(shared, 0o777);
         assert.equal(kit.fileRateStore(path.join(inside, 'rate.json')).take('t', rule), false, 'world-writable parent');
         fs.chmodSync(shared, 0o1777);
         assert.equal(kit.fileRateStore(path.join(inside, 'rate.json')).take('t', rule), true, 'sticky parent');
+        fs.chmodSync(shared, 0o770);
+        assert.equal(kit.fileRateStore(path.join(inside, 'rate.json')).take('t', rule), false, 'group-writable parent');
+        fs.chmodSync(shared, 0o1770);
+        assert.equal(kit.fileRateStore(path.join(inside, 'rate.json')).take('t', rule), true, 'sticky group-writable parent');
         fs.chmodSync(shared, 0o755);
         // A link standing in for the folder is refused.
         fs.symlinkSync(fresh, path.join(dir, 'link'));
@@ -422,7 +443,7 @@ test('only tests load kit/testing.cjs, and without it forwarded fakes are droppe
             if (entry.isDirectory()) walk(file);
             else if (/\.(c?js|mjs)$/.test(entry.name) && file !== path.join(root, 'unmute-service/kit/testing.cjs')) {
                 const text = fs.readFileSync(file, 'utf8');
-                if (/testing\.cjs|seams\.cjs['"]/.test(text) && !/^unmute-service\/kit\/(safe-fetch|index|seams)\.cjs$/.test(path.relative(root, file))) offenders.push(path.relative(root, file));
+                if (/testing\.cjs|seams\.cjs['"]/.test(text) && !/^unmute-service\/kit\/(safe-fetch|hosts|index|seams)\.cjs$/.test(path.relative(root, file))) offenders.push(path.relative(root, file));
             }
         }
     };
@@ -535,4 +556,123 @@ test('lib/ai-endpoints.js is the kit host check', async () => {
     assert.equal(docker.refusal, null); assert.deepEqual(docker.addresses, [{ address: '172.17.0.1' }]); assert.equal(typeof docker.lookup, 'function');
     assert.equal((await kit.checkHost('http://host.docker.internal:8096', { lookup: async () => [{ address: '8.8.8.8' }] })).refusal, 'remote-host');
     assert.equal((await kit.checkHost('https://api.example.org/x', { allowHosts: ['api.example.org'], lookup: async () => [{ address: '93.184.216.34' }] })).refusal, null);
+});
+
+test('an encrypted overlay address (Tailscale) may use plain http under the switch, decided by the resolved address only', async t => {
+    const at = address => async () => [{ address, family: address.includes(':') ? 6 : 4 }];
+    const { fakeInterfaces } = require('../../unmute-service/kit/testing.cjs');
+    t.after(() => fakeInterfaces(null));
+    // 100.64.0.0/10 is also carrier-grade NAT: without an overlay interface on this computer it is public.
+    fakeInterfaces(() => ({ eth0: [{ address: '192.168.1.5', family: 'IPv4' }] }));
+    assert.equal((await kit.checkHost('http://100.100.1.2:8096/', { allowRemote: true })).refusal, 'insecure-remote');
+    assert.equal((await kit.checkHost('http://media.tail1234.ts.net:8096/', { allowRemote: true, lookup: at('100.100.1.2') })).refusal, 'insecure-remote');
+    // On the tailnet (an interface address in the range), the overlay rule applies.
+    fakeInterfaces(() => ({ eth0: [{ address: '192.168.1.5', family: 'IPv4' }], tailscale0: [{ address: '100.101.102.103', family: 'IPv4' }] }));
+    // Still needs the owner's switch.
+    assert.equal((await kit.checkHost('http://100.100.1.2:8096/')).refusal, 'remote-host');
+    assert.equal((await kit.checkHost('http://media.tail1234.ts.net:8096/', { lookup: at('100.100.1.2') })).refusal, 'remote-host');
+    // With it, http to 100.64.0.0/10 is allowed, and pinned to the checked address.
+    for (const ip of ['100.64.0.1', '100.100.1.2', '100.127.255.254']) assert.equal((await kit.checkHost(`http://${ip}:8096/`, { allowRemote: true })).refusal, null, ip);
+    const named = await kit.checkHost('http://media.tail1234.ts.net:8096/', { allowRemote: true, lookup: at('100.100.1.2') });
+    assert.equal(named.refusal, null);
+    assert.ok(named.lookup, 'pinned');
+    // Just outside the range, a .ts.net name answering publicly, or a mixed answer: https only.
+    for (const ip of ['100.63.255.255', '100.128.0.1']) assert.equal((await kit.checkHost(`http://${ip}:8096/`, { allowRemote: true })).refusal, 'insecure-remote', ip);
+    assert.equal((await kit.checkHost('http://media.tail1234.ts.net:8096/', { allowRemote: true, lookup: at('203.0.113.9') })).refusal, 'insecure-remote');
+    assert.equal((await kit.checkHost('http://media.tail1234.ts.net:8096/', { allowRemote: true, lookup: async () => [{ address: '100.100.1.2', family: 4 }, { address: '203.0.113.9', family: 4 }] })).refusal, 'insecure-remote');
+    // Settings' check agrees, and does not mark the overlay approval https-only.
+    const checked = await kit.checkedEndpoint('http://media.tail1234.ts.net:8096/', { allowRemote: true, lookup: at('100.100.1.2') });
+    assert.equal(checked.refusal, null);
+    assert.equal(kit.approvalOf(checked).httpsOnly, false);
+    assert.equal((await kit.checkedEndpoint('http://203.0.113.9:8096/', { allowRemote: true })).refusal, 'insecure-remote');
+    // checkHost approvals carry the rule too: an https approval of an outside host cannot be reused over http.
+    const viaHttps = await kit.checkHost('https://media.example.com/', { allowRemote: true, lookup: at('203.0.113.9') });
+    assert.equal(kit.approvalOf(viaHttps).httpsOnly, true);
+    await assert.rejects(kit.safeFetch('http://media.example.com/', { checked: viaHttps, ...seams({ fetchImpl: async () => { throw new Error('sent'); } }) }), error => error.code === 'insecure-remote');
+    assert.equal(kit.approvalOf(await kit.checkHost('https://203.0.113.9/', { allowRemote: true })).httpsOnly, true);
+    assert.equal(kit.approvalOf(await kit.checkHost('http://nas.lan/', { allowRemote: true, lookup: at('192.168.1.20') })).httpsOnly, false);
+    assert.equal(kit.approvalOf(await kit.checkHost('http://100.100.1.2/', { allowRemote: true })).httpsOnly, false);
+    // Tailscale's IPv6 range is inside fd00::/8, which already counts as the home network.
+    assert.equal(kit.overlayIp('fd7a:115c:a1e0::1'), true);
+    assert.equal((await kit.checkHost('http://[fd7a:115c:a1e0::1]:8096/')).refusal, null);
+    // An internet service named in allowHosts is still https only.
+    assert.equal((await kit.checkHost('http://api.example.com/', { allowHosts: ['api.example.com'], lookup: at('203.0.113.9') })).refusal, 'insecure-remote');
+});
+
+test('a write whose intent check cannot run says so: not-checked with its code, never a silent failure', async () => {
+    // The real check: a model server outside the home network on plain http is refused before the turn is sent.
+    await assert.rejects(kit.checkTurnIntent({ url: 'http://203.0.113.9:11434', model: 'm', instruction: 'i', turn: { utterance: 'Nodie, do it' }, proposal: {}, allowRemote: true }), error => error.code === 'intent-insecure-remote');
+    const gate = await kit.intentGatedWrite({ turn: { utterance: 'Nodie, do it' }, instruction: 'i', proposal: {}, settings: { url: 'http://203.0.113.9:11434', model: 'm', allowRemote: true }, write: () => { throw new Error('must not write'); } });
+    assert.deepEqual(gate, { allowed: false, code: 'intent-insecure-remote' });
+    let wrote = false;
+    const host = kit.createToolHost({ id: 'demo', tools: [{ name: 'set_x', description: 'd', inputSchema: { type: 'object', properties: {}, additionalProperties: false }, effect: 'write', sensitivity: 'household', intent: { instruction: 'i', proposal: () => ({}) }, handler: async () => { wrote = true; return { status: 'ok' }; } }], intent: { settings: { url: 'http://203.0.113.9:11434', model: 'm', allowRemote: true } } });
+    const result = await host.call('set_x', {}, { turn: { utterance: 'Nodie, set x' } });
+    assert.equal(result.status, 'not-checked');
+    assert.equal(result.code, 'intent-insecure-remote');
+    assert.match(result.reason, /couldn't be checked/);
+    assert.equal(wrote, false);
+    // Checked and refused keeps its own wording.
+    const refused = kit.createToolHost({ id: 'demo', tools: [{ name: 'set_x', description: 'd', inputSchema: { type: 'object', properties: {}, additionalProperties: false }, effect: 'write', sensitivity: 'household', intent: { instruction: 'i', proposal: () => ({}) }, handler: async () => ({ status: 'ok' }) }], intent: { check: async () => false } });
+    assert.equal((await refused.call('set_x', {}, { turn: { utterance: 'Nodie, set x' } })).status, 'not-authorized');
+});
+
+test('the host deadline alone answers a tool that ignores its own timeout and signal, inside Unmute\'s 10 s', async t => {
+    t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+    let settled = null;
+    const host = kit.createToolHost({ id: 'stuck', tools: [kit.defineTool({ name: 'read_stuck', description: 'd', inputSchema: { type: 'object', properties: {}, additionalProperties: false }, effect: 'read', sensitivity: 'household',
+        // Never resolves and never looks at ctx.signal or ctx.deadline: only the host can answer.
+        handler: () => new Promise(() => {}) })] });
+    host.call('read_stuck', {}).then(result => { settled = result; });
+    const flush = async () => { for (let i = 0; i < 5; i++) await new Promise(resolve => setImmediate(resolve)); };
+    t.mock.timers.tick(5000); await flush();
+    assert.equal(settled, null, 'not before the deadline');
+    t.mock.timers.tick(kit.DEFAULT_DEADLINE_MS - 5000); await flush();
+    assert.ok(settled, `answered at the host's own deadline (${kit.DEFAULT_DEADLINE_MS} ms)`);
+    assert.equal(settled.status, 'unavailable');
+    assert.match(settled.reason, /too long/);
+    assert.ok(kit.DEFAULT_DEADLINE_MS >= 6000 && kit.DEFAULT_DEADLINE_MS <= 9000, 'inside Unmute\'s 10 s tool timeout, with room for process start');
+});
+
+test('a bridge (in the container, no tailscale0) trusts the overlay only through the marker the Docker host gave it', async () => {
+    const { execFileSync } = require('node:child_process');
+    const root = path.join(__dirname, '../..');
+    // A child process with no overlay interface: as the voice service's container sees it.
+    const script = asBridge => `
+        const { fakeInterfaces } = require(${JSON.stringify(path.join(root, 'unmute-service/kit/testing.cjs'))});
+        fakeInterfaces(() => ({ eth0: [{ address: '172.18.0.5', family: 'IPv4' }] }));
+        const kit = require(${JSON.stringify(path.join(root, 'unmute-service/kit/index.cjs'))});
+        (async () => {
+            if (${asBridge}) await kit.serveStdio({ connect: async () => {} });
+            const checked = await kit.checkHost('http://100.100.1.2:8096/', { allowRemote: true });
+            process.stdout.write(String(checked.refusal));
+            process.exit(0);
+        })();`;
+    const run = (asBridge, env) => execFileSync(process.execPath, ['-e', script(asBridge)], { env: { PATH: process.env.PATH, ...env }, encoding: 'utf8', input: '' });
+    assert.equal(run(true, { NODIE_ON_OVERLAY: '1' }), 'null', 'bridge with the marker: allowed');
+    assert.equal(run(true, {}), 'insecure-remote', 'bridge without it: public');
+    assert.equal(run(false, { NODIE_ON_OVERLAY: '1' }), 'insecure-remote', 'the app ignores the marker; only its interfaces count');
+});
+
+test('the Docker host adds the overlay marker to every bridge entry only when it is on the tailnet', async t => {
+    const { fakeInterfaces } = require('../../unmute-service/kit/testing.cjs');
+    t.after(() => fakeInterfaces(null));
+    const registry = require('../../unmute-service/connections/index.cjs');
+    const entry = { command: 'node', args: ['/app/nodie/x.cjs'], env: { A: '1' } };
+    fakeInterfaces(() => ({ eth0: [{ address: '192.168.1.5', family: 'IPv4' }] }));
+    assert.deepEqual(registry.withOverlayMarker(entry), entry);
+    fakeInterfaces(() => ({ eth0: [{ address: '192.168.1.5', family: 'IPv4' }], tailscale0: [{ address: '100.101.102.103', family: 'IPv4' }] }));
+    assert.deepEqual(registry.withOverlayMarker(entry).env, { A: '1', NODIE_ON_OVERLAY: '1' });
+    assert.deepEqual(entry.env, { A: '1' }, 'the entry given is not changed');
+    // A generated bridge entry goes through it (a Jellyfin setup file here).
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nodie-overlay-'));
+    try {
+        const file = path.join(dir, 'jellyfin.json');
+        fs.writeFileSync(file, JSON.stringify({ url: 'http://192.168.1.20:8096', apiKey: 'a'.repeat(32) }), { mode: 0o600 });
+        const config = (key, fallback = null) => (key === 'JELLYFIN_CONFIG_PATH' ? file : fallback);
+        const servers = registry.mcpServers(config);
+        assert.ok(servers.jellyfin, 'the Jellyfin entry was generated');
+        assert.equal(servers.jellyfin.env.NODIE_ON_OVERLAY, '1');
+        fakeInterfaces(() => ({ eth0: [{ address: '192.168.1.5', family: 'IPv4' }] }));
+        assert.equal(registry.mcpServers(config).jellyfin.env.NODIE_ON_OVERLAY, undefined);
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });

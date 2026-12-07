@@ -159,7 +159,9 @@ async function fetchRequest(url, { method, headers, body, maxBytes, acceptStatus
  *   signal                         an extra AbortSignal (the caller's turn)
  *   maxBytes                       body cap, enforced while streaming (default 1 MB)
  *   allowRemote, allowHosts,       network policy (kit/hosts.cjs checkHost); allowRemote is the
- *   httpsForRemote                 owner's switch, passed in by the caller
+ *   httpsForRemote                 owner's switch, passed in by the caller; a host it lets through
+ *                                  that is outside the home network is reached over https only
+ *                                  (httpsForRemote defaults to true; false is an explicit opt-out)
  *   checked                        a genuine result of checkHost/checkedEndpoint for this host
  *                                  (Settings checks once, then calls): connect with its pin
  *   accept                         sets the Accept header
@@ -167,7 +169,7 @@ async function fetchRequest(url, { method, headers, body, maxBytes, acceptStatus
  *   tls                            { ca, fingerprint256 } for a self-signed service
  */
 async function safeFetch(input, options = {}) {
-    const { method = 'GET', body, deadline: dl, signal, timeoutMs, maxBytes = DEFAULT_MAX_BYTES, allowRemote = false, allowHosts = [], httpsForRemote = false, checked, accept, acceptStatus = [], tls } = options;
+    const { method = 'GET', body, deadline: dl, signal, timeoutMs, maxBytes = DEFAULT_MAX_BYTES, allowRemote = false, allowHosts = [], httpsForRemote = true, checked, accept, acceptStatus = [], tls } = options;
     const { fetchImpl, requestImpl, lookup } = fakesIn(options);
     const budget = Math.min(Number.isFinite(timeoutMs) ? timeoutMs : DEFAULT_TIMEOUT_MS, dl ? dl.left() : Infinity);
     if (!(budget > 0) || dl?.expired()) throw new KitError('timeout');

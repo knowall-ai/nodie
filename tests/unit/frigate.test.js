@@ -132,10 +132,13 @@ test('home network only: watcher, local tool and probe refuse public hosts, unle
     assert.equal(refused.status, 'unavailable'); assert.match(refused.reason, /home network/);
     assert.equal((await createFrigate({ config: namedCfg, fetchImpl: counting, lookup: mixed }).probe()).status, 'remote-host');
     assert.equal(fetched, 0, 'nothing was requested from a refused address');
-    // With the owner's switch a remote Frigate must still use https (the token never travels in the clear).
+    // With the owner's switch, a public address is used over https only: plain http is refused unsent, in Frigate's words.
     assert.equal((await createFrigate({ config: publicCfg, fetchImpl: counting, allowRemote: () => true }).probe()).status, 'insecure-remote');
-    assert.equal(fetched, 0);
-    assert.equal((await createFrigate({ config: validConfig({ ...RAW, url: 'https://203.0.113.9:5000' }), fetchImpl: async () => new Response('0.14'), allowRemote: () => true }).probe()).status, 'ok');
+    assert.equal(fetched, 0, 'nothing was sent over plain http');
+    const insecure = await createFrigateSkill({ load: () => publicCfg, fetchImpl: counting, allowRemote: () => true }).call('door_activity', { period: 'today' });
+    assert.equal(insecure.status, 'unavailable'); assert.match(insecure.reason, /not https/);
+    const httpsCfg = validConfig({ ...RAW, url: 'https://203.0.113.9:5000' });
+    assert.equal((await createFrigate({ config: httpsCfg, fetchImpl: async () => new Response('0.14'), allowRemote: () => true }).probe()).status, 'ok');
     // Prepare: a public IP is refused without the switch; with it the bridge gets the marker.
     const remote = privateConfig(t, { ...RAW, url: 'http://203.0.113.9:5000' });
     assert.throws(() => frigateMcpServer(key => ({ FRIGATE_CONFIG_PATH: remote })[key]), /local network/);

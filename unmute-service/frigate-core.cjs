@@ -259,7 +259,7 @@ function createFrigate({ config, now = () => Date.now(), allowRemote = () => fal
     return { events, snapshot, probe, doorActivity, settings };
 }
 
-const REASONS = { 'not-configured': 'Frigate is not set up on this device.', 'not-private': 'The Frigate settings file must be private (chmod 600).', 'invalid-config': 'The Frigate settings are invalid.', auth: 'Frigate rejected the token.', 'remote-host': 'Frigate must be on the home network.', 'dns-failed': 'Frigate’s address could not be found.', timeout: 'Frigate did not answer in time.' };
+const REASONS = { 'not-configured': 'Frigate is not set up on this device.', 'not-private': 'The Frigate settings file must be private (chmod 600).', 'invalid-config': 'The Frigate settings are invalid.', auth: 'Frigate rejected the token.', 'remote-host': 'Frigate must be on the home network.', 'insecure-remote': 'Frigate is outside the home network and its address is not https, so it was not contacted.', 'dns-failed': 'Frigate’s address could not be found.', timeout: 'Frigate did not answer in time.' };
 const unavailable = error => ({ status: 'unavailable', reason: REASONS[code(error)] || 'Frigate could not be reached.', note: 'Do not guess who came to the door.' });
 
 /** door_activity: periods and an optional spoken camera; a missing period means today. */

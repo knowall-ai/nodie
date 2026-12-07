@@ -12,6 +12,7 @@ const os = require('node:os');
 const path = require('node:path');
 
 const REMOTE = 'http://203.0.113.7'; // a public address: allowed only with the owner's switch
+const REMOTE_HTTPS = 'https://203.0.113.7'; // the same, over https: the only way it is used
 const config = values => (key, fallback = null) => values[key] ?? fallback;
 
 function withProcessEnv(t, values) {
@@ -30,7 +31,12 @@ test('Home Assistant in local voice: the switch comes from config, not process.e
     const refused = new HomeAssistantSkill({ load, fetchImpl });
     assert.match(JSON.parse(await refused.call('get_home_status', {}, { utterance: '' })).reason, /not on the local network/);
     assert.deepEqual(calls, []);
-    const allowed = new HomeAssistantSkill({ load, fetchImpl, allowRemote: () => true });
+    // With the switch, a public address is still refused over plain http (the token would travel in the clear)...
+    const insecure = new HomeAssistantSkill({ load, fetchImpl, allowRemote: () => true });
+    assert.match(JSON.parse(await insecure.call('get_home_status', {}, { utterance: '' })).reason, /not https/);
+    assert.deepEqual(calls, []);
+    // ...and used over https.
+    const allowed = new HomeAssistantSkill({ load: () => ({ ...load(), url: `${REMOTE_HTTPS}:8123` }), fetchImpl, allowRemote: () => true });
     assert.equal(JSON.parse(await allowed.call('get_home_status', {}, { utterance: '' })).status, 'ok');
     assert.ok(calls.length >= 1);
 });
@@ -44,10 +50,17 @@ test('Jellyfin in local voice, from a connection saved in Settings, honours NODI
     const off = createJellyfinSkill({ config: config({}), saved, fetchImpl });
     assert.equal((await off.call('search_library', { query: 'x' })).status, 'unavailable');
     assert.deepEqual(calls, []);
-    const on = createJellyfinSkill({ config: config({ NODIE_ALLOW_REMOTE_CONNECTIONS: '1' }), saved, fetchImpl });
+    // With the switch, plain http to a public address is still refused: https only outside the home network.
+    const insecure = createJellyfinSkill({ config: config({ NODIE_ALLOW_REMOTE_CONNECTIONS: '1' }), saved, fetchImpl });
+    const refused = await insecure.call('search_library', { query: 'x' });
+    assert.equal(refused.status, 'unavailable');
+    assert.match(refused.reason, /not https/);
+    assert.deepEqual(calls, []);
+    const savedHttps = () => ({ ...saved(), url: `${REMOTE_HTTPS}:8096` });
+    const on = createJellyfinSkill({ config: config({ NODIE_ALLOW_REMOTE_CONNECTIONS: '1' }), saved: savedHttps, fetchImpl });
     assert.equal((await on.call('search_library', { query: 'x' })).status, 'ok');
     // The older AI switch still allows connections, as it did before Settings had its own.
-    const legacy = createJellyfinSkill({ config: config({ NODIE_ALLOW_REMOTE_AI: 'true' }), saved, fetchImpl });
+    const legacy = createJellyfinSkill({ config: config({ NODIE_ALLOW_REMOTE_AI: 'true' }), saved: savedHttps, fetchImpl });
     assert.equal((await legacy.call('search_library', { query: 'x' })).status, 'ok');
 });
 

@@ -50,11 +50,16 @@ const serverNames = () => Object.freeze(Object.fromEntries(CONNECTIONS.filter(c 
  * Every bridge's MCP server entry, for prepare-memory.cjs, named by its manifest's `server` (the
  * tool prefix the voice service and the status check use). prepare() returns null when not set up.
  */
+/** A bridge entry with the overlay marker added when this Docker host is on the tailnet (kit/hosts.cjs). */
+function withOverlayMarker(entry) {
+    const marker = require('../kit/hosts.cjs').overlayEnv();
+    return Object.keys(marker).length ? { ...entry, env: { ...(entry.env || {}), ...marker } } : entry;
+}
 function mcpServers(getConfig) {
     const servers = {};
     for (const connection of CONNECTIONS) if (connection.bridge) {
         const entry = checkEntry(connection.id, connection.bridge.prepare(getConfig));
-        if (entry) servers[connection.bridge.server] = entry;
+        if (entry) servers[connection.bridge.server] = withOverlayMarker(entry);
     }
     return servers;
 }
@@ -78,4 +83,4 @@ function describe() {
     };
 }
 
-module.exports = { CONNECTIONS, byId, serverNames, mcpServers, condensePrefixes, describe, manifestFiles };
+module.exports = { CONNECTIONS, withOverlayMarker, byId, serverNames, mcpServers, condensePrefixes, describe, manifestFiles };

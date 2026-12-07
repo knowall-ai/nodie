@@ -223,9 +223,9 @@ test('remote Immich is refused before any request unless NODIE_ALLOW_REMOTE_CONN
     // A name that resolves to a public address is refused too (kit policy, pinned to the checked answer).
     assert.equal((await library({ fake, config: validConfig({ ...base, url: 'https://photos.example.com' }) }).photos.voiceCommand('Nodie, show photos')).say, LINES['remote-host']);
     assert.equal(fake.calls.length, 0);
-    // Even then, the key and photos only travel to a public address over https.
+    // Even then, the key and photos only travel to a public address over https: refused unsent, and she says why.
     const plain = fakeImmich();
-    assert.equal((await library({ fake: plain, config, allowRemote: true }).photos.voiceCommand('Nodie, show photos')).say, LINES['remote-host']);
+    assert.equal((await library({ fake: plain, config, allowRemote: true }).photos.voiceCommand('Nodie, show photos')).say, LINES['insecure-remote']);
     assert.equal(plain.calls.length, 0, 'plain http to a public address: nothing sent');
     assert.equal((await library({ fake: fakeImmich(), config: validConfig({ ...base, url: 'https://photos.example.com' }), allowRemote: true }).photos.voiceCommand('Nodie, show photos')).status, 'done');
     assert.equal((await library({ fake: fakeImmich(), config: validConfig({ ...base, url: 'http://192.168.1.20:2283' }) }).photos.voiceCommand('Nodie, show photos')).status, 'done');
