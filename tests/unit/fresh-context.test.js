@@ -116,3 +116,28 @@ test('a skipped model is probed again now and then; an answer within budget, or 
     await ask('turn the lounge lights on');
     assert.equal(other.requests[0].think, true, 'another model is not skipped');
 });
+
+test('the budget skip is for Automatic only: Always still thinks, and a mode change starts the count again', async () => {
+    const values = { THINK_MODE: 'always' };
+    const v = localVoice({ thinkBudgetMs: 30, values, chat: (body, _n, options) => body.think
+        ? new Promise((_resolve, reject) => options.signal.addEventListener('abort', () => reject(options.signal.reason), { once: true }))
+        : say('Done.') });
+    const config = { LOCAL_STT_URL: 'http://stt', LOCAL_TTS_URL: 'http://tts', OLLAMA_URL: 'http://llm', LOCAL_LLM_MODEL: 'qwen3.5:9b' };
+    v.voice.config = (k, d) => ({ ...config, ...values })[k] ?? d;
+    const push = text => v.voice.converse(null, { text, pushToTalk: true, persist: false, speak: false, controls: false, history: [] });
+    for (let i = 0; i < 3; i++) await push('turn the lounge lights on');
+    assert.deepEqual(v.requests.filter(r => r.think).length, 3, 'Always thinks on every reply, however often it runs out of budget');
+    assert.equal(v.logs.filter(l => l.event === 'voice.think-skip').length, 0);
+
+    // Automatic: two misses arm the skip.
+    values.THINK_MODE = 'auto'; v.requests.length = 0;
+    await push('turn the lounge lights on'); await push('turn the lounge lights off'); await push('turn the lounge lights on');
+    assert.deepEqual(v.requests.map(r => r.think), [true, false, true, false, false], 'misses under Always do not count for Automatic');
+
+    // Switching to Always and back starts again: Always thinks, and Automatic needs two new misses.
+    values.THINK_MODE = 'always'; v.requests.length = 0;
+    await push('turn the lounge lights on');
+    values.THINK_MODE = 'auto';
+    await push('turn the lounge lights on');
+    assert.deepEqual(v.requests.map(r => r.think), [true, false, true, false]);
+});
