@@ -135,6 +135,14 @@ test('covers: opening needs push-to-talk or a yes, and never an unsure wake', as
     assert.ok(elsewhere.skill.takePending());
     assert.equal(await elsewhere.ask('yes', { how: 'named', pending: null }), null);
     assert.equal(elsewhere.sent.processed.length, 0);
+    // Home Assistant reading the same words differently by the time of the yes (another intent or value): nothing done.
+    for (const changed of [{ intent: 'HassTurnOff' }, { value: 50 }]) {
+        const moved = assistant();
+        await moved.ask('open the blind', { how: 'named' });
+        const pending = moved.skill.takePending();
+        assert.match((await moved.ask('yes', { how: 'named', pending: { ...pending, ...changed } })).say, /no longer matches/, JSON.stringify(changed));
+        assert.equal(moved.sent.processed.length, 0);
+    }
     // The yes itself on an unsure wake is not enough.
     const unsureYes = assistant();
     await unsureYes.ask('open the blind', { how: 'named' });

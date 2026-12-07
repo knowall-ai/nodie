@@ -84,7 +84,7 @@ test('local voice: her name is not sent to Assist; a wake turn carries its readi
 });
 
 test('local voice: a change waiting for "yes" belongs to the next turn only, gated or not', async () => {
-    const waiting = { text: 'open the blind', ids: ['cover.lounge_blind'], at: Date.now() };
+    const waiting = { text: 'open the blind', intent: 'HassTurnOn', ids: ['cover.lounge_blind'], value: null, at: Date.now() };
     let pending = waiting;
     const skill = { ...fakeSkill(null), takePending: () => { const p = pending; pending = null; return p; } };
     const v = localVoice({ homeAssistant: skill });
