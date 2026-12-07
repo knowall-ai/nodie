@@ -42,6 +42,8 @@ include::GOOGLE.adoc[]
 
 include::CALENDAR.adoc[]
 
+include::INTEGRATIONS.adoc[]
+
 include::SOFA-SCREEN.adoc[]
 
 include::SOFA-VOICE.adoc[]

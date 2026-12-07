@@ -21,13 +21,15 @@ function start() {
     const memorySettings=new memorySettingsLib.MemorySettings({store,safeStorage,legacy:new memorySettingsLib.LegacySetupFile({file:()=>env.getConfig('REVERIE_CONFIG_PATH'),server:()=>env.getConfig('REVERIE_CONFIG_SERVER')})});
     // Settings → Connections: connections saved by the owner, secrets in the OS keyring (lib/connection-store.js).
     const unmuteMcpFile=()=>path.join(env.getConfig('NODIE_UNMUTE_DIR')||path.join(__dirname,'unmute-service'),'generated/mcp.json');
-    let onConnectionChange=()=>{},jellyfinAtStart=false;
+    let onConnectionChange=()=>{},voice=null;
+    // One remote switch for every connection: Settings Test, saved connections, local voice and the bridges.
+    // Local-network addresses only (LAN names that resolve privately included) unless NODIE_ALLOW_REMOTE_CONNECTIONS=1 (or NODIE_ALLOW_REMOTE_AI=1).
+    const remoteConnections=()=>require('./unmute-service/kit/hosts.cjs').allowRemoteConnections(env.getConfig);
     const connectionStore=new(require('./lib/connection-store').ConnectionStore)({store,safeStorage,mcpFile:unmuteMcpFile,
-        // Local-network addresses only, like the AI endpoints (#135), unless NODIE_ALLOW_REMOTE_CONNECTIONS=1.
-        allowRemote:()=>['1','true','yes'].includes(String(env.getConfig('NODIE_ALLOW_REMOTE_CONNECTIONS')||'').toLowerCase()),
+        allowRemote:remoteConnections,allowRemoteAi:()=>require('./lib/ai-endpoints').allowRemoteAi(env.getConfig),
         voiceMode:()=>config().VOICE_MODE==='local'?'local':'unmute',
-        // Local voice builds its Jellyfin tools at start-up: a first Jellyfin connection needs a restart.
-        restartNeeded:id=>id==='jellyfin'&&!jellyfinAtStart,
+        // Local voice builds a connection's skill at start-up: one that had no setup then needs a restart.
+        restartNeeded:id=>Boolean(voice?.skills.some(entry=>entry.id===id&&!entry.skill)),
         onChange:id=>onConnectionChange(id)});
     const savedConfig=id=>{try{return connectionStore.saved(id)?connectionStore.config(id):null;}catch{return null;}};
     require('./lib/weather').useSavedWeather(()=>savedConfig('weather'));
@@ -43,7 +45,8 @@ function start() {
     journal.onEvent=event=>debug('Journal',`${event.source}: ${event.subject} — ${event.kind}${event.uncertain?' (uncertain)':''}`);
     void journal.load().catch(()=>console.warn('Event journal unavailable'));
     const nodeConnections=require('./lib/node-connections');
-    const nodeClients={bitcoin:()=>{const c=savedConfig('bitcoin');return c?nodeConnections.bitcoinClient(c):null;},lnd:()=>{const c=savedConfig('lnd');try{return c?nodeConnections.lndClient(c):null;}catch{return null;}}};
+    // Runtime node status goes through the integration kit: local network only (unless the owner allowed remote connections), pinned, capped.
+    const nodeClients={bitcoin:()=>{const c=savedConfig('bitcoin');return c?nodeConnections.bitcoinClient(c,{allowRemote:remoteConnections()}):null;},lnd:()=>{const c=savedConfig('lnd');try{return c?nodeConnections.lndClient(c,{allowRemote:remoteConnections()}):null;}catch{return null;}}};
     const nodePublisher=new(require('./lib/node-status-publisher').NodeStatusPublisher)(path.join(require('node:os').homedir(),'.config/nodie/events/node-status.json'),{snapshot:()=>require('./lib/node-snapshot').nodeSnapshot({clients:nodeClients})});
     nodePublisher.start();app.on('before-quit',()=>nodePublisher.stop());
     const speakerRecognition = new (require('./lib/speaker-recognition').SpeakerRecognition)();
@@ -51,14 +54,15 @@ function start() {
     // SOFA_SEARCH_ENABLED=false/0/no/off turns off app search on the TV (both voice modes).
     const sofaScreen = new (require('./lib/sofa-screen').SofaScreen)({ logger, searchEnabled: () => require('./lib/sofa-screen').searchSettingEnabled(env.getConfig('SOFA_SEARCH_ENABLED')) });
     // In Unmute mode LOCAL_LLM_MODEL may be unset; the voice service then answers with LLM_MODEL from Ollama.
-    const voiceConfig = (key, fallback = null) => key === 'LOCAL_LLM_MODEL' ? env.getConfig(key) || env.LLM_MODEL || fallback : env.getConfig(key, fallback);
-    // Home Assistant and Jellyfin: a connection saved in Settings is used before the private setup file.
-    const homeAssistant = new (require('./lib/home-assistant-skill').HomeAssistantSkill)({ logger, load: file => savedConfig('home-assistant') || require('./unmute-service/home-assistant.cjs').loadHomeAssistantConfig(file) });
-    const jellyfin = require('./lib/jellyfin').createJellyfinSkill({ config: voiceConfig, saved: () => savedConfig('jellyfin') });
-    jellyfinAtStart = Boolean(jellyfin);
-    const voice = new LocalVoice({ config: voiceConfig, logger, historyStore, journal, speakerRecognition, sofaScreen, homeAssistant, jellyfin, avatarEnabled: () => config().AVATAR_ENABLED, diagnostics: () => diagnostics.status() });
+    // THINK_MODE is a stored setting (Settings → Advanced → Thinking); config() is read when a turn runs.
+    const voiceConfig = (key, fallback = null) => key === 'THINK_MODE' ? config().THINK_MODE : key === 'LOCAL_LLM_MODEL' ? env.getConfig(key) || env.LLM_MODEL || fallback : env.getConfig(key, fallback);
+    // What every connection's local skill is built from (its manifest's local.create): the same
+    // configuration, saved connections and remote switches as Settings and the bridges.
+    const connectionContext = { config: voiceConfig, getConfig: env.getConfig, logger, saved: savedConfig, allowRemote: remoteConnections, allowRemoteAi: () => require('./lib/ai-endpoints').allowRemoteAi(env.getConfig) };
+    voice = new LocalVoice({ config: voiceConfig, logger, historyStore, journal, speakerRecognition, sofaScreen, connections: connectionContext, avatarEnabled: () => config().AVATAR_ENABLED, diagnostics: () => diagnostics.status() });
     onConnectionChange = id => {
-        if (id === 'home-assistant') { homeAssistant.ha = null; homeAssistant.warned = false; }
+        const entry = voice.skills.find(skill => skill.id === id);
+        if (entry?.skill && entry.refresh) entry.refresh(entry.skill);
         if (id === 'bitcoin' || id === 'lnd') void nodePublisher.refresh().catch(() => {});
     };
     voice.memoryCredentials=()=>launchMemory?new memorySettingsLib.MemorySettings({store:{get:key=>key==='reverieConnection'?launchMemory:undefined},safeStorage}).credentials():require('./lib/reverie-connection').legacyCredentials(env.getConfig,{passwordFor:credentials=>memorySettings.legacyPassword(credentials)});
@@ -437,14 +441,16 @@ function start() {
         mediaStatus:()=>mediaHook.status(),
         youtubeHealth:()=>youtube.health(),
         voiceServiceRunning:()=>Boolean(voiceService.server),
-        jellyfinFile:()=>env.getConfig('JELLYFIN_CONFIG_PATH'),
+        getConfig:env.getConfig,
         // Written by unmute-service/prepare-*.cjs and by connectionStore.apply(); only its server names are read.
         mcpFile:unmuteMcpFile,
         saved:id=>connectionStore.saved(id),pendingApply:id=>connectionStore.pendingApply(id),check:id=>connectionStore.check(id)
     });
     handle('connections-status',()=>connections.status(),true);
     // Add, change, test and remove a connection. Secrets go in and are never sent back (only "saved").
-    const connectionTypes=require('./lib/connections').CONNECTION_TYPES.filter(type=>type.editable).map(type=>({id:type.id,fields:type.fields.map(({key,kind,label,placeholder,help,required})=>({key,kind,label,placeholder,help,required:Boolean(required)}))}));
+    // Every row comes from its manifest: name, description, setup doc, its own status words and, for editable ones, the form.
+    const connectionTypes=require('./lib/connections').CONNECTION_TYPES.map(type=>({id:type.id,name:type.name,description:type.description,doc:type.doc,docSection:type.docSection||null,copy:type.copy,editable:Boolean(type.editable),
+        fields:type.editable?type.fields.map(({key,kind,label,placeholder,help,required,values,min,max})=>({key,kind,label,placeholder,help,required:Boolean(required),...(values?{values}:{}),...(min!==undefined?{min}:{}),...(max!==undefined?{max}:{})})):[]}));
     handle('connection-types',()=>connectionTypes,true);
     handle('connection-settings',id=>connectionStore.settings(String(id)),true);
     handle('connection-test',(id,input)=>connectionStore.test(String(id),input),true);
@@ -454,7 +460,7 @@ function start() {
     // Guided face + voice enrolment. Its own short-lived face worker keeps live recognition unblocked.
     let enrolWorker = null;
     // Lights of the room chosen in Settings: turned up for a dark face, always put back afterwards.
-    const roomLights = new (require('./lib/enrolment-lights').RoomLights)({ client: () => voice.homeAssistant.client(), room: () => config().NODIE_ROOM || '', logger });
+    const roomLights = new (require('./lib/enrolment-lights').RoomLights)({ client: () => voice.homeAssistant?.client() || null, room: () => config().NODIE_ROOM || '', logger });
     // A crash or kill during the face step left lights changed: put them back now.
     void roomLights.recover();
     handle('room-options', async () => ({ ...(await roomLights.rooms()), room: config().NODIE_ROOM || '' }), true);

@@ -1,3 +1,5 @@
+// Unit-test fakes for the kit's transport are honoured only once this test module is loaded.
+require('../../unmute-service/kit/testing.cjs');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -186,7 +188,8 @@ test('remote hosts are refused without contacting them unless the owner opted in
     const calls = [];
     const impl = async url => { calls.push(url); return Response.json({ records: [] }); };
     const remote = { radarr: { url: 'https://radarr.example.com', apiKey: RADARR_KEY } };
-    const refused = await createDownloads({ config: remote, fetchImpl: impl }).call('download_progress', {});
+    // The name resolves to a public address (a fake lookup), so it is refused before any request.
+    const refused = await createDownloads({ config: remote, fetchImpl: impl, lookup: async () => [{ address: '93.184.216.34', family: 4 }] }).call('download_progress', {});
     assert.equal(refused.status, 'unavailable');
     assert.match(refused.reason, /not on the local network/);
     assert.deepEqual(calls, []);
@@ -259,7 +262,8 @@ test('Unmute MCP config is opt-in, rewrites loopback to the Docker host and refu
     assert.equal(downloads.env.NODIE_ALLOW_REMOTE_AI, undefined);
     settings.DOWNLOADS_DOCKER_HOST = 'radarr';
     assert.equal(JSON.parse(downloadsMcpServers(get).downloads.env.DOWNLOADS_CONFIG).radarr.url, 'http://radarr:7878');
-    const remote = privateConfig(t, { radarr: { url: 'https://radarr.example.com', apiKey: RADARR_KEY } });
+    // Prepare refuses what no lookup can rescue (a public IP address); names are checked by the bridge on every request.
+    const remote = privateConfig(t, { radarr: { url: 'https://203.0.113.7', apiKey: RADARR_KEY } });
     assert.throws(() => downloadsMcpServers((k, d) => ({ DOWNLOADS_CONFIG_PATH: remote })[k] ?? d), e => /not on the local network/.test(e.message) && !e.message.includes(RADARR_KEY));
     assert.equal(downloadsMcpServers((k, d) => ({ DOWNLOADS_CONFIG_PATH: remote, NODIE_ALLOW_REMOTE_AI: '1' })[k] ?? d).downloads.env.NODIE_ALLOW_REMOTE_AI, '1');
     if (process.platform !== 'win32') { fs.chmodSync(file, 0o644); assert.throws(() => downloadsMcpServers(get), e => /not-private/.test(e.message) && !e.message.includes(RADARR_KEY)); }
@@ -289,7 +293,8 @@ test('local voice offers the tool only when configured and on download turns, an
     const config = (key, fallback) => values[key] || fallback;
     const wav = Buffer.alloc(44); wav.write('RIFF');
     let chats = 0, spoken = "How long until the film's downloaded?";
-    const voice = new LocalVoice({ config, nodeSnapshot: async () => ({}), dockerStatus: async () => ({}), fetchImpl: async (url, options) => {
+    // Integration skills use the kit's pinned fetch, never local voice's; the fake reaches them explicitly.
+    const fetchImpl = async (url, options) => {
         if (url.includes('transcriptions')) return Response.json({ text: spoken });
         if (url.startsWith('http://radarr.local')) return Response.json({ records: [film()] });
         if (url.includes('/api/chat')) {
@@ -306,7 +311,8 @@ test('local voice offers the tool only when configured and on download turns, an
             return Response.json({ message: { content: '', tool_calls: [{ function: { name: 'download_progress', arguments: {} } }] } });
         }
         return new Response(wav);
-    } });
+    };
+    const voice = new LocalVoice({ config, nodeSnapshot: async () => ({}), dockerStatus: async () => ({}), fetchImpl, downloads: createDownloadsSkill({ config, fetchImpl }) });
     const result = await voice.converse(new Uint8Array(200));
     assert.match(result.reply, /20 minutes/);
     assert.equal(chats, 2);

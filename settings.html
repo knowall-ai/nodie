@@ -156,7 +156,9 @@
     </div>
 
     <!-- Connections: every integration, what it is for, and an honest status (lib/connections.js).
-         Rows are keyed by data-connection = the registry id; settings.js fills the pill and line.
+         Rows are keyed by data-connection = the manifest id (unmute-service/connections). Voice and
+         memory have forms of their own here; settings.js builds every other row from its manifest
+         and fills the pill and line.
          Statuses are checked again whenever the section opens. Only the address fields can be changed. -->
     <div class="section" id="sec-connections" data-tv-name="Connections">
         <h2>Connections</h2>
@@ -213,60 +215,6 @@
                 <p>Changes take effect when Nodie restarts. This is for her own voice on this computer; the separate voice service keeps its own setup. Conversation history, the activity log and learned voices and faces stay on each computer. People linked to memories may need linking again after a change.</p>
             </div>
         </li>
-        <li class="connection" data-connection="jellyfin">
-            <div class="connection-head"><h3>Jellyfin library</h3><span class="connection-pill" data-tone="unknown">Checking…</span></div>
-            <p class="connection-desc">Lets Nodie find films, programmes and music in your library.</p>
-            <p class="connection-line" role="status"></p>
-            <p class="connection-how">How to set up: see <code>README.md</code> in Nodie's folder.</p>
-        </li>
-        <li class="connection" data-connection="home-assistant">
-            <div class="connection-head"><h3>Home Assistant</h3><span class="connection-pill" data-tone="unknown">Checking…</span></div>
-            <p class="connection-desc">Lets Nodie check and switch your lights and devices.</p>
-            <p class="connection-line" role="status"></p>
-            <p class="connection-how">How to set up: see <code>docs/HOME-ASSISTANT.adoc</code> in Nodie's folder.</p>
-        </li>
-        <li class="connection" data-connection="weather">
-            <div class="connection-head"><h3>Met Office weather</h3><span class="connection-pill" data-tone="unknown">Checking…</span></div>
-            <p class="connection-desc">The forecast for where you live.</p>
-            <p class="connection-line" role="status"></p>
-            <p class="connection-how">How to set up: see <code>docs/WEATHER.adoc</code> in Nodie's folder.</p>
-        </li>
-        <li class="connection" data-connection="sofa">
-            <div class="connection-head"><h3>Sofa Launcher</h3><span class="connection-pill" data-tone="unknown">Checking…</span></div>
-            <p class="connection-desc">Lets Nodie change what is on the TV, and answer the remote’s microphone button.</p>
-            <p class="connection-line" role="status"></p>
-            <p class="connection-how">How to set up: see <code>docs/SOFA-SCREEN.adoc</code> in Nodie's folder.</p>
-        </li>
-        <li class="connection" data-connection="server-health">
-            <div class="connection-head"><h3>Server health</h3><span class="connection-pill" data-tone="unknown">Checking…</span></div>
-            <p class="connection-desc">Lets Nodie tell you how the server is doing: disks, backups and problems.</p>
-            <p class="connection-line" role="status"></p>
-            <p class="connection-how">How to set up: see <code>docs/SOLUTION_DESIGN.adoc</code> in Nodie's folder.</p>
-        </li>
-        <li class="connection" data-connection="bitcoin">
-            <div class="connection-head"><h3>Bitcoin Core</h3><span class="connection-pill" data-tone="unknown">Checking…</span></div>
-            <p class="connection-desc">Lets Nodie tell you how your Bitcoin node is doing. Read only: it can never send or spend.</p>
-            <p class="connection-line" role="status"></p>
-            <p class="connection-how">How to set up: see <code>docs/CONNECTIONS.adoc</code> in Nodie's folder.</p>
-        </li>
-        <li class="connection" data-connection="lnd">
-            <div class="connection-head"><h3>Lightning (LND)</h3><span class="connection-pill" data-tone="unknown">Checking…</span></div>
-            <p class="connection-desc">Lets Nodie tell you about your Lightning channels and balances. Read only: it can never pay or create invoices.</p>
-            <p class="connection-line" role="status"></p>
-            <p class="connection-how">How to set up: see <code>docs/CONNECTIONS.adoc</code> in Nodie's folder.</p>
-        </li>
-        <li class="connection" data-connection="media-announcements">
-            <div class="connection-head"><h3>New episodes and films</h3><span class="connection-pill" data-tone="unknown">Checking…</span></div>
-            <p class="connection-desc">Sonarr and Radarr tell Nodie when something new arrives, so she can say so.</p>
-            <p class="connection-line" role="status"></p>
-            <p class="connection-how">How to set up: see “New episodes and films” in <code>docs/INSTALLATION.adoc</code> in Nodie's folder.</p>
-        </li>
-        <li class="connection" data-connection="youtube">
-            <div class="connection-head"><h3>New YouTube videos</h3><span class="connection-pill" data-tone="unknown">Checking…</span></div>
-            <p class="connection-desc">Nodie checks the channels you follow and tells you about new videos.</p>
-            <p class="connection-line" role="status"></p>
-            <p class="connection-how">How to set up: see “New YouTube videos” in <code>docs/INSTALLATION.adoc</code> in Nodie's folder.</p>
-        </li>
         </ul>
     </div>
 
@@ -311,6 +259,21 @@
                 <p>What you call her.</p>
             </div>
             <input type="text" id="assistantName" placeholder="Nod.ie">
+        </div>
+    </div>
+
+    <div class="section" id="sec-thinking" data-tv-name="Thinking" data-tv-group="advanced">
+        <h2>Thinking</h2>
+        <div class="setting-row">
+            <div class="setting-label">
+                <h3><label for="thinkMode">Think before answering</label></h3>
+                <p>Thinking first helps Nodie choose the right thing to do, like switching a light or looking up what she remembers, but she takes a few seconds longer to reply. Automatic thinks only when a request needs it.</p>
+            </div>
+            <select id="thinkMode" data-title="Think before answering">
+                <option value="never">Never (quickest replies)</option>
+                <option value="auto">Automatic (when a request needs it)</option>
+                <option value="always">Always (a few seconds slower)</option>
+            </select>
         </div>
     </div>
 

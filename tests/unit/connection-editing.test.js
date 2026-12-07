@@ -1,3 +1,5 @@
+// Unit-test fakes for the kit's transport are honoured only once this test module is loaded.
+require('../../unmute-service/kit/testing.cjs');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -192,7 +194,7 @@ test('status: a connection saved but not yet sent reads Needs fixing; a saved no
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nodie-status-'));
     fs.mkdirSync(path.join(dir, 'generated'));
     fs.writeFileSync(path.join(dir, 'generated/mcp.json'), JSON.stringify({ mcpServers: { homeassistant: {} } }));
-    const base = { mcpFile: () => path.join(dir, 'generated/mcp.json'), homeAssistantFile: path.join(dir, 'none.json'), nodeStatusFile: path.join(dir, 'none.json'), timeoutMs: 200 };
+    const base = { mcpFile: () => path.join(dir, 'generated/mcp.json'), configDir: path.join(dir, 'none'), nodeStatusFile: path.join(dir, 'none.json'), timeoutMs: 200 };
     let status = await createConnections({ ...base, saved: id => id === 'home-assistant', pendingApply: () => true }).status();
     assert.deepEqual(status.items.find(i => i.id === 'home-assistant'), { id: 'home-assistant', state: 'needs-fixing', place: 'server', detail: 'not-applied' });
     status = await createConnections({ ...base, saved: id => id === 'home-assistant', pendingApply: () => false }).status();
@@ -200,7 +202,7 @@ test('status: a connection saved but not yet sent reads Needs fixing; a saved no
     status = await createConnections({ ...base, saved: id => id === 'bitcoin' || id === 'lnd', check: async id => { if (id === 'lnd') { const e = new Error('x'); e.code = 'not-read-only'; throw e; } } }).status();
     assert.deepEqual(status.items.find(i => i.id === 'bitcoin'), { id: 'bitcoin', state: 'connected', detail: 'live' });
     assert.deepEqual(status.items.find(i => i.id === 'lnd'), { id: 'lnd', state: 'needs-fixing', detail: 'not-read-only' });
-    assert.equal(copy.connectionStatus({ id: 'bitcoin', state: 'connected', detail: 'live' }).label, 'Connected');
+    assert.equal(copy.connectionStatus({ id: 'bitcoin', state: 'connected', detail: 'live' }, require('../../unmute-service/connections/bitcoin.cjs').copy).label, 'Connected');
 });
 
 test('node snapshot uses saved read-only clients instead of docker', async () => {
@@ -329,8 +331,10 @@ test('result codes: only known ones reach the page; a locked keyring is reported
 
 test('pinned fetch: connects to the checked addresses only, refuses redirects, caps the body and has a deadline', async () => {
     const { pinnedFetch } = require('../../lib/pinned-fetch');
+    const { checkedEndpoint } = require('../../unmute-service/kit/hosts.cjs');
+    const { seams } = require('../../unmute-service/kit/testing.cjs');
     const { EventEmitter } = require('node:events');
-    const lookup = () => {};
+    const checked = await checkedEndpoint('http://homeassistant.local:8123', { lookup: async () => [{ address: '192.168.1.20', family: 4 }] });
     let options;
     const reply = (status, chunks) => (url, opts, onResponse) => {
         options = opts;
@@ -338,13 +342,18 @@ test('pinned fetch: connects to the checked addresses only, refuses redirects, c
         req.end = () => setImmediate(() => { const res = new EventEmitter(); res.statusCode = status; onResponse(res); for (const c of chunks) res.emit('data', Buffer.from(c)); res.emit('end'); });
         return req;
     };
-    const ok = await pinnedFetch(lookup, { requestImpl: reply(200, ['{"a":1}']) })('http://homeassistant.local:8123/api/', { headers: { A: 'b' } });
-    assert.equal(options.lookup, lookup);
+    const ok = await pinnedFetch(checked, seams({ requestImpl: reply(200, ['{"a":1}']) }))('http://homeassistant.local:8123/api/', { headers: { A: 'b' } });
+    assert.equal(options.lookup, checked.lookup);
     assert.equal(ok.status, 200); assert.equal(await ok.text(), '{"a":1}');
-    await assert.rejects(pinnedFetch(lookup, { requestImpl: reply(302, []) })('http://x/'), /RedirectError/);
-    await assert.rejects(pinnedFetch(lookup, { requestImpl: reply(200, ['x'.repeat(10)]), maxBytes: 5 })('http://x/'), /TooLarge/);
+    const url = 'http://homeassistant.local:8123/x';
+    await assert.rejects(pinnedFetch(checked, seams({ requestImpl: reply(302, []) }))(url), /RedirectError/);
+    await assert.rejects(pinnedFetch(checked, { maxBytes: 5, ...seams({ requestImpl: reply(200, ['x'.repeat(10)]) }) })(url), /TooLarge/);
     const hang = () => { const req = new EventEmitter(); req.end = () => {}; req.destroy = () => {}; return req; };
-    await assert.rejects(pinnedFetch(lookup, { requestImpl: hang, timeoutMs: 30 })('http://x/'), /TimeoutError/);
+    await assert.rejects(pinnedFetch(checked, { timeoutMs: 30, ...seams({ requestImpl: hang }) })(url), /TimeoutError/);
+    // Only the kit's own check result counts, and only for the host it checked.
+    await assert.rejects(pinnedFetch(checked, seams({ requestImpl: reply(200, ['{}']) }))('http://other.local:8123/'), /bad-check/);
+    assert.throws(() => pinnedFetch(() => {}), /bad-check/);
+    assert.throws(() => pinnedFetch(null), /bad-check/);
 });
 
 test('Send with a keyring that can no longer open a saved key: says locked, and leaves the file alone', async () => {

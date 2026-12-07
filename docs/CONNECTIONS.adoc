@@ -57,11 +57,14 @@ connection keeps its own form in the Memory row.
 * *A saved secret stays with its address.* A blank secret field reuses the saved one only while
   the address has the same scheme, host and port; change any of them and the key or password must
   be entered again, so a saved key is never sent somewhere new (Test and Save alike).
-* *Addresses* must be on this computer or the home network (the same rule as the AI services,
-  `lib/ai-endpoints.js`). Set `NODIE_ALLOW_REMOTE_CONNECTIONS=1` to allow others; Settings then
-  warns that the address is outside the home network. Each call connects only to the addresses
-  that check approved (the DNS pinning of `lib/doorbell.js` `checkedEndpoint`), never follows a
-  redirect, reads a bounded reply and has one overall deadline.
+* *Addresses* must be on this computer or the home network. A name is looked up and allowed when
+  every address it resolves to is private, so LAN names such as `nas.lan` or `ha.home.arpa` need
+  no setting. Set `NODIE_ALLOW_REMOTE_CONNECTIONS=1` to allow others (`NODIE_ALLOW_REMOTE_AI=1`
+  also counts); Settings then warns that the address is outside the home network. The same switch
+  applies to the saved connection in local voice and in the voice service, so a connection that
+  passes Test is not refused later. Each call connects only to the addresses that check approved
+  (the integration kit's `checkedEndpoint` and `pinnedFetch`), never follows a redirect, reads a
+  bounded reply and has one overall deadline.
 * *Settings with no field in the form* are kept: Home Assistant's `exclude` list and `music`
   players, and the weather's `timeZone`, `cacheMinutes` and `dailyCallLimit`, are taken from the
   private setup file (`~/.config/nodie/home-assistant.json`, `weather.json`) and saved with the
@@ -127,9 +130,11 @@ local voice, and `node-status.json` for the voice service) instead of `docker ex
 
 === Adding a connection type
 
-Each type is one entry in `CONNECTION_TYPES` (`lib/connections.js`): `id`, `name`, `description`,
-`doc`, `fields` (`address`, `text`, `secret` or `certificate`) and a read-only `probe` that
-returns `{ state, detail?, place?, minutes? }` from the fixed lists. An editable type sets
-`editable: true` and adds a kind to `lib/connection-kinds.js` (`fields`, `normalise`, a read-only
-`test`, and `mcpServer` if the voice service runs it as a tool). Add a matching
-`data-connection` row to `settings.html`; `tests/unit/connections.test.js` checks the two agree.
+Each type is one manifest in `unmute-service/connections/<id>.cjs` plus one line in its
+`index.cjs` (see "Registering it" in the integrations chapter). `CONNECTION_TYPES`
+(`lib/connections.js`) and `KINDS` (`lib/connection-kinds.js`) are views of the manifests. A manifest
+has `id`, `name`, `description`, `doc`, `fields` (`address`, `text`, `secret` or `certificate`) and
+a `status` naming one of the read-only probes in `lib/connections.js`, which return
+`{ state, detail?, place?, minutes? }` from the fixed lists. An editable type adds a `settings`
+section (`normalise`, a read-only `test`) and, if the voice service runs it as a tool,
+`bridge.serverEntry`. Add a matching `data-connection` row to `settings.html`; `tests/unit/connections.test.js` checks the two agree.
