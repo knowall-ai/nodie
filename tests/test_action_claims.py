@@ -4,6 +4,8 @@ call or after a tool result is kept, ordinary chat streams untouched) and the ge
 import asyncio
 import importlib.util
 import json
+import random
+import re
 import shutil
 import subprocess
 import sys
@@ -48,6 +50,28 @@ def said(items, **options):
     return ''.join(x for x in filtered(items, **options) if isinstance(x, str))
 
 
+def chunkings(text):
+    """The same reply chunked every way a model might stream it: whole, word by word, character by character,
+    and random splits (fixed seeds, so a failure repeats)."""
+    yield 'whole', [text]
+    yield 'words', re.findall(r'\S+\s*|\s+', text)
+    yield 'chars', list(text)
+    for seed in range(20):
+        rng = random.Random(seed)
+        cuts = sorted(rng.sample(range(1, len(text)), min(len(text) - 1, rng.randint(1, 12)))) if len(text) > 1 else []
+        yield f'random-{seed}', [text[a:b] for a, b in zip([0] + cuts, cuts + [len(text)])]
+
+
+def stream_replies():
+    """Every corpus reply, alone and around safe sentences, as the stream would see them."""
+    replies = CORPUS['claims'] + CORPUS['notClaims'] + [reply for _, reply in CORPUS['pairs']]
+    for reply in replies:
+        yield reply
+        yield 'The forecast is sunny. ' + reply
+        yield 'Sure. ' + reply + ' Anything else?'
+        yield 'Good question, honestly. The match starts at eight. ' + reply + ' It should be a good one.'
+
+
 class CorpusTests(unittest.TestCase):
     def test_shared_corpus(self):
         for text in CORPUS['claims']:
@@ -60,6 +84,18 @@ class CorpusTests(unittest.TestCase):
             self.assertFalse(claims.looks_like_request(text), text)
         self.assertFalse(claims.claims_action(claims.NOT_DONE))
         self.assertFalse(claims.claims_action(claims.CANT_YET))
+
+    def test_safe_sentences_before_a_claim_in_the_same_chunk_are_kept(self):
+        self.assertEqual(said(['The forecast is sunny. Opening YouTube now. '], tools=TOOLS), 'The forecast is sunny. ' + claims.NOT_DONE)
+        self.assertEqual(said(['The forecast is sunny. Opening YouTube now. '], tools=None), 'The forecast is sunny. ' + claims.CANT_YET)
+
+    def test_output_does_not_depend_on_chunking(self):
+        for reply in stream_replies():
+            for tools in (TOOLS, None):
+                whole = said([reply], tools=tools)
+                for name, chunks in chunkings(reply):
+                    self.assertEqual(''.join(chunks), reply)
+                    self.assertEqual(said(chunks, tools=tools), whole, f'{name}: {reply!r}')
 
     def test_every_claim_verb_is_a_request_verb_and_pairs_are_caught(self):
         for verb in claims.VERBS + claims.PARTICLE_VERBS + claims.SETTING_VERBS:

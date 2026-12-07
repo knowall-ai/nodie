@@ -193,10 +193,14 @@ async def honest_stream(stream, follow_up=False, tools=None, requested=True):
                 claimed = True
             elif not _ack_only(pending[checked:]):
                 safe = len(pending)
-        if not claimed and safe:
-            spoken = pending[:safe]
-            yield spoken
-            pending, checked, chunks = pending[safe:], 0, 0
+        # Release the safe sentences that came before, even when a claim follows in the same chunk
+        # ("The forecast is sunny. Opening YouTube now."): the output must not depend on how the text was chunked.
+        if safe:
+            spoken += pending[:safe]
+            yield pending[:safe]
+            pending, checked = pending[safe:], checked - safe
+            if not claimed:
+                chunks = 0
     if not claimed and pending[checked:].strip() and sentence_claims(pending[checked:]):
         claimed = True
     if claimed:
