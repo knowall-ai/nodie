@@ -94,6 +94,7 @@ function start() {
     }
     handle('window-action', value => windowMode.action(value));
     handle('get-config', config);
+    handle('app-version', () => app.getVersion());
     handle('open-settings', section => { showSettings(section ?? null); return { status: 'opened' }; });
     // Both full-screen modes get the remote-friendly settings layout; only --tv follows Sofa's look.
     handle('settings-presentation', () => ({ layout: launchMode === 'compact' ? 'desktop' : 'tv', panel: launchMode !== 'compact', sofa: launchMode === 'tv' ? sofaAppearance : null }), true);

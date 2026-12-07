@@ -409,3 +409,10 @@ body.fullscreen #debug-clear:focus {
     box-shadow:0 0 0 11px var(--focus-halo), 0 0 32px 12px var(--focus-glow);
 }
 body.fullscreen #debug-stream:focus { outline:4px solid #fff; outline-offset:-4px; box-shadow:inset 0 0 0 10px var(--focus-halo); font-size:15px; }
+
+/* Subtle version number, bottom right, full-screen (TV) layout only, like Sofa's footer. */
+#app-version { display: none; }
+body.fullscreen #app-version:not([hidden]) {
+    display: block; position: fixed; right: 1.6vw; bottom: 1.4vw; z-index: 5; pointer-events: none;
+    font: 500 max(11px, .62vw)/1 system-ui, sans-serif; color: #fff; opacity: .35; letter-spacing: .02em;
+}

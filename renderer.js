@@ -618,6 +618,8 @@ Streaming voice trial: the speech transport is Unmute with Qwen. The current loc
         } catch (error) { this.showNotification(error.message, 'error'); }
         if (window.nodie) {
             window.nodie.onToggleMute(() => this.toggleMute());
+            // A subtle version number, bottom right on the full-screen (TV) layout.
+            window.nodie.appVersion?.().then(version => { const label = document.getElementById('app-version'); if (label && typeof version === 'string' && /^[0-9][0-9A-Za-z.+-]{0,30}$/.test(version)) { label.textContent = `Nod.ie v${version}`; label.hidden = false; } }).catch(() => {});
             window.nodie.onQuit(() => this.cleanup());
             window.nodie.onConfigChanged(config => {
                 window.CONFIG = window.NodieConfig = config;
