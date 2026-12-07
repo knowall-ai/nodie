@@ -255,8 +255,9 @@ test('a doorbell within 5 s of a parcel is not lost; a refused one claims no key
     h.watcher.start(); await until(() => ha.subId);
     ha.trigger(PARCEL, 'off', 'on'); await until(() => announcements.queue.length === 1);
     now += 2000; ha.trigger(BELL, 'a', 'b'); await until(() => announcements.queue.length === 2);
-    assert.deepEqual(announcements.queue.map(i => i.text), ['A parcel has been delivered', "Someone's at the front door"]);
-    // Refused (queue full of five): neither the key nor the cooldown is spent.
+    // Urgent goes ahead of the parcel that was already waiting.
+    assert.deepEqual(announcements.queue.map(i => i.text), ["Someone's at the front door", 'A parcel has been delivered']);
+    // Refused (already MAX_URGENT urgent ones waiting): neither the key nor the cooldown is spent.
     const full = new Announcements({ enabled: () => true, synthesize: async () => Buffer.alloc(0), now: () => now });
     for (let i = 0; i < 5; i++) { full.offer('filler ' + i, { urgent: true }); }
     const dedupe = new DoorDedupe({ now: () => now }), a2 = createDoorAnnouncer(full, dedupe);

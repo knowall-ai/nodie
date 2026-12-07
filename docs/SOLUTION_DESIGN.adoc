@@ -154,8 +154,13 @@ deadlines and the first carries a fixed "While you were away:" lead-in when more
 one was held through a real absence (`ABSENT_MS`, 3 s, timed from `presenceGate.onChange`
 via `presenceChanged()`, so a flap does not count). Each handed-over item carries an id;
 on `away` the page gives back one it holds unplayed (`away`, held again) or cuts off
-mid-sentence (`interrupted`, held again once). Put-back items go to the front and the
-five-item cap still holds by dropping the newest. A desktop-only output player polls
+mid-sentence (`interrupted`, held again once). Put-back items go to the front (an ordinary
+one behind any urgent ones) and the five-item cap still holds by dropping the newest ordinary
+one. Urgent offers (doorbell, Frigate person at the door) skip the admission limit, are
+inserted after the urgent ones already waiting and, when the queue is full, evict the oldest
+ordinary item (`evicted`) instead of being refused; at most `MAX_URGENT` (3) urgent items wait,
+so urgent never evicts urgent. Because urgent items lead the queue, the away pop-up drain offers
+them first, within the same sliding-window budget. A desktop-only output player polls
 availability (doing nothing while the page's presence is away),
 claims only between conversation utterances, and rechecks busy/expiry/settings after
 synthesis. Playback starts are also spaced by at least five seconds so deferral cannot
