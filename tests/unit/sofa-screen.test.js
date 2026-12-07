@@ -1465,9 +1465,15 @@ test('local mode: camera picture-in-picture is a fast path with no model call; o
         const sent = sofa.requests.filter(r => r.cmd !== 'list').length;
         assert.equal(await screen.cameraCommand('cot'), null);
         assert.equal(sofa.requests.filter(r => r.cmd !== 'list').length, sent);
-        // A direct answer still picks one.
-        await screen.cameraCommand('Nodie, put the camera in the corner');
+        // A direct answer still picks one, even after her own question echoes back through the mic.
+        const question = await screen.cameraCommand('Nodie, put the camera in the corner');
+        assert.equal(await screen.cameraCommand(question.say), null);
         assert.equal((await screen.cameraCommand('the cot')).say, 'Cot camera on.');
+        // An app in the corner is not "the camera": cameras are resolved (here, asked about) instead of reusing it.
+        pip = { base: 'netflix', inset: 'youtube', focused: 'base' };
+        const before = sofa.requests.filter(r => r.cmd === 'pip').length;
+        assert.equal((await screen.cameraCommand('Nodie, show the camera in the corner')).status, 'ambiguous');
+        assert.equal(sofa.requests.filter(r => r.cmd === 'pip').length, before);
         assert.match(sofaTool.function.description, /can I see the baby/);
     } finally { await sofa.close(); }
 });
