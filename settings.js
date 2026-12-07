@@ -555,6 +555,7 @@ function renderPeopleRows(rows) {
         const details = make('span', { className: 'person-details' }, tick('Face', row.face), tick('Voice', row.voice));
         if (row.type !== 'person') details.append(make('span', { className: 'person-unmatched', textContent: 'Not matched yet' }));
         if (memories) details.append(make('span', { className: 'person-memories', textContent: memories }));
+        if (row.money) details.append(make('span', { className: 'person-money', textContent: 'Can hear money' }));
         const button = make('button', { type: 'button', className: `person-row${row.type === 'person' ? '' : ' unmatched'}` }, make('span', { className: 'person-name', textContent: row.name || 'Someone new' }), details);
         button.setAttribute('aria-label', copy.personSummary(row));
         button.dataset.id = row.id;
@@ -586,6 +587,11 @@ function personActions(row, button) {
     if (row.memory && !tvLayout()) actions.push(['See what Nodie remembers', () => showMemories(row)]);
     // Choosing a memory lists memory names: desktop only (the TV gets none from main.js either).
     if (!tvLayout() && links.memoryAvailable && links.memories.length) actions.push([row.memory ? 'Change linked memories' : 'Link to memories', () => linkMemory(row)]);
+    // "Can hear money": Lightning node amounts when their voice is recognised (docs/LIGHTNING.adoc).
+    // Desktop only: on the TV, a shared screen, a guest with the remote could allow themselves.
+    if (!tvLayout() && row.voice) actions.push([row.money ? 'Stop sharing money with them' : 'Let them hear money', async () => {
+        if (row.money || await ui.confirm(`Let ${row.name} hear money? When Nodie recognises only ${row.name}'s voice she'll tell them your Lightning node's balances and payments. Voice recognition isn't proof of who's speaking.`, 'Let them hear it', 'Cancel')) peopleChange(row.id, () => api.personMoney(row.id, !row.money), row.money ? 'Money not shared' : 'Can hear money');
+    }]);
     if (row.face && row.voice) actions.push(['Separate face and voice', async () => {
         if (await ui.confirm(`Separate ${row.name}'s face and voice? Nodie keeps both, but treats them as two people.`, 'Separate', 'Keep together')) peopleChange(null, () => api.removePerson(row.id), 'Separated');
     }]);

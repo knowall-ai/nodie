@@ -62,7 +62,8 @@ function start() {
     const voiceConfig = (key, fallback = null) => key === 'THINK_MODE' ? config().THINK_MODE : key === 'LOCAL_LLM_MODEL' ? env.getConfig(key) || env.LLM_MODEL || fallback : env.getConfig(key, fallback);
     // What every connection's local skill is built from (its manifest's local.create): the same
     // configuration, saved connections and remote switches as Settings and the bridges.
-    const connectionContext = { config: voiceConfig, getConfig: env.getConfig, logger, saved: savedConfig, allowRemote: remoteConnections, allowRemoteAi: () => require('./lib/ai-endpoints').allowRemoteAi(env.getConfig) };
+    // people(): the person links (Settings → People), read when a skill asks who may hear money (lib/lightning.js).
+    const connectionContext = { config: voiceConfig, getConfig: env.getConfig, logger, saved: savedConfig, allowRemote: remoteConnections, allowRemoteAi: () => require('./lib/ai-endpoints').allowRemoteAi(env.getConfig), people: () => people.read() };
     // System volume by voice (lib/volume.js, docs/VOLUME.adoc): wpctl, else pactl, on the default sink.
     // VOLUME_MAX caps what she sets (default 100); VOLUME_STEP is the default up/down step (default 5).
     const volume = new (require('./lib/volume').Volume)({ logger, max: () => env.getConfig('VOLUME_MAX'), step: () => env.getConfig('VOLUME_STEP') });
@@ -559,7 +560,7 @@ function start() {
     };
     handle('voice-turn', presenceGate.guard('voice-turn', OFF_SCREEN.voiceTurn, async audio => {
         // While the enrolment guide is open, speech is only read as a name: no model turn, no history.
-        try { return await voice.converse(audio, { transcribeOnly: Boolean(enrolment.session) }); }
+        try { return await voice.converse(audio, { transcribeOnly: Boolean(enrolment.session), desktop: launchMode === 'compact' }); }
         catch (error) { return { failure: require('./lib/voice-error').publicError(error) }; }
     }));
     handle('transcript-session', async () => ({ epoch: (await historyStore.load()).epoch }));
@@ -597,6 +598,9 @@ function start() {
         return people.save({...choice,memory}, {faces:f.profiles,voices:v.profiles});
     }),true);
     handle('person-remove',id=>people.remove(id),true);
+    // "Can hear money" (lightning amounts by voice): desktop only. The TV is a shared screen, so a guest
+    // holding the remote could otherwise allow themselves.
+    handle('person-money',(id,on)=>identityChange(()=>{if(launchMode!=='compact')throw Error('Only on the desktop');if(typeof on!=='boolean')throw Error('Invalid choice');return people.setMoney(id,on);}),true);
     // Settings → People: rename someone everywhere (their face, voice and the link), or forget them.
     const personEdits=require('./lib/person-edits');
     const personStores=()=>({faces:faces.store,voices:speakerRecognition.store,people,unlink:unlinkPeople,record:event=>recorder.record(event)});

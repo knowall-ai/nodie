@@ -10,6 +10,7 @@ contextBridge.exposeInMainWorld('nodie', {
     savePerson:choice=>ipcRenderer.invoke('person-save',choice),
     removePerson:id=>ipcRenderer.invoke('person-remove',id),
     renamePerson:(id,name)=>ipcRenderer.invoke('person-rename',id,name),
+    personMoney:(id,on)=>ipcRenderer.invoke('person-money',id,on),
     forgetPerson:id=>ipcRenderer.invoke('person-forget',id),
     memoryPersonCounts:()=>ipcRenderer.invoke('memory-person-counts'),
     memoryOverview:refresh=>ipcRenderer.invoke('memory-overview',refresh===true),

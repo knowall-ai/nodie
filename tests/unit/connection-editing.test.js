@@ -46,16 +46,47 @@ test('macaroon permissions come from the macaroon itself: readonly accepted, adm
     for (const bad of ['', 'zz', 'deadbeef', Buffer.from('readonly.macaroon').toString('hex')]) assert.throws(() => nodes.macaroonPermissions(bad), /bad-macaroon/);
 });
 
+/** A private folder with a macaroon file (binary, as LND writes it) and a certificate file. */
+function lndFiles(mac = READONLY, cert = CERT) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nodie-lnd-'));
+    fs.writeFileSync(path.join(dir, 'nodie.macaroon'), Buffer.from(mac, 'hex'), { mode: 0o600 });
+    fs.writeFileSync(path.join(dir, 'tls.cert'), cert);
+    return { dir, macaroonPath: path.join(dir, 'nodie.macaroon'), certificatePath: path.join(dir, 'tls.cert') };
+}
+
 test('LND kind refuses a non-read-only macaroon before any network call, whatever it is called', async () => {
     let calls = 0;
     const store = new ConnectionStore({ store: memoryStore(), safeStorage: safeStorage(), lookup: lanLookup, request: () => { calls++; throw new Error('no'); } });
     for (const mac of [ADMIN, INVOICE]) {
-        assert.deepEqual(await store.save('lnd', { url: 'https://192.168.1.10:8080', macaroon: mac, certificate: CERT }), { code: 'not-read-only' });
-        assert.deepEqual(await store.test('lnd', { url: 'https://192.168.1.10:8080', macaroon: mac, certificate: CERT }), { code: 'not-read-only' });
+        const { dir, macaroonPath, certificatePath } = lndFiles(mac);
+        assert.deepEqual(await store.save('lnd', { url: 'https://192.168.1.10:8080', macaroonPath, certificatePath }), { code: 'not-read-only' });
+        assert.deepEqual(await store.test('lnd', { url: 'https://192.168.1.10:8080', macaroonPath, certificatePath }), { code: 'not-read-only' });
+        fs.rmSync(dir, { recursive: true, force: true });
     }
     assert.equal(calls, 0);
     assert.equal(store.saved('lnd'), false);
     assert.throws(() => nodes.lndClient({ url: 'https://x:8080', macaroon: ADMIN, certificate: CERT }), /not-read-only/);
+});
+
+test('LND kind keeps only the address and the two paths; the macaroon and certificate are never stored', async () => {
+    const { dir, macaroonPath, certificatePath } = lndFiles();
+    const data = memoryStore();
+    const request = (url, options, onResponse) => {
+        const { EventEmitter } = require('node:events');
+        const req = new EventEmitter(); req.end = () => { const res = new EventEmitter(); res.statusCode = 200; onResponse(res); res.emit('data', Buffer.from('{"alias":"node-alias-here","version":"0.18.0"}')); res.emit('end'); }; req.destroy = () => {};
+        return req;
+    };
+    const store = new ConnectionStore({ store: data, safeStorage: safeStorage(), lookup: async () => [{ address: '127.0.0.1' }], request });
+    assert.equal((await store.save('lnd', { url: '', macaroonPath, certificatePath })).code, 'saved');
+    const saved = JSON.stringify(data.data);
+    assert.doesNotMatch(saved, new RegExp(READONLY, 'i'));
+    assert.doesNotMatch(saved, /BEGIN CERTIFICATE|node-alias-here/);
+    assert.deepEqual(store.config('lnd'), { url: 'https://127.0.0.1:8080', macaroonPath, certificatePath });
+    assert.deepEqual(await store.test('lnd', { url: '', macaroonPath: 'relative/path.macaroon', certificatePath }), { code: 'macaroon-file' });
+    assert.deepEqual(await store.test('lnd', { url: '', macaroonPath: path.join(dir, 'missing'), certificatePath }), { code: 'macaroon-file' });
+    assert.deepEqual(await store.test('lnd', { url: '', macaroonPath, certificatePath: path.join(dir, 'missing') }), { code: 'certificate-file' });
+    assert.deepEqual(await store.test('lnd', { url: 'http://127.0.0.1:8080', macaroonPath, certificatePath }), { code: 'invalid' }, 'https only');
+    fs.rmSync(dir, { recursive: true, force: true });
 });
 
 test('LND client: only read paths, macaroon header, TLS pinned to the node certificate', async () => {
@@ -68,7 +99,9 @@ test('LND client: only read paths, macaroon header, TLS pinned to the node certi
     };
     const client = nodes.lndClient({ url: 'https://192.168.1.10:8080', macaroon: READONLY, certificate: CERT }, { request });
     assert.equal((await client.get('/v1/getinfo')).version, '0.18.0');
-    await assert.rejects(client.get('/v1/invoices'), /not-allowed/);
+    await assert.rejects(client.get('/v2/router/send'), /not-allowed/);
+    await assert.rejects(client.get('/v1/payments', { amt: '1' }), /not-allowed/, 'unknown query keys are refused');
+    await assert.rejects(client.get('/v1/payments', { index_offset: '1&x=2' }), /not-allowed/, 'free-form values are refused');
     assert.equal(seen.length, 1);
     assert.equal(seen[0].options.ca, CERT);
     assert.equal(seen[0].options.method, 'GET');

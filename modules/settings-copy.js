@@ -384,7 +384,7 @@
             if (!faceIds.length && !voiceIds.length) continue;
             const seen = [...faceIds.map(id => faceById.get(id)), ...voiceIds.map(id => voiceById.get(id))].map(p => p.lastSeen || 0);
             const memories = Number.isSafeInteger(counts?.[person.id]) && counts[person.id] >= 0 ? counts[person.id] : null;
-            rows.push({ type: 'person', id: person.id, name: person.name, face: faceIds.length > 0, voice: voiceIds.length > 0, faceIds, voiceIds, memory: person.memory || null, memories: person.memory ? memories : null, lastSeen: Math.max(...seen) });
+            rows.push({ type: 'person', id: person.id, name: person.name, face: faceIds.length > 0, voice: voiceIds.length > 0, faceIds, voiceIds, memory: person.memory || null, memories: person.memory ? memories : null, money: person.money === true, lastSeen: Math.max(...seen) });
         }
         const loose = (profiles, type) => profiles.filter(p => !linked.has(p.id)).map(p => ({ type, id: p.id, name: p.name || null, face: type === 'face', voice: type === 'voice', faceIds: type === 'face' ? [p.id] : [], voiceIds: type === 'voice' ? [p.id] : [], memory: null, memories: null, lastSeen: p.lastSeen || 0 }));
         // Named people first, alphabetically; then what is not matched yet, most recent first.
@@ -398,7 +398,7 @@
         if (row.type !== 'person') return `${row.name || 'Someone new'}: ${row.type} only, not matched to anyone yet`;
         const has = row.face && row.voice ? 'face and voice learned' : row.face ? 'face learned, no voice yet' : 'voice learned, no face yet';
         const memories = memoryCount(row);
-        return `${row.name}: ${has}${memories ? `, ${memories}` : ''}`;
+        return `${row.name}: ${has}${memories ? `, ${memories}` : ''}${row.money ? ', can hear money' : ''}`;
     }
     /** The line under the switch: what is on, in words. */
     function peopleStatus({ faces, voices } = {}) {

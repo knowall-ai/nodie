@@ -1,0 +1,382 @@
+// Lightning node summary (lib/lightning.js) against a fake LND REST server: a real HTTPS server on
+// 127.0.0.1 with a throwaway self-signed certificate, so TLS pinning, paging and the read-only
+// client are exercised end to end. Skipped where openssl is not available.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const https = require('node:https');
+const { execFileSync } = require('node:child_process');
+const nodes = require('../../lib/node-connections');
+const lightning = require('../../lib/lightning');
+const { PersonRegistry } = require('../../lib/person-registry');
+
+/* ---- A v2 macaroon whose identifier lists the permissions (as in connection-editing.test.js) ---- */
+const varint = n => { const out = []; do { let b = n & 0x7f; n >>>= 7; if (n) b |= 0x80; out.push(b); } while (n); return Buffer.from(out); };
+const field = (number, bytes) => Buffer.concat([varint((number << 3) | 2), varint(bytes.length), bytes]);
+const op = (entity, actions) => field(3, Buffer.concat([field(1, Buffer.from(entity)), ...actions.map(a => field(2, Buffer.from(a)))]));
+function macaroon(permissions) {
+    const id = Buffer.concat([Buffer.from([3]), field(1, Buffer.alloc(24, 1)), field(2, Buffer.from('0')), ...Object.entries(permissions).map(([entity, actions]) => op(entity, actions))]);
+    return Buffer.concat([Buffer.from([2]), varint(1), varint(3), Buffer.from('lnd'), varint(2), varint(id.length), id, Buffer.from([0]), Buffer.from([0]), varint(6), varint(32), Buffer.alloc(32, 7)]);
+}
+// What `lncli bakemacaroon offchain:read onchain:read info:read invoices:read` grants.
+const BAKED = macaroon({ info: ['read'], invoices: ['read'], offchain: ['read'], onchain: ['read'] });
+const ADMIN = macaroon({ offchain: ['read', 'write'], onchain: ['read', 'write'], invoices: ['read', 'write'] });
+
+/* ---- Fixed clock: Wednesday 10 June 2026, 12:00 London (11:00 UTC) ---- */
+const NOW = Date.UTC(2026, 5, 10, 11, 0, 0);
+const TZ = 'Europe/London';
+const sec = ms => Math.floor(ms / 1000);
+const DAY = 86400000;
+const ALIAS = 'private-node-alias', PUBKEY = '02' + 'ab'.repeat(32), HASH = 'cd'.repeat(32), MEMO = 'secret memo text';
+
+/**
+ * Payments: 250 succeeded (1,000 sats + 1 sat fee each) spread over the last 250 days, one a day,
+ * newest today; plus failed and in-flight ones that must never count. Invoices: settled today,
+ * yesterday and in March; one open invoice.
+ */
+function fixtures() {
+    const payments = [];
+    for (let i = 0; i < 250; i++) payments.push({ payment_index: String(payments.length + 1), payment_hash: HASH, value_sat: '1000', fee_sat: '1', status: 'SUCCEEDED', creation_time_ns: String(BigInt(NOW - i * DAY - 60000) * 1_000_000n), payment_request: 'lnbc1' + MEMO, htlcs: [{ route: { hops: [{ pub_key: PUBKEY }] } }] });
+    payments.push({ payment_index: String(payments.length + 1), payment_hash: HASH, value_sat: '999999', fee_sat: '0', status: 'FAILED', creation_time_ns: String(BigInt(NOW - 60000) * 1_000_000n) });
+    payments.push({ payment_index: String(payments.length + 1), payment_hash: HASH, value_sat: '777777', fee_sat: '0', status: 'IN_FLIGHT', creation_time_ns: String(BigInt(NOW - 60000) * 1_000_000n) });
+    payments.sort((a, b) => Number(BigInt(a.creation_time_ns) - BigInt(b.creation_time_ns)));
+    payments.forEach((p, i) => { p.payment_index = String(i + 1); });
+    const invoices = [
+        { memo: MEMO, r_hash: HASH, state: 'SETTLED', amt_paid_sat: '5000', creation_date: String(sec(NOW - 2 * 3600000)), settle_date: String(sec(NOW - 3600000)) },
+        { memo: MEMO, r_hash: HASH, state: 'SETTLED', amt_paid_sat: '700', creation_date: String(sec(NOW - DAY - 3600000)), settle_date: String(sec(NOW - DAY)) },
+        { memo: MEMO, r_hash: HASH, state: 'SETTLED', amt_paid_sat: '300', creation_date: String(sec(Date.UTC(2026, 2, 15))), settle_date: String(sec(Date.UTC(2026, 2, 15, 1))) },
+        { memo: MEMO, r_hash: HASH, state: 'OPEN', amt_paid_sat: '0', creation_date: String(sec(NOW - 600000)), settle_date: '0' }
+    ].sort((a, b) => a.creation_date - b.creation_date).map((inv, i) => ({ ...inv, add_index: String(i + 1) }));
+    return { payments, invoices };
+}
+const CHANNELS = {
+    channels: [
+        { active: true, remote_pubkey: PUBKEY, channel_point: HASH + ':0', capacity: '1000000', local_balance: '600000', remote_balance: '390000' },
+        { active: true, remote_pubkey: PUBKEY, channel_point: HASH + ':1', capacity: '2000000', local_balance: '500000', remote_balance: '1490000' },
+        { active: false, remote_pubkey: PUBKEY, channel_point: HASH + ':2', capacity: '500000', local_balance: '100000', remote_balance: '395000' }
+    ]
+};
+const PENDING = {
+    total_limbo_balance: '250000',
+    pending_open_channels: [{ channel: { remote_node_pub: PUBKEY, channel_point: HASH + ':3', capacity: '300000', local_balance: '290000', remote_balance: '0' } }],
+    waiting_close_channels: [{ channel: { remote_node_pub: PUBKEY, channel_point: HASH + ':4', capacity: '100000', local_balance: '50000', remote_balance: '50000' } }],
+    pending_force_closing_channels: [{ channel: { remote_node_pub: PUBKEY, channel_point: HASH + ':5', capacity: '200000', local_balance: '200000', remote_balance: '0' } }]
+};
+const INFO = { alias: ALIAS, identity_pubkey: PUBKEY, num_peers: 7, synced_to_chain: true, synced_to_graph: false, block_height: 950000, num_active_channels: 2 };
+
+let tls = null;
+try {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nodie-lnd-tls-'));
+    execFileSync('openssl', ['req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes', '-days', '1', '-subj', '/CN=localhost', '-addext', 'subjectAltName=IP:127.0.0.1', '-keyout', path.join(dir, 'key.pem'), '-out', path.join(dir, 'tls.cert')], { stdio: 'ignore' });
+    tls = { dir, key: fs.readFileSync(path.join(dir, 'key.pem')), cert: fs.readFileSync(path.join(dir, 'tls.cert')) };
+} catch { tls = null; }
+const skip = tls ? false : 'openssl is not available to make a test certificate';
+
+/** A fake LND: records every request; honours paging and (optionally) creation_date filters. */
+async function fakeLnd({ honourFilters = true } = {}) {
+    const { payments, invoices } = fixtures();
+    const requests = [];
+    const server = https.createServer({ key: tls.key, cert: tls.cert }, (req, res) => {
+        const url = new URL(req.url, 'https://127.0.0.1');
+        requests.push({ method: req.method, path: url.pathname, query: Object.fromEntries(url.searchParams), macaroon: req.headers['grpc-metadata-macaroon'] });
+        const send = body => { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(body)); };
+        if (req.method !== 'GET') { res.writeHead(405); return res.end(); }
+        if (req.headers['grpc-metadata-macaroon'] !== BAKED.toString('hex')) { res.writeHead(403); return res.end(); }
+        const q = url.searchParams, offset = Number(q.get('index_offset') || 0);
+        const page = (items, index, created, max) => {
+            let list = items.filter(item => Number(item[index]) > offset);
+            if (honourFilters && q.get('creation_date_start')) list = list.filter(item => created(item) >= Number(q.get('creation_date_start')));
+            if (honourFilters && q.get('creation_date_end')) list = list.filter(item => created(item) <= Number(q.get('creation_date_end')));
+            list = list.slice(0, max);
+            return { list, first: list[0]?.[index] || '0', last: list.at(-1)?.[index] || '0' };
+        };
+        switch (url.pathname) {
+            case '/v1/getinfo': return send(INFO);
+            case '/v1/channels': return send(CHANNELS);
+            case '/v1/channels/pending': return send(PENDING);
+            case '/v1/balance/blockchain': return send({ total_balance: '1500000', confirmed_balance: '1400000', unconfirmed_balance: '100000', locked_balance: '0' });
+            case '/v1/balance/channels': return send({ balance: '1200000', local_balance: { sat: '1200000', msat: '1200000000' }, remote_balance: { sat: '2275000', msat: '2275000000' }, pending_open_local_balance: { sat: '290000', msat: '290000000' } });
+            case '/v1/payments': {
+                if (q.get('include_incomplete') !== 'false') return send({ payments: payments.map(p => p), first_index_offset: '1', last_index_offset: String(payments.length) });
+                const { list, first, last } = page(payments, 'payment_index', p => Number(BigInt(p.creation_time_ns) / 1_000_000_000n), Number(q.get('max_payments') || 100));
+                return send({ payments: list.filter(p => p.status !== 'IN_FLIGHT'), first_index_offset: first, last_index_offset: last });
+            }
+            case '/v1/invoices': {
+                const { list, first, last } = page(invoices, 'add_index', inv => Number(inv.creation_date), Number(q.get('num_max_invoices') || 100));
+                return send({ invoices: list, first_index_offset: first, last_index_offset: last });
+            }
+            default: res.writeHead(404); res.end();
+        }
+    });
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nodie-lnd-files-'));
+    fs.writeFileSync(path.join(dir, 'nodie-readonly.macaroon'), BAKED, { mode: 0o600 });
+    fs.writeFileSync(path.join(dir, 'admin.macaroon'), ADMIN, { mode: 0o600 });
+    fs.writeFileSync(path.join(dir, 'tls.cert'), tls.cert);
+    const config = { url: `https://127.0.0.1:${server.address().port}`, macaroonPath: path.join(dir, 'nodie-readonly.macaroon'), certificatePath: path.join(dir, 'tls.cert') };
+    return { server, requests, dir, config, close: () => { server.close(); fs.rmSync(dir, { recursive: true, force: true }); } };
+}
+
+const turn = utterance => ({ utterance, previousUser: '', previousAssistant: '', at: NOW / 1000 });
+const OWNER = { id: '11111111-1111-4111-8111-111111111111', name: 'Sam', faces: [], voices: ['aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'], memory: null, money: true };
+const GUEST = { id: '22222222-2222-4222-8222-222222222222', name: 'Alex', faces: [], voices: ['bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'], memory: null };
+function summary(lnd, { people = [OWNER, GUEST], logs = [] } = {}) {
+    return lightning.createLightning({ client: signal => nodes.lndClient(lnd.config, { signal }), people: async () => ({ people }), timeZone: () => TZ, now: () => NOW, logger: { write: (level, event, fields) => logs.push({ level, event, fields }) } });
+}
+const desktop = (utterance = 'How much have I sent?') => ({ turn: turn(utterance), desktop: true });
+
+test('payments: pages through every payment and counts only succeeded ones', { skip }, async () => {
+    const lnd = await fakeLnd();
+    try {
+        const out = await summary(lnd).call('lightning_summary', { topic: 'payments', period: 'all_time' }, desktop());
+        assert.equal(out.status, 'ok');
+        assert.deepEqual(out.sent, { count: 250, amountSats: 250000, feesSats: 250 });
+        assert.deepEqual(out.received, { count: 3, amountSats: 6000 });
+        assert.equal(out.incomplete, undefined);
+        const pages = lnd.requests.filter(r => r.path === '/v1/payments');
+        assert.deepEqual(pages.map(r => r.query.index_offset), ['0', '100', '200']);
+        assert.ok(pages.every(r => r.query.include_incomplete === 'false' && r.query.max_payments === '100'));
+        assert.ok(pages.every(r => !r.query.creation_date_start), 'all time has no start filter');
+    } finally { lnd.close(); }
+});
+
+test('payments: periods in the household time zone, filtered here even when the node ignores creation_date', { skip }, async () => {
+    for (const honourFilters of [true, false]) {
+        const lnd = await fakeLnd({ honourFilters });
+        try {
+            const ask = period => summary(lnd).call('lightning_summary', { topic: 'payments', period }, desktop());
+            const sent = async period => (await ask(period)).sent.count;
+            assert.equal(await sent('today'), 1);
+            assert.equal(await sent('yesterday'), 1);
+            assert.equal(await sent('this_week'), 3, 'Monday to Wednesday');
+            assert.equal(await sent('last_week'), 7);
+            assert.equal(await sent('last_7_days'), 7);
+            assert.equal(await sent('this_month'), 10, '1 to 10 June');
+            assert.equal(await sent('last_month'), 31);
+            assert.equal(await sent('2026-03'), 31);
+            assert.equal(await sent('March 2026'), 31, 'a named month, as spoken');
+            assert.equal(await sent('march'), 31, 'the most recent March');
+            assert.equal(await sent('september'), 0, 'last September: before the first payment');
+            assert.equal(await sent('december'), 31, 'last December');
+            assert.equal(await sent('2025'), 250 - 161, '250 days back reaches into 2025');
+            const today = await ask('today');
+            assert.deepEqual(today.received, { count: 1, amountSats: 5000 });
+            assert.deepEqual((await ask('March')).received, { count: 1, amountSats: 300 });
+            if (honourFilters) {
+                const filtered = lnd.requests.filter(r => r.path === '/v1/payments' && r.query.creation_date_start);
+                assert.ok(filtered.length > 0, 'creation_date filters are sent');
+            }
+            assert.equal((await ask('next tuesday')).status, 'invalid');
+        } finally { lnd.close(); }
+    }
+});
+
+test('channels: counts by state, totals, sync and peers, with no ids, keys or alias', { skip }, async () => {
+    const lnd = await fakeLnd();
+    try {
+        const out = await summary(lnd).call('lightning_summary', { topic: 'channels' }, desktop('How many channels?'));
+        assert.equal(out.status, 'ok');
+        assert.deepEqual(out.counts, { open: 3, active: 2, inactive: 1, pendingOpen: 1, pendingClose: 1, forceClosing: 1 });
+        assert.deepEqual(out.totals, { capacitySats: 3500000, localSats: 1200000, remoteSats: 2275000 });
+        assert.deepEqual(out.activeTotals, { capacitySats: 3000000, localSats: 1100000, remoteSats: 1880000 });
+        assert.equal(out.limboSats, 250000);
+        assert.equal(out.peers, 7);
+        assert.deepEqual(out.sync, { chain: true, graph: false, blockHeight: 950000 });
+        assert.deepEqual(out.channels.map(c => c.state), ['active', 'active', 'inactive', 'pending-open', 'force-closing', 'pending-close']);
+        assert.deepEqual(out.channels[0], { number: 1, state: 'active', capacitySats: 2000000, localSats: 500000, remoteSats: 1490000 });
+        const text = JSON.stringify(out);
+        for (const secret of [ALIAS, PUBKEY, HASH]) assert.ok(!text.includes(secret));
+    } finally { lnd.close(); }
+});
+
+test('balance: on-chain confirmed and unconfirmed, and channel balances', { skip }, async () => {
+    const lnd = await fakeLnd();
+    try {
+        const out = await summary(lnd).call('lightning_summary', { topic: 'balance' }, desktop('On-chain balance?'));
+        assert.deepEqual(out.onChain, { confirmedSats: 1400000, unconfirmedSats: 100000, totalSats: 1500000, lockedSats: 0 });
+        assert.deepEqual(out.lightning, { localSats: 1200000, remoteSats: 2275000, pendingOpenLocalSats: 290000 });
+    } finally { lnd.close(); }
+});
+
+test('read-only: every request is a GET, and the client cannot express anything else', { skip }, async () => {
+    const lnd = await fakeLnd();
+    try {
+        const s = summary(lnd);
+        for (const topic of lightning.TOPICS) assert.equal((await s.call('lightning_summary', { topic }, desktop())).status, 'ok');
+        assert.ok(lnd.requests.length > 5);
+        assert.deepEqual([...new Set(lnd.requests.map(r => r.method))], ['GET']);
+        assert.ok(lnd.requests.every(r => nodes.READ_PATHS.includes(r.path)));
+        // The client is one frozen function of (path, query): no method, body or header can be passed.
+        const client = nodes.lndClient(lnd.config);
+        assert.deepEqual(Object.keys(client), ['get']);
+        assert.ok(Object.isFrozen(client));
+        assert.equal(client.get.length, 2);
+        for (const pathName of ['/v1/channels/open', '/v1/channels/transactions', '/v2/router/send', '/v1/invoices/subscribe', '/v1/channels/abandon/x', '/v1/newaddress', '/v1/transactions', '/v1/payments/x']) await assert.rejects(client.get(pathName), /not-allowed/);
+        await assert.rejects(client.get('/v1/getinfo', { method: 'POST' }), /not-allowed/);
+        const before = lnd.requests.length;
+        await client.get('/v1/getinfo', undefined, { method: 'DELETE' });
+        assert.equal(lnd.requests.at(-1).method, 'GET', 'extra arguments are ignored');
+        assert.equal(lnd.requests.length, before + 1);
+        // No path that could change the node is allowed at all, and the only method in the client source is GET.
+        for (const p of nodes.READ_PATHS) assert.doesNotMatch(p, /send|pay(?!ments$)|open|close|abandon|sign|new|update|delete|stop|unlock|init|bake|subscribe|connect|fund/i);
+        const source = fs.readFileSync(require.resolve('../../lib/node-connections'), 'utf8');
+        const lndSource = source.slice(source.indexOf('function lndClient('), source.indexOf('function credentials('));
+        assert.deepEqual([...lndSource.matchAll(/method: '(\w+)'/g)].map(m => m[1]), ['GET']);
+    } finally { lnd.close(); }
+});
+
+test('the macaroon and certificate come from the files at call time; a writing macaroon or wrong certificate is refused', { skip }, async () => {
+    const lnd = await fakeLnd();
+    try {
+        const ok = await summary(lnd).call('lightning_summary', { topic: 'balance' }, desktop());
+        assert.equal(ok.status, 'ok');
+        assert.ok(lnd.requests.every(r => r.macaroon === BAKED.toString('hex')));
+        // Swapped for an admin macaroon on disk: refused before any request, with no restart needed.
+        fs.copyFileSync(path.join(lnd.dir, 'admin.macaroon'), lnd.config.macaroonPath);
+        const count = lnd.requests.length;
+        const admin = await summary(lnd).call('lightning_summary', { topic: 'balance' }, desktop());
+        assert.equal(admin.status, 'unavailable');
+        assert.match(admin.reason, /more than read/);
+        assert.equal(lnd.requests.length, count);
+        fs.writeFileSync(lnd.config.macaroonPath, BAKED);
+        // A different certificate: the TLS pin fails.
+        const other = fs.mkdtempSync(path.join(os.tmpdir(), 'nodie-lnd-other-'));
+        execFileSync('openssl', ['req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes', '-days', '1', '-subj', '/CN=localhost', '-addext', 'subjectAltName=IP:127.0.0.1', '-keyout', path.join(other, 'k.pem'), '-out', path.join(other, 'c.pem')], { stdio: 'ignore' });
+        const wrong = { ...lnd.config, certificatePath: path.join(other, 'c.pem') };
+        const out = await lightning.createLightning({ client: () => nodes.lndClient(wrong), people: async () => ({ people: [] }), timeZone: () => TZ, now: () => NOW }).call('lightning_summary', { topic: 'balance' }, desktop());
+        assert.equal(out.status, 'unavailable');
+        assert.match(out.reason, /certificate/);
+        fs.rmSync(other, { recursive: true, force: true });
+        const missing = await lightning.createLightning({ client: () => nodes.lndClient({ ...lnd.config, macaroonPath: path.join(lnd.dir, 'gone') }), timeZone: () => TZ, now: () => NOW }).call('lightning_summary', { topic: 'balance' }, desktop());
+        assert.match(missing.reason, /macaroon file/);
+    } finally { lnd.close(); }
+});
+
+test('privacy gate: numbers only on the desktop or when every voice is someone allowed to hear money', { skip }, async () => {
+    const lnd = await fakeLnd();
+    try {
+        const s = summary(lnd);
+        const ask = ctx => s.call('lightning_summary', { topic: 'balance' }, { turn: turn('What is my balance?'), ...ctx });
+        const refused = [
+            {},                                                                  // the TV, nobody recognised
+            { recognised: false, voices: [] },
+            { recognised: true, voices: [GUEST.voices[0]] },                     // a recognised guest
+            { recognised: true, voices: [OWNER.voices[0], GUEST.voices[0]] },    // the owner with a guest
+            { recognised: false, voices: [OWNER.voices[0]] },                    // not every voice recognised
+            { desktop: 'yes' }, { desktop: 1 }                                    // only a real true counts
+        ];
+        for (const ctx of refused) {
+            const out = await ask(ctx);
+            assert.equal(out.status, 'withheld', JSON.stringify(ctx));
+            assert.equal(out.say, 'I only share that with Sam.');
+            assert.doesNotMatch(JSON.stringify(out), /\d/, 'no numbers at all');
+        }
+        assert.equal(lnd.requests.length, 0, 'nothing is fetched for a refused question');
+        assert.equal((await ask({ recognised: true, voices: [OWNER.voices[0]] })).status, 'ok');
+        assert.equal((await ask({ desktop: true })).status, 'ok');
+        // Nobody allowed yet: the refusal names "the owner"; the person registry failing refuses too.
+        const nobody = await summary(lnd, { people: [GUEST] }).call('lightning_summary', { topic: 'channels' }, { turn: turn('How many channels?'), recognised: true, voices: [GUEST.voices[0]] });
+        assert.equal(nobody.say, 'I only share that with the owner.');
+        const broken = await lightning.createLightning({ client: () => nodes.lndClient(lnd.config), people: async () => { throw new Error('locked'); }, timeZone: () => TZ, now: () => NOW }).call('lightning_summary', { topic: 'channels' }, { turn: turn('How many channels?'), recognised: true, voices: [OWNER.voices[0]] });
+        assert.equal(broken.status, 'withheld');
+        // No genuine turn: nothing at all.
+        assert.equal((await s.call('lightning_summary', { topic: 'balance' }, { desktop: true })).status, 'unavailable');
+    } finally { lnd.close(); }
+});
+
+test('logs: fixed codes only, never amounts, counts, names, paths, the macaroon or the alias', { skip }, async () => {
+    const lnd = await fakeLnd();
+    try {
+        const logs = [];
+        const s = summary(lnd, { logs });
+        for (const topic of lightning.TOPICS) await s.call('lightning_summary', { topic, period: 'all_time' }, desktop());
+        await s.call('lightning_summary', { topic: 'balance' }, { turn: turn('balance?') });
+        const text = JSON.stringify(logs);
+        assert.equal(logs.length, 4);
+        assert.deepEqual(logs.map(l => l.fields.outcome), ['ok', 'ok', 'ok', 'withheld']);
+        for (const forbidden of ['250000', '1400000', '6000', '1200000', '"count"', '"total"', 'Sam', ALIAS, PUBKEY, BAKED.toString('hex'), lnd.dir, '127.0.0.1', 'tls.cert']) assert.ok(!text.includes(forbidden), forbidden);
+        for (const entry of logs) for (const value of Object.values(entry.fields)) assert.match(String(value), /^[a-z_-]+$/);
+    } finally { lnd.close(); }
+});
+
+test('the kit tool host serves lightning_summary for local voice and checks its arguments', { skip }, async () => {
+    const lnd = await fakeLnd();
+    try {
+        const host = lightning.createLightningHost(summary(lnd));
+        assert.deepEqual(host.tools.map(t => t.function.name), ['lightning_summary']);
+        assert.ok(host.handles('lightning_summary'));
+        const ok = await host.call('lightning_summary', { topic: 'channels' }, desktop());
+        assert.match(typeof ok === 'string' ? ok : JSON.stringify(ok), /"active":2/);
+        const bad = await host.call('lightning_summary', { topic: 'send', period: 'today' }, desktop());
+        assert.match(JSON.stringify(bad), /invalid/);
+        const extra = await host.call('lightning_summary', { topic: 'payments', destination: 'x' }, desktop());
+        assert.match(JSON.stringify(extra), /invalid/);
+    } finally { lnd.close(); }
+});
+
+test('the skill exists only once the Lightning node is saved, and reads the saved paths on each call', () => {
+    assert.equal(lightning.createLightningSkill({ saved: () => null }), null);
+    const skill = lightning.createLightningSkill({ saved: id => id === 'lnd' ? { url: 'https://127.0.0.1:8080', macaroonPath: '/nowhere/x.macaroon', certificatePath: '/nowhere/tls.cert' } : null });
+    assert.ok(skill.handles('lightning_summary'));
+});
+
+test('routing: node, channel and payments-sent questions are Lightning turns; shop takings are not', () => {
+    for (const text of ['How many channels do I have?', 'What is my on-chain balance?', 'How much have I spent this week?', 'Is the lightning node synced?', 'Any inactive channels?', 'How many payments did I make? Payments sent this month', 'What did LND do today?']) assert.ok(lightning.requiresLightning(text), text);
+    for (const text of ['What is the weather?', 'Did that invoice get paid?', 'How much came in today?', 'Play some music']) assert.equal(lightning.requiresLightning(text), false, text);
+    const history = [{ role: 'user', content: 'How much have I sent this week?', at: new Date().toISOString() }];
+    assert.ok(lightning.requiresLightning('And this month?', history));
+    assert.equal(lightning.normalisePeriod('This Week'), 'this_week');
+    assert.equal(lightning.normalisePeriod('march 2026'), 'march_2026');
+    assert.equal(lightning.normalisePeriod(undefined), 'all_time');
+    assert.equal(lightning.normalisePeriod('1 week ago; drop table'), null);
+});
+
+test('person links: "Can hear money" is off by default, survives renaming and is refused when malformed', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nodie-people-'));
+    try {
+        const people = new PersonRegistry(path.join(dir, 'people.json'));
+        const voices = [{ id: OWNER.voices[0], name: 'Sam' }];
+        const person = await people.save({ id: null, name: 'Sam', faceId: null, voiceId: OWNER.voices[0], memory: null }, { faces: [], voices });
+        assert.equal(person.money, undefined);
+        assert.equal((await people.setMoney(person.id, true)).money, true);
+        await people.save({ id: person.id, name: 'Samuel', faceId: null, voiceId: null, memory: null }, { faces: [], voices });
+        assert.equal((await people.read()).people[0].money, true, 'kept through a rename');
+        await people.setMoney(person.id, false);
+        assert.equal((await people.read()).people[0].money, undefined);
+        await assert.rejects(async () => people.setMoney(person.id, 'yes'), /Invalid/);
+        await assert.rejects(async () => people.setMoney('not-a-uuid', true), /Invalid/);
+        const data = JSON.parse(fs.readFileSync(path.join(dir, 'people.json'), 'utf8'));
+        data.people[0].money = 'true';
+        fs.writeFileSync(path.join(dir, 'people.json'), JSON.stringify(data));
+        await assert.rejects(people.read(), /Invalid person links/);
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('local voice passes who asked (desktop, recognised voices) to the skill and keeps the ungated node snapshot out', async () => {
+    const { LocalVoice } = require('../../lib/local-voice');
+    const values = { LOCAL_STT_URL: 'http://stt', LOCAL_TTS_URL: 'http://tts', OLLAMA_URL: 'http://llm', LOCAL_LLM_MODEL: 'test-model' };
+    const config = (key, fallback) => values[key] || fallback;
+    const seen = [], offered = [];
+    let snapshots = 0;
+    const skill = { tools: [{ type: 'function', function: { name: 'lightning_summary', parameters: { type: 'object', properties: {} } } }], handles: name => name === 'lightning_summary', call: async (name, args, ctx) => { seen.push({ desktop: ctx.desktop, voices: ctx.voices, recognised: ctx.recognised }); return { status: 'ok' }; } };
+    const wav = Buffer.alloc(44); wav.write('RIFF');
+    const observation = { state: 'ready', speakers: [{ speaker: 0, id: OWNER.voices[0], name: 'Sam' }], segments: [], transcriptAttribution: 'single-speaker' };
+    const voice = new LocalVoice({ config, lightning: skill, speakerRecognition: { analyse: async () => observation }, nodeSnapshot: async () => { snapshots++; return {}; }, fetchImpl: async (url, options) => {
+        if (url.includes('transcriptions')) return Response.json({ text: 'Nodie, how many channels do I have?' });
+        if (url.includes('/api/chat')) {
+            const body = JSON.parse(options.body);
+            if (body.tools) offered.push(body.tools.map(t => t.function.name));
+            if (body.messages.at(-1).role === 'tool' || !body.tools) return Response.json({ message: { content: 'You have three channels.' } });
+            return Response.json({ message: { tool_calls: [{ function: { name: 'lightning_summary', arguments: { topic: 'channels' } } }] } });
+        }
+        return new Response(wav);
+    } });
+    await voice.converse(new Uint8Array(200), { desktop: true });
+    await voice.converse(new Uint8Array(200));
+    assert.deepEqual(seen, [{ desktop: true, voices: [OWNER.voices[0]], recognised: true }, { desktop: false, voices: [OWNER.voices[0]], recognised: true }]);
+    assert.equal(snapshots, 0, 'the node snapshot is not fetched on a Lightning turn');
+    assert.ok(offered.every(names => !names.includes('get_node_status')), 'nor offered');
+    assert.ok(offered.some(names => names.includes('lightning_summary')));
+});
