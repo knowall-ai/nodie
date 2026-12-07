@@ -61,7 +61,6 @@ async function load() {
     el('avatarStatus').textContent = copy.avatarStatus({ shown: config.AVATAR_ENABLED, lipSync, known });
     render(await api.getSecurityStatus());
     await loadDiagnostics();
-    await loadSpeakers();
 }
 
 /* Updates */
@@ -137,40 +136,6 @@ el('save').onclick = async () => {
     finally { el('save').disabled = false; }
 };
 
-/* People: one row per person; choosing it offers what can be done with them. */
-let refocus = null;
-/**
- * @param {HTMLElement} list  container to fill
- * @param {Array} profiles    learned voices or faces
- * @param {object} words      { verb: 'heard', thing: 'voice', empty, forgetQuestion(name) }
- * @param {object} calls      { edit(id, nameOrNull), merge(fromId, intoId), reload() }
- */
-function renderPeople(list, profiles, words, calls) {
-    list.replaceChildren();
-    if (!profiles.length) { list.append(make('p', { textContent: words.empty })); return; }
-    const run = (id, work) => { refocus = id; return work().then(calls.reload).catch(error).finally(() => { refocus = null; }); };
-    for (const profile of profiles) {
-        const name = copy.personName(profile);
-        const row = make('button', { type: 'button', className: 'person-row', textContent: copy.personLine(profile, words.verb) });
-        row.dataset.id = profile.id;
-        const others = profiles.filter(other => other.id !== profile.id);
-        const actions = [
-            ['Rename', () => rename(row, profile.name || '', value => run(profile.id, () => calls.edit(profile.id, value)))],
-            ...(others.length ? [['Same person as…', async () => {
-                const i = await ui.choose({ title: `${name} is the same person as…`, options: others.map(other => copy.personLine(other, words.verb)) });
-                if (i < 0) return;
-                const keep = others[i];
-                if (await ui.confirm(`Join ${name} and ${copy.personName(keep)}? The name "${copy.personName(keep)}" is kept. This can't be undone.`, 'Join', 'Keep separate')) run(keep.id, () => calls.merge(profile.id, keep.id));
-            }]] : []),
-            [`Forget this ${words.thing}`, async () => { if (await ui.confirm(words.forgetQuestion(profile.name), 'Forget', 'Keep')) run(null, () => calls.edit(profile.id, null)); }]
-        ];
-        row.onclick = async () => { const i = await ui.choose({ title: name, options: actions.map(([label]) => label) }); if (i >= 0) actions[i][1](); };
-        list.append(row);
-    }
-    const target = refocus && [...list.querySelectorAll('.person-row')].find(row => row.dataset.id === refocus);
-    refocus = null;
-    target?.focus();
-}
 /** A name field under the row. Enter (OK on the TV) or Save keeps it; Escape or Cancel puts the row back. */
 function rename(row, current, save) {
     row.parentElement.querySelector('.rename')?.remove();
@@ -198,20 +163,6 @@ const switchHandler = (id, statusId, set, reload) => async () => {
     finally { input.disabled = false; }
 };
 
-/* Voices */
-async function loadSpeakers() {
-    const status = await api.speakerStatus();
-    publish('speakers', status);
-    el('speaker-enabled').checked = status.enabled;
-    el('speaker-status').textContent = status.enabled ? 'On. To add yourself, say: "Nodie, add my voice".' : 'Off. Nodie is not learning voices.';
-    el('speaker-forget').hidden = !status.profiles.length;
-    if (!fresh('speakers', status)) return;
-    renderPeople(el('speaker-profiles'), status.profiles, {
-        verb: 'heard', thing: 'voice', empty: "Nodie doesn't know anyone's voice yet.",
-        forgetQuestion: name => `Forget ${name ? `${name}'s` : 'this'} voice? Nodie will still remember what you've talked about.`
-    }, { edit: (id, name) => api.speakerEdit(id, name), merge: (from, into) => api.speakerMerge(from, into), reload: loadSpeakers });
-}
-el('speaker-enabled').onchange = switchHandler('speaker-enabled', 'speaker-status', on => api.speakerEnabled(on), loadSpeakers);
 /* The room Nodie is in: Home Assistant areas that have lights she is allowed to change. */
 async function loadRooms(current) {
     const select = el('room'), note = el('room-note');
@@ -230,31 +181,159 @@ async function loadRooms(current) {
     note.hidden = !note.textContent;
 }
 
+/*
+ * People: one list of everyone Nodie knows. A person is a face and a voice matched together
+ * (the person links); a face or voice not matched to anyone yet has its own row with "This is…".
+ * Choosing a row offers what can be done with that person.
+ */
+let peopleData = null, refocus = null;
+async function loadPeople() {
+    const [faces, voices, links] = await Promise.all([api.faceStatus(), api.speakerStatus(), api.personOptions()]);
+    publish('faces', faces); publish('speakers', voices);
+    const on = faces.enabled || voices.enabled;
+    el('people-enabled').checked = on;
+    el('face-enabled').checked = faces.enabled; el('speaker-enabled').checked = voices.enabled;
+    el('people-status').textContent = copy.peopleStatus({ faces, voices });
+    el('face-status').textContent = faces.enabled ? 'On. Faces are recognised while the camera is on.' : 'Off.';
+    el('speaker-status').textContent = voices.enabled ? 'On.' : 'Off.';
+    el('people-forget').hidden = !faces.profiles.length && !voices.profiles.length;
+    el('people-note').textContent = links.memoryAvailable ? '' : "Nodie's long-term memory is offline, so memories can't be counted or linked just now.";
+    // Counts only; memory offline or not set up shows nothing beside anyone, never "0".
+    let counts = {};
+    try { const result = await api.memoryPersonCounts(); if (result?.status === 'connected') counts = result.counts || {}; } catch { /* nothing shown */ }
+    const rows = copy.peopleRows({ people: links.people, faces: faces.profiles, voices: voices.profiles, counts });
+    peopleData = { faces, voices, links, rows };
+    publish('people', { enabled: on, count: rows.filter(row => row.type === 'person' || row.name).length });
+    if (!fresh('people', rows)) return;
+    renderPeopleRows(rows);
+}
+const tick = (label, yes) => make('span', { className: `person-has ${yes ? 'yes' : 'no'}`, textContent: `${label} ${yes ? '✓' : '✗'}` });
+function renderPeopleRows(rows) {
+    const list = el('people-rows');
+    list.replaceChildren();
+    if (!rows.length) { list.append(make('p', { textContent: 'Nobody yet. Choose "Set up face and voice" to start with yourself.' })); return; }
+    for (const row of rows) {
+        const memories = copy.memoryCount(row);
+        const details = make('span', { className: 'person-details' }, tick('Face', row.face), tick('Voice', row.voice));
+        if (row.type !== 'person') details.append(make('span', { className: 'person-unmatched', textContent: 'Not matched yet' }));
+        if (memories) details.append(make('span', { className: 'person-memories', textContent: memories }));
+        const button = make('button', { type: 'button', className: `person-row${row.type === 'person' ? '' : ' unmatched'}` }, make('span', { className: 'person-name', textContent: row.name || 'Someone new' }), details);
+        button.setAttribute('aria-label', copy.personSummary(row));
+        button.dataset.id = row.id;
+        button.onclick = () => personMenu(row, button);
+        list.append(button);
+    }
+    const target = refocus && [...list.querySelectorAll('.person-row')].find(node => node.dataset.id === refocus);
+    refocus = null;
+    target?.focus();
+}
+/** Run a change, reload the list and put the remote back on the row (when it still exists). */
+const peopleChange = (id, work, done) => { refocus = id; return work().then(loadPeople).then(() => done && ui.toast(done)).catch(err => { refocus = null; error(err); }); };
+const tvLayout = () => document.documentElement.classList.contains('tv');
+function personMenu(row, button) {
+    const name = row.name || 'Someone new';
+    const actions = row.type === 'person' ? personActions(row, button) : profileActions(row, button);
+    return ui.choose({ title: name, message: copy.capital(copy.personSummary(row).replace(/^[^:]*: /, '')), options: actions.map(([label]) => label) }).then(i => { if (i >= 0) actions[i][1](); });
+}
+function personActions(row, button) {
+    const { links } = peopleData;
+    const unmatched = kind => peopleData.rows.filter(other => other.type === kind);
+    const actions = [];
+    // The guide asks for the name: the same name joins this person.
+    if (!row.face) actions.push(['Add their face', () => api.openEnrolment('face').catch(error)]);
+    if (!row.voice) actions.push(['Add their voice', () => api.openEnrolment('voice').catch(error)]);
+    for (const kind of ['face', 'voice']) if (!row[kind] && unmatched(kind).length) actions.push([`Choose their ${kind}…`, () => matchProfile(row, kind)]);
+    actions.push(['Rename', () => rename(button, row.name, value => peopleChange(row.id, () => api.renamePerson(row.id, value), 'Renamed'))]);
+    // Memory names stay off the TV: it is a shared screen.
+    if (row.memory && !tvLayout()) actions.push(['See what Nodie remembers', () => showMemories(row)]);
+    if (links.memoryAvailable && links.memories.length) actions.push([row.memory ? 'Change linked memories' : 'Link to memories', () => linkMemory(row)]);
+    if (row.face && row.voice) actions.push(['Separate face and voice', async () => {
+        if (await ui.confirm(`Separate ${row.name}'s face and voice? Nodie keeps both, but treats them as two people.`, 'Separate', 'Keep together')) peopleChange(null, () => api.removePerson(row.id), 'Separated');
+    }]);
+    actions.push(['Forget this person', async () => {
+        if (await ui.confirm(`Forget ${row.name}? Nodie forgets their face and voice. She still remembers what you've talked about.`, 'Forget', 'Keep')) peopleChange(null, () => api.forgetPerson(row.id), 'Forgotten');
+    }]);
+    return actions;
+}
+/** A face or voice not matched to anyone yet. */
+function profileActions(row, button) {
+    const kind = row.type, other = kind === 'face' ? 'voice' : 'face';
+    const edit = (id, name) => kind === 'face' ? api.faceEdit(id, name) : api.speakerEdit(id, name);
+    // Who it could be: people without a face (or voice) yet, or someone's unmatched voice (or face).
+    const candidates = [
+        ...peopleData.rows.filter(person => person.type === 'person' && !person[kind]),
+        ...peopleData.rows.filter(person => person.type === other && person.name)
+    ];
+    const actions = [];
+    if (candidates.length) actions.push(['This is…', async () => {
+        const i = await ui.choose({ title: `This ${kind} is…`, options: candidates.map(person => person.type === 'person' ? person.name : `${person.name} (${other} only)`) });
+        if (i < 0) return;
+        const target = candidates[i];
+        if (!await ui.confirm(`Is this ${kind} ${target.name}'s? Nodie will treat them as one person.`, 'Yes, match', 'Cancel')) return;
+        peopleChange(target.id, async () => {
+            if (row.name !== target.name) await edit(row.id, target.name);
+            const faceId = kind === 'face' ? row.id : target.type === 'face' ? target.id : null;
+            const voiceId = kind === 'voice' ? row.id : target.type === 'voice' ? target.id : null;
+            await api.savePerson({ id: target.type === 'person' ? target.id : null, name: target.name, faceId, voiceId, memoryId: target.memory ? target.memory.id : null });
+        }, 'Matched');
+    }]);
+    actions.push([row.name ? 'Rename' : 'Name', () => rename(button, row.name || '', value => peopleChange(row.id, () => edit(row.id, value), 'Saved'))]);
+    // Joining two unmatched faces (or voices) that are the same person.
+    const same = peopleData.rows.filter(p => p.type === kind && p.id !== row.id);
+    if (same.length) actions.push([`Same ${kind} as…`, async () => {
+        const i = await ui.choose({ title: `${row.name || 'This'} is the same ${kind} as…`, options: same.map(p => copy.personLine(p, kind === 'face' ? 'seen' : 'heard')) });
+        if (i < 0) return;
+        const keep = same[i];
+        if (await ui.confirm(`Join them? The name "${copy.personName(keep)}" is kept. This can't be undone.`, 'Join', 'Keep separate')) peopleChange(keep.id, () => kind === 'face' ? api.faceMerge(row.id, keep.id) : api.speakerMerge(row.id, keep.id));
+    }]);
+    actions.push([`Forget this ${kind}`, async () => { if (await ui.confirm(`Forget this ${kind}?`, 'Forget', 'Keep')) peopleChange(null, () => edit(row.id, null), 'Forgotten'); }]);
+    return actions;
+}
+/** A person without a face (or voice) yet: choose one Nodie has learned but not matched. */
+async function matchProfile(person, kind) {
+    const options = peopleData.rows.filter(row => row.type === kind);
+    const i = await ui.choose({ title: `${person.name}'s ${kind} is…`, options: options.map(row => copy.personLine(row, kind === 'face' ? 'seen' : 'heard')) });
+    if (i < 0) return;
+    const profile = options[i];
+    peopleChange(person.id, async () => {
+        if (profile.name !== person.name) await (kind === 'face' ? api.faceEdit(profile.id, person.name) : api.speakerEdit(profile.id, person.name));
+        await api.savePerson({ id: person.id, name: person.name, faceId: kind === 'face' ? profile.id : null, voiceId: kind === 'voice' ? profile.id : null, memoryId: person.memory ? person.memory.id : null });
+    }, 'Matched');
+}
+async function linkMemory(person) {
+    const memories = peopleData.links.memories;
+    const options = [...memories.map(memory => memory.name), ...(person.memory ? ['No memories'] : [])];
+    const i = await ui.choose({ title: `Which memories are ${person.name}'s?`, options });
+    if (i < 0) return;
+    const memory = memories[i] || null;
+    // savePerson needs one of their profiles; either already belongs to this person.
+    peopleChange(person.id, () => api.savePerson({ id: person.id, name: person.name, faceId: person.faceIds[0] || null, voiceId: person.voiceIds[0] || null, memoryId: memory ? memory.id : null }), 'Saved');
+}
+/** Desktop only: open Memory and look up the memory this person is linked to. */
+function showMemories(person) {
+    el('sec-memory').scrollIntoView({ block: 'start' });
+    el('memory-search').value = person.memory.name;
+    searchMemory();
+    el('memory-search').focus({ preventScroll: true });
+}
+
+/** One switch for both: on turns faces and voices on, off turns both off. */
+el('people-enabled').onchange = async () => {
+    const input = el('people-enabled'), on = input.checked;
+    input.disabled = true;
+    try { await Promise.all([api.faceEnabled(on), api.speakerEnabled(on)]); await loadPeople(); ui.toast(on ? 'Recognising people' : 'Not recognising anyone'); }
+    catch (err) { error(err); await loadPeople().catch(() => { el('people-status').textContent = "Nodie can't tell whether this is on right now."; }); }
+    finally { input.disabled = false; }
+};
+el('face-enabled').onchange = switchHandler('face-enabled', 'face-status', on => api.faceEnabled(on), loadPeople);
+el('speaker-enabled').onchange = switchHandler('speaker-enabled', 'speaker-status', on => api.speakerEnabled(on), loadPeople);
 // Guided enrolment runs in the avatar window; Settings closes and the guide takes the screen.
 el('enrol-person').onclick = () => api.openEnrolment('both').catch(error);
-el('enrol-face').onclick = () => api.openEnrolment('face').catch(error);
-el('speaker-forget').onclick = async () => {
-    if (await ui.confirm("Forget every voice and stop recognising voices? Nodie will still remember what you've talked about.", 'Forget all', 'Keep')) api.speakerForget().then(loadSpeakers).catch(error);
+el('people-forget').onclick = async () => {
+    if (await ui.confirm("Forget everyone? Nodie forgets every face and voice and stops recognising people. She still remembers what you've talked about.", 'Forget everyone', 'Keep')) {
+        Promise.all([api.faceForget(), api.speakerForget()]).then(loadPeople).then(() => ui.toast('Forgotten')).catch(error);
+    }
 };
-
-/* Faces */
-async function loadFaces() {
-    const status = await api.faceStatus();
-    publish('faces', status);
-    el('face-enabled').checked = status.enabled;
-    el('face-status').textContent = status.enabled ? 'On. To add yourself, stand in view and say: "Nodie, add my face".' : 'Off. Nodie is not learning faces.';
-    el('face-forget').hidden = !status.profiles.length;
-    if (!fresh('faces', status)) return;
-    renderPeople(el('face-profiles'), status.profiles, {
-        verb: 'seen', thing: 'face', empty: "Nodie doesn't know anyone's face yet.",
-        forgetQuestion: name => `Forget ${name ? `${name}'s` : 'this'} face?`
-    }, { edit: (id, name) => api.faceEdit(id, name), merge: (from, into) => api.faceMerge(from, into), reload: loadFaces });
-}
-el('face-enabled').onchange = switchHandler('face-enabled', 'face-status', on => api.faceEnabled(on), loadFaces);
-el('face-forget').onclick = async () => {
-    if (await ui.confirm('Forget every face and stop recognising faces?', 'Forget all', 'Keep')) api.faceForget().then(loadFaces).catch(error);
-};
-
 /* Activity log */
 async function loadJournal() {
     const data = await api.listJournal();
@@ -283,56 +362,17 @@ function curiosityNote() {
 }
 el('curiosityLevel').addEventListener('change', curiosityNote);
 
-/* Match voices and faces */
-let personChoices;
-async function loadPeople() {
-    const data = await api.personOptions(); personChoices = data;
-    publish('people', data);
-    const fill = (id, rows, empty, label) => {
-        const input = el(id), value = input.value;
-        input.replaceChildren(make('option', { value: '', textContent: empty }), ...rows.map(row => make('option', { value: String(row.id), textContent: label(row) })));
-        if ([...input.options].some(option => option.value === value)) input.value = value;
-    };
-    fill('person-existing', data.people, 'Someone new', person => person.name);
-    fill('person-face', data.faces, 'None', face => copy.personLine(face, 'seen'));
-    fill('person-voice', data.voices, 'None', voice => copy.personLine(voice, 'heard'));
-    fill('person-memory', [...new Map([...data.memories, ...data.people.map(person => person.memory).filter(Boolean)].map(memory => [memory.id, memory])).values()], 'None', memory => memory.name);
-    el('people-status').textContent = data.memoryAvailable ? 'Pick the voice and face that belong to this person.' : "Nodie's long-term memory is offline. You can still match voices and faces.";
-    if (!fresh('people', data.people)) return;
-    el('people-list').replaceChildren(...data.people.map(person => {
-        const row = make('button', { type: 'button', className: 'person-row', textContent: copy.linkedLine(person) });
-        row.onclick = async () => {
-            if (await ui.choose({ title: person.name, options: ['Separate voice and face'] }) !== 0) return;
-            if (await ui.confirm(`Separate ${person.name}'s voice and face? Nodie keeps both, but treats them as two people.`, 'Separate', 'Keep together')) api.removePerson(person.id).then(loadPeople).catch(error);
-        };
-        return row;
-    }));
-}
-el('person-existing').onchange = () => {
-    const person = personChoices?.people.find(p => p.id === el('person-existing').value);
-    el('person-name').value = person?.name || ''; el('person-memory').value = person?.memory ? String(person.memory.id) : '';
-};
-el('person-save').onclick = async () => {
-    const button = el('person-save'); button.disabled = true;
-    try {
-        await api.savePerson({ id: el('person-existing').value || null, name: el('person-name').value, faceId: el('person-face').value || null, voiceId: el('person-voice').value || null, memoryId: el('person-memory').value === '' ? null : Number(el('person-memory').value) });
-        await loadPeople(); ui.toast('Saved');
-    } catch (err) { error(err); }
-    finally { button.disabled = false; }
-};
-
 /* There are no Refresh buttons: a section reloads when it is opened (TV) or the window regains focus (desktop). */
-const RELOAD = { 'sec-voices': [loadSpeakers], 'sec-faces': [loadFaces], 'sec-privacy': [loadJournal], 'sec-log': [loadJournal], 'sec-questions': [loadJournal], 'sec-match': [loadPeople], 'sec-health': [loadDiagnostics], 'sec-memory': [() => loadMemory(true)] };
+const RELOAD = { 'sec-people': [loadPeople], 'sec-privacy': [loadJournal], 'sec-log': [loadJournal], 'sec-questions': [loadJournal], 'sec-health': [loadDiagnostics], 'sec-memory': [() => loadMemory(true)] };
 document.addEventListener('nodie-section-open', event => { for (const reload of RELOAD[event.detail] || []) reload().catch(error); });
 window.addEventListener('focus', () => {
     if (document.documentElement.classList.contains('tv')) return;
-    for (const reload of [loadSpeakers, loadFaces, loadJournal, loadPeople, loadDiagnostics, loadMemory]) reload().catch(() => {});
+    for (const reload of [loadPeople, loadJournal, loadDiagnostics, loadMemory]) reload().catch(() => {});
 });
 
 load().catch(error);
-loadFaces().catch(error);
-loadJournal().catch(error);
 loadPeople().catch(error);
+loadJournal().catch(error);
 
 // Memory connection (desktop only). Credentials use dedicated Settings-only IPC, never public configuration.
 async function loadMemoryConnection() {

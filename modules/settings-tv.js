@@ -176,10 +176,9 @@
     /** The value beside each row of the list: what is on, how many people, what needs attention. */
     function updateStatus() {
         const data = window.NodieSettingsState || {}, value = id => document.getElementById(id);
-        const count = info => info && { enabled: Boolean(info.enabled), count: (info.profiles || []).length };
         const status = copy.listStatus({
             faceOn: data.config ? value('avatarEnabled').checked : undefined,
-            voices: count(data.speakers), faces: count(data.faces),
+            people: data.people && { enabled: Boolean(data.people.enabled), count: data.people.count || 0 },
             curiosity: data.config ? value('curiosityLevel').value : undefined,
             journal: data.journal && { enabled: Boolean(data.journal.enabled), retentionDays: data.journal.retentionDays },
             updates: copy.updatesWaiting(data.security), alerts: (data.diagnostics?.alerts || []).length,

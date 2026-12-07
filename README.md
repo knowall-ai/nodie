@@ -37,8 +37,8 @@ Controls need her name at the start of the sentence; ordinary questions do not. 
 |---|---|
 | "Nodie, mute yourself" / "Nodie, stop listening" | Speaker mute / microphone off |
 | "Nodie, go full screen" / "Nodie, exit full screen" / "Nodie, hide yourself" | Window controls (compact mode) |
-| "Nodie, open settings" / "Nodie, open the faces settings" | Opens Settings, optionally at Voices or Faces |
-| "Nodie, learn who I am" / "learn my face" / "learn my voice" | Starts the guided enrolment; it asks for consent first |
+| "Nodie, open settings" / "Nodie, open the faces settings" | Opens Settings, optionally at People |
+| "Nodie, learn my face and voice" / "get to know me" / "learn my face" / "learn my voice" | Starts the guided set-up; it asks for consent first. The same guide is the _Set up face and voice_ button at the top of Settings → People |
 | "Nodie, open Netflix" / "Nodie, go home" / "Nodie, search YouTube for bluey" | Sofa screen control |
 | "Nodie, what was I watching on YouTube?" / "Nodie, put it back on" | Sofa watch history |
 | "Will it rain tomorrow?" / "Nodie, turn the lounge lights off" | Weather / Home Assistant, where configured |

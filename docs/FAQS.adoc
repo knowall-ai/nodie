@@ -24,7 +24,13 @@ Yes, when the optional local MuseTalk service is configured. It generates her mo
 
 The three Lucide controls form a compact arc around the bottom-left edge: microphone, camera, then speaker. The microphone button starts recording; clicking again sends the recording. Clicking it while she is replying interrupts that reply and starts a new recording. The speaker button mutes or unmutes actual audio output, including neural speech video; the choice survives a reload on that interface. These controls are separate from the avatar drag surface.
 
-The camera button opens an opt-in live preview; it starts off on each launch. In Unmute mode Nod.ie can answer questions about selected snapshots; in local voice mode the camera is a preview only. Face and voice recognition are off by default. To teach her who someone is, say "Nodie, learn who I am" or choose _Learn my face and voice_ under Settings → Voices; the guide asks for consent before capturing anything. See the camera chapter.
+The camera button opens an opt-in live preview; it starts off on each launch. In Unmute mode Nod.ie can answer questions about selected snapshots; in local voice mode the camera is a preview only. Face and voice recognition are off by default. To teach her who someone is, say "Nodie, learn my face and voice" (or "Nodie, get to know me") or choose _Set up face and voice_ at the top of Settings → People; the guide asks for consent before capturing anything. See the camera chapter.
+
+=== Where do I set up face and voice recognition?
+
+Settings → *People*, the first section in Settings (on the TV too). Choose _Set up face and voice_: Nod.ie explains what she keeps, then learns your face, then your voice, then asks your name. Finishing turns recognition on. You can also just say "Nodie, learn my face and voice" or "Nodie, get to know me".
+
+People lists everyone Nod.ie knows, one row each, with a tick or a cross for their face and their voice, and how many memories she has linked to them when her memory is connected. Choose a person to add their missing face or voice, rename them, link them to a memory, or forget them. A face or voice she has not matched to anyone yet has its own row, with _This is…_ to say whose it is. One switch, _Recognise people_, turns recognition on or off; _Forget everyone_ deletes every face and voice after asking.
 
 The avatar is quiet while idle. Routine status indicators use brief state names such as "Listening", "Thinking" and "Speaking", without persistent "click to" instructions.
 
