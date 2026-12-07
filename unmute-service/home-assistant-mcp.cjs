@@ -13,11 +13,12 @@ const core = require('./home-assistant.cjs');
 const { currentTurn } = require('./turn-intent.cjs');
 function createHomeAssistantServer({ env = process.env, fetchImpl = fetch, now = () => Date.now(), sleep } = {}) {
     const server = new Server({ name: 'nodie-home-assistant', version: '1.0.0' }, { capabilities: { tools: {} } });
-    server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: core.tools }));
+    // Music tools exist only when the owner configured music players (HA_MUSIC).
+    server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: env.HA_MUSIC ? [...core.tools, ...core.musicTools] : core.tools }));
     server.setRequestHandler(CallToolRequestSchema, async request => {
         let result;
         try {
-            const ha = new core.HomeAssistant({ url: env.HA_URL, token: env.HA_TOKEN, exclude: JSON.parse(env.HA_EXCLUDE || '[]'), fetchImpl, now, ...(sleep ? { sleep } : {}), budgetMs: 7500, requestTimeoutMs: 2500 });
+            const ha = new core.HomeAssistant({ url: env.HA_URL, token: env.HA_TOKEN, exclude: JSON.parse(env.HA_EXCLUDE || '[]'), ...(env.HA_MUSIC ? { music: JSON.parse(env.HA_MUSIC) } : {}), allowRemote: ['1', 'true', 'yes'].includes(String(env.HA_ALLOW_REMOTE || '').toLowerCase()), fetchImpl, now, ...(sleep ? { sleep } : {}), budgetMs: 7500, requestTimeoutMs: 2500 });
             const authorize = proposal => core.checkControlIntent({ fetchImpl, url: env.HA_INTENT_LLM_URL, model: env.HA_INTENT_LLM_MODEL, turn: currentTurn(env, now()), proposal, timeoutMs: 3500, numCtx: Number.parseInt(env.HA_INTENT_NUM_CTX, 10) || 8192 });
             result = await core.runTool(ha, request.params.name, request.params.arguments ?? {}, { authorize });
         } catch { result = { status: 'unavailable', reason: 'Home Assistant is not configured.' }; }
