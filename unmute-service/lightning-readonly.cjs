@@ -1,7 +1,7 @@
 /**
  * Read-only Lightning node MCP stdio bridge for the Unmute backend (lightning_summary).
  * It holds no credentials and never contacts the node: it forwards the question and the backend's
- * genuine turn (NODIE_HA_TURN, published by home_assistant_context.py, never from the model) to
+ * genuine turn (sent with each tool call as params._meta.nodieTurn, published by home_assistant_context.py, never from the model) to
  * Nodie's main process over the private socket (lightning-tool.cjs askNodie). Nodie reads LND and
  * decides who may hear amounts, using its own live speaker recognition for that turn.
  */
@@ -21,7 +21,7 @@ function createLightningBridgeHost({ ask = askNodie } = {}) {
         timeoutResult: () => ({ status: 'unavailable', reason: 'The Lightning node took too long to answer.', note: NO_GUESS })
     });
 }
-function createLightningServer({ ask = askNodie, turn = () => kit.currentTurn() } = {}) {
+function createLightningServer({ ask = askNodie, turn = request => kit.requestTurn(request) } = {}) {
     return kit.createMcpServer(createLightningBridgeHost({ ask }), { name: 'nodie-lightning-readonly', turn });
 }
 

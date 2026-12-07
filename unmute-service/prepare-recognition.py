@@ -1,7 +1,7 @@
 """Extend the already generated speaker adapter with exact audio-clock windows."""
 import ast
 from pathlib import Path
-p=Path(__file__).parent/'generated'
+p=Path(__import__('os').environ.get('NODIE_GENERATED_DIR') or Path(__file__).resolve().parent / 'generated')
 def patch(s,a,b):
  if s.count(a)!=1:raise RuntimeError('Unsupported recognition adapter: '+a[:80])
  return s.replace(a,b)

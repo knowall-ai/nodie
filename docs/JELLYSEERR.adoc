@@ -75,5 +75,5 @@ The manifest gives Jellyseerr a row in Settings → Connections and a form with 
 
 * Only Nod.ie's own previous message can confirm a request. If she phrased the title differently from Jellyseerr's title, she asks again with the exact ask line.
 * When several titles share a name (remakes, for example) and no year was given, she asks which one.
-* In Unmute mode the latest turn is shared through the backend process environment (as for Home Assistant). The design assumes one household session at a time.
+* In Unmute mode each tool call carries its own session's latest turn (`params._meta.nodieTurn`, added by the patched MCP manager: `unmute-service/prepare_mcp_manager.py`). The bridge is one long-running process per session, so the turn is never read from its environment there.
 * Approving, declining or deleting requests is not available by voice. For how far along a download is, see the downloads skill.

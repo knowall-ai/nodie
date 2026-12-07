@@ -1,7 +1,7 @@
 /**
  * Jellyseerr MCP stdio bridge for the Unmute backend, built on the integration kit. Configuration
  * arrives only via the generated private MCP config env and is read into a snapshot, then removed.
- * request_media additionally needs the real transcribed turn (NODIE_HA_TURN, published by
+ * request_media additionally needs the real transcribed turn (sent with each tool call as params._meta.nodieTurn, published by
  * home_assistant_context.py from chat history, never by the model); the kit's host refuses it
  * without one and runs the intent gate. No logs, URLs, titles or keys are emitted.
  */
@@ -23,7 +23,7 @@ const RATE_FILE = path.join(os.tmpdir(), 'nodie-jellyseerr', 'rate.json');
 function createJellyseerrServer({ config, settings = {}, turnEnv = process.env, now = () => Date.now(), rateStore, fetchImpl, lookup, intentFetch } = {}) {
     const intent = { settings: kit.intentSettings(settings), ...(intentFetch ? { fetchImpl: intentFetch } : {}) };
     const host = createJellyseerrHost({ config: () => config, allowRemote: kit.allowRemoteFromEnv(settings), intent, rateStore, fetchImpl, lookup });
-    return kit.createMcpServer(host, { name: 'nodie-jellyseerr', turn: () => kit.currentTurn(turnEnv, now()) });
+    return kit.createMcpServer(host, { name: 'nodie-jellyseerr', turn: request => kit.requestTurn(request, turnEnv, now()) });
 }
 
 async function run() {

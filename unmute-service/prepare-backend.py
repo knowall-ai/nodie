@@ -7,6 +7,32 @@ parser.add_argument('unmute_root', type=Path)
 parser.add_argument('--with-speakers', action='store_true')
 args = parser.parse_args()
 import subprocess, sys
+
+# All or nothing: every step writes into a private staging copy of generated/ (NODIE_GENERATED_DIR, which every
+# prepare-*.py honours). Only when every anchor of every step has matched are the results copied into generated/,
+# in place (the same files, so bind mounts keep pointing at them). A mismatch leaves generated/ exactly as it was.
+def _staged():
+    import os, shutil, tempfile
+    final = Path(__file__).resolve().parent / 'generated'
+    final.mkdir(exist_ok=True)
+    staging = Path(tempfile.mkdtemp(prefix='.generated-staging-', dir=final.parent))
+    try:
+        for item in final.iterdir():
+            if item.is_file():
+                shutil.copy2(item, staging / item.name)
+        run = subprocess.run([sys.executable, str(Path(__file__).resolve()), *sys.argv[1:]], env={**os.environ, 'NODIE_GENERATED_DIR': str(staging)})
+        if run.returncode != 0:
+            raise SystemExit(f'prepare-backend.py stopped (exit {run.returncode}); generated/ was not changed.')
+        for item in sorted(staging.iterdir()):
+            if item.is_file():
+                (final / item.name).write_bytes(item.read_bytes())
+        print(f'Wrote {sum(1 for i in staging.iterdir() if i.is_file())} generated files.')
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
+
+if not __import__('os').environ.get('NODIE_GENERATED_DIR'):
+    _staged()
+    raise SystemExit(0)
 subprocess.run([sys.executable, str(Path(__file__).with_name('prepare-instructions.py')), str(args.unmute_root)], check=True)
 source = (args.unmute_root / 'unmute/llm/llm_utils.py').read_text()
 needle = '"temperature": self.temperature,'
@@ -31,7 +57,7 @@ if len(functions) != 1 or source.splitlines()[functions[0].end_lineno:]:
     raise SystemExit('Unsupported adapter layout: streaming function must end the module.')
 body = source[start:]
 source = source[:start] + '        try:\n' + ''.join('    ' + line if line.strip() else line for line in body.splitlines(keepends=True)) + '\n        finally:\n            start_warmup(str(self.client.base_url).removesuffix("/").removesuffix("/v1"), self.model, force=True)\n'
-output = Path(__file__).parent / 'generated'
+output = Path(__import__('os').environ['NODIE_GENERATED_DIR'])
 output.mkdir(exist_ok=True)
 (output / 'llm_utils.py').write_text(source)
 print('Prepared Qwen non-reasoning streaming adapter.')
@@ -137,54 +163,7 @@ def private_logs(source):
     return ast.unparse(ast.fix_missing_locations(PrivateLogs().visit(ast.parse(source)))) + '\n'
 
 (output / 'unmute_handler.py').write_text(private_logs(handler))
-manager = (args.unmute_root / 'unmute/mcp/mcp_manager.py').read_text()
-# The bridge can spend 3.5 s on the intent check + 5 s connecting + 2.5 s looking up + 7 s confirming a save.
-# Keep its outer deadline above that budget, and retain uncertainty if the child dies.
-manager_tree = ast.parse(manager)
-manager_class = next(n for n in manager_tree.body if isinstance(n, ast.ClassDef) and any(isinstance(m, ast.AsyncFunctionDef) and m.name == 'execute_tool' for m in n.body))
-execute = next(n for n in manager_class.body if isinstance(n, ast.AsyncFunctionDef) and n.name == 'execute_tool')
-execute.name = '_nodie_execute_tool'
-timeouts = [n for n in ast.walk(execute) if isinstance(n, ast.Call) and ast.unparse(n.func) == 'asyncio.wait_for' and n.args and ast.unparse(n.args[0]) == 'process.stdout.readline()']
-if len(timeouts) != 1:
-    raise SystemExit('Unsupported MCP tool deadline; inspect upstream')
-# Its own session's turn, not the shared process environment (home_assistant_context.child_env).
-envs = [n for n in ast.walk(execute) if isinstance(n, ast.Assign) and ast.unparse(n) == 'env = {**os.environ, **config.env}']
-if len(envs) != 1:
-    raise SystemExit('Unsupported MCP tool environment; inspect upstream')
-envs[0].value = ast.parse("__import__('unmute.home_assistant_context', fromlist=['child_env']).child_env(os.environ, config.env, getattr(self, '_nodie_turn', None))", mode='eval').body
-next(k for k in timeouts[0].keywords if k.arg == 'timeout').value = ast.parse("20.0 if tool_name == 'reverie.save_memory' else 10.0", mode='eval').body
-manager_tree.body.extend(ast.parse('_nodie_uncertain_save = False').body)
-wrapper = ast.parse('''
-async def execute_tool(self, tool_name, arguments):
-    global _nodie_uncertain_save
-    saving = tool_name == 'reverie.save_memory'
-    if saving and _nodie_uncertain_save:
-        return __import__('json').dumps({'status': 'not-saved', 'reason': 'A previous save is unconfirmed. Further saves are paused until stored notes are checked and the backend is restarted.'})
-    try:
-        result = await self._nodie_execute_tool(tool_name, arguments)
-        if saving:
-            try:
-                status = __import__('json').loads(result).get('status')
-            except (ValueError, AttributeError, TypeError):
-                status = 'unknown'
-            if status not in ('saved', 'not-saved'):
-                _nodie_uncertain_save = True
-                return __import__('json').dumps({'status': 'unknown', 'reason': 'Saving was not confirmed and might have committed. Do not retry automatically. Check stored notes before restarting the backend.'})
-        return result
-    except asyncio.CancelledError:
-        if saving:
-            _nodie_uncertain_save = True
-        raise
-    except Exception:
-        if not saving:
-            raise
-        _nodie_uncertain_save = True
-        return __import__('json').dumps({'status': 'unknown', 'reason': 'Saving was not confirmed and might have committed. Do not retry automatically. Check stored notes before restarting the backend.'})
-''').body[0]
-wrapper.name = '_nodie_guarded_execute_tool'
-manager_class.body.append(wrapper)
-manager_class.body.append(ast.parse("async def execute_tool(self, tool_name, arguments):\n    lock = getattr(self, '_nodie_tool_lock', None)\n    if lock is None:\n        lock = self._nodie_tool_lock = asyncio.Lock()\n    async with lock:\n        return await self._nodie_guarded_execute_tool(tool_name, arguments)\n").body[0])
-manager = ast.unparse(ast.fix_missing_locations(manager_tree))
+manager = __import__('prepare_mcp_manager').patch((args.unmute_root / 'unmute/mcp/mcp_manager.py').read_text())
 
 (output / 'mcp_manager.py').write_text(private_logs(manager))
 print('Prepared tool-independent speech startup.')

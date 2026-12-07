@@ -280,17 +280,18 @@ function createToolHost({ id, tools, source, context, call, trust, maxChars = 24
 
 /**
  * The MCP stdio shell around a tool host (replaces each bridge's hand-written one).
- * options.turn(): the authorising turn for this call (currentTurn() in the Unmute container).
+ * options.turn(request): the authorising turn for this call (default: requestTurn(request), the turn the
+ *   Unmute manager sends with the request, or the environment's for a bridge started per call).
  * options.tools(): the tools to list, when that depends on configuration.
  */
-function createMcpServer(host, { name = `nodie-${host.id}`, version = '1.0.0', turn = () => null, tools, isError = result => result?.status === 'invalid' } = {}) {
+function createMcpServer(host, { name = `nodie-${host.id}`, version = '1.0.0', turn = request => require('./intent.cjs').requestTurn(request), tools, isError = result => result?.status === 'invalid' } = {}) {
     const { Server } = require('@modelcontextprotocol/sdk/server/index.js');
     const { ListToolsRequestSchema, CallToolRequestSchema } = require('@modelcontextprotocol/sdk/types.js');
     const server = new Server({ name, version }, { capabilities: { tools: {} } });
     server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: tools ? tools() : host.tools }));
     server.setRequestHandler(CallToolRequestSchema, async request => {
         let result;
-        try { result = await host.call(request.params.name, request.params.arguments ?? {}, { turn: turn() }); }
+        try { result = await host.call(request.params.name, request.params.arguments ?? {}, { turn: turn(request) }); }
         catch { result = { source: host.id, status: 'unavailable', reason: 'The service could not be reached.' }; }
         return { ...(isError(result) ? { isError: true } : {}), content: [{ type: 'text', text: typeof result === 'string' ? result : JSON.stringify(result) }] };
     });

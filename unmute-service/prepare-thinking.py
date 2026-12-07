@@ -19,7 +19,7 @@ Run by prepare-backend.py after prepare-audio-gate.py; rerun prepare-backend.py 
 import ast
 from pathlib import Path
 
-root = Path(__file__).resolve().parent / 'generated'
+root = Path(__import__('os').environ.get('NODIE_GENERATED_DIR') or Path(__file__).resolve().parent / 'generated')
 
 # --- llm_utils: a think switch on the raw request, and the planner around it ----------------------
 llm_path = root / 'llm_utils.py'
