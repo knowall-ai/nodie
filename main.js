@@ -502,7 +502,7 @@ function start() {
         voiceServiceRunning:()=>Boolean(voiceService.server),
         getConfig:env.getConfig,
         // 'live' status checks the app runs itself (unmute-service/connections/*.cjs status.probe 'live').
-        live:{immich:signal=>photos.immich.probe(signal),frigate:signal=>frigate.liveStatus(signal)},
+        live:{immich:signal=>photos.immich.probe(signal),frigate:signal=>frigate.liveStatus(signal,{applied:async()=>{if(config().VOICE_MODE==='local')return null;const names=await require('./lib/connections').serverToolNames(unmuteMcpFile());return names?names.has('frigate'):null;}})},
         // Written by unmute-service/prepare-*.cjs and by connectionStore.apply(); only its server names are read.
         mcpFile:unmuteMcpFile,
         saved:id=>connectionStore.saved(id),pendingApply:id=>connectionStore.pendingApply(id),check:id=>connectionStore.check(id)
