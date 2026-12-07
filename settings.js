@@ -118,6 +118,7 @@ async function load() {
     el('youtubeSkipShorts').checked = config.YOUTUBE_SKIP_SHORTS;
     loadYouTube().catch(() => {});
     el('curiosityLevel').value = config.CURIOSITY_LEVEL;
+    el('thinkMode').value = config.THINK_MODE;
     el('avatarEnabled').checked = config.AVATAR_ENABLED;
     el('avatarIdleEnabled').checked = config.AVATAR_IDLE_ENABLED;
     el('theme').value = config.THEME;
@@ -409,7 +410,7 @@ el('cancel').onclick = () => window.close();
 el('save').onclick = async () => {
     el('settings-error').textContent = '';
     el('save').disabled = true;
-    try { await api.saveSettings({ ANNOUNCEMENTS_ENABLED: el('announcementsEnabled').checked, ANNOUNCEMENTS_AWAY: el('announcementsAway').value, MEDIA_ANNOUNCEMENTS_ENABLED: el('mediaAnnouncementsEnabled').checked, YOUTUBE_ANNOUNCEMENTS_ENABLED: el('youtubeAnnouncementsEnabled').checked, YOUTUBE_SKIP_SHORTS: el('youtubeSkipShorts').checked, CURIOSITY_LEVEL: el('curiosityLevel').value, AVATAR_ENABLED: el('avatarEnabled').checked, AVATAR_IDLE_ENABLED: el('avatarIdleEnabled').checked, THEME: el('theme').value, ...Object.fromEntries(themes.options().map(option => [option.key, el(option.alias).value])), NODIE_ROOM: el('room').value, ASSISTANT_NAME: el('assistantName').value, UNMUTE_BACKEND_URL: el('unmuteBackendUrl').value, VOICE_MODEL: el('voiceModel').value, GLOBAL_HOTKEY: el('globalHotkey').value }); window.close(); }
+    try { await api.saveSettings({ ANNOUNCEMENTS_ENABLED: el('announcementsEnabled').checked, ANNOUNCEMENTS_AWAY: el('announcementsAway').value, MEDIA_ANNOUNCEMENTS_ENABLED: el('mediaAnnouncementsEnabled').checked, YOUTUBE_ANNOUNCEMENTS_ENABLED: el('youtubeAnnouncementsEnabled').checked, YOUTUBE_SKIP_SHORTS: el('youtubeSkipShorts').checked, CURIOSITY_LEVEL: el('curiosityLevel').value, THINK_MODE: el('thinkMode').value, AVATAR_ENABLED: el('avatarEnabled').checked, AVATAR_IDLE_ENABLED: el('avatarIdleEnabled').checked, THEME: el('theme').value, ...Object.fromEntries(themes.options().map(option => [option.key, el(option.alias).value])), NODIE_ROOM: el('room').value, ASSISTANT_NAME: el('assistantName').value, UNMUTE_BACKEND_URL: el('unmuteBackendUrl').value, VOICE_MODEL: el('voiceModel').value, GLOBAL_HOTKEY: el('globalHotkey').value }); window.close(); }
     catch (err) { error(err); }
     finally { el('save').disabled = false; }
 };

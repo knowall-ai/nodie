@@ -54,7 +54,8 @@ function start() {
     // SOFA_SEARCH_ENABLED=false/0/no/off turns off app search on the TV (both voice modes).
     const sofaScreen = new (require('./lib/sofa-screen').SofaScreen)({ logger, searchEnabled: () => require('./lib/sofa-screen').searchSettingEnabled(env.getConfig('SOFA_SEARCH_ENABLED')) });
     // In Unmute mode LOCAL_LLM_MODEL may be unset; the voice service then answers with LLM_MODEL from Ollama.
-    const voiceConfig = (key, fallback = null) => key === 'LOCAL_LLM_MODEL' ? env.getConfig(key) || env.LLM_MODEL || fallback : env.getConfig(key, fallback);
+    // THINK_MODE is a stored setting (Settings → Advanced → Thinking); config() is read when a turn runs.
+    const voiceConfig = (key, fallback = null) => key === 'THINK_MODE' ? config().THINK_MODE : key === 'LOCAL_LLM_MODEL' ? env.getConfig(key) || env.LLM_MODEL || fallback : env.getConfig(key, fallback);
     // What every connection's local skill is built from (its manifest's local.create): the same
     // configuration, saved connections and remote switches as Settings and the bridges.
     const connectionContext = { config: voiceConfig, getConfig: env.getConfig, logger, saved: savedConfig, allowRemote: remoteConnections, allowRemoteAi: () => require('./lib/ai-endpoints').allowRemoteAi(env.getConfig) };

@@ -48,7 +48,7 @@ const KEYS = {
     },
     copy: ['feed', 'connected', 'notSetUp', 'unreachable', 'details', 'labels'],
     bridge: ['server', 'entry', 'compose', 'tools', 'prepare', 'serverEntry'],
-    local: ['option', 'create', 'topic', 'refresh'],
+    local: ['option', 'create', 'topic', 'deep', 'refresh'],
     settings: ['normalise', 'test', 'setupFile', 'extras', 'remote', 'allowHosts', 'testBeforeSave']
 };
 
@@ -88,8 +88,9 @@ const onlyKeys = (value, allowed, where, problem) => {
  *   bridge { server, entry, compose, tools(), prepare(getConfig), serverEntry(config, host, options) }
  *                                      the MCP server inside the voice service. prepare returns its
  *                                      one entry or null; the registry files it under `server`.
- *   local { option, create(context), topic(text, history), refresh(skill) }
+ *   local { option, create(context), topic(text, history), deep(topic), refresh(skill) }
  *                                      the same tools in local voice (topic: when they are offered;
+ *                                      deep: this turn's topic needs thinking first (lib/thinking.js);
  *                                      refresh: after its Settings connection changes)
  *   settings { normalise, test, setupFile, extras, remote, allowHosts, testBeforeSave }
  *                                      add, change and remove it in Settings (lib/connection-store.js).
@@ -128,6 +129,7 @@ function defineConnection(manifest) {
     if (local) {
         onlyKeys(local, KEYS.local, 'local', problem);
         if (!/^[a-zA-Z]\w*$/.test(local.option || '') || !isFn(local.create)) problem('local needs an option name and create(context)');
+        for (const key of ['topic', 'deep', 'refresh']) if (local[key] !== undefined && !isFn(local[key])) problem(`local.${key} must be a function`);
     }
     let shaped = settings;
     if (settings) {

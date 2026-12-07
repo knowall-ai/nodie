@@ -386,6 +386,13 @@ class AudioGate:
         pending['tool_pending'] = False
         return self._finish() if pending['done'] >= pending['replies'] else None
 
+    def thought(self, thought, code, ms=None):
+        """Whether the reply thought first (thinking.py): codes only. A turn keeps its first thought
+        that is not 'none' (a tool reply after a thinking reply does not hide it)."""
+        pending = self.pending
+        if pending is not None and pending.get('thought') in (None, 'none'):
+            pending['thought'], pending['think_code'] = thought, code
+
     def clarify_allowed(self):
         """She asks "Was that for me?" at most once until she is next addressed."""
         return not self.clarified

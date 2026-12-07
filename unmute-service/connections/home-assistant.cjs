@@ -23,6 +23,8 @@ module.exports = defineConnection({
             logger: ctx.logger, allowRemote: ctx.allowRemote, allowRemoteModel: ctx.allowRemoteAi,
             load: file => ctx.saved('home-assistant') || require('../home-assistant.cjs').loadHomeAssistantConfig(file)
         }),
+        // A home-control request is planned with thinking first (lib/thinking.js), as before manifests.
+        deep: topic => require('../../lib/thinking').HOME_TOPIC.test(topic),
         // Settings changed it: read the setup again on the next turn.
         refresh: skill => { skill.ha = null; skill.warned = false; }
     },
