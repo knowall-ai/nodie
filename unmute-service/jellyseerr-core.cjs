@@ -4,8 +4,8 @@
  * is a two-step confirmation: Nod.ie first says the exact title back ("Dune: Part Two (2024),
  * shall I request it?"); only a yes on the next real turn, whose previous assistant message named
  * that title, and which passes the fail-closed intent check, submits the request. Requests are
- * made as the configured Jellyseerr user only, never 4K, and never by a user who would
- * auto-approve. Settings are never read or changed. The API key travels only in the X-Api-Key
+ * sent as the configured Jellyseerr user (X-API-User, so approval, quota and permissions are
+ * that user's, not the API key owner's), never 4K, and never as a user who would auto-approve. Settings are never read or changed. The API key travels only in the X-Api-Key
  * header and is never returned, logged or put in a URL.
  */
 const fs = require('node:fs');
@@ -200,12 +200,13 @@ async function checkRequestIntent({ fetchImpl = fetch, url, model, turn, proposa
 
 /**
  * Deterministic part of the confirmation: Nod.ie's own previous message (from the real turn,
- * never from tool arguments) must have named this exact title and year.
+ * never from tool arguments) must contain the whole ask line for this request: title, year,
+ * seasons and "shall I request it". A status answer or a list that merely mentions the title
+ * does not count.
  */
-function confirmationSpoken(turn, item) {
-    const said = ` ${words(turn?.previousAssistant)} `, title = words(item.title);
-    if (!title || !said.includes(` ${title} `)) return false;
-    return !item.year || said.includes(` ${item.year} `);
+function confirmationSpoken(turn, ask) {
+    const line = words(ask);
+    return Boolean(line) && ` ${words(turn?.previousAssistant)} `.includes(` ${line} `);
 }
 
 /** Read a response body up to `cap` bytes; larger bodies are abandoned, never buffered whole. */
@@ -225,7 +226,7 @@ async function readCapped(response, cap = MAX_BODY) {
     return Buffer.concat(chunks.map(c => Buffer.from(c))).toString('utf8');
 }
 
-function createJellyseerr({ config, fetchImpl = fetch, timeoutMs = 4000, lookup, authorize, maxBody = MAX_BODY, budgetMs = 8000, now = () => Date.now() } = {}) {
+function createJellyseerr({ config, fetchImpl = fetch, timeoutMs = 4000, lookup, lookupTimeoutMs = 2000, authorize, maxBody = MAX_BODY, budgetMs = 8000, now = () => Date.now() } = {}) {
     const settings = typeof config === 'function' ? config : () => config;
     const allowed = new Map(); // url -> expiry: a passed private-host check, re-checked every 5 minutes
 
@@ -236,13 +237,16 @@ function createJellyseerr({ config, fetchImpl = fetch, timeoutMs = 4000, lookup,
         // The Docker host alias written by prepare-jellyseerr.cjs for a loopback Jellyseerr; the
         // owner's original URL was checked there. Every other host is checked here.
         if (!(cfg.hostAlias && host === cfg.hostAlias)) {
-            const refusal = await endpoints().endpointRefusal(cfg.url, lookup ? { lookup } : {});
+            // A lookup that hangs counts as failed (refused), never as a pass.
+            const resolve = lookup || (name => require('node:dns/promises').lookup(name, { all: true }));
+            const bounded = name => { let timer; return Promise.race([resolve(name), new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('dns-timeout')), lookupTimeoutMs); timer.unref?.(); })]).finally(() => clearTimeout(timer)); };
+            const refusal = await endpoints().endpointRefusal(cfg.url, { lookup: bounded });
             if (refusal) throw new JellyseerrError('remote-host');
         }
         allowed.set(cfg.url, Date.now() + 5 * 60 * 1000);
     }
 
-    async function request(cfg, method, pathname, { query, body, timeout: limit = timeoutMs } = {}, signal) {
+    async function request(cfg, method, pathname, { query, body, timeout: limit = timeoutMs, asUser } = {}, signal) {
         await guard(cfg);
         // encodeURIComponent plus the characters it leaves alone: Jellyseerr rejects raw ! ' ( ) *.
         const encode = value => encodeURIComponent(String(value)).replace(/[!'()*]/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase());
@@ -252,8 +256,10 @@ function createJellyseerr({ config, fetchImpl = fetch, timeoutMs = 4000, lookup,
         const sig = signal ? AbortSignal.any([signal, timeout]) : timeout;
         let response;
         try {
-            response = await fetchImpl(url, { method, headers: { Accept: 'application/json', 'X-Api-Key': cfg.apiKey, ...(body ? { 'Content-Type': 'application/json' } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}), signal: sig, redirect: 'error' });
+            response = await fetchImpl(url, { method, headers: { Accept: 'application/json', 'X-Api-Key': cfg.apiKey, ...(asUser ? { 'X-API-User': String(asUser) } : {}), ...(body ? { 'Content-Type': 'application/json' } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}), signal: sig, redirect: 'error' });
         } catch { throw new JellyseerrError(signal?.aborted ? 'aborted' : 'unreachable'); }
+        // A 403 on a write is Jellyseerr refusing that user's request (permission, quota or blocklist), not a bad key.
+        if (response.status === 403 && method === 'POST') throw new JellyseerrError('refused');
         if (response.status === 401 || response.status === 403) throw new JellyseerrError('auth');
         if (response.status === 404) throw new JellyseerrError('not-found');
         if (response.status === 409) throw new JellyseerrError('conflict');
@@ -324,9 +330,7 @@ function createJellyseerr({ config, fetchImpl = fetch, timeoutMs = 4000, lookup,
             const total = Number.isInteger(data?.pageInfo?.results) && data.pageInfo.results >= 0 ? data.pageInfo.results : undefined;
             return { status: 'ok', list: args.list, ...(total !== undefined ? { total } : {}), requests, ...(requests.length ? {} : { note: 'No requests in that list.' }) };
         },
-        async request_media(cfg, args, signal, { turn, authorize: allow }) {
-            // One overall budget below Unmute's 10 s MCP deadline: nothing is sent after it.
-            const deadline = now() + budgetMs, left = () => deadline - now();
+        async request_media(cfg, args, signal, { turn, authorize: allow, left }) {
             await requester(cfg, signal);
             const { item: found, ambiguous } = await resolve(cfg, args, signal);
             if (ambiguous) return ambiguousResult(ambiguous);
@@ -350,33 +354,41 @@ function createJellyseerr({ config, fetchImpl = fetch, timeoutMs = 4000, lookup,
             const ask = `${label(item)}${seasonText(seasons)}, shall I request it?`;
             if (args.confirmed !== true) return { status: 'confirm-needed', item: proposal, ask, note: 'Nothing has been requested. Say the ask line and wait. Only if they say yes on their next turn, call request_media again with the same title, year, type and seasons and confirmed true.' };
             const notConfirmed = { status: 'not-confirmed', item: proposal, ask, note: 'Nothing was requested: the person has not yet said yes to this exact title. Say the ask line and wait for their answer.' };
-            if (!confirmationSpoken(turn, item)) return notConfirmed;
+            if (!confirmationSpoken(turn, ask)) return notConfirmed;
             let ok = false;
             try { ok = (await allow?.({ ...proposal, kind: item.kind })) === true; } catch { ok = false; }
             if (!ok) return notConfirmed;
             if (left() < 1500) return { status: 'not-sent', item: proposal, note: 'Checking took too long, so nothing was requested. Ask them to say yes again.' };
             let created;
             try {
-                created = await request(cfg, 'POST', '/request', { body: { mediaType: item.kind, mediaId: item.tmdbId, is4k: false, userId: cfg.userId, ...(item.kind === 'tv' ? { seasons } : {}) }, timeout: Math.max(1, Math.min(timeoutMs, left())) }, signal);
+                // Sent AS the configured user (X-API-User): Jellyseerr then decides approval, quota and
+                // permission from that user. With the key alone it would act as the admin and approve it.
+                // No userId in the body: that only changes the owner, and a non-manager may not set it.
+                created = await request(cfg, 'POST', '/request', { body: { mediaType: item.kind, mediaId: item.tmdbId, is4k: false, ...(item.kind === 'tv' ? { seasons } : {}) }, asUser: cfg.userId, timeout: Math.max(1, Math.min(timeoutMs, left())) }, signal);
             } catch (error) {
                 if (error.code === 'conflict') return { status: 'already', item: proposal, note: 'Jellyseerr says it is already requested; nothing new was requested.' };
+                if (error.code === 'refused') return { status: 'refused', item: proposal, note: 'Jellyseerr refused the request (permission, request limit or blocklist). Say so; nothing was requested.' };
                 if (['unreachable', 'aborted', 'invalid-response', 'oversized', 'http'].includes(error.code)) return { status: 'unconfirmed', item: proposal, note: 'The request may not have gone through. Say you could not confirm it and suggest checking Jellyseerr; do not say it was requested.' };
                 throw error;
             }
-            const state = REQUEST_STATE[created?.status];
-            if (!state || !tmdbId(created?.id)) return { status: 'unconfirmed', item: proposal, note: 'Jellyseerr did not confirm the request. Do not say it was requested.' };
-            return { status: 'requested', item: proposal, state, note: state === 'waiting for approval' ? 'Say it has been requested and is waiting for approval.' : `Say it has been requested (${state}).` };
+            // Only a pending request is the expected outcome; anything else (approved, declined, missing) is unexpected.
+            if (created?.status !== 1 || !tmdbId(created?.id)) return { status: 'unconfirmed', item: proposal, note: 'Jellyseerr did not report a request waiting for approval. Say you could not confirm it and suggest checking Jellyseerr.' };
+            return { status: 'requested', item: proposal, state: REQUEST_STATE[1], note: 'Say it has been requested and is waiting for approval.' };
         }
     };
 
-    const REASONS = { 'not-configured': 'Jellyseerr is not set up on this device.', 'not-private': 'Jellyseerr settings file must be private (chmod 600).', 'invalid-config': 'Jellyseerr settings are invalid.', auth: 'Jellyseerr rejected the API key.', 'remote-host': 'Jellyseerr is not on the home network, so Nod.ie will not contact it.', 'no-user': 'No Jellyseerr user is configured for requests.', 'auto-approve-user': 'The configured Jellyseerr user would approve requests automatically, so Nod.ie will not request as it.', 'not-found': 'Jellyseerr does not support this request.' };
+    const REASONS = { 'not-configured': 'Jellyseerr is not set up on this device.', 'not-private': 'Jellyseerr settings file must be private (chmod 600).', 'invalid-config': 'Jellyseerr settings are invalid.', auth: 'Jellyseerr rejected the API key.', refused: 'Jellyseerr refused the request (permission, request limit or blocklist).', aborted: 'Jellyseerr took too long to answer.', 'remote-host': 'Jellyseerr is not on the home network, so Nod.ie will not contact it.', 'no-user': 'No Jellyseerr user is configured for requests.', 'auto-approve-user': 'The configured Jellyseerr user would approve requests automatically, so Nod.ie will not request as it.', 'not-found': 'Jellyseerr does not support this request.' };
     /** Run one tool. Always resolves to a bounded, untrusted-framed object; never throws (except on abort) or leaks the key. */
     async function call(name, args, { signal, turn } = {}) {
         args = normaliseArgs(args);
         if (!TOOL_NAMES.has(name) || !validArgs(name, args)) return bounded({ status: 'invalid', reason: 'Unsupported Jellyseerr request.', note: 'Do not guess; nothing was requested.' });
+        // One overall budget for every tool, below Unmute's 10 s MCP deadline: every request (and the
+        // private-host lookup) is cut off by it, and request_media sends nothing after it.
+        const deadline = now() + budgetMs, left = () => deadline - now();
+        const budget = AbortSignal.timeout(budgetMs);
         try {
             const cfg = settings();
-            return bounded(await handlers[name](cfg, args, signal, { turn, authorize }));
+            return bounded(await handlers[name](cfg, args, signal ? AbortSignal.any([signal, budget]) : budget, { turn, authorize, left }));
         } catch (error) {
             if (signal?.aborted) throw error;
             return bounded({ status: 'unavailable', code: REASONS[error?.code] ? error.code : 'unreachable', reason: REASONS[error?.code] || 'Jellyseerr could not be reached.', note: name === 'request_media' ? 'Nothing was requested; do not say it was.' : 'Do not guess request status.' });

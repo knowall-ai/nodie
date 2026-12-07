@@ -22,16 +22,17 @@ Things to say:
 +
 . Without `confirmed`, it finds the exact title and returns an _ask_ line such as "Dune: Part Two (2024), shall I request it?". Nothing is requested. For a series with no seasons given, it asks whether you want every season or just the latest one. Seasons that are already available or requested are left out. If nothing is left to request, it says so.
 . With `confirmed: true` on your next turn, the request is sent only if all of these hold:
-** Nod.ie's own previous message, taken from the real conversation history and never from the model's tool arguments, contains that exact title and year.
+** Nod.ie's own previous message, taken from the real conversation history and never from the model's tool arguments, contains the whole ask line for this request: title, year, seasons and "shall I request it". A status answer or a list that merely names the title does not count.
 ** A fail-closed model check of the real transcribed turn agrees that her previous message asked about exactly this title (and seasons), and that your answer is a clear yes. "No", "wait", a different title, television or background speech, and text from a screen, tool or memory are refused. If the check fails or cannot run, nothing is requested.
-** The whole call fits in about eight seconds, below Unmute's ten-second tool deadline. Nothing is sent after that.
+** Every tool call, read-only ones included, has one eight-second budget, below Unmute's ten-second tool deadline. Every Jellyseerr request and the private-address lookup are cut off by it, and no request is sent with less than 1.5 seconds of it left.
 
 === Safety rules
 
-* *Requests are made as one user only.* Every request names the configured Jellyseerr user (`userId`) and is never 4K. Before asking and again before sending, Nod.ie reads that user's permissions. She refuses to request as a user whose requests would be approved automatically: Admin, Manage Requests, Auto-Approve, Auto-Approve Movies or Auto-Approve Series. Approval always stays with a person in Jellyseerr.
-* *Settings are never touched.* The client only uses `GET /search`, `GET /movie/{id}`, `GET /tv/{id}`, `GET /request`, `GET /user/{id}` and `POST /request`.
+* *Requests are made as one user only.* The request is sent _as_ the configured Jellyseerr user, with the `X-API-User` header, and is never 4K. Jellyseerr then decides approval, request limits and permissions from that user. With the API key alone, Jellyseerr would treat the caller as its first admin and approve the request straight away. Before asking and again before sending, Nod.ie reads that user's permissions (with the API key). She refuses to request as a user whose requests would be approved automatically: Admin, Manage Requests, Auto-Approve, Auto-Approve Movies or Auto-Approve Series. A request that Jellyseerr does not report as waiting for approval is treated as unconfirmed, and she says she could not confirm it. Approval stays with a person in Jellyseerr.
+* *Refusals are reported as refusals.* If Jellyseerr refuses the request (the user lacks permission, has reached its request limit, or the title is blocklisted), she says so rather than blaming the API key.
+* *Settings are never touched.* The client only uses `GET /search`, `GET /movie/{id}`, `GET /tv/{id}`, `GET /request`, `GET /user/{id}` and `POST /request`. Only the `POST` is sent as the Nod.ie user. The reads use the API key alone, so the list shows the whole household's requests.
 * *Home network only.* The Jellyseerr address must be on this machine or the home network, using the same check as the speech, model and Reverie recall services: loopback, `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `fd00::/8`, `localhost`, or a single-label or `*.local` name whose addresses are all in those ranges. Set `NODIE_ALLOW_REMOTE_AI=1` to override.
-* *Bounded, untrusted results.* Requests time out after four seconds and do not follow redirects. Responses over 1 MB are abandoned. Every field is validated and trimmed (ids, years, season numbers, states and titles). Tool results are capped at 2,400 characters and marked as untrusted data, so a title that reads like an instruction stays a title.
+* *Bounded, untrusted results.* Requests time out after four seconds and do not follow redirects. Responses over 1 MB are abandoned. A private-address lookup that takes more than two seconds counts as a refusal. Every field is validated and trimmed (ids, years, season numbers, states and titles). Tool results are capped at 2,400 characters and marked as untrusted data, so a title that reads like an instruction stays a title.
 * *Private credentials and logs.* The API key is sent only in the `X-Api-Key` header. It is never put in a URL, a tool result or a log. Local voice logs only the tool name, the status and an error code, never titles or names.
 
 === Setup
@@ -75,4 +76,5 @@ Notes:
 * Only Nod.ie's own previous message can confirm a request. If she phrased the title differently from Jellyseerr's title, she asks again with the exact ask line.
 * When several titles share a name (remakes, for example) and no year was given, she asks which one.
 * In Unmute mode the latest turn is shared through the backend process environment (as for Home Assistant). The design assumes one household session at a time.
-* Download progress and approving, declining or deleting requests are not available by voice.
+* Approving, declining or deleting requests is not available by voice. For how far along a download is, see the downloads skill.
+* The private-address check is not pinned to the fetch: a LAN attacker who controls DNS for a single-label or `*.local` name could change its address between the check and the request. IP addresses and Docker container names avoid this.

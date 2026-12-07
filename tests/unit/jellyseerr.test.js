@@ -39,8 +39,22 @@ const standard = (extra = []) => [
     ['/api/v1/search', { page: 1, totalPages: 1, results: [DUNE, { id: 1, mediaType: 'person', name: 'Somebody' }] }],
     ['/api/v1/movie/693134', DUNE],
     ['/api/v1/user/7', NODIE_USER],
-    [(u, o) => u.pathname === '/api/v1/request' && o.method === 'POST', { id: 41, status: 1 }]
+    [(u, o) => u.pathname === '/api/v1/request' && o.method === 'POST', upstreamPost]
 ];
+/**
+ * POST /request as upstream Jellyseerr decides it (MediaRequest.createRequest + auth middleware):
+ * with the key alone the caller is admin user 1, so the request is APPROVED; with X-API-User the
+ * caller is that user (here user 7, REQUEST only), so it is PENDING. A body userId only sets the
+ * owner, and a caller without MANAGE_USERS may not set it (403).
+ */
+function upstreamPost(u, o) {
+    const header = o.headers?.['X-API-User'];
+    const caller = header ? { id: Number(header), permissions: Number(header) === 7 ? NODIE_USER.permissions : 0 } : { id: 1, permissions: 2 };
+    const body = JSON.parse(o.body);
+    if (body.userId !== undefined && !(caller.permissions & (2 | 8))) return new Response('{"message":"You do not have permission to make requests on behalf of other users."}', { status: 403 });
+    const autoApprove = (caller.permissions & AUTO_APPROVE_BITS) !== 0;
+    return Response.json({ id: 41, status: autoApprove ? 2 : 1, requestedBy: { id: body.userId ?? caller.id }, modifiedBy: autoApprove ? { id: caller.id } : null }, { status: 201 });
+}
 const posts = calls => calls.filter(c => c.method === 'POST');
 function privateConfig(t, content, mode = 0o600) {
     const dir = privateTempDir(path.join(os.tmpdir(), 'nodie-jellyseerr-'));
@@ -122,6 +136,16 @@ test('auth failure and timeouts become short spoken-safe states without leaking 
     assert.ok(Date.now() - started < 2000);
     const redirect = await createJellyseerr({ config: cfg, fetchImpl: async () => { throw new TypeError('redirect mode is error'); } }).call('search_requestable', { query: 'Dune' });
     assert.equal(redirect.status, 'unavailable');
+    // Read-only tools share the same overall budget: several slow calls cannot run past it.
+    const crawl = async (url, options) => { await new Promise((resolve, reject) => { const t = setTimeout(resolve, 60); options.signal.addEventListener('abort', () => { clearTimeout(t); reject(options.signal.reason); }); }); return Response.json(url.includes('/request') ? { results: [1, 2, 3, 4, 5, 6].map(id => ({ id, status: 2, media: { tmdbId: id, mediaType: 'movie', status: 3 } })) } : { id: 1, title: 'X' }); };
+    const budgetStart = Date.now();
+    const capped = await createJellyseerr({ config: cfg, fetchImpl: crawl, timeoutMs: 1000, budgetMs: 100 }).call('list_requests', { list: 'waiting' });
+    assert.ok(Date.now() - budgetStart < 1000);
+    assert.ok(['unavailable', 'ok'].includes(capped.status));
+    // A private-host lookup that never answers is a refusal, not a hang.
+    const dnsStart = Date.now();
+    const noDns = await createJellyseerr({ config: { ...cfg, url: 'http://jellyseerr:5055' }, fetchImpl: async () => { throw new Error('no fetch expected'); }, lookup: () => new Promise(() => {}), lookupTimeoutMs: 50 }).call('search_requestable', { query: 'Dune' });
+    assert.equal(noDns.code, 'remote-host'); assert.ok(Date.now() - dnsStart < 1000);
     const notJson = await createJellyseerr({ config: cfg, fetchImpl: async () => new Response('<html>login</html>') }).call('search_requestable', { query: 'Dune' });
     assert.equal(notJson.status, 'unavailable');
 });
@@ -198,6 +222,11 @@ test('request_media sends only after her ask line and a yes that passes the inte
     // No ask line in her previous message: refused without even asking the checker.
     let { result, calls } = await run(yesTurn('Sure, I can look into films.'), true);
     assert.equal(result.status, 'not-confirmed'); assert.equal(posts(calls).length, 0); assert.equal(proposals.length, 0);
+    // A status answer or a list that merely names the title and year is not her ask line.
+    for (const said of ["Dune: Part Two (2024) isn't requested yet.", 'Waiting: Dune: Part Two (2024) and Wicked (2024).']) {
+        ({ result, calls } = await run(yesTurn(said), true));
+        assert.equal(result.status, 'not-confirmed', said); assert.equal(posts(calls).length, 0); assert.equal(proposals.length, 0);
+    }
     // A different year in her previous message is not this title.
     ({ result, calls } = await run(yesTurn('Dune: Part Two (2021), shall I request it?'), true));
     assert.equal(result.status, 'not-confirmed'); assert.equal(posts(calls).length, 0);
@@ -209,10 +238,13 @@ test('request_media sends only after her ask line and a yes that passes the inte
         ({ result, calls } = await run(yesTurn(), verdict));
         assert.equal(result.status, 'not-confirmed'); assert.equal(posts(calls).length, 0);
     }
-    // Ask line present and the checker agrees: one POST, as user 7, never 4K, never approved by Nod.ie.
+    // Ask line present and the checker agrees: one POST sent AS user 7 (X-API-User, no body userId), never 4K, left pending.
     ({ result, calls } = await run(yesTurn(), true));
     assert.equal(result.status, 'requested'); assert.equal(result.state, 'waiting for approval');
-    assert.deepEqual(posts(calls).map(c => [c.url.pathname, c.body]), [['/api/v1/request', { mediaType: 'movie', mediaId: 693134, is4k: false, userId: 7 }]]);
+    assert.deepEqual(posts(calls).map(c => [c.url.pathname, c.body]), [['/api/v1/request', { mediaType: 'movie', mediaId: 693134, is4k: false }]]);
+    assert.equal(posts(calls)[0].options.headers['X-API-User'], '7');
+    // Reads stay on the key alone (the admin view), so the list shows every household request.
+    assert.ok(calls.filter(c => c.method === 'GET').every(c => !('X-API-User' in c.options.headers)));
     assert.deepEqual(proposals.at(-1), { title: 'Dune: Part Two', year: 2024, type: 'movie', kind: 'movie' });
     assert.ok(!calls.some(c => /settings|approve|decline/.test(c.url.pathname)));
 });
@@ -231,6 +263,13 @@ test('request_media refuses auto-approving or missing request users, and already
     assert.equal(already.status, 'already'); assert.equal(already.item.state, 'available'); assert.equal(posts(available.calls).length, 0);
     const conflict = fakeFetch(standard([[(u, o) => u.pathname === '/api/v1/request' && o.method === 'POST', new Response('{}', { status: 409 })]]));
     assert.equal((await createJellyseerr({ config: cfg, fetchImpl: conflict.impl, authorize: async () => true }).call('request_media', { title: 'Dune Part Two', type: 'movie', confirmed: true }, { turn: yesTurn() })).status, 'already');
+    // Jellyseerr reports it approved (or anything but pending): unexpected, so not reported as a normal request.
+    const approved = fakeFetch(standard([[(u, o) => u.pathname === '/api/v1/request' && o.method === 'POST', Response.json({ id: 41, status: 2 }, { status: 201 })]]));
+    assert.equal((await createJellyseerr({ config: cfg, fetchImpl: approved.impl, authorize: async () => true }).call('request_media', { title: 'Dune Part Two', type: 'movie', confirmed: true }, { turn: yesTurn() })).status, 'unconfirmed');
+    // A 403 on the POST is a refusal for that user (permission, quota, blocklist), not a bad key.
+    const quota = fakeFetch(standard([[(u, o) => u.pathname === '/api/v1/request' && o.method === 'POST', new Response('{"message":"Quota exceeded"}', { status: 403 })]]));
+    const refused = await createJellyseerr({ config: cfg, fetchImpl: quota.impl, authorize: async () => true }).call('request_media', { title: 'Dune Part Two', type: 'movie', confirmed: true }, { turn: yesTurn() });
+    assert.equal(refused.status, 'refused'); assert.match(refused.note, /permission, request limit or blocklist/); assert.ok(!/API key/.test(JSON.stringify(refused)));
     const lost = fakeFetch(standard([[(u, o) => u.pathname === '/api/v1/request' && o.method === 'POST', new Response('nope', { status: 500 })]]));
     assert.equal((await createJellyseerr({ config: cfg, fetchImpl: lost.impl, authorize: async () => true }).call('request_media', { title: 'Dune Part Two', type: 'movie', confirmed: true }, { turn: yesTurn() })).status, 'unconfirmed');
 });
@@ -251,7 +290,12 @@ test('series requests ask which seasons, skip seasons already requested and send
     ({ impl, calls } = fakeFetch(routes()));
     const done = await client().call('request_media', { title: 'Example Show', type: 'series', seasons: 'latest', confirmed: true }, { turn: { utterance: 'yes', previousUser: 'Nodie, request the new series of Example Show', previousAssistant: latest.ask } });
     assert.equal(done.status, 'requested');
-    assert.deepEqual(posts(calls)[0].body, { mediaType: 'tv', mediaId: 95396, is4k: false, userId: 7, seasons: [3] });
+    assert.deepEqual(posts(calls)[0].body, { mediaType: 'tv', mediaId: 95396, is4k: false, seasons: [3] });
+    assert.equal(posts(calls)[0].options.headers['X-API-User'], '7');
+    // Her ask named season 3 only: a confirmed call for every season does not match it, whatever the checker says.
+    ({ impl, calls } = fakeFetch(routes()));
+    const mismatch = await client().call('request_media', { title: 'Example Show', type: 'series', seasons: 'all', confirmed: true }, { turn: { utterance: 'yes', previousUser: 'Nodie, request Example Show', previousAssistant: latest.ask } });
+    assert.equal(mismatch.status, 'not-confirmed'); assert.equal(posts(calls).length, 0);
 });
 
 test('remakes with the same title and no year are ambiguous', async () => {
@@ -274,8 +318,13 @@ test('the intent check sends the real turn and proposal to the conversation mode
     assert.equal(await checkRequestIntent({ fetchImpl: async () => new Response('', { status: 500 }), url: 'http://llm', model: 'm', turn: yesTurn(), proposal }), false);
     assert.equal(await checkRequestIntent({ fetchImpl: llm({ allowed: true }), url: '', model: 'm', turn: yesTurn(), proposal }), false);
     assert.equal(await checkRequestIntent({ fetchImpl: llm({ allowed: true }), url: 'http://llm', model: 'm', turn: null, proposal }), false);
-    assert.equal(confirmationSpoken({ previousAssistant: 'Dune Part Two from 2024, shall I?' }, { title: 'Dune: Part Two', year: 2024 }), true);
-    assert.equal(confirmationSpoken({ previousAssistant: 'Dune Part Twofold 2024' }, { title: 'Dune: Part Two', year: 2024 }), false);
+    assert.equal(confirmationSpoken({ previousAssistant: 'I found it. Dune: Part Two (2024) — shall I request it?' }, ASK), true);
+    assert.equal(confirmationSpoken({ previousAssistant: "Dune: Part Two (2024) isn't requested yet." }, ASK), false);
+    assert.equal(confirmationSpoken({ previousAssistant: 'Dune Part Twofold (2024), shall I request it?' }, ASK), false);
+    // A short title such as "It" must not match any other ask line (every ask ends "request it").
+    assert.equal(confirmationSpoken({ previousAssistant: 'It Follows (2014), shall I request it?' }, 'It (2017), shall I request it?'), false);
+    assert.equal(confirmationSpoken({ previousAssistant: 'It (2017), shall I request it?' }, 'It (2017), shall I request it?'), true);
+    assert.equal(confirmationSpoken({}, ASK), false);
 });
 
 test('MCP bridge lists the tools and authorises requests only from the published real turn', async () => {
