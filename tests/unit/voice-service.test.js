@@ -1507,7 +1507,11 @@ test('wake: every name spelling, with or without a greeting, alone gets "Yes?" a
     // "Hey Nodie" then quiet: nothing heard after the phrase, so the held audio is transcribed (as the fake says).
     const run = async transcript => {
         s.svc.voice.transcribe = async () => transcript;
-        const c = armedClient(s.file, audioFrames(Buffer.concat([tone(1, 0), tone(0.6), tone(6.5, 0)])));
+        // The quiet after the wake is sent once she has woken: audio already held at the wake report extends the
+        // window (it is counted from the report).
+        const c = armedClient(s.file, audioFrames(Buffer.concat([tone(1, 0), tone(0.6), tone(0.4, 0)])));
+        await c.until(m => m.some(x => x.state === 'wake'));
+        for (const f of audioFrames(tone(6.5, 0))) c.send(f);
         await c.closed;
         return c.messages.at(-1);
     };
@@ -1521,6 +1525,109 @@ test('wake: every name spelling, with or without a greeting, alone gets "Yes?" a
             assert.ok(!result.prompt, request);
         }
         assert.equal(s.calls.converse.length, 0, 'a wake phrase alone never reaches the model');
+    } finally { await s.svc.close(); }
+});
+
+// Sofa's mic is echo-cancelled and can be far quieter than a room mic. The fake speech-to-text hears the command only
+// when the audio it is given reaches past `needs` seconds (the end of the command), else just the wake phrase.
+const lengthTranscriber = needs => {
+    const runs = [];
+    return { runs, transcribe: async wav => { const seconds = (wav.length - 44) / 32000; runs.push(seconds); return seconds >= needs - 1e-9 ? 'Hey naughty, open YouTube' : 'Hey Nodie.'; } };
+};
+const openYouTube = (text, options) => options.addressed && /open youtube/i.test(text) ? { handled: true, action: 'open', status: 'done', say: 'Opening YouTube.' } : { handled: false };
+
+test('wake: "Hey Nodie, open YouTube" in one breath at a constant level (no quiet gap) runs the command, at room and echo-cancelled levels', async () => {
+    // A faint line (1 s), then the wake phrase (1.0-1.6 s) running straight into the command (to 2.8 s) at one level,
+    // then the line again. The detector reports at 2.0 s, mid-command; the rest of the command arrives after the wake.
+    // Before the fix, at the echo-cancelled level nothing after the phrase counted as speech (and a first second of
+    // solid speech set the floor at the speech level), so the held audio alone was transcribed: "Yes?".
+    for (const amplitude of [4000, 200]) {
+        const wake = fakeWake({ wakeAt: { start: 16000, end: 25600, after: 32000 } });
+        const stt = lengthTranscriber(0.3 + 0.6 + 1.2);
+        const s = await service({ service: { wake }, fakes: { transcribe: stt.transcribe, sofa: openYouTube } });
+        try {
+            const c = armedClient(s.file, audioFrames(Buffer.concat([tone(1, 20), tone(1.0, amplitude)])));
+            await c.until(m => m.some(x => x.state === 'wake'));
+            for (const f of audioFrames(Buffer.concat([tone(0.8, amplitude), tone(1.5, 20)]))) c.send(f);
+            await c.closed;
+            const result = c.messages.at(-1);
+            assert.deepEqual(result, { type: 'result', transcript: 'open YouTube', reply: 'Opening YouTube.', action: { kind: 'sofa', action: 'open', status: 'done' }, spoken: true, source: 'wake' }, `amplitude ${amplitude}: ${JSON.stringify(result)}`);
+            assert.ok(c.messages.some(m => m.state === 'endpoint'), 'the endpointer heard the command and its end');
+            assert.ok(!s.calls.logs.some(l => l.event === 'wake-word.no-command'), `amplitude ${amplitude}`);
+        } finally { await s.svc.close(); }
+    }
+});
+
+test('wake: "Hey Nodie" … a 1.5 s pause … then quieter speech: "Yes?" is shown while she keeps listening, and the command runs', async () => {
+    // The wake phrase at 0.017 (full scale), the command at 0.0054: under the room-mic sound level (0.006), the level
+    // Sofa's echo-cancelled mic gave at 15:14 when no partial ever ran.
+    const wake = fakeWake({ wakeAt: { start: 16000, end: 25600, after: 32000 } });
+    const stt = lengthTranscriber(0.3 + 0.6 + 0.4 + 1.1 + 1.0);
+    const s = await service({ service: { wake }, fakes: { transcribe: stt.transcribe, sofa: openYouTube } });
+    try {
+        const c = armedClient(s.file, audioFrames(Buffer.concat([tone(1, 20), tone(0.6, 800), tone(0.4, 20)])));
+        await c.until(m => m.some(x => x.state === 'wake'));
+        for (const f of audioFrames(tone(1.1, 20))) c.send(f);
+        await new Promise(r => setTimeout(r, 50));
+        const live = c.messages.filter(m => m.type === 'status' && m.state === 'listening' && m.partial);
+        assert.ok(live.length && live.every(m => m.caption === 'Yes?'), 'a live "Yes?" caption while listening');
+        assert.ok(!c.messages.some(m => m.type === 'result' || m.type === 'error'), 'still listening after the pause');
+        for (const f of audioFrames(Buffer.concat([tone(1.0, 250), tone(1.5, 20)]))) c.send(f);
+        await c.closed;
+        assert.equal(c.messages.at(-1).transcript, 'open YouTube', JSON.stringify(c.messages.at(-1)));
+        assert.equal(c.messages.at(-1).reply, 'Opening YouTube.');
+        assert.ok(!c.messages.at(-1).prompt);
+        assert.ok(c.messages.some(m => m.state === 'endpoint'));
+        assert.ok(!s.calls.logs.some(l => l.event === 'wake-word.no-command'));
+    } finally { await s.svc.close(); }
+});
+
+test('wake: a partial caption heard the command, then no-command: the final transcript still includes it', async () => {
+    // A 0.2 s burst after the wake (too short for the endpointer), which a partial caption hears as the command; then
+    // quiet until the wake window ends. Before the fix no-command transcribed only the held audio: "Yes?".
+    const wake = fakeWake({ wakeAt: { start: 16000, end: 25600, after: 32000 } });
+    const stt = lengthTranscriber(0.3 + 0.6 + 0.4 + 0.2);
+    const s = await service({ service: { wake, partials: true, timeouts: { partialMs: 60, partialMinNewMs: 0 } }, fakes: { transcribe: stt.transcribe, sofa: openYouTube } });
+    try {
+        const c = armedClient(s.file, audioFrames(Buffer.concat([tone(1, 0), tone(0.6), tone(0.4, 0)])));
+        await c.until(m => m.some(x => x.state === 'wake'));
+        c.send(encodeFrame(KIND.audio, tone(0.2)));
+        await c.until(m => m.some(x => x.partial && x.caption === 'Hey Nodie, open YouTube'));
+        for (const f of audioFrames(tone(6.5, 0))) c.send(f);
+        await c.closed;
+        assert.equal(c.messages.at(-1).transcript, 'open YouTube', JSON.stringify(c.messages.at(-1)));
+        assert.equal(c.messages.at(-1).reply, 'Opening YouTube.');
+        assert.ok(s.calls.logs.some(l => l.event === 'wake-word.no-command' && l.code === 'after'));
+        // The trailing quiet is left out of the final transcription (speech-to-text can turn it into words).
+        assert.ok(stt.runs.at(-1) < 0.3 + 0.6 + 0.4 + 0.2 + 1, `final audio ${stt.runs.at(-1)} s`);
+    } finally { await s.svc.close(); }
+});
+
+test('noCommand: transcribes at least the audio a worded partial covered, else held plus audio to the last sound, never the trailing quiet', () => {
+    const svc = new VoiceService({ file: null });
+    const session = extra => ({ phase: 'done', audio: [Buffer.alloc(32000 * 5)], held: Buffer.alloc(32000), wakeBytes: 19200, levels: new Array(200).fill(0), soundLevel: 0.006, floor: 0, ...extra });
+    const quiet = session(); svc.noCommand(quiet);
+    assert.equal(quiet.bytes, 32000, 'only the held audio when nothing was heard');
+    const worded = session({ wordsBytes: 32000 * 2.5 }); svc.noCommand(worded);
+    assert.equal(worded.bytes, 32000 * 2.5, 'the audio the partial heard words in');
+    const levels = new Array(200).fill(0); levels[50] = 0.02;
+    const sound = session({ levels }); svc.noCommand(sound);
+    assert.equal(sound.bytes, 19200 + 51 * 640 + 0.3 * 32000, 'to the last sound plus a short tail');
+    assert.equal(Buffer.concat(sound.audio).length, sound.bytes);
+});
+
+test('wake: "Hey Nodie" over a faint line, then nothing, is still the "Yes?" prompt (the lower woken levels do not hear the line)', async () => {
+    const wake = fakeWake({ wakeAt: { start: 16000, end: 25600, after: 32000 } });
+    const stt = lengthTranscriber(99);
+    const s = await service({ service: { wake }, fakes: { transcribe: stt.transcribe } });
+    try {
+        const c = armedClient(s.file, audioFrames(Buffer.concat([tone(1, 20), tone(0.6, 250), tone(0.4, 20)])));
+        await c.until(m => m.some(x => x.state === 'wake'));
+        for (const f of audioFrames(tone(6.5, 20))) c.send(f);
+        await c.closed;
+        assert.deepEqual(c.messages.at(-1), { type: 'result', transcript: '', reply: 'Yes?', spoken: false, quiet: true, prompt: true, source: 'wake' });
+        assert.ok(s.calls.logs.some(l => l.event === 'wake-word.no-command' && l.code === 'held'));
+        assert.ok(stt.runs.at(-1) <= 1.3 + 1e-9, `only the held audio: ${stt.runs.at(-1)} s`);
     } finally { await s.svc.close(); }
 });
 
@@ -1760,7 +1867,10 @@ test('live words: a wake-word ask sends partials from the wake phrase on, never 
         for (let i = 0; i < 6; i++) { c.send(encodeFrame(KIND.audio, tone(0.15))); await new Promise(r => setTimeout(r, 120)); }
         for (const frame of audioFrames(tone(1.3, 0))) c.send(frame);
         await c.closed;
-        const partials = c.messages.filter(m => m.type === 'status' && m.partial);
+        // "Yes?" is the live caption from the wake until the first partial with the command replaces it.
+        const all = c.messages.filter(m => m.type === 'status' && m.partial), partials = all.filter(m => m.caption !== 'Yes?');
+        assert.equal(all[0].caption, 'Yes?');
+        assert.ok(all.findLastIndex(m => m.caption === 'Yes?') < all.indexOf(partials[0]), all.map(m => m.caption).join(' | '));
         assert.ok(partials.length >= 2, `wake ask partials: ${partials.length}`);
         assert.ok(partials.every(m => m.state === 'listening' && m.caption === 'Hey Nodie, open YouTube'), partials.map(m => m.caption).join(' | '));
         // Partials (all but the final run) start at most 0.3 s before the wake phrase: the 1.5 s before it is never sent.
