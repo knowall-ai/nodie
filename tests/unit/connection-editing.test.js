@@ -346,3 +346,24 @@ test('pinned fetch: connects to the checked addresses only, refuses redirects, c
     const hang = () => { const req = new EventEmitter(); req.end = () => {}; req.destroy = () => {}; return req; };
     await assert.rejects(pinnedFetch(lookup, { requestImpl: hang, timeoutMs: 30 })('http://x/'), /TimeoutError/);
 });
+
+test('Send with a keyring that can no longer open a saved key: says locked, and leaves the file alone', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nodie-apply-locked-'));
+    const file = path.join(dir, 'generated/mcp.json');
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const before = JSON.stringify({ mcpServers: { reverie: { command: 'node' } } });
+    fs.writeFileSync(file, before);
+    const keyring = safeStorage(), backing = memoryStore();
+    const store = new ConnectionStore({ store: backing, safeStorage: keyring, lookup: lanLookup, mcpFile: () => file });
+    await store.save('home-assistant', { url: 'http://127.0.0.1:8123', token: SECRET });
+    keyring.decryptString = () => { throw new Error('Error while decrypting the ciphertext provided to safeStorage.decryptString.'); };
+    assert.deepEqual(store.apply(), { code: 'locked' });
+    assert.equal(fs.readFileSync(file, 'utf8'), before);
+    assert.match(copy.connectionResult({ code: 'locked' }).text, /keyring|unlock|locked/i);
+});
+
+test('Remove asks plainly, and with the voice service says the key stays in its config until the next Send', () => {
+    assert.match(copy.connectionRemoveQuestion(true), /stays in the voice service's config until you next Send\.$/);
+    assert.doesNotMatch(copy.connectionRemoveQuestion(false), /Send/);
+    assert.match(fs.readFileSync('settings.js', 'utf8'), /copy\.connectionRemoveQuestion\(/);
+});

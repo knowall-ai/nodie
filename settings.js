@@ -293,7 +293,7 @@ async function fillEditor(id) {
 async function connectionAction(id, action) {
     const editor = editors[id];
     if (editor.busy) return;
-    if (action === 'remove' && !await ui.confirm('Remove this connection? Nodie stops using it, and its saved key is deleted.', 'Remove', 'Keep')) return;
+    if (action === 'remove' && !await ui.confirm(copy.connectionRemoveQuestion(!el('connections-apply-box').hidden), 'Remove', 'Keep')) return;
     editor.busy = true;
     const buttons = [editor.test, editor.save, editor.remove, editor.edit];
     buttons.forEach(button => { button.disabled = true; });
