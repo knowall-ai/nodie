@@ -165,9 +165,9 @@ class CorpusTests(unittest.TestCase):
         tables = json.loads(subprocess.run(['node', '-e', "const a=require('./lib/action-claims');process.stdout.write(JSON.stringify([a.VERBS,a.NAV_VERBS,a.PARTICLE_VERBS,a.SETTING_VERBS]))"],
                                            cwd=ROOT, check=True, capture_output=True, text=True).stdout)
         self.assertEqual(tables, [[list(v) for v in t] for t in (claims.VERBS, claims.NAV_VERBS, claims.PARTICLE_VERBS, claims.SETTING_VERBS)])
-        targets = json.loads(subprocess.run(['node', '-e', "const a=require('./lib/action-claims');process.stdout.write(JSON.stringify([a.TARGET_WORDS,a.INHERENT]))"],
+        targets = json.loads(subprocess.run(['node', '-e', "const a=require('./lib/action-claims');process.stdout.write(JSON.stringify([a.TARGET_WORDS,a.NAV_WORDS,a.INHERENT]))"],
                                             cwd=ROOT, check=True, capture_output=True, text=True).stdout)
-        self.assertEqual(targets, [claims.TARGET_WORDS, claims.INHERENT])
+        self.assertEqual(targets, [claims.TARGET_WORDS, claims.NAV_WORDS, claims.INHERENT])
 
 
 class StreamTests(unittest.TestCase):

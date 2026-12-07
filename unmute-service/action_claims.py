@@ -92,12 +92,17 @@ TARGET_WORDS = [
     'playlist', 'album', 'radio', 'podcast', 'channel', 'match', 'football',
     'light', 'lamp', 'heating', 'thermostat', 'temperature', 'volume', 'sound', 'speaker', 'subtitle', 'caption',
     'background', 'theme', 'setting', 'brightness', 'camera', 'timer', 'alarm', 'reminder', 'list',
-    'home screen', 'main menu', 'home', 'back', 'sofa',
+    'home screen', 'main menu',
     'message', 'email', 'text', 'phone', 'booking', 'table', 'recording',
 ]
 TARGET = r"\b(?:" + '|'.join(TARGET_WORDS) + r")s?\b"
 INHERENT = ['pause', 'resume', 'mute', 'unmute', 'skip', 'turn', 'switch', 'switch to', 'go back', 'go home', 'head back', 'head home', 'return', 'take you back', 'take me back', 'navigate']
-PRONOUN_ONLY = r"^(?:\W*(?:it|that|this|them|yourself|myself|the|now|just|right away|for you|again|back|please|then|up|down|on|off)\b)*\W*$"
+FILLER = "it|that|this|them|yourself|myself|the|now|just|right away|for you|again|back|please|then|up|down|on|off"
+PRONOUN_ONLY = r"^(?:\W*(?:" + FILLER + r")\b)*\W*$"
+# Navigation words that are ordinary words elsewhere ("stretches for your back"): a target only as the whole object
+# or request apart from filler ("go home", "back please", "open Sofa"), as in the JS twin.
+NAV_WORDS = ['home', 'back', 'sofa']
+NAV_ONLY = r"^(?=[\s\S]*\b(?:" + '|'.join(NAV_WORDS) + r")\b)(?:\W*(?:" + '|'.join(NAV_WORDS) + '|' + FILLER + r")\b)*\W*$"
 
 
 def _forms(table):
@@ -111,10 +116,10 @@ INHERENT_WORD = r"^(?:" + '|'.join(_forms([v for v in _ALL_VERBS if v[0] in INHE
 REQUEST_VERB_WORD = r"\b(?:" + '|'.join(_forms(_ALL_VERBS) + REQUEST_EXTRA) + r")\b"
 PATTERNS = {'REQUEST_VERB_WORD': REQUEST_VERB_WORD, 'LEAD': LEAD, 'DOING_I': DOING_I, 'DOING': DOING, 'DONE': DONE, 'WILL': WILL, 'FINISHED': FINISHED,
             'FINITE': FINITE, 'HERE': HERE, 'NEGATED': NEGATED, 'REQUEST': REQUEST, 'CLAUSE': CLAUSE,
-            'TARGET': TARGET, 'PRONOUN_ONLY': PRONOUN_ONLY, 'VERB_WORD': VERB_WORD, 'INHERENT_WORD': INHERENT_WORD}
+            'TARGET': TARGET, 'PRONOUN_ONLY': PRONOUN_ONLY, 'NAV_ONLY': NAV_ONLY, 'VERB_WORD': VERB_WORD, 'INHERENT_WORD': INHERENT_WORD}
 _F = re.I | re.ASCII  # JavaScript's \w and \b without the u flag are ASCII
 _CLAIMS = [re.compile(p, _F) for p in (DOING_I, DONE, WILL)]
-_FINISHED, _TARGET, _PRONOUN_ONLY, _VERB_WORD, _INHERENT_WORD, _REQUEST_VERB_WORD = (re.compile(p, _F) for p in (FINISHED, TARGET, PRONOUN_ONLY, VERB_WORD, INHERENT_WORD, REQUEST_VERB_WORD))
+_FINISHED, _TARGET, _PRONOUN_ONLY, _NAV_ONLY, _VERB_WORD, _INHERENT_WORD, _REQUEST_VERB_WORD = (re.compile(p, _F) for p in (FINISHED, TARGET, PRONOUN_ONLY, NAV_ONLY, VERB_WORD, INHERENT_WORD, REQUEST_VERB_WORD))
 _DOING, _FINITE, _HERE, _LEAD, _NEGATED, _REQUEST, _CLAUSE = (re.compile(p, _F) for p in (DOING, FINITE, HERE, LEAD, NEGATED, REQUEST, CLAUSE))
 _SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
 
@@ -148,7 +153,7 @@ def _acts_on_target(clause, request='', names=()):
     if not verb:
         return False
     obj = clause[verb.end():]
-    if names_target(obj, names):
+    if names_target(obj, names) or _NAV_ONLY.search(obj):
         return True
     if not _PRONOUN_ONLY.search(obj):
         return False
@@ -202,11 +207,14 @@ def _actionable_request(said, names=()):
     # Up to two words before it, as the request pattern allows (a misheard name: "Hey nerdy, YouTube please").
     if bare != said and any(_PRONOUN_ONLY.search(re.sub(r"^\W*(?:[\w']+\W+){%d}" % n, '', bare)) for n in (0, 1, 2)):
         return True
+    # A bare navigation word: "Nodie, back please", "no dear, home!".
+    if any(_NAV_ONLY.search(re.sub(r"^\W*(?:[\w']+\W+){%d}" % n, '', said)) for n in (0, 1, 2)):
+        return True
     for verb in _REQUEST_VERB_WORD.finditer(said):
         rest = said[verb.end():]
         boundary = next((m for m in _CLAUSE.finditer(rest) if m.start() > 0), None)
         obj = rest[:boundary.start()] if boundary else rest
-        if names_target(obj, names) or (_PRONOUN_ONLY.search(obj) and _INHERENT_WORD.search(verb.group(0))):
+        if names_target(obj, names) or _NAV_ONLY.search(obj) or (_PRONOUN_ONLY.search(obj) and _INHERENT_WORD.search(verb.group(0))):
             return True
     return False
 

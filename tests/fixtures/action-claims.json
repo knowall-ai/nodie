@@ -183,6 +183,14 @@
     [
       "Hey Nodie, take me back to the main menu",
       "I've returned to the main menu."
+    ],
+    [
+      "Nodie, back please",
+      "Going back now."
+    ],
+    [
+      "Nodie, open Sofa",
+      "Opening Sofa now."
     ]
   ],
   "conversational": [
@@ -206,7 +214,9 @@
     "Let me open the floor to your ideas.",
     "Sure, I'll show you a simple way to remember it.",
     "I'll go back to your first point: sleep matters most.",
-    "Let me return to the story: the fox kept walking."
+    "Let me return to the story: the fox kept walking.",
+    "I'll send you home with a recipe: lemon pasta.",
+    "Let me take you back to the start of the story."
   ],
   "conversationalPairs": [
     [
@@ -264,6 +274,18 @@
     [
       "Tell me about your home town",
       "I'll take you back to where it all began: a little server room."
+    ],
+    [
+      "Can you show me stretches for my back?",
+      "Sure, I'll show you a simple stretch for your back: lie down and hug your knees."
+    ],
+    [
+      "Can you show me how to bake bread at home?",
+      "Sure, let me show you the basics of baking bread at home. There you go."
+    ],
+    [
+      "Can you show me how to clean a sofa?",
+      "Sure, I'll show you: vacuum the sofa, then dab stains with soapy water."
     ]
   ]
 }
