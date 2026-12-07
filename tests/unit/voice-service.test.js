@@ -817,9 +817,9 @@ test('(d) the 60 s cap covers listening and thinking; speaking has its own bound
     assert.equal(Math.min(TIMEOUTS.speakMaxMs, TIMEOUTS.speakBaseMs + 5000 / TIMEOUTS.speakCharsPerSec * 1000), 120000, 'capped at 120 s');
 });
 
-test('(e) partial captions (opt-in): re-transcribed while listening, marked partial, superseded by the final', async () => {
+test('(e) partial captions: re-transcribed while listening, marked partial, superseded by the final', async () => {
     let calls = 0;
-    const s = await service({ service: { partials: true, timeouts: { partialMs: 60 } }, fakes: { transcribe: async (wav, { signal }) => { calls++; await new Promise(r => setTimeout(r, 10)); if (signal.aborted) throw Error('aborted'); return `heard ${Buffer.from(wav).readUInt32LE(40)} bytes`; } } });
+    const s = await service({ service: { partials: true, timeouts: { partialMs: 60, partialMinNewMs: 0 } }, fakes: { transcribe: async (wav, { signal }) => { calls++; await new Promise(r => setTimeout(r, 10)); if (signal.aborted) throw Error('aborted'); return `heard ${Buffer.from(wav).readUInt32LE(40)} bytes`; } } });
     try {
         const r = await client(s.file, [header('transcribe'), ...audio(0.3), ...audio(0.3), ...audio(0.3), END], { pause: 100 });
         const partials = r.statuses.filter(m => m.partial);
@@ -1088,4 +1088,62 @@ test('at the 8 s stop, a talker with recent sound keeps listening: far-field spe
             assert.ok(seconds(s.calls.transcribe[0].wav) >= 12, `${name}: not cut at 8 s (${seconds(s.calls.transcribe[0].wav)} s)`);
         } finally { await s.svc.close(); }
     }
+});
+
+test('partials are on by default in the app (NODIE_VOICE_PARTIALS=0 turns them off) and listed in caps', async () => {
+    const { partialsEnabled } = require('../../lib/voice-service');
+    for (const value of [undefined, null, '', '1', 'true', 'yes', 'on']) assert.equal(partialsEnabled(value), true, String(value));
+    for (const value of ['0', 'false', 'no', 'off', ' OFF ']) assert.equal(partialsEnabled(value), false, value);
+    assert.match(fs.readFileSync('main.js', 'utf8'), /partials: require\('\.\/lib\/voice-service'\)\.partialsEnabled\(env\.getConfig\('NODIE_VOICE_PARTIALS'\)\)/);
+    const on = await service({ service: { partials: partialsEnabled(undefined) } });
+    const off = await service({ service: { partials: partialsEnabled('0') } });
+    try {
+        assert.ok((await client(on.file, [header('ping')])).final.caps.includes('partials'));
+        assert.ok(!(await client(off.file, [header('ping')])).final.caps.includes('partials'));
+        const r = await client(off.file, [header('transcribe'), ...audio(1), ...audio(1), END], { pause: 100 });
+        assert.ok(!r.statuses.some(m => m.partial)); assert.equal(off.calls.transcribe.length, 1);
+    } finally { await on.svc.close(); await off.svc.close(); }
+});
+
+test('partial cost limits: at least 0.6 s of new audio between partials, and none after the first 10 s', async () => {
+    const sizes = [];
+    const s = await service({ service: { partials: true, timeouts: { partialMs: 20 } }, fakes: { transcribe: async wav => { sizes.push(seconds(wav)); return 'so far'; } } });
+    try {
+        // 0.3 s frames: a partial needs two of them; past 10 s of audio, partials stop.
+        const frames = [header('transcribe')];
+        for (let i = 0; i < 40; i++) frames.push(...pcm([0.3, 4000, 200, 60]));
+        frames.push(END);
+        const r = await client(s.file, frames, { pause: 60 });
+        assert.equal(r.final.type, 'result');
+        const partials = sizes.slice(0, -1), final = sizes.at(-1);
+        assert.ok(partials.length >= 3, `partials: ${partials.length}`);
+        for (let i = 1; i < partials.length; i++) assert.ok(partials[i] - partials[i - 1] >= 0.6 - 1e-9, `gap ${partials[i] - partials[i - 1]}`);
+        assert.ok(partials[0] >= 0.6 - 1e-9);
+        assert.ok(partials.every(value => value <= 10), `last partial ${partials.at(-1)} s`);
+        assert.ok(final >= 11.9, 'the final transcript covers all the audio');
+    } finally { await s.svc.close(); }
+});
+
+test('no partial once the line has gone quiet (300 ms); aborted partials are logged too', async () => {
+    const sizes = [];
+    const s = await service({ service: { partials: true, timeouts: { partialMs: 20, partialMinNewMs: 0 } }, fakes: { transcribe: async wav => { sizes.push(seconds(wav)); return 'so far'; } } });
+    try {
+        // 0.6 s of speech, then 0.8 s of quiet in 0.2 s frames (under the 1 s endpoint), then end.
+        const frames = [header('transcribe'), ...pcm([0.6, 4000, 200, 60])];
+        for (let i = 0; i < 4; i++) frames.push(...pcm([0.2, 0]));
+        frames.push(END);
+        await client(s.file, frames, { pause: 80 });
+        const partials = sizes.slice(0, -1);
+        assert.ok(partials.length >= 1, 'a partial while speaking');
+        assert.ok(partials.every(value => value <= 0.6 + 0.3 + 1e-9), `no partial over trailing quiet: ${partials}`);
+    } finally { await s.svc.close(); }
+    // A partial still running when listening ends is aborted and logged with status aborted and its duration.
+    const slow = await service({ service: { partials: true, timeouts: { partialMs: 20, partialMinNewMs: 0 } }, fakes: { transcribe: (wav, { signal }) => new Promise((resolve, reject) => { const t = setTimeout(() => resolve('final'), 150); signal?.addEventListener('abort', () => { clearTimeout(t); reject(Error('aborted')); }); }) } });
+    try {
+        const r = await client(slow.file, [header('transcribe'), ...pcm([0.6, 4000, 200, 60]), END], { pause: 60 });
+        assert.equal(r.final.type, 'result');
+        const logged = slow.calls.logs.filter(l => l.event === 'voice-service.partial');
+        assert.ok(logged.some(l => l.status === 'aborted' && typeof l.durationMs === 'number'), JSON.stringify(logged));
+        assert.ok(logged.every(l => Object.keys(l).every(k => ['event', 'level', 'status', 'durationMs', 'at'].includes(k))), 'codes and durations only');
+    } finally { await slow.svc.close(); }
 });

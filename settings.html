@@ -92,25 +92,13 @@
         </div>
         <div class="setting-row">
             <div class="setting-label">
-                <h3><label for="christmasMode">Christmas look</label></h3>
-                <p>Nodie wears a Santa hat, with a wintry background when she fills the screen. Automatic is on for all of December.</p>
+                <h3><label for="theme">Theme</label></h3>
+                <p>How Nodie looks. Christmas gives her a Santa hat and a wintry background when she fills the screen. Automatic chooses a seasonal theme while it is in season (Christmas in December), and Standard otherwise.</p>
             </div>
-            <select id="christmasMode" data-title="Christmas look">
-                <option value="off">Off</option>
-                <option value="on">On</option>
-                <option value="auto">Automatic (December)</option>
-            </select>
+            <!-- Filled from lib/themes.js by settings.js, as are the rows for each theme's own options below. -->
+            <select id="theme" data-title="Theme"></select>
         </div>
-        <div class="setting-row" id="christmasBackdropRow">
-            <div class="setting-label">
-                <h3><label for="christmasBackdrop">Christmas background</label></h3>
-                <p>Behind Nodie when she fills the screen.</p>
-            </div>
-            <select id="christmasBackdrop" data-title="Christmas background">
-                <option value="snow">Falling snow</option>
-                <option value="scene">Snowy evening by the tree</option>
-            </select>
-        </div>
+        <div id="theme-options"></div>
     </div>
 
     <div class="section" id="sec-questions" data-tv-name="Questions">
@@ -270,6 +258,35 @@
             </select>
         </div>
         <p id="announcements-waiting" role="status" hidden></p>
+        <div class="setting-row">
+            <div class="setting-label">
+                <h3><label for="mediaAnnouncementsEnabled">New episodes and films</label></h3>
+                <p>Say when Sonarr or Radarr has a new episode or film ready. Needs setting up first: see the Announcements section of the installation guide.</p>
+            </div>
+            <input type="checkbox" id="mediaAnnouncementsEnabled">
+        </div>
+        <p id="media-announcements-status" role="status"></p>
+        <div class="setting-row">
+            <div class="setting-label">
+                <h3><label for="youtubeAnnouncementsEnabled">New YouTube videos</label></h3>
+                <p>Say when a channel below posts a new video. Nodie checks each channel about every half hour.</p>
+            </div>
+            <input type="checkbox" id="youtubeAnnouncementsEnabled">
+        </div>
+        <div class="setting-row">
+            <div class="setting-label">
+                <h3><label for="youtubeSkipShorts">Skip Shorts</label></h3>
+                <p>Don't mention YouTube Shorts.</p>
+            </div>
+            <input type="checkbox" id="youtubeSkipShorts">
+        </div>
+        <h3>YouTube channels</h3>
+        <ul id="youtube-channels" class="youtube-channels"></ul>
+        <div class="memory-search">
+            <label for="youtube-add-input">Add a channel</label>
+            <div class="memory-search-row"><input type="text" id="youtube-add-input" maxlength="200" placeholder="Channel link or channel ID (UC…)"><button id="youtube-add">Add</button></div>
+        </div>
+        <p id="youtube-status" role="status"></p>
     </div>
 
     <div class="section" id="sec-connection" data-tv-name="Connection" data-tv-group="advanced" data-tv-hide>
@@ -320,6 +337,7 @@
         <button class="btn-primary" id="save">Save</button>
     </div>
 
+    <script src="lib/themes.js"></script>
     <script src="modules/settings-copy.js"></script>
     <script src="settings.js"></script>
     <script src="modules/settings-remote.js"></script>
