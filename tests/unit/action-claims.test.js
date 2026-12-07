@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { claimsAction, looksLikeRequest, confirmedChange, NOT_DONE, CANT_YET, VERBS, PARTICLE_VERBS, SETTING_VERBS } = require('../../lib/action-claims');
+const { claimsAction, looksLikeRequest, confirmedChange, NOT_DONE, CANT_YET, VERBS, NAV_VERBS, PARTICLE_VERBS, SETTING_VERBS } = require('../../lib/action-claims');
 const { LocalVoice } = require('../../lib/local-voice');
 const corpus = require('../fixtures/action-claims.json');
 
@@ -36,7 +36,7 @@ test('the corpus: action claims are found, questions, refusals, reports and chat
 });
 
 test('every claim verb is also a request verb (one table), and paired requests and replies are both caught', () => {
-    for (const [base] of [...VERBS, ...PARTICLE_VERBS, ...SETTING_VERBS]) assert.equal(looksLikeRequest(`Nodie, ${base} the TV`), true, base);
+    for (const [base] of [...VERBS, ...NAV_VERBS, ...PARTICLE_VERBS, ...SETTING_VERBS]) assert.equal(looksLikeRequest(`Nodie, ${base} the TV`), true, base);
     for (const [request, reply] of corpus.pairs) {
         assert.equal(looksLikeRequest(request), true, request);
         assert.equal(claimsAction(reply), true, reply);

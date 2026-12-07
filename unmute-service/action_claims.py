@@ -47,12 +47,25 @@ VERBS = [
 ]
 PARTICLE_VERBS = [('turn', 'turning', 'turned'), ('switch', 'switching', 'switched'), ('put', 'putting', 'put')]
 SETTING_VERBS = [('set', 'setting', 'set'), ('change', 'changing', 'changed')]
+# Navigation on the TV: may be followed by "to"; the target check keeps "go back to your first point" out.
+NAV_VERBS = [
+    ('go back', 'going back', 'went back'),
+    ('go home', 'going home', 'went home'),
+    ('head back', 'heading back', 'headed back'),
+    ('head home', 'heading home', 'headed home'),
+    ('return', 'returning', 'returned'),
+    ('take you back', 'taking you back', 'took you back'),
+    ('take me back', 'taking me back', 'took me back'),
+    ('navigate', 'navigating', 'navigated'),
+]
 NOT_AFTER = r"(?!\s+(?:with|by|about|to|from|tomorrow|today|tonight|next|thinking|talking|explaining|over|you how|you what)\b)"
+NOT_AFTER_NAV = NOT_AFTER.replace('|to|', '|')
 
 
 def _verbs(form):
     """The action verbs in one form (0 base, 1 -ing, 2 past) as one alternation."""
-    return '(?:' + '|'.join([v[form] + NOT_AFTER for v in VERBS] + [v[form] + ' ' + PARTICLE for v in PARTICLE_VERBS]
+    return '(?:' + '|'.join([v[form] + NOT_AFTER for v in VERBS] + [v[form] + NOT_AFTER_NAV for v in NAV_VERBS]
+                            + [v[form] + ' ' + PARTICLE for v in PARTICLE_VERBS]
                             + [v[form] + ' ' + SETTING for v in SETTING_VERBS]) + r')\b'
 
 
@@ -66,7 +79,7 @@ HERE = r"\b(?:now|right away|for you|on (?:the |your )?(?:[\w']+ )?(?:tv|telly|s
 NEGATED = r"\b(?:can't|cannot|can not|couldn't|could not|unable|not able|didn't|did not|don't|do not|won't|wasn't|isn't|haven't|not)\b"
 # Request verbs beyond the action table; built from the same table as the claims (base forms), like the JS twin.
 REQUEST_EXTRA = ['go', 'watch', 'find', 'search']
-REQUEST_VERBS = '(?:' + '|'.join([v[0] for v in VERBS + PARTICLE_VERBS + SETTING_VERBS] + REQUEST_EXTRA) + ')'
+REQUEST_VERBS = '(?:' + '|'.join([v[0] for v in VERBS + NAV_VERBS + PARTICLE_VERBS + SETTING_VERBS] + REQUEST_EXTRA) + ')'
 REQUEST = r"^\W*(?:[\w']+\W+){0,2}?" + REQUEST_VERBS + r"\b|\b(?:can|could|would|will) you\b|\bplease\b|\b(?:i want|i'd like|i would like|let's)\b"
 # Where a clause can start inside a sentence: after a comma, semicolon or colon, or before but / and / so / then.
 CLAUSE = r"[,;:]\s*|\s(?=(?:but|and|so|then)\s)"
@@ -79,10 +92,11 @@ TARGET_WORDS = [
     'playlist', 'album', 'radio', 'podcast', 'channel', 'match', 'football',
     'light', 'lamp', 'heating', 'thermostat', 'temperature', 'volume', 'sound', 'speaker', 'subtitle', 'caption',
     'background', 'theme', 'setting', 'brightness', 'camera', 'timer', 'alarm', 'reminder', 'list',
+    'home screen', 'main menu', 'home', 'back', 'sofa',
     'message', 'email', 'text', 'phone', 'booking', 'table', 'recording',
 ]
 TARGET = r"\b(?:" + '|'.join(TARGET_WORDS) + r")s?\b"
-INHERENT = ['pause', 'resume', 'mute', 'unmute', 'skip', 'turn', 'switch', 'switch to']
+INHERENT = ['pause', 'resume', 'mute', 'unmute', 'skip', 'turn', 'switch', 'switch to', 'go back', 'go home', 'head back', 'head home', 'return', 'take you back', 'take me back', 'navigate']
 PRONOUN_ONLY = r"^(?:\W*(?:it|that|this|them|yourself|myself|the|now|just|right away|for you|again|back|please|then|up|down|on|off)\b)*\W*$"
 
 
@@ -91,7 +105,7 @@ def _forms(table):
     return sorted((form for verb in table for form in verb), key=lambda form: -len(form))
 
 
-_ALL_VERBS = VERBS + PARTICLE_VERBS + SETTING_VERBS
+_ALL_VERBS = VERBS + NAV_VERBS + PARTICLE_VERBS + SETTING_VERBS
 VERB_WORD = r"\b(?:" + '|'.join(_forms(_ALL_VERBS)) + r")\b"
 INHERENT_WORD = r"^(?:" + '|'.join(_forms([v for v in _ALL_VERBS if v[0] in INHERENT])) + r")$"
 REQUEST_VERB_WORD = r"\b(?:" + '|'.join(_forms(_ALL_VERBS) + REQUEST_EXTRA) + r")\b"

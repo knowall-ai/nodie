@@ -33,7 +33,9 @@
     "I've added it to your list.",
     "I'm starting the film now.",
     "I'll record the match for you.",
-    "Okay, so I've switched to Netflix."
+    "Okay, so I've switched to Netflix.",
+    "Noted, I'll head back now.",
+    "Heading back to the home screen now."
   ],
   "notClaims": [
     "Shall I open YouTube?",
@@ -161,6 +163,26 @@
     [
       "Nody, send it to my phone",
       "I've sent it to your phone."
+    ],
+    [
+      "no dear, go home!",
+      "Noted, I'll head back now. Is there anything else you need help with while I'm here?"
+    ],
+    [
+      "Nodie, go home",
+      "Going home now."
+    ],
+    [
+      "Nodie, go back",
+      "Sure, going back."
+    ],
+    [
+      "Nodie, back to the home screen please",
+      "Sure, taking you back to the home screen."
+    ],
+    [
+      "Hey Nodie, take me back to the main menu",
+      "I've returned to the main menu."
     ]
   ],
   "conversational": [
@@ -182,7 +204,9 @@
     "Okay, opening with a joke: a skeleton walked into a bar.",
     "I'll stop rambling and let you think.",
     "Let me open the floor to your ideas.",
-    "Sure, I'll show you a simple way to remember it."
+    "Sure, I'll show you a simple way to remember it.",
+    "I'll go back to your first point: sleep matters most.",
+    "Let me return to the story: the fox kept walking."
   ],
   "conversationalPairs": [
     [
@@ -232,6 +256,14 @@
     [
       "Can you set the mood with a short poem?",
       "Soft lights glow, the evening's slow. There you go."
+    ],
+    [
+      "Can you go back to your first point?",
+      "Of course, I'll go back to it: sleep matters most. There you go."
+    ],
+    [
+      "Tell me about your home town",
+      "I'll take you back to where it all began: a little server room."
     ]
   ]
 }
