@@ -197,3 +197,29 @@ test('a non-JSON reply is a Reverie failure, and JSON-RPC -32601/-32602 on memor
     const timeout = await createMemoryOverview(async () => ({ callTool: async () => { throw Object.assign(new Error('timed out'), { code: -32001 }); } })).overview();
     assert.equal(timeout.reason, REASONS.timeout);
 });
+
+test('person counts: only explicitly linked memories, matched by id, counts only', async () => {
+    const calls = [];
+    const person = (id, name, connections) => ({ memory: { _id: id, _labels: ['Person'], name, notes: 'private notes' }, connections: connections.map(c => ({ memory: { _id: c, name: `m${c}` }, relationship: 'KNOWS' })) });
+    const client = { async callTool(call, _schema, options) {
+        calls.push({ ...call.arguments, name: call.name, timeout: options?.timeout });
+        // Two people called Alex: only the linked one (id 7) is counted.
+        if (call.arguments.query === 'Alex') return result([person(3, 'Alex', [1, 2]), person(7, 'Alex', [1, 2, 3, 3, 7, 9])]);
+        if (call.arguments.query === 'Sam') return result([person(5, 'Sam', [1])]);
+        return result([]);
+    } };
+    let clock = 0;
+    const overview = createMemoryOverview(async () => client, { clock: () => clock, timeout: 999 });
+    const links = [{ personId: 'p-alex', memory: { id: 7, name: 'Alex' } }, { personId: 'p-sam', memory: { id: 99, name: 'Sam' } }, { personId: 'bad', memory: { id: -1, name: 'X' } }];
+    const value = await overview.personCounts(links);
+    assert.deepEqual(value, { status: 'connected', counts: { 'p-alex': 4 } }, 'distinct connections, not the person themselves; a memory that has gone shows nothing');
+    assert.ok(calls.every(c => c.name === 'search_memories' && c.search_mode === 'exact' && c.label === 'Person' && c.timeout === 999));
+    assert.equal(calls.length, 2, 'invalid links are not looked up');
+    assert.doesNotMatch(JSON.stringify(value), /private notes|m1/);
+    await overview.personCounts(links); assert.equal(calls.length, 2, 'cached briefly');
+    clock = 60000; await overview.personCounts(links); assert.equal(calls.length, 4);
+    assert.deepEqual(await createMemoryOverview(async () => null).personCounts(links), { status: 'not-configured', counts: {} });
+    assert.deepEqual(await createMemoryOverview(async () => { throw new Error(SECRET); }).personCounts(links), { status: 'unavailable', counts: {} });
+    const failing = { callTool: async () => { throw new Error(SECRET); } };
+    assert.deepEqual(await createMemoryOverview(async () => failing).personCounts(links), { status: 'unavailable', counts: {} }, 'a failure shows nothing, not zero');
+});

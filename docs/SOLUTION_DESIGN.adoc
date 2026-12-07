@@ -128,7 +128,7 @@ A separate bounded model request interprets explicit introductions without a fix
 
 Unfamiliar identities can prompt a naturally worded question at most once per eligible observation and with a five-minute profile cooldown. Seeing one or two people only narrows possible candidates; off-camera speech and television remain possible. Recognition is never authentication and cannot authorize privileged actions.
 
-Local voice mode supports conversational naming and enrolment. Unmute matches existing profiles and uses names assigned in Settings > Voices. Conversational naming through Unmute and real household accuracy/calibration remain follow-up work.
+Local voice mode supports conversational naming and enrolment. Unmute matches existing profiles and uses names assigned in Settings > People. Conversational naming through Unmute and real household accuracy/calibration remain follow-up work.
 
 The diarizer can emit intervals inside its padded inference window beyond the submitted audio. Those intervals are clipped to the recording duration; padding-only intervals are discarded before matching and attribution. A four-second, 24 kHz synthetic WAV took 118 ms on the local two-thread CPU engine after initialization. This checks pipeline latency and bounds, not household recognition accuracy.
 
@@ -151,8 +151,12 @@ instead (`ANNOUNCEMENTS_HOLD_MINUTES`, default 15, then `expired-away`) and main
 to hand one over; it reads `presenceGate.away` lazily, so it follows whatever decides
 presence (launcher or window). On return held items are re-armed with staggered
 deadlines and the first carries a fixed "While you were away:" lead-in when more than
-one was held. A desktop-only output player polls availability (doing nothing while the
-page's presence is away, and stopping a playing announcement on `away`),
+one was held through a real absence (`ABSENT_MS`, 3 s, timed from `presenceGate.onChange`
+via `presenceChanged()`, so a flap does not count). Each handed-over item carries an id;
+on `away` the page gives back one it holds unplayed (`away`, held again) or cuts off
+mid-sentence (`interrupted`, held again once). Put-back items go to the front and the
+five-item cap still holds by dropping the newest. A desktop-only output player polls
+availability (doing nothing while the page's presence is away),
 claims only between conversation utterances, and rechecks busy/expiry/settings after
 synthesis. Playback starts are also spaced by at least five seconds so deferral cannot
 bunch announcements. Realtime buffered PCM duration and decoder settling are included
@@ -177,9 +181,9 @@ and episode numbers, film title and year) and `episodeLine` / `filmLine` produce
 hour, then hands `{ source, kind, count, text }` to a delivery function. `MediaWebhook` is the
 optional listener. Delivery today is `SpokenDelivery`, which spaces lines to the announcement
 queue's five-second admission (`Announcements.admitIn()`) and calls `offer()`, so the queue's
-switch, presence holding and lead-in apply unchanged. A later path (for example a silent banner
-through Sofa Launcher while she is away) can take the same items without touching the parsing
-or wording.
+switch and lead-in apply unchanged, and while she is away each line goes out as a silent Sofa
+banner or is held, per `ANNOUNCEMENTS_AWAY`. Turning the setting off clears lines still waiting
+in `SpokenDelivery` as well as unsent batches.
 
 The listener is in-process (Node `http`, no dependency) rather than a companion service: it is
 small, shares the queue directly and starts and stops with the setting. It runs only when the
@@ -188,8 +192,10 @@ persisted, default-off `MEDIA_ANNOUNCEMENTS_ENABLED` setting is on and `MEDIA_WE
 loopback unless `MEDIA_WEBHOOK_HOST` names a private IPv4 address; wildcards and public
 addresses are refused. Secrets are compared as SHA-256 digests with `timingSafeEqual`.
 Bodies over 64 KB (declared or streamed), non-JSON, wrong methods and unknown paths are
-refused; 30 requests a minute, and five authentication failures in ten minutes, are the limits.
-Header and request timeouts are short and connections are capped.
+refused. The secret is checked before any limit: wrong secrets are limited to five in ten
+minutes per remote address, so they cannot lock out the right one, and authenticated requests to
+30 a minute. Header (5 s) and request (10 s) timeouts are checked every second
+(`connectionsCheckingInterval`, which Node otherwise sets to 30 s) and connections are capped at eight.
 
 The wording is fixed, deterministic text rather than composed by the model: the titles come
 from outside metadata and must never reach the model as instructions, and the line is a plain

@@ -46,6 +46,8 @@ test('titles from metadata are cleaned: no control, bidi or markup characters, a
     assert.equal(media.cleanTitle('Bad\u0000Show‮​<script>alert(1)</script> *bold* `code` [link](x) {x}'), 'Bad Show alert(1) bold code link (x) x');
     assert.equal(media.cleanTitle('Ｆｕｌｌｗｉｄｔｈ\n\tTitle'), 'Fullwidth Title');
     assert.equal(media.cleanTitle(7), '');
+    // Bidi and zero-width characters are removed, not turned into a space.
+    assert.equal(media.cleanTitle('Show\u2066X\u2069 \u200BTwo'), 'ShowX Two');
     const long = media.cleanTitle('Word '.repeat(60));
     assert.ok([...long].length <= 80 && !long.endsWith(' '), long);
     assert.ok([...media.cleanTitle('x'.repeat(500))].length === 80);
@@ -100,7 +102,8 @@ test('listen address: loopback by default, a private address (Docker bridge) onl
     for (const host of ['172.17.0.1', '172.31.255.1', '10.0.0.5', '192.168.1.2', '::1']) assert.equal(media.listenHost(host), host);
     for (const host of ['0.0.0.0', '::', '8.8.8.8', '172.32.0.1', 'example.invalid', '169.254.1.1']) assert.throws(() => media.listenHost(host));
     assert.equal(media.listenPort(undefined), media.DEFAULT_PORT);
-    for (const port of ['80', '0', '70000', 'abc', '8798.5']) assert.throws(() => media.listenPort(port));
+    for (const port of ['80', '0', '70000', 'abc', '8798.5', '1e4', '0x2000', '08798', ' 8798', '+8798', '-8798', '65536']) assert.throws(() => media.listenPort(port), port);
+    for (const port of ['1024', '8798', '65535', 8798]) assert.equal(media.listenPort(port), Number(port));
 });
 
 test('secret comparison is exact; header or Basic-auth password', () => {
@@ -125,10 +128,10 @@ async function hook(options = {}) {
     const webhook = new media.MediaWebhook({ enabled: () => state.enabled, secret: () => state.secret, host: () => '127.0.0.1', port: () => String(port), deliver: item => delivered.push(item), wantsTest: () => state.settings, log: (event, fields) => logs.push({ event, ...fields }), ...options });
     return { webhook, port, state, delivered, logs };
 }
-function post(port, pathName, { body = '', headers = {}, method = 'POST', chunked = false } = {}) {
+function post(port, pathName, { body = '', headers = {}, method = 'POST', chunked = false, localAddress } = {}) {
     return new Promise((resolve, reject) => {
         const data = Buffer.isBuffer(body) ? body : Buffer.from(typeof body === 'string' ? body : JSON.stringify(body));
-        const req = http.request({ host: '127.0.0.1', port, path: pathName, method, headers: { 'Content-Type': 'application/json', ...(chunked ? {} : { 'Content-Length': data.length }), ...headers } }, res => { res.resume(); res.on('end', () => resolve(res.statusCode)); });
+        const req = http.request({ host: '127.0.0.1', port, localAddress, path: pathName, method, headers: { 'Content-Type': 'application/json', ...(chunked ? {} : { 'Content-Length': data.length }), ...headers } }, res => { res.resume(); res.on('end', () => resolve(res.statusCode)); });
         req.on('error', error => error.code === 'ECONNRESET' || error.code === 'EPIPE' ? resolve('reset') : error.code === 'ECONNREFUSED' ? resolve('refused') : reject(error));
         if (chunked) { for (let i = 0; i < data.length; i += 16384) req.write(data.subarray(i, i + 16384)); req.end(); }
         else req.end(data);
@@ -184,16 +187,37 @@ test('webhook: authenticated Sonarr and Radarr posts are accepted; everything el
     assert.ok(h.logs.some(entry => entry.event === 'media.rejected' && entry.code === 'too-large'));
 });
 
-test('webhook: wrong or missing secrets get 401, and repeated failures lock the listener out for a while', async t => {
+test('webhook: wrong or missing secrets get 401, then 429 for that address; the right secret always gets through', async t => {
     const h = await hook();
     t.after(() => h.webhook.stop('off'));
     await h.webhook.reconcile();
     const body = fixture('radarr-v5-download.json');
     for (const headers of [{}, basic('wrong-secret-wrong-secret'), { 'X-Nodie-Secret': SECRET + 'x' }, { Authorization: `Bearer ${SECRET}` }, basic(SECRET.toUpperCase())]) assert.equal(await post(h.port, '/radarr', { body, headers }), 401);
     assert.equal(h.delivered.length, 0);
-    // Five failures in ten minutes: even the right secret waits.
-    assert.equal(await post(h.port, '/radarr', { body, headers: basic(SECRET) }), 429);
+    // Five failures in ten minutes: that address's wrong secrets now get 429...
+    assert.equal(await post(h.port, '/radarr', { body, headers: basic('still-wrong-still-wrong') }), 429);
+    // ...but the right secret is never locked out, even from the same address.
+    assert.equal(await post(h.port, '/radarr', { body, headers: basic(SECRET) }), 200);
+    assert.equal(h.delivered.length, 1);
+    // Another address has its own count (Linux routes all of 127/8 to loopback).
+    const other = await post(h.port, '/radarr', { body, headers: basic('wrong-secret-wrong-secret'), localAddress: '127.0.0.2' }).catch(error => error.code);
+    if (other !== 'EADDRNOTAVAIL' && other !== 'EINVAL') assert.equal(other, 401);
+    // Wrong secrets do not use up the 30-a-minute allowance for the right one.
+    for (let i = 0; i < 40; i++) await post(h.port, '/radarr', { body, headers: basic('wrong-secret-wrong-secret') });
+    assert.equal(await post(h.port, '/radarr', { body: fixture('radarr-v5-test.json'), headers: basic(SECRET) }), 200);
     for (const entry of h.logs) assert.doesNotMatch(JSON.stringify(entry), new RegExp(SECRET, 'i'));
+});
+
+test('webhook: an idle connection is closed within about six seconds, not Node\'s default 30', async t => {
+    const h = await hook();
+    t.after(() => h.webhook.stop('off'));
+    await h.webhook.reconcile();
+    const started = Date.now();
+    const socket = net.connect(h.port, '127.0.0.1');
+    socket.on('data', () => {}); socket.on('error', () => {});
+    await new Promise(resolve => socket.on('close', resolve));
+    const elapsed = Date.now() - started;
+    assert.ok(elapsed >= 4000 && elapsed < 6500, `closed after ${elapsed} ms`);
 });
 
 test('webhook: more than 30 requests a minute are rate limited', async t => {
@@ -244,6 +268,22 @@ test('delivery goes through the announcements queue: presence holding, the maste
     delivery.deliver({ source: 'radarr', kind: 'film', count: 1, text: 'Another (2020) is ready to watch.' });
     assert.deepEqual(logs.at(-1), { event: 'media.ignored', code: 'not-queued', count: 1 });
     assert.ok(drops.includes('disabled'));
+});
+
+test('turning the setting off drops lines still waiting to be handed to the queue', async () => {
+    let time = 100000; const timers = new Map(); let id = 0;
+    const announcements = new Announcements({ enabled: () => true, now: () => time, away: () => true, log: () => {}, synthesize: async () => new Uint8Array(44) });
+    const delivery = new media.SpokenDelivery({ announcements, timers: { setTimeout: fn => { timers.set(++id, fn); return id; }, clearTimeout: key => timers.delete(key) } });
+    for (const n of [1, 2, 3]) delivery.deliver({ source: 'radarr', kind: 'film', count: 1, text: `Film ${n} is ready to watch.` });
+    assert.equal(announcements.waiting(), 1);
+    assert.equal(delivery.lines.length, 2);
+    const h = await hook({ onStop: () => delivery.clear() });
+    await h.webhook.reconcile();
+    h.state.enabled = false; await h.webhook.reconcile();
+    assert.equal(delivery.lines.length, 0);
+    assert.equal(timers.size, 0);
+    time += 60000; delivery.drain();
+    assert.equal(announcements.waiting(), 1);
 });
 
 test('Settings: a remote-navigable "New episodes and films" switch with a status line that never shows titles', () => {

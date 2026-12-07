@@ -47,13 +47,13 @@ python3 scripts/setup-speaker-models.py
 bash scripts/start-speaker-service.sh
 ----
 
-The service binds only `127.0.0.1:8106`, uses two CPU threads, and verifies model checksums at startup. It does not enable the microphone. In Settings > Voices, enable _Recognise voices_, then enable the mic normally. Recognition settings apply immediately. Rename or forget profiles in the same panel. The browser uses the same local profiles; manage them through desktop Settings.
+The service binds only `127.0.0.1:8106`, uses two CPU threads, and verifies model checksums at startup. It does not enable the microphone. In Settings > People, choose _Set up face and voice_ (or turn on _Recognise people_), then enable the mic normally. Recognition settings apply immediately. Rename or forget people in the same section; _Only faces or only voices_ switches each one separately. The browser uses the same local profiles; manage them through desktop Settings.
 
 Model downloads are separate from Nod.ie's MIT source. The Reverb segmentation weights use the https://github.com/revdotcom/reverb[Rev Model Non-Production License], permitting personal testing/research/evaluation in nonproduction environments. The downloader saves its full license and attribution beside the weights. CAM++ comes from https://github.com/modelscope/3D-Speaker[3D-Speaker], with ONNX exports distributed by https://github.com/k2-fsa/sherpa-onnx/releases[sherpa-onnx]. Review model terms before deployment beyond home testing. No model binaries or personal profiles belong in Git.
 
 === Unmute speaker integration
 
-Install and start the speaker service from the speaker-diarization instructions first. Enable recognition in Settings > Voices; it is disabled by default.
+Install and start the speaker service from the speaker-diarization instructions first. Enable recognition in Settings > People; it is disabled by default.
 
 Run `python3 unmute-service/prepare-backend.py /path/to/unmute --with-speakers`. This prepares memory/privacy adapters, speaker schemas, exact-clock audio windows and word-end propagation together. Set `NODIE_SPEAKERS_DIR` to this checkout's `unmute-service` directory and append `compose.speakers.yml` after the other backend Compose overlays. Recreate only `unmute-backend`, with `--force-recreate` (see the Unmute chapter).
 
@@ -102,10 +102,10 @@ In both full-screen modes, Settings opens as a side panel on the right of Nod.ie
 of its width, full height), like the detail panel of a container in Sofa Launcher, so Nod.ie
 stays visible on the left. It is sized in 1%-of-screen-width units like Sofa Launcher. The panel
 is Nod.ie's child window: it stays above her without being always-on-top, so Sofa's menu and
-keyboard can still appear above it. The panel lists the sections (Appearance, Voices, Faces,
+keyboard can still appear above it. The panel lists the sections (People, Appearance,
 Questions, Privacy, Advanced), each with its current state beside it ("On · 3 people",
 "2 updates"). Up/Down move through them; Right or OK opens one, which then fills the panel;
-Advanced opens a second list (Name, Updates, System health, Match voices and faces, Memory,
+Advanced opens a second list (Name, Updates, System health, Memory,
 Activity log entries, Announcements). Back goes up one level; Back from the first list closes Settings and
 returns focus to Nod.ie. Back is the only way out of a section: Left and Right never leave it.
 
@@ -160,7 +160,7 @@ list, CSS rules and pictures disagree.
 
 The desktop has small Full screen / Restore and Minimize to system tray controls centred on the upper-right arc of the avatar boundary. The fullscreen camera preview remains clipped and positioned inside its own control. Full screen presents the enlarged avatar with a dark background and bottom controls; in compact mode, Escape restores the previous compact position and size. Hiding does not end the conversation. Tray click or the existing show shortcut reopens it.
 
-Directly address Nodie's name for voice controls: natural variants of fullscreen, restore, hide/minimize, show/open, speaker mute/unmute and microphone stop are supported, in both voice modes. "Nodie, open settings" opens Settings, and "Nodie, open the voices settings" or "open the faces settings" opens it at that section. "Nodie, learn who I am", "learn my face" and "learn my voice" start the guided enrolment (see the camera chapter); it asks for consent on screen before anything is captured, and it does not start while Nod.ie is off screen. TV screen commands are described in the TV screen control chapter. Overheard keywords, quoted commands, hypothetical discussion and negated window commands do not activate them. This is a bounded intention parser, not unrestricted voice automation. Stop talking means persistent speaker mute, as requested; it does not stop microphone capture. A hidden app can hear an addressed open request while the microphone remains enabled. Once listening is stopped, use the tray or hotkey to enable it again. No secondary always-listening wake-word microphone is opened.
+Directly address Nodie's name for voice controls: natural variants of fullscreen, restore, hide/minimize, show/open, speaker mute/unmute and microphone stop are supported, in both voice modes. "Nodie, open settings" opens Settings, and "Nodie, open the people settings" (or "open the faces/voices settings") opens it at People. "Nodie, learn my face and voice", "get to know me", "learn who I am", "learn my face" and "learn my voice" start the guided enrolment (see the camera chapter); it asks for consent on screen before anything is captured, and it does not start while Nod.ie is off screen. TV screen commands are described in the TV screen control chapter. Overheard keywords, quoted commands, hypothetical discussion and negated window commands do not activate them. This is a bounded intention parser, not unrestricted voice automation. Stop talking means persistent speaker mute, as requested; it does not stop microphone capture. A hidden app can hear an addressed open request while the microphone remains enabled. Once listening is stopped, use the tray or hotkey to enable it again. No secondary always-listening wake-word microphone is opened.
 
 Known people are resolved from names and nicknames in the microphone transcript using a bounded private index. Phonetic variants and ambiguous first names are candidates requiring clarification or spelling; they are never automatically saved or merged. Only matched person facts are supplied to the conversation, without embedding vectors. Cold lookups wait up to 1.5 seconds on the response path and complete privately under a serialized MCP transport.
 
@@ -206,10 +206,15 @@ points. One command is admitted per five seconds; up to five wait, oldest first,
 text identical to one already waiting is dropped. Playback waits for recording/response
 generation/current audio to finish and, while she is on screen, must start within ten
 seconds of receipt, including synthesis; otherwise it is dropped. While she is off screen
-(presence `away`) announcements are held, not spoken, for up to 15 minutes
+(presence `away`) announcements are not spoken. By default they are shown as a silent pop-up
+through Sofa (_When I'm off screen_: *Show a pop-up*, see the Sofa screen chapter). When that
+is not possible, or the setting is *Wait until I'm back*, they are held for up to 15 minutes
 (`ANNOUNCEMENTS_HOLD_MINUTES`, 0–1440), then dropped (`expired-away`). When she is back
-they play in order, the first prefixed "While you were away:" if more than one was held.
-One already playing stops when she goes off screen. Settings → Advanced → Announcements
+they play in order, the first prefixed "While you were away:" if more than one was held
+and she was away for three seconds or more (a brief flicker of presence is not an absence).
+One already playing stops when she goes off screen and is said again when she is back
+(once, logged `interrupted`; a second cut drops it, `interrupted-again`). One handed to the
+page but not yet played is held again too. Put-back announcements count towards the five. Settings → Advanced → Announcements
 shows how many are waiting. Backend failure
 shows an in-app notice and, where supported, a desktop notification. Speaker mute is
 respected. The command never calls STT, an LLM, memory or conversation history and never
@@ -229,15 +234,19 @@ It is off by default and has two switches:
 
 The listener is in Nod.ie's own process. It accepts only `POST /sonarr` and `POST /radarr`
 with a JSON body of at most 64 KB, carrying the secret either as the password of HTTP Basic
-auth (any user name) or in an `X-Nodie-Secret` header. More than 30 requests a minute, or
-five wrong secrets in ten minutes, are refused for a while (HTTP 429).
+auth (any user name) or in an `X-Nodie-Secret` header. More than 30 requests a minute with the
+right secret are refused (HTTP 429). Wrong secrets are counted per sending address: after five in
+ten minutes that address gets HTTP 429 for a while, but the right secret from Sonarr or Radarr
+still gets through. Slow or idle connections are closed after 5 seconds without headers, or
+10 seconds for the whole request.
 
 Only imports are announced (event _Download_, not upgrades). Several episodes of one series
 arriving within two minutes become one line ("Three new episodes of _Series_ are ready."), so
 episodes are announced up to two minutes after import; films are announced straight away.
 The same episode or film is not announced twice within an hour. Every line goes through the
-same queue as `--say`: the _Spoken announcements_ switch, the five-second spacing, holding
-while she is off screen and "While you were away:" all apply. Titles come from Sonarr's and
+same queue as `--say`: the _Spoken announcements_ switch and the five-second spacing apply,
+and while she is off screen each line goes out as a silent pop-up banner or waits until she is
+back ("While you were away:"), as Settings → _When I'm off screen_ says. Titles come from Sonarr's and
 Radarr's metadata, so they are cleaned (control and formatting characters, markup, at most
 80 characters) and only spoken; they never go to the language model, memory or conversation
 history, and the log records only codes (`media.received`, `media.ignored`, `media.announced`,

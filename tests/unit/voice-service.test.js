@@ -129,7 +129,7 @@ test('header: v1 only, unknown fields and other audio formats refused; ping answ
         assert.equal((await client(s.file, [header('ask', { rate: 48000 })])).final.code, 'invalid');
         assert.equal((await client(s.file, [header('ask', { format: 'f32le' })])).final.code, 'invalid');
         assert.equal((await client(s.file, audio(0.1))).final.code, 'invalid', 'audio before a header');
-        assert.deepEqual((await client(s.file, [header('ping')])).final, { type: 'pong', v: 1, busy: false, caps: ['ask', 'transcribe', 'presence', 'endpoint', 'wake'] });
+        assert.deepEqual((await client(s.file, [header('ping')])).final, { type: 'pong', v: 1, busy: false, caps: ['ask', 'transcribe', 'presence', 'endpoint'] });
         const bad = await client(s.file, [header('ask'), jsonFrame({ type: 'hello' })]);
         assert.equal(bad.final.type, 'error'); assert.equal(bad.final.code, 'invalid'); assert.equal(typeof bad.final.message, 'string');
     } finally { await s.svc.close(); }
@@ -155,11 +155,12 @@ test('one request at a time: a second request is busy, ping reports busy; her ow
 });
 
 // ---- Limits and timeouts ---------------------------------------------------------------------
-test('limits: listening ends at the 15 s endpoint cap; under 0.2 s is no-speech without calling the services', async () => {
+test('limits: listening ends at the 15 s endpoint cap even without a pause; under 0.2 s is no-speech without calling the services', async () => {
     const s = await service();
     try {
-        // A 31 s stream of quiet audio: the server ends listening at 15 s (audio time) and ignores the rest.
-        const long = await client(s.file, [header('transcribe'), ...audio(31, 100)]);
+        // 31 s of speech with only short gaps between syllables: the server ends listening at the 15 s cap (audio time)
+        // and ignores the rest. (A perfectly steady tone is a hum instead; see the steady-noise test.)
+        const long = await client(s.file, [header('transcribe'), ...pcm([31, 4000, 200, 60])]);
         assert.ok(long.statuses.some(m => m.state === 'endpoint'));
         assert.equal(long.final.type, 'result');
         assert.equal(Buffer.from(s.calls.transcribe[0].wav).readUInt32LE(40), 15 * 32000, 'only the first 15 s are transcribed');
@@ -574,7 +575,7 @@ test('second launches: presence-only (with or without --background) never shows 
     const presenceGate = new PresenceGate(); presenceGate.set('away');
     const sent = [], created = [];
     const mainWindow = { isDestroyed: () => false, shown: 0, visible: false, show() { this.shown++; this.visible = true; }, isMinimized: () => false, focus() {}, webContents: { send: (...args) => sent.push(args) } };
-    const context = { app, parsePresence, parseSay, presenceGate, mainWindow, launchMode: 'tv', keepAwake: () => {}, launchFlags, logger: { write() {} }, announcements: { offer() {} }, Notification: { isSupported: () => false }, console, createMainWindow: () => created.push(1), syncWindowPresence: () => presenceGate.setWindow(mainWindow.visible) };
+    const context = { app, parsePresence, parseSay, presenceGate, mainWindow, launchMode: 'tv', keepAwake: () => {}, launchFlags, logger: { write() {} }, announcements: { offer() {}, presenceChanged() {} }, Notification: { isSupported: () => false }, console, createMainWindow: () => created.push(1), syncWindowPresence: () => presenceGate.setWindow(mainWindow.visible) };
     vm.runInNewContext(show + source.slice(source.indexOf('    /**\n     * The TV launcher says whether Nod.ie is on screen'), source.indexOf("    const voiceService = new")) + handler, context);
     app.emit('second-instance', {}, ['nodie', '--presence=here'], '.', { presence: 'here' });
     app.emit('second-instance', {}, ['nodie', '--tv', '--background', '--presence=away'], '.', { presence: 'away' });
@@ -659,7 +660,7 @@ function mainPresence({ hiddenWindow = false } = {}) {
     const sent = [], logs = [];
     const mainWindow = { isDestroyed: () => false, webContents: { send: (...args) => sent.push(args) }, show: () => assert.fail('presence showed the window'), focus: () => assert.fail('presence focused the window') };
     // Her window is on screen (lib/presence.js followWindow); hiddenWindow: it is not.
-    const context = { presenceGate: new PresenceGate({ visible: !hiddenWindow }), mainWindow, logger: { write: (...args) => logs.push(args) } };
+    const context = { presenceGate: new PresenceGate({ visible: !hiddenWindow }), mainWindow, announcements: { presenceChanged() {} }, logger: { write: (...args) => logs.push(args) } };
     vm.runInNewContext(apply + '\nthis.applyPresence = applyPresence;', context);
     return { gate: context.presenceGate, sent, logs, presence: { get: () => context.presenceGate.value, set: context.applyPresence } };
 }
@@ -676,7 +677,7 @@ test('presence over voice.sock: applied like a --presence launch, renderer told,
         assert.deepEqual((await client(s.file, [jsonFrame({ v: 1, type: 'presence', value: 'away' })])).final, { type: 'ok', presence: 'away' });
         assert.deepEqual(m.sent, [['presence', 'away']]);
         assert.equal(m.logs.filter(l => l[1] === 'presence.away').length, 1);
-        assert.deepEqual((await client(s.file, [header('ping')])).final, { type: 'pong', v: 1, busy: false, presence: 'away', caps: ['ask', 'transcribe', 'presence', 'endpoint', 'wake'] });
+        assert.deepEqual((await client(s.file, [header('ping')])).final, { type: 'pong', v: 1, busy: false, presence: 'away', caps: ['ask', 'transcribe', 'presence', 'endpoint'] });
         assert.deepEqual((await client(s.file, [jsonFrame({ v: 1, type: 'presence', value: 'here' })])).final, { type: 'ok', presence: 'here' });
         assert.deepEqual(m.sent, [['presence', 'away'], ['presence', 'here']]);
     } finally { await s.svc.close(); }
@@ -784,11 +785,11 @@ test('(b) endpointing: speech then 0.8 s of quiet ends listening without end; la
     } finally { await s.svc.close(); }
 });
 
-test('(c) pong lists only the capabilities this build has; partials only when enabled', async () => {
+test('(c) pong lists only the capabilities this build has: wake only with an audio gate, partials only when enabled', async () => {
     const off = await service();
-    const on = await service({ service: { partials: true } });
+    const on = await service({ service: { partials: true, audioGate: async () => ({ allowed: true }) } });
     try {
-        assert.deepEqual((await client(off.file, [header('ping')])).final.caps, ['ask', 'transcribe', 'presence', 'endpoint', 'wake']);
+        assert.deepEqual((await client(off.file, [header('ping')])).final.caps, ['ask', 'transcribe', 'presence', 'endpoint']);
         assert.deepEqual((await client(on.file, [header('ping')])).final.caps, ['ask', 'transcribe', 'presence', 'endpoint', 'wake', 'partials']);
     } finally { await off.svc.close(); await on.svc.close(); }
 });
@@ -860,4 +861,231 @@ test('(f) main checks the STT URL for transcribe and STT, Ollama and TTS for ask
     const source = fs.readFileSync('main.js', 'utf8');
     assert.match(source, /for \(const url of \[voiceConfig\('LOCAL_STT_URL'\), \.\.\.\(type === 'ask' \? \[voiceConfig\('OLLAMA_URL'\), tts\] : \[\]\)\]\)/);
     assert.match(source, /allowRemote: allowRemoteAi\(env\.getConfig\)/);
+});
+
+// ---- v2 follow-ups ----------------------------------------------------------------------------
+test('endpointing: 1.0 s of trailing quiet by default; a 0.9 s mid-sentence pause does not end listening', async () => {
+    const { TIMEOUTS } = require('../../lib/voice-service');
+    assert.equal(TIMEOUTS.endpointSilenceMs, 1000); assert.equal(TIMEOUTS.endpointNoSpeechMs, 4000);
+    const s = await service();
+    try {
+        const r = await client(s.file, [header('transcribe'), ...audio(0.6), ...audio(0.9, 0), ...audio(0.6), ...audio(1.2, 0), ...audio(1)]);
+        assert.ok(r.statuses.some(m => m.state === 'endpoint'));
+        const seconds = Buffer.from(s.calls.transcribe[0].wav).readUInt32LE(40) / 32000;
+        assert.ok(seconds >= 3 && seconds <= 3.2, `both phrases kept, ended after 1 s of quiet: ${seconds} s`);
+    } finally { await s.svc.close(); }
+    const tuned = await service({ service: { timeouts: { endpointSilenceMs: 500 } } });
+    try {
+        // 0.7 s of quiet ends listening at 500 ms (no end sent at all), but not at the 1.0 s default.
+        const r = await client(tuned.file, [header('transcribe'), ...audio(0.6), ...audio(0.7, 0)]);
+        assert.ok(r.statuses.some(m => m.state === 'endpoint')); assert.equal(r.final.type, 'result');
+    } finally { await tuned.svc.close(); }
+    const plain = await service();
+    try {
+        const r = await client(plain.file, [header('transcribe'), ...audio(0.6), ...audio(0.7, 0), END]);
+        assert.ok(!r.statuses.some(m => m.state === 'endpoint')); assert.equal(r.final.type, 'result');
+    } finally { await plain.svc.close(); }
+});
+
+test('endpointing: silence or a short blip ends listening after about 4 s with no-speech, without transcribing', async () => {
+    const s = await service();
+    try {
+        const silence = await client(s.file, [header('ask'), ...audio(6, 0)]);
+        assert.equal(silence.final.code, 'no-speech');
+        const blip = await client(s.file, [header('transcribe'), ...audio(0.2), ...audio(5, 0)]);
+        assert.equal(blip.final.code, 'no-speech');
+        assert.equal(s.calls.transcribe.length, 0);
+        assert.ok(!blip.statuses.some(m => m.state === 'thinking'));
+        // Speech that starts within 4 s is unaffected.
+        const late = await client(s.file, [header('transcribe'), ...audio(3, 0), ...audio(0.6), ...audio(1.2, 0)]);
+        assert.equal(late.final.type, 'result');
+    } finally { await s.svc.close(); }
+});
+
+test('no partial captions for wake audio, even when partials are on', async () => {
+    const s = await service({ fakes: { transcript: 'Nodie, open Netflix' }, service: { partials: true, timeouts: { partialMs: 40 }, audioGate: async () => ({ allowed: true }) } });
+    try {
+        const r = await client(s.file, [header('ask', { source: 'wake' }), ...audio(0.3), ...audio(0.3), ...audio(0.3), END], { pause: 100 });
+        assert.ok(!r.statuses.some(m => m.partial));
+        assert.equal(s.calls.transcribe.length, 1, 'only the final transcription');
+        const push = await client(s.file, [header('ask'), ...audio(0.3), ...audio(0.3), ...audio(0.3), END], { pause: 100 });
+        assert.ok(push.statuses.some(m => m.partial), 'push still gets partials');
+    } finally { await s.svc.close(); }
+});
+
+test('memory recall is skipped (not the whole ask) when Reverie is not local; only the code is logged', async () => {
+    const s = await service({ service: { recallCheck: async () => 'remote-host' } });
+    try {
+        s.svc.sofaScreen = { voiceCommand: async () => ({ handled: false }) };
+        const r = await client(s.file, [header('ask'), ...audio(0.5), END]);
+        assert.equal(r.final.type, 'result');
+        assert.equal(s.calls.converse.at(-1).options.recall, false);
+        assert.ok(s.calls.logs.some(l => l.event === 'voice-service.recall-skipped' && l.code === 'remote-host'));
+        s.svc.recallCheck = async () => null;
+        await client(s.file, [header('ask'), ...audio(0.5), END]);
+        assert.equal('recall' in s.calls.converse.at(-1).options, false, 'recall left on when local');
+    } finally { await s.svc.close(); }
+    const { endpointRefusal } = require('../../lib/ai-endpoints');
+    for (const url of ['neo4j://127.0.0.1:7687', 'bolt://192.168.1.5:7687', 'neo4j+s://[::1]:7687', 'bolt+ssc://10.0.0.2'])
+        assert.equal(await endpointRefusal(url), null, url);
+    assert.equal(await endpointRefusal('neo4j+s://abc123.databases.neo4j.io'), 'remote-host');
+    assert.equal(await endpointRefusal('neo4j://8.8.8.8:7687'), 'remote-host');
+});
+
+test('converse({recall:false}) never queries memory', async () => {
+    const { LocalVoice } = require('../../lib/local-voice');
+    const voice = new LocalVoice({ config: key => ({ OLLAMA_URL: 'http://127.0.0.1:11434', LOCAL_LLM_MODEL: 'm' })[key] ?? null, fetchImpl: async () => new Response(JSON.stringify({ message: { content: 'Hi.' } })) });
+    let recalled = 0; voice.recall = async () => { recalled++; return ''; };
+    await voice.converse(null, { text: 'hello', persist: false, speak: false, recall: false }).catch(() => {});
+    assert.equal(recalled, 0);
+    await voice.converse(null, { text: 'hello', persist: false, speak: false }).catch(() => {});
+    assert.equal(recalled, 1);
+});
+
+test("redirect: 'error' on the STT, Ollama and local TTS requests", async () => {
+    const { LocalVoice } = require('../../lib/local-voice');
+    const seen = [];
+    const fetchImpl = async (url, options) => { seen.push(options.redirect); return new Response(JSON.stringify({ text: 'hi', message: { content: 'Hi.' } })); };
+    const voice = new LocalVoice({ config: key => ({ OLLAMA_URL: 'http://127.0.0.1:11434', LOCAL_STT_URL: 'http://127.0.0.1:8100', LOCAL_LLM_MODEL: 'm' })[key] ?? null, fetchImpl });
+    await voice.transcribe(Buffer.alloc(10), { signal: new AbortController().signal });
+    await voice.transcribe(Buffer.alloc(10));
+    await voice.request('http://127.0.0.1:11434/api/chat', { method: 'POST' });
+    const { synthesize } = require('../../lib/announcement-tts');
+    const wav = Buffer.alloc(64); wav.write('RIFF', 0);
+    await synthesize('Hello.', 1000, { config: key => ({ VOICE_MODE: 'local', LOCAL_TTS_URL: 'http://127.0.0.1:8000' })[key], fetchImpl: async (url, options) => { seen.push(options.redirect); return new Response(wav); } }).catch(() => {});
+    assert.deepEqual(seen, ['error', 'error', 'error', 'error']);
+});
+
+test('main wires the recall check through the same guard and states which services are checked', () => {
+    const source = fs.readFileSync('main.js', 'utf8');
+    assert.match(source, /recallCheck: async \(\) => \{[\s\S]*?voice\.memoryCredentials\(\)[\s\S]*?endpointRefusal\(credentials\.NEO4J_URI\)/);
+    assert.doesNotMatch(source, /Audio and transcripts go only to services/);
+});
+
+// ---- no-speech only when the line was really quiet (Fable review of #135) ------------------------
+/** PCM sections: [seconds, amplitude] or [seconds, amplitude, onMs, offMs] for bursts; as 1 s audio frames. */
+function pcm(...sections) {
+    const parts = [];
+    for (const [seconds, amplitude, on, off] of sections) {
+        const count = Math.round(16000 * seconds), buf = Buffer.alloc(count * 2);
+        for (let i = 0; i < count; i++) {
+            const ms = i / 16;
+            const live = !on || ms % (on + off) < on;
+            buf.writeInt16LE(live ? Math.round(Math.sin(i / 8) * amplitude) : 0, i * 2);
+        }
+        parts.push(buf);
+    }
+    const all = Buffer.concat(parts), frames = [];
+    for (let at = 0; at < all.length; at += 32000) frames.push(encodeFrame(KIND.audio, all.subarray(at, at + 32000)));
+    return frames;
+}
+const seconds = wav => Buffer.from(wav).readUInt32LE(40) / 32000;
+
+test('no-speech: soft speech (about -39 dBFS) is not cut off at 4 s; it is transcribed once quiet', async () => {
+    const s = await service();
+    try {
+        // Amplitude 500: RMS about 0.0108, below the endpointer's 0.012 voiced threshold, in syllables with
+        // short gaps like real speech (a perfectly steady tone is treated as a hum). No end is sent.
+        const r = await client(s.file, [header('transcribe'), ...pcm([6, 500, 200, 60], [1.5, 0])]);
+        assert.equal(r.final.type, 'result');
+        assert.ok(r.statuses.some(m => m.state === 'endpoint'));
+        assert.ok(seconds(s.calls.transcribe[0].wav) >= 6.9, 'all of the soft speech was transcribed');
+    } finally { await s.svc.close(); }
+});
+
+test('no-speech: bursty speech (200 ms on, 60 ms gaps) counts as speech', async () => {
+    const s = await service();
+    try {
+        const r = await client(s.file, [header('transcribe'), ...pcm([6, 4000, 200, 60], [1.5, 0])]);
+        assert.equal(r.final.type, 'result');
+        assert.ok(seconds(s.calls.transcribe[0].wav) >= 6.9);
+    } finally { await s.svc.close(); }
+    // The endpointer itself: a 250 ms run tolerates gaps up to gapMs.
+    const { EndOfSpeech } = require('../../modules/end-of-speech');
+    const run = gapMs => { const vad = new EndOfSpeech(0, { gapMs }); for (let t = 20; t <= 1000; t += 20) vad.observe((t % 260) < 200 ? 0.05 : 0, t); return vad.heardSpeech; };
+    assert.equal(run(100), true); assert.equal(run(0), false, 'the window keeps its old behaviour by default');
+});
+
+test('no-speech: speech starting at 3.9 s is kept; silence or a 200 ms blip still ends at 4 s', async () => {
+    const s = await service();
+    try {
+        const late = await client(s.file, [header('transcribe'), ...pcm([3.9, 0], [1.2, 4000], [1.5, 0])]);
+        assert.equal(late.final.type, 'result');
+        assert.ok(seconds(s.calls.transcribe[0].wav) >= 5);
+        s.calls.transcribe.length = 0;
+        const quiet = await client(s.file, [header('ask'), ...pcm([6, 0])]);
+        assert.equal(quiet.final.code, 'no-speech');
+        const blip = await client(s.file, [header('ask'), ...pcm([0.2, 4000], [6, 0])]);
+        assert.equal(blip.final.code, 'no-speech');
+        assert.equal(s.calls.transcribe.length, 0);
+    } finally { await s.svc.close(); }
+});
+
+test('steady noise or a hum ends by 8 s (never the 15 s cap); speech over noise is still transcribed', async () => {
+    const { TIMEOUTS } = require('../../lib/voice-service');
+    assert.equal(TIMEOUTS.endpointUnclearCapMs, 8000);
+    // A steady tone at RMS 0.01 (below the voiced threshold) and 0.02 (above it, so the endpointer calls it speech).
+    for (const amplitude of [463, 926]) {
+        const s = await service();
+        try {
+            const started = Date.now();
+            const r = await client(s.file, [header('transcribe'), ...pcm([14, amplitude])]);
+            assert.equal(r.final.code, 'no-speech', JSON.stringify(r.final));
+            assert.equal(s.calls.transcribe.length, 0, 'a flat line is never transcribed');
+            assert.ok(Date.now() - started < 8000);
+        } finally { await s.svc.close(); }
+    }
+    // Speech (with syllable gaps) over a 0.01 hum: the hum sets the floor, the speech still counts and is transcribed.
+    const s = await service();
+    try {
+        const mixed = (secs, speech) => { const n = Math.round(16000 * secs), buf = Buffer.alloc(n * 2); for (let i = 0; i < n; i++) { const ms = i / 16, on = speech && ms % 260 < 200; buf.writeInt16LE(Math.round(Math.sin(i / 5) * 463 + (on ? Math.sin(i / 8) * 4000 : 0)), i * 2); } return buf; };
+        const all = Buffer.concat([mixed(2, false), mixed(2, true), mixed(1.5, false)]), frames = [];
+        for (let at = 0; at < all.length; at += 32000) frames.push(encodeFrame(KIND.audio, all.subarray(at, at + 32000)));
+        const r = await client(s.file, [header('transcribe'), ...frames]);
+        assert.equal(r.final.type, 'result');
+        assert.ok(seconds(s.calls.transcribe[0].wav) >= 4, 'the speech was kept');
+    } finally { await s.svc.close(); }
+});
+
+test('a short request over a steady hum is transcribed at the 8 s stop, not discarded', async () => {
+    // Hum: steady tone at RMS 0.02. Speech: syllables (200 ms on, 60 ms off) at RMS 0.05 on top.
+    const hum = 926, speech = 2317;
+    const audioOver = (startS, lengthS, totalS = 10) => {
+        const n = Math.round(16000 * totalS), buf = Buffer.alloc(n * 2);
+        for (let i = 0; i < n; i++) {
+            const t = i / 16000, ms = (t - startS) * 1000, on = t >= startS && t < startS + lengthS && ms % 260 < 200;
+            buf.writeInt16LE(Math.round(Math.sin(i / 5) * hum + (on ? Math.sin(i / 8) * speech : 0)), i * 2);
+        }
+        const frames = []; for (let at = 0; at < buf.length; at += 32000) frames.push(encodeFrame(KIND.audio, buf.subarray(at, at + 32000)));
+        return frames;
+    };
+    for (const [start, length] of [[0, 0.7], [0, 1.2], [0.3, 0.7], [0.3, 1.2]]) {
+        const s = await service();
+        try {
+            const r = await client(s.file, [header('transcribe'), ...audioOver(start, length)]);
+            assert.equal(r.final.type, 'result', `${length} s from ${start} s: ${JSON.stringify(r.final)}`);
+            assert.equal(s.calls.transcribe.length, 1);
+            assert.ok(seconds(s.calls.transcribe[0].wav) <= 9, 'ended at the 8 s stop');
+        } finally { await s.svc.close(); }
+    }
+});
+
+test('at the 8 s stop, a talker with recent sound keeps listening: far-field speech and talking over a crowd-type TV', async () => {
+    const build = (secs, sample) => { const n = Math.round(16000 * secs), buf = Buffer.alloc(n * 2); for (let i = 0; i < n; i++) buf.writeInt16LE(Math.max(-32768, Math.min(32767, Math.round(sample(i)))), i * 2); return buf; };
+    const frames = buf => { const out = []; for (let at = 0; at < buf.length; at += 32000) out.push(encodeFrame(KIND.audio, buf.subarray(at, at + 32000))); return out; };
+    const syllable = i => (i / 16) % 260 < 200;
+    // Far-field: soft syllables (RMS about 0.011, never clear speech) for 12 s, then quiet.
+    const far = Buffer.concat([build(12, i => syllable(i) ? Math.sin(i / 8) * 500 : 0), build(1.5, () => 0)]);
+    // Crowd-type TV: a varying murmur around RMS 0.02 throughout, with speech at about 0.05 for 12 s, then TV only.
+    let seed = 7; const rand = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
+    let murmur = 1; const tv = i => { if (i % 320 === 0) murmur = 0.7 + rand() * 0.6; return Math.sin(i / 5) * 926 * murmur; };
+    const crowd = Buffer.concat([build(12, i => tv(i) + (syllable(i) ? Math.sin(i / 8) * 2317 : 0)), build(2, i => tv(i))]);
+    for (const [name, audio] of [['far-field', far], ['over the TV', crowd]]) {
+        const s = await service();
+        try {
+            const r = await client(s.file, [header('transcribe'), ...frames(audio)]);
+            assert.equal(r.final.type, 'result', `${name}: ${JSON.stringify(r.final)}`);
+            assert.ok(seconds(s.calls.transcribe[0].wav) >= 12, `${name}: not cut at 8 s (${seconds(s.calls.transcribe[0].wav)} s)`);
+        } finally { await s.svc.close(); }
+    }
 });
