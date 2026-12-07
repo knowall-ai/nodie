@@ -10,7 +10,7 @@ A memory failure does not prevent conversation: the UI and model receive an expl
 
 The latest six conversation turns are saved at `~/.config/nodie/conversations/local.json`, separately from Reverie and diagnostic logs. Desktop and browser share this file. It is plaintext with owner-only file permissions, written atomically, and limited to twelve messages of at most 2,000 characters each. It survives application restarts. Older turns are discarded; this is not a full conversation archive.
 
-Use *Clear saved conversation history* in desktop Settings or the browser to erase the stored turns. Clearing also invalidates pending writes so an older in-flight turn cannot restore deleted history. Clearing this file does not delete Reverie memories. New conversations after clearing are retained normally. Nod.ie must distinguish the supplied recent history, recalled Reverie records and unavailable older conversations.
+Use *Clear recent conversation* under Settings → Privacy (desktop or TV) to erase the stored turns. Clearing also invalidates pending writes so an older in-flight turn cannot restore deleted history. Clearing this file does not delete Reverie memories. New conversations after clearing are retained normally. Nod.ie must distinguish the supplied recent history, recalled Reverie records and unavailable older conversations.
 
 == Unmute memory writing
 
@@ -28,11 +28,25 @@ The Unmute memory bridge first uses bounded keyword search. On a miss, it asks R
 
 Local CPU embeddings use Reverie's quantized MiniLM model and a persistent Compose cache volume. The first use can download model weights; slow or unavailable embeddings leave keyword retrieval available and mark an incomplete semantic search explicitly. No additional GPU model or cloud embedding provider is configured. Cold-start and CPU contention can still affect latency. `REVERIE_EMBEDDINGS=none` in the bridge process environment disables semantic fallback. Vector arrays are removed from returned memory context without discarding relationships or match metadata.
 
-This PR does not schedule the `dream` tool or expand transcript retention. Confirming ambiguous identities and organising daily conversations are separate workflows.
+Nod.ie does not schedule the `dream` tool or expand transcript retention. Confirming ambiguous identities and organising daily conversations are separate workflows.
 
 Existing graphs need stored embeddings for semantic matching. Before first use, an administrator should back up the graph, inspect Reverie's `dream` dry-run report, and apply only an acceptable maintenance plan. This refreshes old embeddings outside a live speech turn. `dream` can also relabel and merge records, so do not run it blindly just to warm a model. Hybrid fallback uses Reverie's default similarity threshold (0.4); scores indicate similarity, not confirmed identity.
 
 Reverie 0.5.2 does not expose a completion flag for empty semantic searches. The bridge reports hybrid retrieval only when a returned row carries semantic-match metadata. Empty or keyword-only fallback results conservatively mark semantic recall incomplete, even when a semantic search may have succeeded without a match.
+
+== Memory overview in Settings
+
+Settings → Advanced → _Memory_ shows what Nodie remembers, read only, on the TV and the desktop. There is no edit or delete: people are told to ask Nodie to change a memory.
+
+* A status line: "39 memories", "Nothing remembered yet." or "Nodie can't reach her memory right now." with a plain reason (not set up, settings file missing or unreadable, not answering, too slow). The Advanced list row shows the count or "Can't reach".
+* Large numbers for the three largest kinds and for the links between memories, then the full breakdown by kind and by link type.
+* *Desktop only:* the five most recently added names with kind and age, a _Find a name_ box showing the top five matches, and the memory service version. The TV is a shared screen, so names never go there: the block is marked `data-tv-hide`, and the main process also sends the TV layouts counts only and refuses name search from them.
+
+It uses the main process's existing Reverie client, the same connection as desktop local voice, and only Reverie's read-only tools: `memory_stats` (falling back to `list_memory_labels` on older Reverie servers) and `search_memories`. The renderer never sends a query language. The reply holds counts, names, kinds and times only, with no notes, credentials, addresses or error text. Output is bounded (12 kinds, 8 link types, 5 names, 5 matches, names cut to 80 characters), each call times out after 5 seconds, and results are cached for 30 seconds; opening the section bypasses the cache. The section reloads when it is opened on the TV, or when the desktop window regains focus. The code is `lib/memory-overview.js`.
+
+image::settings-memory-tv-rich.png[Memory on the TV: counts only,336]
+
+image::settings-memory-desktop.png[Memory on the desktop, with recent names and a name search]
 
 == Managing recognised people
 
@@ -52,3 +66,33 @@ The Unmute bridge uses the existing read-only events mount and a bounded interna
 Proactive visual-curiosity turns skip person-memory lookup; a room observation alone does not request personal notes.
 
 No profiles are automatically enrolled or associated with household members. Recognition enrollment still needs a confirmed face or voice label before linking; the linking screen does not infer that the sole visible person is the speaker.
+
+== Memory connection (desktop Settings)
+
+Desktop Settings -> Advanced -> _Memory connection_ takes a Neo4j address, database, username and password for desktop local voice. The section is desktop only: it is never shown on the TV (`data-tv-hide`), and the main process refuses its IPC in the TV layouts. Supported schemes are `neo4j`, `neo4j+s`, `bolt` and `bolt+s`. Credentials embedded in the address, URL paths, query strings and self-signed-certificate bypass schemes are rejected. To share long-term memories, point each computer at the same reachable database. This does not install or expose a database server, and it does not synchronise transcripts, event journals or recognition profiles.
+
+_Test_ starts the pinned Reverie MCP package, checks its tools, then makes one bounded read-only search. It does not save anything or change memories, and the result is a status only.
+
+_Save_ stores the target locally and encrypts the password with Electron `safeStorage` (the OS keyring). The password never goes into public configuration, diagnostics or logs, and it is never returned to Settings. A blank password reuses the saved one, but only for the same address, database and username. Saving is refused on Linux's unprotected `basic_text` backend. See https://www.electronjs.org/docs/latest/api/safe-storage[Electron safeStorage] for platform limits.
+
+=== The setup file's plain-text password
+
+Before this setting existed, the password lived in plain text in the setup file named by `REVERIE_CONFIG_PATH` and `REVERIE_CONFIG_SERVER` (for example `~/.config/nodie/memory/reverie.json`).
+
+* With nothing saved yet, Settings shows the setup file's address, database and username. Saving that same target with the password left blank imports the file's password into the keyring. An encrypted copy is kept for the file's target, so _Go back to the setup file_ and local voice in that mode keep working.
+* The setup file may belong to another program, so Nodie never changes it without asking. On Save, Settings asks: "Remove the password from <file name>? Other programs using that file will need it set another way." Only an explicit _Remove it_ passes `removeFromFile: true` to `save()`. Otherwise the file is left untouched, and Settings says that the file still has the password in plain text.
+* When removal is confirmed, `NEO4J_PASSWORD` is taken out of the file. A symlinked setup file is resolved (`realpath`) first, so it is the real file that changes and the link stays. The new content is written to a 0600 temporary file in the same directory, flushed to disk and renamed over the file. The rest of the file is kept.
+* A different target, or a different typed password, never touches the setup file.
+* With no usable keyring (`basic_text`), nothing can be saved. Settings then makes the setup file owner-only (0600) and shows a warning that the password is in a plain file.
+* *If the keyring is locked or reset*, the saved password can't be unlocked, and Settings says "The saved password can't be unlocked. Enter it again." Type the password again and save. If the setup file's password was removed, either do the same in Settings or put `NEO4J_PASSWORD` back in the setup file by hand.
+* Unmute's `prepare-memory.cjs` reads the same file but cannot read the keyring. If the password has moved, run it with `NEO4J_PASSWORD=... node unmute-service/prepare-memory.cjs ...` for that run. Without it, the script stops with that instruction.
+
+Saved changes apply after Nodie restarts. Active local voice keeps its launch-time target, so the database never changes halfway through a turn. _Go back to the setup file_ removes the Settings override. The setup file's MCP command is never executed: only its four `NEO4J_*` variables are read.
+
+Each explicitly configured target has its own person-link registry, keyed by address, database and username. Existing links are not copied, so the correct Person memory has to be chosen again. Renaming, merging or forgetting a recognition profile removes its links in every retained registry, including the legacy one used by Unmute. A password change keeps the same registry. This stops unrelated databases with overlapping record IDs from inheriting identity associations.
+
+This setting applies to desktop local voice only. Browser local voice keeps its environment configuration, and realtime Unmute keeps its backend configuration.
+
+NOTE: *Interaction with #87 (Reverie in a utility process).* `lib/reverie-connection.js` still starts Reverie by re-running Electron as Node (`ELECTRON_RUN_AS_NODE`). #87 moves Reverie into an Electron utility process and turns off the `runAsNode` fuse for packaged builds. Whichever of the two merges second must route `connectReverie` (used by _Test_ and by local voice) through #87's Reverie client. Otherwise _Test_ and the Settings connection fail in the packaged `.deb`.
+
+image::memory-connection-settings.png[Memory connection settings]

@@ -1,0 +1,32 @@
+{
+  "checkedAt": "2026-12-07T12:00:00.000Z",
+  "scope": "This server's disks, drives, RAID, memory, load, temperatures, GPU, containers, failed services, backups, CrowdSec and OS updates; read-only, no changes possible",
+  "state": "checked",
+  "schema": 2,
+  "disks": [
+    { "mount": "/", "name": "system", "sizeGiB": 915.8, "freeGiB": 402.1, "usedPercent": 57 },
+    { "mount": "/mnt/raid1", "name": "raid1", "sizeGiB": 7451.9, "freeGiB": 521.6, "usedPercent": 93 }
+  ],
+  "raid": { "state": "checked", "arrays": [{ "name": "md1", "level": "raid1", "state": "clean", "devices": "2 of 2" }] },
+  "memory": { "totalGiB": 125.7, "availableGiB": 61.2, "usedPercent": 51 },
+  "swap": { "totalGiB": 8.0, "usedPercent": 4 },
+  "load": { "oneMinute": 3.1, "fiveMinutes": 2.8, "fifteenMinutes": 2.5, "cpus": 32 },
+  "uptime": { "days": 6.2, "text": "6 days 4 hours" },
+  "cpu": { "tempC": 61 },
+  "gpu": { "state": "checked", "gpus": [{ "name": "NVIDIA GeForce RTX 3090", "tempC": 67, "utilizationPercent": 38, "memoryUsedMiB": 18744, "memoryTotalMiB": 24576 }] },
+  "gpuErrors": { "state": "checked", "xidLast24h": 0 },
+  "failedUnits": { "state": "checked", "count": 0, "names": [] },
+  "crowdsec": { "state": "checked", "activeBans": 3, "bansLast24h": 11 },
+  "updates": { "state": "checked", "pending": 6, "security": 2, "rebootRequired": false },
+  "backup": { "state": "checked", "lastPulledAt": "2026-12-07T03:33:10Z", "ageHours": 8.4, "stale": false },
+  "maintenance": { "state": "checked", "result": "success", "lastRunAt": "2026-12-06T05:04:00Z", "daysAgo": 1.3 },
+  "smart": { "state": "checked", "drives": [{ "name": "nvme0", "state": "checked", "model": "Samsung SSD 980 PRO 1TB", "passed": true, "tempC": 44, "type": "nvme", "wearPercent": 7, "mediaErrors": 0 }] },
+  "docker": { "state": "checked", "total": 85, "running": 81, "unhealthy": [], "restarting": [{ "name": "frigate", "state": "running", "since": "2026-12-07T11:42:10Z", "restartCount": 4 }], "exitedUnexpectedly": [{ "name": "jellyfin", "state": "exited", "since": "2026-12-07T09:15:00Z", "restartCount": 0, "exitCode": 1 }], "notStarted": [] },
+  "problems": [
+    { "severity": "warning", "component": "disks", "summary": "The raid1 disk is 93% full, 522 GB free", "since": "2026-12-05T08:00:00Z" },
+    { "severity": "warning", "component": "frigate", "summary": "frigate has restarted 4 times and last started under an hour ago", "since": "2026-12-07T11:42:10Z" },
+    { "severity": "critical", "component": "jellyfin", "summary": "jellyfin stopped unexpectedly (exit code 1)", "since": "2026-12-07T09:15:00Z" }
+  ],
+  "problemCounts": { "critical": 1, "warning": 2 },
+  "allOk": false
+}
