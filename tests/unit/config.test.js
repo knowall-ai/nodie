@@ -28,3 +28,19 @@ test('public lip-sync capability reflects configuration without exposing its URL
  assert.equal(config.LIP_SYNC_CONFIGURED,true);assert.equal(config.LOCAL_LIP_SYNC_URL,undefined);
  assert.equal(normalize(config).LIP_SYNC_CONFIGURED,true);
 });
+test('Lip sync setting: on screen only by default; always and off are kept; anything else is refused', () => {
+    const { validateSettingsPatch } = require('../../lib/config-schema');
+    assert.equal(normalize({}).LIP_SYNC_MODE, 'screen');
+    assert.equal(normalize({ lipSyncMode: 'always' }).LIP_SYNC_MODE, 'always');
+    assert.equal(normalize({ LIP_SYNC_MODE: 'off' }).LIP_SYNC_MODE, 'off');
+    assert.equal(normalize({ LIP_SYNC_MODE: 'sometimes' }).LIP_SYNC_MODE, 'screen');
+    assert.doesNotThrow(() => validateSettingsPatch({ LIP_SYNC_MODE: 'off' }));
+    assert.throws(() => validateSettingsPatch({ LIP_SYNC_MODE: 'sometimes' }), /Invalid lip sync setting/);
+});
+test('Lip sync setting is on both the desktop and TV settings pages', () => {
+    const fs = require('node:fs');
+    const html = fs.readFileSync('settings.html', 'utf8');
+    for (const value of ['screen', 'always', 'off']) assert.match(html, new RegExp(`<select id="lipSyncMode"[\\s\\S]*?<option value="${value}"`));
+    assert.match(fs.readFileSync('modules/settings-tv.js', 'utf8'), /lipSyncMode: 'LIP_SYNC_MODE'/);
+    assert.match(fs.readFileSync('settings.js', 'utf8'), /LIP_SYNC_MODE: el\('lipSyncMode'\)\.value/);
+});

@@ -38,3 +38,11 @@ test('--tv (launcher-managed): rejects floating/tray controls, leaves Escape to 
  w.full=false;w.emit('leave-full-screen');assert.equal(restores,0);assert.equal(interactive,true);assert.equal(modes.at(-1).tv,true);assert.equal(modes.at(-1).fullscreen,false);
  let prevented=false;w.webContents.emit('before-input-event',{preventDefault:()=>prevented=true},{type:'keyDown',key:'Escape'});assert.equal(prevented,false);
 });
+test('tv: onChange hears Sofa\'s corner and the return to full screen (lip sync follows it)',()=>{
+ const w=new EventEmitter();w.webContents=new EventEmitter();w.webContents.send=()=>{};const changes=[];
+ Object.assign(w,{isFocused:()=>true,isVisible:()=>true,getBounds:()=>({x:0,y:0,width:300,height:300}),setBounds:()=>{},setAlwaysOnTop:()=>{},setResizable:()=>{},setFullScreen:value=>w.full=value,isFullScreen:()=>w.full});
+ const c=windowControls(w,{setFullScreen:()=>{}},null,{mode:'tv',onChange:state=>changes.push(state)});
+ c.action('fullscreen');assert.deepEqual(changes.at(-1),{fullscreen:true,tv:true});
+ w.full=false;w.emit('leave-full-screen');assert.deepEqual(changes.at(-1),{fullscreen:false,tv:true});assert.equal(c.isFullscreen(),false);
+ w.emit('enter-full-screen');assert.deepEqual(changes.at(-1),{fullscreen:true,tv:true});
+});

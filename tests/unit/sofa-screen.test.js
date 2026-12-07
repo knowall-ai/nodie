@@ -1015,7 +1015,7 @@ test('voiceCommand reports why a transcript was not handled, as codes only', asy
     assert.deepEqual(reports, [['fell-through', 'unavailable']]);
     // main logs them as sofa.voice {status, code}; the logger's allowlist keeps the text out.
     const main = fs.readFileSync('main.js', 'utf8');
-    assert.match(main, /sofaScreen\.voiceCommand\(text, \{ report: \(status, code\) => logger\.write\('info', 'sofa\.voice', \{ status, \.\.\.\(code \? \{ code: String\(code\) \} : \{\}\) \}\) \}\)/);
+    assert.match(main, /sofaScreen\.voiceCommand\(text, \{ addressed: await attentionAddressed\(heard\), report: \(status, code\) => logger\.write\('info', 'sofa\.voice', \{ status, \.\.\.\(code \? \{ code: String\(code\) \} : \{\}\) \}\) \}\)/);
 });
 
 test('Unmute prompt: with Sofa available she is told screen changes are made for her, and a request that reaches her was not made', () => {

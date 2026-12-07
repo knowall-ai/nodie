@@ -5,7 +5,7 @@ const fsp = require('node:fs/promises');
 const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
-const { VoiceService, FrameDecoder, encodeFrame, jsonFrame, KIND, LIMITS, voiceSocketPath } = require('../../lib/voice-service');
+const { VoiceService, FrameDecoder, encodeFrame, jsonFrame, KIND, LIMITS, TIMEOUTS, voiceSocketPath } = require('../../lib/voice-service');
 const { parseCommand, SofaScreen } = require('../../lib/sofa-screen');
 const { LocalVoice } = require('../../lib/local-voice');
 const audioOut = require('../../lib/audio-out');
@@ -1140,7 +1140,7 @@ test('partials are on by default in the app (NODIE_VOICE_PARTIALS=0 turns them o
     } finally { await on.svc.close(); await off.svc.close(); }
 });
 
-test('partial cost limits: at least 0.6 s of new audio between partials, and none after the first 10 s', async () => {
+test('partial cost limits: at least partialMinNewMs of new audio between partials, and none after the first 10 s', async () => {
     const sizes = [];
     const s = await service({ service: { partials: true, timeouts: { partialMs: 20 } }, fakes: { transcribe: async wav => { sizes.push(seconds(wav)); return 'so far'; } } });
     try {
@@ -1152,8 +1152,9 @@ test('partial cost limits: at least 0.6 s of new audio between partials, and non
         assert.equal(r.final.type, 'result');
         const partials = sizes.slice(0, -1), final = sizes.at(-1);
         assert.ok(partials.length >= 3, `partials: ${partials.length}`);
-        for (let i = 1; i < partials.length; i++) assert.ok(partials[i] - partials[i - 1] >= 0.6 - 1e-9, `gap ${partials[i] - partials[i - 1]}`);
-        assert.ok(partials[0] >= 0.6 - 1e-9);
+        const minNew = TIMEOUTS.partialMinNewMs / 1000;
+        for (let i = 1; i < partials.length; i++) assert.ok(partials[i] - partials[i - 1] >= minNew - 1e-9, `gap ${partials[i] - partials[i - 1]}`);
+        assert.ok(partials[0] >= minNew - 1e-9);
         assert.ok(partials.every(value => value <= 10), `last partial ${partials.at(-1)} s`);
         assert.ok(final >= 11.9, 'the final transcript covers all the audio');
     } finally { await s.svc.close(); }
@@ -1675,5 +1676,133 @@ test('wake: the split is measured from the first kept sample, and the ask durati
         assert.equal(c.messages.filter(m => m.type === 'result').length, 1, JSON.stringify(c.messages.at(-1)));
         const heard = s.calls.logs.find(l => l.event === 'wake-word.heard'), request = s.calls.logs.find(l => l.event === 'voice-service.request' && l.stage === 'ask');
         assert.ok(Number.isFinite(heard.durationMs) && Number.isFinite(request.durationMs));
+    } finally { await s.svc.close(); }
+});
+
+// ---- Live words: partial cadence, wake-word asks, the wake phrase in captions ---------------------
+/** A fake STT that records when each run starts and ends, and how many are in flight at once. */
+function timedTranscriber({ delay = 0, text = () => 'so far' } = {}) {
+    const runs = [], state = { inFlight: 0, maxInFlight: 0, runs };
+    state.transcribe = async (wav, { signal } = {}) => {
+        const run = { start: Date.now(), seconds: seconds(wav) }; runs.push(run);
+        state.inFlight++; state.maxInFlight = Math.max(state.maxInFlight, state.inFlight);
+        try {
+            if (delay) await new Promise((resolve, reject) => { const t = setTimeout(resolve, delay); signal?.addEventListener('abort', () => { clearTimeout(t); reject(Error('aborted')); }); });
+            return text(run.seconds);
+        } finally { state.inFlight--; run.end = Date.now(); }
+    };
+    return state;
+}
+
+test('live words: partials are due every 400 ms by default (not 1.2 s), only one in flight, configurable', async () => {
+    const { partialInterval } = require('../../lib/voice-service');
+    assert.equal(TIMEOUTS.partialMs, 400);
+    assert.ok(TIMEOUTS.partialMinNewMs <= TIMEOUTS.partialMs, 'a partial is not held back waiting for audio at the default cadence');
+    assert.equal(partialInterval(undefined), 400); assert.equal(partialInterval(''), 400); assert.equal(partialInterval('abc'), 400);
+    assert.equal(partialInterval('250'), 250); assert.equal(partialInterval('10'), 200); assert.equal(partialInterval('99999'), 5000);
+    assert.match(fs.readFileSync('main.js', 'utf8'), /timeouts: \{ partialMs: require\('\.\/lib\/voice-service'\)\.partialInterval\(env\.getConfig\('NODIE_VOICE_PARTIAL_MS'\)\) \}/);
+    // A Record ask: 2.4 s of speech streamed in real time, words growing with the audio.
+    const stt = timedTranscriber({ text: secs => `word `.repeat(Math.max(1, Math.round(secs * 3))).trim() });
+    const s = await service({ service: { partials: true }, fakes: { transcribe: stt.transcribe } });
+    try {
+        // Speech-like bursts with gaps (a steady tone would read as the noise floor), in 0.2 s frames.
+        const speech = Buffer.concat(pcm([2.4, 4000, 200, 200]).map(frame => frame.subarray(5))), frames = [header('ask')];
+        for (let at = 0; at < speech.length; at += 6400) frames.push(encodeFrame(KIND.audio, speech.subarray(at, at + 6400)));
+        frames.push(END);
+        const r = await client(s.file, frames, { pause: 200 });
+        assert.equal(r.final.type, 'result');
+        const partials = r.statuses.filter(m => m.partial);
+        const captions = partials.map(m => m.caption).filter((v, i, all) => v !== all[i - 1]);
+        // At 1.2 s there would be at most two in 2.4 s; at 400 ms there are four or more.
+        assert.ok(captions.length >= 4, `captions: ${captions.length}`);
+        const starts = stt.runs.slice(0, -1).map(run => run.start);
+        for (let i = 1; i < starts.length; i++) assert.ok(starts[i] - starts[i - 1] >= 400 - 30, `gap ${starts[i] - starts[i - 1]} ms`);
+        assert.equal(stt.maxInFlight, 1);
+        const request = s.calls.logs.find(l => l.event === 'voice-service.request');
+        assert.equal(request.partials, stt.runs.length - 1, 'partial runs counted per ask');
+        assert.equal(request.partialCaptions, captions.length, 'captions sent per ask (only when the words change)');
+        assert.equal(typeof request.partialMs, 'number');
+        assert.ok(!JSON.stringify(s.calls.logs).includes('word'), 'no words in the logs');
+    } finally { await s.svc.close(); }
+});
+
+test('live words: a slow STT never has two partials in flight; the next starts as soon as the last returns', async () => {
+    const stt = timedTranscriber({ delay: 250 });
+    const s = await service({ service: { partials: true, timeouts: { partialMs: 100, partialMinNewMs: 0 } }, fakes: { transcribe: stt.transcribe } });
+    try {
+        const frames = [header('transcribe')];
+        for (let i = 0; i < 15; i++) frames.push(encodeFrame(KIND.audio, tone(0.1)));
+        frames.push(END);
+        await client(s.file, frames, { pause: 100 });
+        assert.equal(stt.maxInFlight, 1);
+        const partials = stt.runs.slice(0, -1).filter(run => run.end);
+        assert.ok(partials.length >= 3, `partials: ${partials.length}`);
+        for (let i = 1; i < partials.length; i++) assert.ok(partials[i].start - partials[i - 1].end < 60, `idle ${partials[i].start - partials[i - 1].end} ms`);
+        // Each covers the latest audio: strictly more than the one before.
+        for (let i = 1; i < partials.length; i++) assert.ok(partials[i].seconds > partials[i - 1].seconds);
+    } finally { await s.svc.close(); }
+});
+
+test('live words: a Record ask that opens with a soundalike of her name reads "Hey Nodie, …"; other words are left alone', async () => {
+    const { wakeCaption } = require('../../lib/voice-service');
+    assert.equal(wakeCaption('hey naughty, open YouTube', false), 'Hey Nodie, open YouTube');
+    assert.equal(wakeCaption('Hey nody open YouTube', false), 'Hey Nodie, open YouTube');
+    assert.equal(wakeCaption('Naughty dog games', false), 'Naughty dog games', 'no greeting: not her name on a Record ask');
+    assert.equal(wakeCaption('open the naughty list, hey naughty', false), 'open the naughty list, hey naughty', 'only the leading phrase');
+    assert.equal(wakeCaption('Hey Bob, open YouTube', false), 'Hey Bob, open YouTube');
+    assert.equal(wakeCaption('naughty, open YouTube', true), 'Hey Nodie, open YouTube', 'woken: the detector heard the wake phrase');
+    assert.equal(wakeCaption('Node E. Open Netflix', true), 'Hey Nodie, Open Netflix');
+    assert.equal(wakeCaption('Hey naughty', true), 'Hey Nodie');
+    const s = await service({ service: { partials: true, timeouts: { partialMs: 40, partialMinNewMs: 0 } }, fakes: { transcript: 'hey naughty, open YouTube' } });
+    try {
+        const r = await client(s.file, [header('ask'), ...audio(0.3), ...audio(0.3), ...audio(0.3), END], { pause: 100 });
+        const partials = r.statuses.filter(m => m.partial);
+        assert.ok(partials.length >= 1);
+        assert.ok(partials.every(m => m.caption === 'Hey Nodie, open YouTube'), partials.map(m => m.caption).join(' | '));
+        // Dictation is not spoken to her: its captions are left as heard.
+        const dictation = await client(s.file, [header('transcribe'), ...audio(0.3), ...audio(0.3), ...audio(0.3), END], { pause: 100 });
+        assert.ok(dictation.statuses.some(m => m.partial) && dictation.statuses.filter(m => m.partial).every(m => m.caption === 'hey naughty, open YouTube'));
+    } finally { await s.svc.close(); }
+});
+
+test('live words: a wake-word ask sends partials from the wake phrase on, never the audio before it', async () => {
+    // 1.5 s of other speech before the wake (TV dialogue), "Hey Nodie" at 1.5–2.1 s, the command, then quiet.
+    const wake = fakeWake({ wakeAt: { start: 24000, end: 33600, after: 40000 } });
+    const stt = timedTranscriber({ text: () => 'hey naughty open YouTube' });
+    const s = await service({ service: { wake, partials: true, timeouts: { partialMs: 60, partialMinNewMs: 0 } }, fakes: { transcribe: stt.transcribe, sofa: (text, options) => options.addressed ? { handled: true, action: 'open', status: 'done', say: 'Opening YouTube.' } : { handled: false } } });
+    try {
+        const c = armedClient(s.file, audioFrames(Buffer.concat([tone(1.5), tone(0.6), tone(0.4)])));
+        await c.until(m => m.some(x => x.state === 'wake'));
+        for (let i = 0; i < 6; i++) { c.send(encodeFrame(KIND.audio, tone(0.15))); await new Promise(r => setTimeout(r, 120)); }
+        for (const frame of audioFrames(tone(1.3, 0))) c.send(frame);
+        await c.closed;
+        const partials = c.messages.filter(m => m.type === 'status' && m.partial);
+        assert.ok(partials.length >= 2, `wake ask partials: ${partials.length}`);
+        assert.ok(partials.every(m => m.state === 'listening' && m.caption === 'Hey Nodie, open YouTube'), partials.map(m => m.caption).join(' | '));
+        // Partials (all but the final run) start at most 0.3 s before the wake phrase: the 1.5 s before it is never sent.
+        const heard = 0.4 + 6 * 0.15 + 1.3;
+        for (const run of stt.runs.slice(0, -1)) assert.ok(run.seconds <= 0.3 + 0.6 + heard + 1e-9, `partial over ${run.seconds} s`);
+        assert.ok(stt.runs[0].seconds < 1.5, 'the first partial has none of the earlier speech');
+        assert.equal(stt.maxInFlight, 1);
+        const result = c.messages.find(m => m.type === 'result');
+        assert.equal(result.transcript, 'open YouTube', 'the model still gets the command without the wake phrase');
+        const request = s.calls.logs.find(l => l.event === 'voice-service.request' && l.stage === 'ask');
+        assert.ok(request.partials >= 2 && request.partialCaptions >= 1, JSON.stringify(request));
+    } finally { await s.svc.close(); }
+});
+
+test('live words: talking straight away (a first second of solid speech) still gets partials', async () => {
+    // A first second with no quiet in it sets the endpointer's noise floor at the speech level; partials must not wait
+    // for a quieter second to come along.
+    const stt = timedTranscriber();
+    const s = await service({ service: { partials: true }, fakes: { transcribe: stt.transcribe } });
+    try {
+        const frames = [header('ask')];
+        for (let i = 0; i < 12; i++) frames.push(encodeFrame(KIND.audio, tone(0.2)));
+        frames.push(END);
+        const r = await client(s.file, frames, { pause: 200 });
+        assert.equal(r.final.type, 'result');
+        const late = stt.runs.slice(0, -1).filter(run => run.seconds > 1);
+        assert.ok(late.length >= 2, `partials after the first second: ${late.length}`);
     } finally { await s.svc.close(); }
 });
