@@ -569,8 +569,8 @@ test('second launches: presence-only (with or without --background) never shows 
     const app = Object.assign(new EventEmitter(), { whenReady: () => Promise.resolve() });
     const presenceGate = new PresenceGate(); presenceGate.set('away');
     const sent = [], created = [];
-    const mainWindow = { isDestroyed: () => false, shown: 0, show() { this.shown++; }, isMinimized: () => false, focus() {}, webContents: { send: (...args) => sent.push(args) } };
-    const context = { app, parsePresence, parseSay, presenceGate, mainWindow, launchMode: 'tv', keepAwake: () => {}, launchFlags, logger: { write() {} }, announcements: { offer() {} }, Notification: { isSupported: () => false }, console, createMainWindow: () => created.push(1) };
+    const mainWindow = { isDestroyed: () => false, shown: 0, visible: false, show() { this.shown++; this.visible = true; }, isMinimized: () => false, focus() {}, webContents: { send: (...args) => sent.push(args) } };
+    const context = { app, parsePresence, parseSay, presenceGate, mainWindow, launchMode: 'tv', keepAwake: () => {}, launchFlags, logger: { write() {} }, announcements: { offer() {} }, Notification: { isSupported: () => false }, console, createMainWindow: () => created.push(1), syncWindowPresence: () => presenceGate.setWindow(mainWindow.visible) };
     vm.runInNewContext(show + source.slice(source.indexOf('    /**\n     * The TV launcher says whether Nod.ie is on screen'), source.indexOf("    const voiceService = new")) + handler, context);
     app.emit('second-instance', {}, ['nodie', '--presence=here'], '.', { presence: 'here' });
     app.emit('second-instance', {}, ['nodie', '--tv', '--background', '--presence=away'], '.', { presence: 'away' });
@@ -647,14 +647,15 @@ test('a player that fails partway is reported, not replayed from the start on th
 
 // ---- Presence over the voice socket ----------------------------------------------------------------
 /** The real applyPresence from main.js, with a window that must never be shown or focused. */
-function mainPresence() {
+function mainPresence({ hiddenWindow = false } = {}) {
     const vm = require('node:vm');
     const { PresenceGate } = require('../../lib/presence');
     const source = fs.readFileSync('main.js', 'utf8');
     const apply = source.slice(source.indexOf('    /**\n     * The TV launcher says whether Nod.ie is on screen'), source.indexOf('    const voiceService = new'));
     const sent = [], logs = [];
     const mainWindow = { isDestroyed: () => false, webContents: { send: (...args) => sent.push(args) }, show: () => assert.fail('presence showed the window'), focus: () => assert.fail('presence focused the window') };
-    const context = { presenceGate: new PresenceGate(), mainWindow, logger: { write: (...args) => logs.push(args) } };
+    // Her window is on screen (lib/presence.js followWindow); hiddenWindow: it is not.
+    const context = { presenceGate: new PresenceGate({ visible: !hiddenWindow }), mainWindow, logger: { write: (...args) => logs.push(args) } };
     vm.runInNewContext(apply + '\nthis.applyPresence = applyPresence;', context);
     return { gate: context.presenceGate, sent, logs, presence: { get: () => context.presenceGate.value, set: context.applyPresence } };
 }
@@ -674,6 +675,20 @@ test('presence over voice.sock: applied like a --presence launch, renderer told,
         assert.deepEqual((await client(s.file, [header('ping')])).final, { type: 'pong', v: 1, busy: false, presence: 'away' });
         assert.deepEqual((await client(s.file, [jsonFrame({ v: 1, type: 'presence', value: 'here' })])).final, { type: 'ok', presence: 'here' });
         assert.deepEqual(m.sent, [['presence', 'away'], ['presence', 'here']]);
+    } finally { await s.svc.close(); }
+});
+
+test('presence over voice.sock: here while no window is visible is held, not applied; the reply says away', async () => {
+    const m = mainPresence({ hiddenWindow: true });
+    const s = await service({ service: { presence: m.presence } });
+    try {
+        assert.deepEqual((await client(s.file, [jsonFrame({ v: 1, type: 'presence', value: 'away' })])).final, { type: 'ok', presence: 'away' });
+        assert.deepEqual((await client(s.file, [jsonFrame({ v: 1, type: 'presence', value: 'here' })])).final, { type: 'ok', presence: 'away' });
+        assert.equal(m.gate.value, 'away'); assert.equal(m.gate.launcher, 'here');
+        assert.deepEqual(m.sent, [], 'the renderer is never told here while she is hidden');
+        assert.ok(m.logs.some(l => l[1] === 'presence.held'));
+        m.gate.setWindow(true);
+        assert.deepEqual(m.sent, [['presence', 'here']], 'showing her applies the held here');
     } finally { await s.svc.close(); }
 });
 

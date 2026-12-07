@@ -63,6 +63,11 @@ Settings → Advanced → Announcements → **Spoken announcements** defaults ON
 
 ### On screen or not (`--presence`)
 
+**The rule: no live microphone or camera when she is not visible.** Nod.ie is `here` only when both reasons agree:
+
+1. **Her own window is visible.** Hidden (closed or sent to the tray), minimised or destroyed is `away`, whatever the launcher says. Showing or restoring her window re-evaluates. This holds in every mode, including compact and `--fullscreen`, which have no launcher. A window that has not been shown yet counts as hidden.
+2. **The launcher says `here`.** Without a launcher (compact and `--fullscreen`) this is always `here`; `--background` starts it `away`.
+
 A TV launcher tells Nod.ie whether she is on screen:
 
 ```bash
@@ -72,14 +77,17 @@ nodie --presence=here   # back on screen: turns back on only what `away` turned 
 
 Like `--say`, it forwards to the running instance without opening, showing or focusing a window, and never starts Nod.ie: if she isn't running it exits 0 and does nothing (malformed values exit 2). Repeats are ignored.
 
-- The main process holds the value, so reloading the window while away comes back with the microphone off.
+- The main process holds the value, so reloading the window while away comes back with the microphone off. Her page is told on every change.
+- **Fails closed.** Until main has answered, or if it cannot (no presence bridge, a failed or unexpected `presence-get`), the page treats her as away. A `here` from the launcher (socket or `--presence`) while no window is visible is held, not applied: the reply says `away` and the log says `presence.held`; it takes effect when her window is shown.
+- **Main enforces it too.** Audio and frames from the page (`voice-turn`, `face-analyse`, `journal-frame`, `vision-analyse`, `speaker-analyse`, `enrol-face-frame`, `enrol-voice-clip`) are dropped while away with a neutral "off screen" result, logged once per source (`capture.dropped`, code only); media permission requests and checks are refused. This is a backstop for a renderer bug; the page should never send them.
+- Window occlusion (another window drawn on top of hers) cannot be detected by Electron on Linux, so it is not a reason; on the TV the launcher covers it with `away`.
 - An `away` that arrives during start-up, before the microphone has opened, keeps it closed; `here` then opens it.
 - While away, only `here` reopens the microphone or camera. Curiosity holds back, `--say` still speaks but never listens, and the page's media permission requests are refused. Switching the mic or camera while away (button, mute shortcut) changes what `here` turns back on, not the device.
 - **One gate for new features.** Anything that would open Nod.ie's own microphone or camera (enrolment, curiosity, ...) asks first and does nothing on `false`: `presenceGate.mayCapture('<source>')` in the main process, or `NodieRenderer.mayCapture('mic' | 'camera', '<source>')` in the page. See `lib/presence.js`.
 - Guided enrolment obeys the gate: `away` closes an open guide and its camera and microphone, and the guide will not start while she is off screen (Settings shows "Nodie is off screen. Open her from the launcher first, then try again.").
 - The Sofa voice service (`ask`, `transcribe`; see [docs/SOFA-VOICE.adoc](docs/SOFA-VOICE.adoc)) is not gated: Sofa supplies the audio from its own push-to-talk mic and Nod.ie's devices stay closed. While away she is never `in-conversation`.
 - Sofa can also send presence over Nod.ie's voice socket without spawning a launch: `{"v":1,"type":"presence","value":"away"|"here"}` on `$XDG_RUNTIME_DIR/nodie/voice.sock` applies it the same way (no window shown, repeats are no-ops), and `ping` reports it. See [docs/SOFA-VOICE.adoc](docs/SOFA-VOICE.adoc).
-- `--background` starts her away (no window); `--background --presence=here` starts her windowless but here. Showing her (a plain launch, the tray, Ctrl+Shift+A) sets here. `--presence` without `--background` still never starts her.
+- `--background` starts her away (no window); `--background --presence=here` sets the launcher's reason to here, but with no window she is still away until she is shown. Showing her (a plain launch, the tray, Ctrl+Shift+A) sets here. `--presence` without `--background` still never starts her.
 
 Sofa Launcher sends `away` and `here` when Nod.ie leaves or returns to the screen (foreground, or either window of a screen-in-screen pair), over the voice socket, and re-asserts the value every 30 seconds.
 

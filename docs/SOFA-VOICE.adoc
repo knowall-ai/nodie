@@ -91,7 +91,7 @@ Every other guard still applies:
 
 If her window is visible (not hidden or minimised) and its microphone is live, `ask` returns `in-conversation` rather than being routed into that conversation. In that state her microphone is already listening to the same room, so a second recording of the same words would make her answer twice. Sofa should show the error message ("I'm already listening in my own window. Just talk to me there."). Her renderer reports whether the mic is live: Unmute capture running and not muted, or a local voice turn in progress. The report is cleared when her window reloads.
 
-A hidden or minimised window never blocks Sofa, even if its microphone was left on, and neither does presence `away`.
+A hidden or minimised window never blocks Sofa, and neither does presence `away`. A hidden or minimised window is itself `away` (see below), so her own microphone is closed then anyway.
 
 Presence (`--presence=away|here`, `lib/presence.js`) gates only Nod.ie's own microphone and camera. `ask` and `transcribe` use audio from Sofa's push-to-talk mic, so they are not refused while she is away or hidden. That is exactly when Sofa's Home-screen mic is used. The service never opens her own devices and never shows her window.
 
@@ -111,6 +111,7 @@ Each press is one request, but Nod.ie remembers enough for the next press to ans
 `{"v":1,"type":"presence","value":"away"|"here"}` sets Nod.ie's presence by the same path as a `nodie --presence=…` launch, so Sofa does not need to spawn Electron to send it:
 
 * Away closes her own microphone and camera; here reopens only what away closed (see `lib/presence.js`). Her window is told, as for a launch.
+* Presence has a second reason Nod.ie derives herself: her own window. Hidden, minimised or destroyed is `away` whatever Sofa says. A `here` while no window is visible is held (logged `presence.held`) and takes effect when her window is shown, so the reply to it is `{"type":"ok","presence":"away"}`. The reply and `pong.presence` always give the value in force, not just Sofa's last message.
 * It never starts, shows or focuses a window.
 * It is allowed while another request is active (like `ping`) and never cancels or changes an `ask` in progress. `ask` and `transcribe` are not gated by presence; while away she is never `in-conversation`.
 * Repeats are no-ops, so Sofa can re-assert presence every 30 s cheaply: nothing is re-sent to the window or logged.
@@ -125,7 +126,7 @@ Sofa starts Nod.ie at its own startup with `--tv --background` and restarts her 
 * `--background`: no window is created, and presence starts `away` (it is not saved between runs). That means no microphone, no camera and no Unmute session. Only the voice service is up. Nod.ie speaks `ask` replies from her main process through the desktop audio player (`pw-play`, then `paplay`, then `aplay`). The audio is piped on stdin and never written to a file. Her voice is the configured TTS voice from `lib/announcement-tts.js`: local TTS in local voice mode, Kyutai TTS in Unmute mode. A player that is missing, or that fails straight away, is skipped for the next one. A player that fails after about a second has probably spoken part of the reply, so it is reported as `"spoken": false` instead of the reply being replayed from the start. Long replies are spoken in pieces of up to 200 characters. If her speaker is muted (her window's speaker button, remembered across launches), replies are not spoken and the result has `"spoken": false`. The stored mute also silences replies after a `--background` start, before her window has ever opened. When a result has a `reply` but `"spoken": false`, Sofa should show the reply and a hint such as "Nod.ie is muted" (or that her voice is unavailable).
 * A later launch without `--background` (Sofa's Nod.ie tile, "open Nod.ie") reaches the running instance through the single-instance lock. It creates and shows her window as before and sets presence `here`. A later launch with `--background` changes nothing.
 * The tray's *Show Nod.ie* and Ctrl+Shift+A also create the window if needed, and also set `here`.
-* `--background` and `--presence` compose. A first start with `--tv --background --presence=away` starts her windowless and away. `--background --presence=here` starts her windowless but here. `--presence` without `--background` still never starts her. A second launch carrying `--presence` (with or without `--background`) only sets presence and never shows her window.
+* `--background` and `--presence` compose. A first start with `--tv --background --presence=away` starts her windowless and away. `--background --presence=here` starts her windowless with Sofa's reason set to here; with no window she is still `away` (and `ping` says so) until her window is shown. `--presence` without `--background` still never starts her. A second launch carrying `--presence` (with or without `--background`) only sets presence and never shows her window.
 
 === Configuration
 

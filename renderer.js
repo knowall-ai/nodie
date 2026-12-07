@@ -469,10 +469,12 @@ Streaming voice trial: the speech transport is Unmute with Qwen. The current loc
         capture?.stop();
         this.controls?.update();
     },
-    // Off screen (the TV launcher's --presence=away): microphone and camera off; back on with 'here'.
-    // The main process holds the value, so a reload while away comes back with the mic off.
+    // Off screen (the launcher says away, or her window is hidden or minimised): microphone and
+    // camera off; back on with 'here'. The main process holds the value, so a reload while away
+    // comes back with the mic off. Fails closed: until main has answered, or if it cannot, she is away.
     async setupPresence() {
-        if (!window.PresenceState || !window.nodie?.onPresence || this.presence) return;
+        if (this.presence) return;
+        if (!window.PresenceState || !window.nodie?.onPresence) { console.error('👀 Presence unavailable: microphone and camera stay off'); return; }
         const camera = () => this.controls?.cameraSource;
         const blockedSeen = new Set();
         this.presence = new window.PresenceState({
@@ -505,15 +507,25 @@ Streaming voice trial: the speech transport is Unmute with Qwen. The current loc
             this.controls?.update();
         };
         let pushed = false;
-        window.nodie.onPresence(value => { pushed = true; apply(value); });
-        try {
-            const current = await window.nodie.presence?.();
-            // A push that arrived while asking is newer than this answer.
-            if (!pushed && current === 'away') apply(current);
-        } catch {}
+        window.nodie.onPresence(value => { pushed = true; this.presenceKnown = true; apply(value === 'here' ? 'here' : 'away'); });
+        let current;
+        try { current = await window.nodie.presence(); }
+        catch { current = null; }
+        // A push that arrived while asking is newer than this answer.
+        if (pushed) return;
+        this.presenceKnown = true;
+        // Anything but a clear 'here' (a failed or missing answer) is away until main says here.
+        if (current !== 'here') { if (current !== 'away') console.error('👀 Presence unknown: treating as off screen'); apply('away'); }
     },
-    /** The single gate: may `source` open the microphone or camera now? False while off screen. */
-    mayCapture(kind, source) { return this.presence ? this.presence.mayCapture(kind, source) : true; },
+    /**
+     * The single gate: may `source` open the microphone or camera now? False while off screen, and
+     * in the app (Electron) also while presence is missing or not yet known. A plain browser tab
+     * (web mode: no main process) has no presence; the browser's own permission prompt applies.
+     */
+    mayCapture(kind, source) {
+        if (!this.presence || !this.presenceKnown) return !window.nodie && !/\bElectron\//.test(globalThis.navigator?.userAgent || '');
+        return this.presence.mayCapture(kind, source);
+    },
     /** A user switching the mic or camera while off screen changes what 'here' turns back on. */
     presenceUserToggle(kind) {
         const next = this.presence?.userToggle(kind);
