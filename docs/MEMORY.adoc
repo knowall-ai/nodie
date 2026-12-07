@@ -87,7 +87,7 @@ No profiles are automatically enrolled or associated with household members. Rec
 
 == Memory connection (desktop Settings)
 
-Desktop Settings -> Advanced -> _Memory connection_ takes a Neo4j address, database, username and password for desktop local voice. The section is desktop only: it is never shown on the TV (`data-tv-hide`), and the main process refuses its IPC in the TV layouts. Supported schemes are `neo4j`, `neo4j+s`, `bolt` and `bolt+s`. Credentials embedded in the address, URL paths, query strings and self-signed-certificate bypass schemes are rejected. To share long-term memories, point each computer at the same reachable database. This does not install or expose a database server, and it does not synchronise transcripts, event journals or recognition profiles.
+Desktop Settings -> _Connections_ -> _Memory_ takes a Neo4j address, database, username and password for desktop local voice. The fields are desktop only: they are never shown on the TV (`data-tv-hide`; the TV shows only the Memory status), and the main process refuses its IPC in the TV layouts. Supported schemes are `neo4j`, `neo4j+s`, `bolt` and `bolt+s`. Credentials embedded in the address, URL paths, query strings and self-signed-certificate bypass schemes are rejected. To share long-term memories, point each computer at the same reachable database. This does not install or expose a database server, and it does not synchronise transcripts, event journals or recognition profiles.
 
 _Test_ starts the pinned Reverie MCP package, checks its tools, then makes one bounded read-only search. It does not save anything or change memories, and the result is a status only.
 

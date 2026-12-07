@@ -155,6 +155,121 @@
         </div>
     </div>
 
+    <!-- Connections: every integration, what it is for, and an honest status (lib/connections.js).
+         Rows are keyed by data-connection = the registry id; settings.js fills the pill and line.
+         Statuses are checked again whenever the section opens. Only the address fields can be changed. -->
+    <div class="section" id="sec-connections" data-tv-name="Connections">
+        <h2>Connections</h2>
+        <p>What Nodie is connected to, and what each one is for. She checks again each time you open this.</p>
+        <p id="connections-checked" class="note" role="status">Checking…</p>
+        <!-- Unmute only: saved connections reach the voice service when sent (generated/mcp.json) and it restarts. -->
+        <div id="connections-apply-box" class="setting-row" hidden>
+            <div class="setting-label">
+                <h3>Send your changes to the voice service</h3>
+                <p>Connections you save here reach the voice service when you send them to it, then restart it. Nodie never restarts it by herself.</p>
+                <p id="connections-apply-result" role="status" hidden></p>
+            </div>
+            <button id="connections-apply" type="button">Send to the voice service</button>
+        </div>
+        <ul id="connections-list" class="connections">
+        <li class="connection" data-connection="voice">
+            <div class="connection-head"><h3>Voice service</h3><span class="connection-pill" data-tone="unknown">Checking…</span></div>
+            <p class="connection-desc">Hears you, thinks of a reply and speaks it.</p>
+            <p class="connection-line" role="status"></p>
+            <p class="connection-how">How to set up: see <code>docs/UNMUTE.adoc</code> in Nodie's folder.</p>
+            <div class="connection-fields" data-tv-hide>
+                <div class="setting-row">
+                    <div class="setting-label">
+                        <h3><label for="unmuteBackendUrl">Voice service address</label></h3>
+                        <p>Where Nodie's voice service runs. Only change this if you set it up yourself.</p>
+                    </div>
+                    <input type="url" id="unmuteBackendUrl" placeholder="ws://localhost:3000">
+                </div>
+                <div class="setting-row">
+                    <div class="setting-label">
+                        <h3><label for="voiceModel">Voice</label></h3>
+                        <p>The voice Nodie speaks with.</p>
+                    </div>
+                    <input type="text" id="voiceModel" placeholder="Path of the voice to use">
+                </div>
+            </div>
+        </li>
+        <li class="connection" data-connection="memory">
+            <div class="connection-head"><h3>Memory</h3><span class="connection-pill" data-tone="unknown">Checking…</span></div>
+            <p class="connection-desc">Where Nodie keeps what she remembers about you.</p>
+            <p class="connection-line" role="status"></p>
+            <p class="connection-how">How to set up: see <code>docs/MEMORY.adoc</code> in Nodie's folder.</p>
+            <!-- Memory connection: desktop only (its IPC refuses the TV layouts). Credentials use
+                 dedicated Settings-only IPC, never public configuration. -->
+            <div class="connection-fields" id="sec-brain" data-tv-hide>
+                <p>Point several computers at the same place and they share what she remembers.</p>
+                <div class="setting-row"><div class="setting-label"><h3><label for="brain-uri">Address</label></h3><p>Starts with neo4j:// or bolt://, and includes the port.</p></div><input id="brain-uri" type="text" placeholder="neo4j+s://memory.example:7687" maxlength="512" autocomplete="off" spellcheck="false"></div>
+                <div class="setting-row"><div class="setting-label"><h3><label for="brain-database">Database</label></h3></div><input id="brain-database" type="text" maxlength="128" autocomplete="off" spellcheck="false"></div>
+                <div class="setting-row"><div class="setting-label"><h3><label for="brain-username">Username</label></h3></div><input id="brain-username" type="text" maxlength="128" autocomplete="off" spellcheck="false"></div>
+                <div class="setting-row"><div class="setting-label"><h3><label for="brain-password">Password</label></h3><p id="brain-password-help">Kept in this computer's keyring.</p></div><input id="brain-password" type="password" maxlength="4096" autocomplete="new-password"></div>
+                <p id="brain-warning" class="note" role="alert" hidden></p>
+                <div class="brain-actions"><button id="brain-test" type="button">Test</button><button id="brain-save" type="button" class="btn-primary">Save</button><button id="brain-reset" type="button">Go back to the setup file</button></div>
+                <p id="brain-status" role="status" aria-live="polite"></p>
+                <p>Changes take effect when Nodie restarts. This is for her own voice on this computer; the separate voice service keeps its own setup. Conversation history, the activity log and learned voices and faces stay on each computer. People linked to memories may need linking again after a change.</p>
+            </div>
+        </li>
+        <li class="connection" data-connection="jellyfin">
+            <div class="connection-head"><h3>Jellyfin library</h3><span class="connection-pill" data-tone="unknown">Checking…</span></div>
+            <p class="connection-desc">Lets Nodie find films, programmes and music in your library.</p>
+            <p class="connection-line" role="status"></p>
+            <p class="connection-how">How to set up: see <code>README.md</code> in Nodie's folder.</p>
+        </li>
+        <li class="connection" data-connection="home-assistant">
+            <div class="connection-head"><h3>Home Assistant</h3><span class="connection-pill" data-tone="unknown">Checking…</span></div>
+            <p class="connection-desc">Lets Nodie check and switch your lights and devices.</p>
+            <p class="connection-line" role="status"></p>
+            <p class="connection-how">How to set up: see <code>docs/HOME-ASSISTANT.adoc</code> in Nodie's folder.</p>
+        </li>
+        <li class="connection" data-connection="weather">
+            <div class="connection-head"><h3>Met Office weather</h3><span class="connection-pill" data-tone="unknown">Checking…</span></div>
+            <p class="connection-desc">The forecast for where you live.</p>
+            <p class="connection-line" role="status"></p>
+            <p class="connection-how">How to set up: see <code>docs/WEATHER.adoc</code> in Nodie's folder.</p>
+        </li>
+        <li class="connection" data-connection="sofa">
+            <div class="connection-head"><h3>Sofa Launcher</h3><span class="connection-pill" data-tone="unknown">Checking…</span></div>
+            <p class="connection-desc">Lets Nodie change what is on the TV, and answer the remote’s microphone button.</p>
+            <p class="connection-line" role="status"></p>
+            <p class="connection-how">How to set up: see <code>docs/SOFA-SCREEN.adoc</code> in Nodie's folder.</p>
+        </li>
+        <li class="connection" data-connection="server-health">
+            <div class="connection-head"><h3>Server health</h3><span class="connection-pill" data-tone="unknown">Checking…</span></div>
+            <p class="connection-desc">Lets Nodie tell you how the server is doing: disks, backups and problems.</p>
+            <p class="connection-line" role="status"></p>
+            <p class="connection-how">How to set up: see <code>docs/SOLUTION_DESIGN.adoc</code> in Nodie's folder.</p>
+        </li>
+        <li class="connection" data-connection="bitcoin">
+            <div class="connection-head"><h3>Bitcoin Core</h3><span class="connection-pill" data-tone="unknown">Checking…</span></div>
+            <p class="connection-desc">Lets Nodie tell you how your Bitcoin node is doing. Read only: it can never send or spend.</p>
+            <p class="connection-line" role="status"></p>
+            <p class="connection-how">How to set up: see <code>docs/CONNECTIONS.adoc</code> in Nodie's folder.</p>
+        </li>
+        <li class="connection" data-connection="lnd">
+            <div class="connection-head"><h3>Lightning (LND)</h3><span class="connection-pill" data-tone="unknown">Checking…</span></div>
+            <p class="connection-desc">Lets Nodie tell you about your Lightning channels and balances. Read only: it can never pay or create invoices.</p>
+            <p class="connection-line" role="status"></p>
+            <p class="connection-how">How to set up: see <code>docs/CONNECTIONS.adoc</code> in Nodie's folder.</p>
+        </li>
+        <li class="connection" data-connection="media-announcements">
+            <div class="connection-head"><h3>New episodes and films</h3><span class="connection-pill" data-tone="unknown">Checking…</span></div>
+            <p class="connection-desc">Sonarr and Radarr tell Nodie when something new arrives, so she can say so.</p>
+            <p class="connection-line" role="status"></p>
+            <p class="connection-how">How to set up: see “New episodes and films” in <code>docs/INSTALLATION.adoc</code> in Nodie's folder.</p>
+        </li>
+        <li class="connection" data-connection="youtube">
+            <div class="connection-head"><h3>New YouTube videos</h3><span class="connection-pill" data-tone="unknown">Checking…</span></div>
+            <p class="connection-desc">Nodie checks the channels you follow and tells you about new videos.</p>
+            <p class="connection-line" role="status"></p>
+            <p class="connection-how">How to set up: see “New YouTube videos” in <code>docs/INSTALLATION.adoc</code> in Nodie's folder.</p>
+        </li>
+        </ul>
+    </div>
+
     <!-- Google account: device-flow sign-in (modules/google-settings.js, lib/google-account.js).
          Self-contained so it can move into a Connections list later. -->
     <div class="section google-account" id="sec-google" data-tv-name="Google account">
@@ -333,37 +448,6 @@
             <div class="memory-search-row"><input type="text" id="youtube-add-input" maxlength="200" placeholder="Channel link or channel ID (UC…)"><button id="youtube-add">Add</button></div>
         </div>
         <p id="youtube-status" role="status"></p>
-    </div>
-
-    <div class="section" id="sec-connection" data-tv-name="Connection" data-tv-group="advanced" data-tv-hide>
-        <h2>Connection</h2>
-        <div class="setting-row">
-            <div class="setting-label">
-                <h3><label for="unmuteBackendUrl">Voice service address</label></h3>
-                <p>Where Nodie's voice service runs. Only change this if you set it up yourself.</p>
-            </div>
-            <input type="url" id="unmuteBackendUrl" placeholder="ws://localhost:3000">
-        </div>
-        <div class="setting-row">
-            <div class="setting-label">
-                <h3><label for="voiceModel">Voice</label></h3>
-                <p>The voice Nodie speaks with.</p>
-            </div>
-            <input type="text" id="voiceModel" placeholder="Path of the voice to use">
-        </div>
-    </div>
-
-    <div class="section" id="sec-brain" data-tv-name="Memory connection" data-tv-group="advanced" data-tv-hide>
-        <h2>Memory connection</h2>
-        <p>Where Nodie keeps her long-term memories. Point several computers at the same place and they share what she remembers.</p>
-        <div class="setting-row"><div class="setting-label"><h3><label for="brain-uri">Address</label></h3><p>Starts with neo4j:// or bolt://, and includes the port.</p></div><input id="brain-uri" type="text" placeholder="neo4j+s://memory.example:7687" maxlength="512" autocomplete="off" spellcheck="false"></div>
-        <div class="setting-row"><div class="setting-label"><h3><label for="brain-database">Database</label></h3></div><input id="brain-database" type="text" maxlength="128" autocomplete="off" spellcheck="false"></div>
-        <div class="setting-row"><div class="setting-label"><h3><label for="brain-username">Username</label></h3></div><input id="brain-username" type="text" maxlength="128" autocomplete="off" spellcheck="false"></div>
-        <div class="setting-row"><div class="setting-label"><h3><label for="brain-password">Password</label></h3><p id="brain-password-help">Kept in this computer's keyring.</p></div><input id="brain-password" type="password" maxlength="4096" autocomplete="new-password"></div>
-        <p id="brain-warning" class="note" role="alert" hidden></p>
-        <div class="brain-actions"><button id="brain-test" type="button">Test</button><button id="brain-save" type="button" class="btn-primary">Save</button><button id="brain-reset" type="button">Go back to the setup file</button></div>
-        <p id="brain-status" role="status" aria-live="polite"></p>
-        <p>Changes take effect when Nodie restarts. This is for her own voice on this computer; the separate voice service keeps its own setup. Conversation history, the activity log and learned voices and faces stay on each computer. People linked to memories may need linking again after a change.</p>
     </div>
 
     <div class="section" id="sec-shortcut" data-tv-name="Keyboard shortcut" data-tv-group="advanced" data-tv-hide>

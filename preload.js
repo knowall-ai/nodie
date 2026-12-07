@@ -107,6 +107,14 @@ contextBridge.exposeInMainWorld('nodie', {
     memoryRemovalOffer:input=>ipcRenderer.invoke('memory-removal-offer',input),
     saveMemoryConnection:(input,options)=>ipcRenderer.invoke('memory-save',input,{removeFromFile:options?.removeFromFile===true}),
     resetMemoryConnection:()=>ipcRenderer.invoke('memory-reset'),
+    // Settings only: fixed status codes for each connection (lib/connections.js), never addresses or keys.
+    connectionsStatus:()=>ipcRenderer.invoke('connections-status'),
+    connectionTypes:()=>ipcRenderer.invoke('connection-types'),
+    connectionSettings:id=>ipcRenderer.invoke('connection-settings',id),
+    testConnection:(id,input)=>ipcRenderer.invoke('connection-test',id,input),
+    saveConnection:(id,input)=>ipcRenderer.invoke('connection-save',id,input),
+    removeConnection:id=>ipcRenderer.invoke('connection-remove',id),
+    applyConnections:()=>ipcRenderer.invoke('connections-apply'),
     // Google account (Settings only): status and channel ids/titles, never a token.
     googleStatus:()=>ipcRenderer.invoke('google-status'),
     googleSignIn:()=>ipcRenderer.invoke('google-sign-in'),

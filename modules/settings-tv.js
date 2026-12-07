@@ -185,6 +185,7 @@
             journal: data.journal && { enabled: Boolean(data.journal.enabled), retentionDays: data.journal.retentionDays },
             updates: copy.updatesWaiting(data.security), alerts: (data.diagnostics?.alerts || []).length,
             memory: data.memory === undefined ? undefined : data.memory?.status === 'connected' ? data.memory.total : null,
+            connections: data.connections || undefined,
             google: data.google?.state
         });
         for (const entries of Object.values(lists)) for (const entry of entries) entry.value.textContent = status[String(entry.id || '').replace(/^sec-/, '')] || '';

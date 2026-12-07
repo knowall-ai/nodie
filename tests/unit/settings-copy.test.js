@@ -29,7 +29,7 @@ test('section list status: what is on, how many people, what needs attention', (
         faceOn: true, people: { enabled: true, count: 3 }, curiosity: 'low',
         journal: { enabled: true, retentionDays: 7 }, updates: 2, alerts: 1, memory: 1234, google: 'signed-out'
     });
-    assert.deepEqual(status, { appearance: 'Face on', people: 'On · 3 people', questions: 'Rarely', thinking: '', privacy: 'Log on · a week', memory: '1,234 memories', google: 'Not signed in', updates: '2 updates', health: '1 thing to look at', advanced: '2 updates' });
+    assert.deepEqual(status, { appearance: 'Face on', people: 'On · 3 people', questions: 'Rarely', thinking: '', privacy: 'Log on · a week', memory: '1,234 memories', connections: '', google: 'Not signed in', updates: '2 updates', health: '1 thing to look at', advanced: '2 updates' });
     assert.equal(copy.listStatus({ memory: 1 }).memory, '1 memory');
     assert.equal(copy.listStatus({ memory: null }).memory, "Can't reach", 'memory unreachable');
     assert.equal(copy.listStatus({ faceOn: false }).appearance, 'Hidden');

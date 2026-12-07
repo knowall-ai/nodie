@@ -125,8 +125,9 @@ are no Refresh buttons: a section reloads when it is opened.
 Text fields stay editable: under Sofa Launcher, select the field, open Sofa's menu →
 Keyboard / mic and type (Sofa types into the app in front), then press OK to save. A field is
 saved with OK only: Back, or moving on without OK, discards the edit. In `--fullscreen` without
-Sofa a keyboard is needed for these fields. Desktop-only, and never shown on the TV: Connection
-(voice service address and voice), Memory connection, Keyboard shortcut, the recent names and
+Sofa a keyboard is needed for these fields. Desktop-only, and never shown on the TV: the
+voice service address and voice, and the memory connection fields (both in Connections, whose
+statuses the TV does show; see <<_connections_settings>>), Keyboard shortcut, the recent names and
 name search in Memory, the test-mode curiosity level and the raw diagnostics.
 
 image::settings-memory-tv-list-advanced.png[The Advanced list on the TV,336]

@@ -200,6 +200,36 @@ html.tv .memory-stat span { margin-top: .4rem; font-size: 1.2rem; color: var(--t
 html.tv .memory-breakdown p { margin: .5rem 0; font-size: 1.3rem; color: var(--tv-muted); }
 html.tv .memory-breakdown b { color: var(--tv-ink); }
 
+/* Connections: read-only rows; the section scrolls with Up/Down (no controls on the TV). */
+html.tv .connections { list-style: none; margin: .8rem 0 0; padding: 0; display: flex; flex-direction: column; gap: .2rem; }
+html.tv .connection { padding: 1rem 0; background: none; border: 0; border-top: 1px solid var(--tv-line); border-radius: 0; }
+html.tv .connection-head { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+html.tv .connection-head h3 { margin: 0; font-size: 1.55rem; }
+html.tv .connection p { margin: .3rem 0 0; }
+html.tv .connection-desc { color: var(--tv-ink); }
+html.tv .connection-line { color: var(--tv-muted); }
+html.tv .connection-line:empty { display: none; }
+html.tv .connection-how { font-size: 1.15rem; color: var(--tv-muted); }
+html.tv .connection-how code { font: inherit; color: var(--tv-ink); }
+html.tv .connection-pill { flex-shrink: 0; display: inline-flex; align-items: center; gap: .5rem; padding: .2rem .8rem; border-radius: 99rem; font-size: 1.15rem; font-weight: 650; white-space: nowrap; background: rgba(255, 255, 255, .08); color: var(--tv-muted); }
+html.tv .connection-pill::before { content: ''; width: .7rem; height: .7rem; border-radius: 50%; background: currentColor; }
+html.tv .connection-pill[data-tone='ok'] { color: #7fd66a; }
+html.tv .connection-pill[data-tone='warn'] { color: #ff9a7a; }
+html.tv .connection-actions, html.tv .connection-form-actions { display: flex; flex-wrap: wrap; gap: .8rem; margin-top: .8rem; }
+html.tv .connection-actions button[hidden] { display: none; }
+html.tv .connection-form textarea { width: 100%; box-sizing: border-box; font-size: 1.1rem; }
+html.tv .connection-result { font-weight: 650; color: var(--tv-ink); }
+html.tv .connection-result[data-tone='ok'] { color: #7fd66a; }
+html.tv .connection-result[data-tone='warn'] { color: #ff9a7a; }
+/* Connection forms: secret and certificate fields look like the other text fields. */
+html.tv .connection-form input[type='password'], html.tv .connection-form textarea {
+    font-weight: 600; font-size: 1.4rem; line-height: 1.2; font-family: inherit; min-height: 3.6rem; padding: .7rem 1.4rem; border-radius: .8rem;
+    border: 0; background: rgba(255, 255, 255, 0.08); color: var(--tv-ink); width: 100%; box-sizing: border-box;
+}
+html.tv .connection-form .setting-row > input, html.tv .connection-form .setting-row > textarea { width: 100%; }
+html.tv #connections-apply-result { font-weight: 650; color: var(--tv-ink); }
+html.tv #connections-apply-result[data-tone='ok'] { color: #7fd66a; }
+html.tv #connections-apply-result[data-tone='warn'] { color: #ff9a7a; }
 /* Google account: the code is read from the sofa and typed on a phone, so it is the biggest thing on screen. */
 html.tv .google-privacy, html.tv .google-followed { color: var(--tv-ink); }
 html.tv .google-status { display: flex; align-items: center; gap: .8rem; font-size: 1.45rem; font-weight: 650; color: var(--tv-ink); }
