@@ -88,8 +88,9 @@ function render(status) {
                     el('apply').scrollIntoView({ block: 'nearest' });
                 } catch (err) { error(err); }
             };
-            const dismiss = make('button', { type: 'button', textContent: 'Not now' });
-            dismiss.onclick = () => api.dismissUpdate(item.recommendationId).then(result => { render(result); ui.toast('Hidden for now'); }).catch(error);
+            // Dismissing only stops the reminders; the update stays listed until it is installed.
+            const dismiss = make('button', { type: 'button', textContent: 'Stop reminding me' });
+            dismiss.onclick = () => api.dismissUpdate(item.recommendationId).then(result => { render(result); ui.toast('Reminders off for this update'); }).catch(error);
             row.append(review, dismiss);
         }
         el('updates').append(row);
@@ -183,7 +184,8 @@ function rename(row, current, save) {
     input.addEventListener('keydown', event => {
         // The TV layout routes OK and Back itself.
         if (document.documentElement.classList.contains('tv')) return;
-        if (event.key === 'Enter') submit.click(); else if (event.key === 'Escape') close();
+        // Handled here: otherwise the same Enter goes on to press the row that takes focus next.
+        if (event.key === 'Enter') { event.preventDefault(); submit.click(); } else if (event.key === 'Escape') { event.preventDefault(); close(); }
     });
     row.after(editor);
     input.focus(); input.select();

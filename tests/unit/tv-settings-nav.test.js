@@ -373,3 +373,41 @@ test('switches and scrolling in the panel: Left/Right set a switch only when it 
     press('ArrowDown');
     assert.deepEqual(context.pane.scrolled, [540], 'Down past the last control scrolls the section by part of a page');
 });
+
+test('a text field keeps its baseline across a window focus bounce, so OK still saves what was typed', () => {
+    const document = { activeElement: null };
+    const context = vm.createContext({ document, CONFIG: { assistantName: 'ASSISTANT_NAME' } });
+    vm.runInContext(between('    /**\n     * The value a text field had', '    function setSofa(sofa)'), context);
+    const dirty = input => input.dataset.tvSaved !== undefined && input.dataset.tvSaved !== input.value;
+    const field = { id: 'assistantName', value: 'Nodie', dataset: {} };
+
+    document.activeElement = field; context.enterText(field);
+    assert.equal(field.dataset.tvSaved, 'Nodie');
+    field.value = 'Nodie Two';
+    // Sofa's keyboard (or any other window) takes the window's focus and gives it back: the field
+    // gets focusout then focusin, but stays the active element throughout.
+    context.leaveText(field);
+    assert.equal(field.value, 'Nodie Two', 'the unsaved text survives the window losing focus');
+    context.enterText(field);
+    assert.equal(field.dataset.tvSaved, 'Nodie', 'the baseline is not replaced by the unsaved text');
+    assert.equal(dirty(field), true, 'so OK still has something to save');
+    assert.equal(route('Enter', pane('text', { dirty: dirty(field), autosave: true })).type, 'save-text');
+    assert.equal(route('Escape', pane('text', { dirty: dirty(field), autosave: true })).type, 'revert-text');
+
+    // Focus really moves on without OK: the change is dropped and the visit ends.
+    document.activeElement = { id: 'elsewhere' };
+    context.leaveText(field);
+    assert.equal(field.value, 'Nodie');
+    assert.equal('tvSaved' in field.dataset, false);
+
+    // A form field keeps what was typed for its Save button; its baseline is still renewed per visit.
+    const formField = { id: 'person-name', value: '', dataset: {} };
+    document.activeElement = formField; context.enterText(formField);
+    formField.value = 'Alice';
+    document.activeElement = { id: 'person-save' };
+    context.leaveText(formField);
+    assert.equal(formField.value, 'Alice');
+    formField.value = 'Bob';   // settings.js fills in another person's name
+    document.activeElement = formField; context.enterText(formField);
+    assert.equal(formField.dataset.tvSaved, 'Bob', 'Back restores the value the field had on this visit');
+});

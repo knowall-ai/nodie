@@ -97,5 +97,6 @@ test('settings.html uses the plain wording: no internal names reach the family',
     const html = require('node:fs').readFileSync('settings.html', 'utf8').replace(/<!--[^]*?-->/g, '');
     const text = html.replace(/<script[^]*?<\/script>/g, '').replace(/<[^>]+>/g, ' ');
     for (const jargon of [/Unmute/, /Reverie/, /MuseTalk/i, /\bprofiles?\b/i, /\bjournal\b/i, /container/i, /WebSocket/i, /bounded audio/i, /lip-sync/i, /Nod\.ie may/]) assert.doesNotMatch(text.replace('Nod.ie Settings', '').replace(/Nod\.ie\s+Settings/, ''), jargon);
+    assert.match(text, /Learned voices are kept on this computer\./, 'says what is stored, not what is sent');
     assert.doesNotMatch(html, /Refresh/, 'there are no Refresh buttons: sections reload when opened');
 });

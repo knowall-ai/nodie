@@ -54,6 +54,25 @@
     const controls = () => [...sections[active].querySelectorAll('button, input, select, textarea, a[href], .tv-scroll')].filter(node => visible(node) && worthFocus(node));
     const rect = node => node.getBoundingClientRect();
 
+    /**
+     * The value a text field had when the remote entered it: what Back, or leaving without OK,
+     * puts back. Recorded once per visit. A focus event that arrives while the field already has a
+     * baseline (the window was re-activated, e.g. after Sofa's keyboard) must not replace it with
+     * the unsaved text, or OK would find nothing to save.
+     */
+    function enterText(input) { if (input.dataset.tvSaved === undefined) input.dataset.tvSaved = input.value; }
+    /**
+     * Focus left the field. When only the window lost focus the field is still the active element:
+     * the visit continues. Otherwise the visit is over: a field that saves on OK drops an unsaved
+     * change, and the baseline is cleared (settings.js may replace the value before the next visit,
+     * e.g. the person name when another person is chosen).
+     */
+    function leaveText(input) {
+        if (document.activeElement === input) return;
+        if (CONFIG[input.id] && input.dataset.tvSaved !== undefined) input.value = input.dataset.tvSaved;
+        delete input.dataset.tvSaved;
+    }
+
     function setSofa(sofa) {
         if (sofa?.background) root.dataset.sofaBackground = sofa.background; else delete root.dataset.sofaBackground;
         if (sofa?.theme) root.dataset.sofaTheme = sofa.theme; else delete root.dataset.sofaTheme;
@@ -110,17 +129,11 @@
         document.addEventListener('nodie-settings-data', updateStatus);
         document.addEventListener('focusin', event => {
             if (sections[active]?.contains(event.target)) lastInPane = event.target;
-            // Back restores the value the field had when it was entered (settings.js may replace it,
-            // e.g. the person name when another person is chosen).
-            if (isText(event.target)) event.target.dataset.tvSaved = event.target.value;
+            if (isText(event.target)) enterText(event.target);
             updateOkHint();
         });
-        // A field that saves on OK never keeps an unsaved change, however focus left it. (When the
-        // whole window loses focus, e.g. to Sofa's keyboard, the field is still the active element.)
-        document.addEventListener('focusout', event => {
-            const input = event.target;
-            if (CONFIG[input.id] && isText(input) && document.activeElement !== input && input.dataset.tvSaved !== undefined) input.value = input.dataset.tvSaved;
-        });
+        // Decided once the focus change has settled, when the active element says where focus went.
+        document.addEventListener('focusout', event => { const input = event.target; if (isText(input)) setTimeout(() => leaveText(input)); });
         document.addEventListener('change', updateOkHint);
         pane.addEventListener('scroll', updateMore);
         // The window may not have focus yet when the layout is built.
