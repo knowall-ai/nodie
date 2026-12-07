@@ -86,12 +86,15 @@ Otherwise nothing is fetched from the node, and she says "I only share that with
 
 *Can hear money* is off for everyone by default. Turn it on for yourself in *Settings → People*: choose your row, then *Let them hear money*. It needs a voice, and it can be changed only in the desktop layout; the TV layout shows who has it but cannot change it, because anyone holding the remote could otherwise allow themselves. *Separate face and voice* or *Forget this person* removes it.
 
+If anyone changes the voice of a person who has *Can hear money* anywhere other than the desktop layout (*Redo voice*, *Set up face and voice* under the same name whether it merges or replaces, merging another voice into theirs, linking another voice to them, separating or renaming their voice), *Can hear money* is turned off. Their entry in *Settings → People* then says "Can hear money was turned off because the voice changed; turn it back on from the PC", and the log records the code `money-revoked` with no name. This stops a guest from putting their own voice on someone who can hear money. Changes made in the desktop layout keep it (`lib/money-guard.js`).
+
 Voice recognition is a match, not proof of identity: a good recording of your voice could pass. Face recognition is not used for this, because face matches are always reported as uncertain. Push-to-talk on Sofa's remote and the web page never count as the desktop.
 
 ==== Earlier answers are not repeated
 
 Figures are for the person who asked, at the time they asked. A later "repeat that" goes through the check again:
 
+* *Local voice:* "repeat that", "say that again" or "what was that?" within two minutes of a Lightning question offers `lightning_summary` again instead of the node status, so the owner hears the figures again and anyone else gets the refusal.
 * *Local voice:* the saved conversation keeps a placeholder instead of an answer with figures, both in Nodie's history and in the memory of Sofa's voice service. The model is told to call `lightning_summary` again for any amount.
 * *Unmute mode:* the voice service keeps the tool result and the spoken reply in its own chat history, but `lightning_context.py` replaces both with placeholders in every later turn before the history is sent to the model. It also adds a rule that amounts from earlier turns must never be repeated without a fresh `lightning_summary` call. Only the current turn sees its own result.
 * *Unmute's saved transcript:* Unmute mode saves its on-screen transcript to `conversations/local.json`, which local voice later reads as history. Nodie served the answer through her own socket, so she knows when the figures were given. The reply that follows is saved as the same placeholder: every save of it while it streams, and any later re-save (`lib/lightning-transcript.js`). The question itself is kept.
