@@ -30,7 +30,9 @@ except ImportError:  # Tests and tools load this file on its own: use the audio 
     _spec.loader.exec_module(_gate)
     NAME, NAME_LEAD, SOUNDALIKE = _gate.NAME, _gate.NAME_LEAD, _gate.SOUNDALIKE
 # A greeting and her name or a misheard one ("Hey nerdy, YouTube please"): the only words allowed before a bare target.
-_ADDRESS_PREFIX = re.compile(r"^\W*(?:(?:hey|hi|okay|ok)\b\W*)?(?:(?:" + NAME.pattern + '|' + SOUNDALIKE + r")\b\W*)?", re.I)
+# Then an opener a bare target may follow: "I want YouTube", "I'd like Netflix", "back to the home screen".
+BARE_LEAD = r"(?:(?:i want|i'd like|i would like|can you|could you|please)\b\W*)?(?:(?:back\s+)?to\b\W*)?"
+_ADDRESS_PREFIX = re.compile(r"^\W*(?:(?:hey|hi|okay|ok)\b\W*)?(?:(?:" + NAME.pattern + '|' + SOUNDALIKE + r")\b\W*)?" + BARE_LEAD, re.I)
 
 LEAD = r"^\W*(?:(?:sure thing|sure|okay|ok|alright|all right|right|yes|yeah|of course|certainly|no problem|got it|absolutely|will do|on it|great|perfect)\b\W*)*"
 SETTING = r"(?:the |your |my |a )?(?:[\w']+ )?(?:volume|background|theme|channel|settings?|brightness|timer|alarm|temperature|heating)"
@@ -116,7 +118,7 @@ _ALL_VERBS = VERBS + NAV_VERBS + PARTICLE_VERBS + SETTING_VERBS
 VERB_WORD = r"\b(?:" + '|'.join(_forms(_ALL_VERBS)) + r")\b"
 INHERENT_WORD = r"^(?:" + '|'.join(_forms([v for v in _ALL_VERBS if v[0] in INHERENT])) + r")$"
 REQUEST_VERB_WORD = r"\b(?:" + '|'.join(_forms(_ALL_VERBS) + REQUEST_EXTRA) + r")\b"
-PATTERNS = {'REQUEST_VERB_WORD': REQUEST_VERB_WORD, 'LEAD': LEAD, 'DOING_I': DOING_I, 'DOING': DOING, 'DONE': DONE, 'WILL': WILL, 'FINISHED': FINISHED,
+PATTERNS = {'BARE_LEAD': BARE_LEAD, 'REQUEST_VERB_WORD': REQUEST_VERB_WORD, 'LEAD': LEAD, 'DOING_I': DOING_I, 'DOING': DOING, 'DONE': DONE, 'WILL': WILL, 'FINISHED': FINISHED,
             'FINITE': FINITE, 'HERE': HERE, 'NEGATED': NEGATED, 'REQUEST': REQUEST, 'CLAUSE': CLAUSE,
             'TARGET': TARGET, 'PRONOUN_ONLY': PRONOUN_ONLY, 'NAV_ONLY': NAV_ONLY, 'VERB_WORD': VERB_WORD, 'INHERENT_WORD': INHERENT_WORD}
 _F = re.I | re.ASCII  # JavaScript's \w and \b without the u flag are ASCII

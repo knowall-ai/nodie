@@ -97,7 +97,9 @@
     "I want to watch Bluey on Netflix",
     "Hey Nodie, set the volume to 20",
     "Nodie, mute yourself",
-    "Hey nerdy, YouTube please"
+    "Hey nerdy, YouTube please",
+    "I want YouTube",
+    "Nodie, Netflix please"
   ],
   "notRequests": [
     "What's good for concentration?",
