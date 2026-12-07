@@ -107,6 +107,13 @@ REFUSAL_MAX_WORDS = 10
 REFUSAL_STARTS = frozenset('sorry that this it'.split())
 # "Yes", "It is for you": soon after her "Was that for me?" or a turn she kept silent on, this addresses her.
 FOR_YOU = re.compile(r"^\W*(?:yes|yeah|yep|yup|sure|correct|it was|it is|it's|that was)\b(?!\W+not\b)|(?<!not )\bfor you\b", re.I)
+# A negated confirmation is not one ("No, it wasn't for you"); checked in the first sentence (NOT_FOR_YOU in lib/audio-gate.js).
+NOT_FOR_YOU = re.compile(r"\b(?:no|nope|nah|not|never|nothing|wasn'?t|isn'?t|didn'?t|aren'?t|weren'?t|don'?t|doesn'?t|wasnt|isnt|didnt)\b|n't\b", re.I)
+
+
+def confirms_for_you(text):
+    text = text or ''
+    return bool(FOR_YOU.search(text)) and not NOT_FOR_YOU.search(re.split(r'[.!?]', text)[0])
 # A reply can only be a clarification if it starts like one; other replies are not held for it.
 CLARIFY_STARTS = frozenset('sorry was were did do are is am oh um hmm so just that wait who'.split())
 YES_NO = re.compile(r"^\W*(?:yes|yeah|yep|yup|no|nope|nah|it was|i was|i am|i'm|sure|correct|right)\b", re.I)
@@ -445,7 +452,7 @@ class AudioGate:
             reason = 'addressed'
         elif via != 'merged' and not media and not monologue and self._attention_addresses(started):
             reason = 'on-screen'
-        elif via != 'merged' and not media and unanswered and FOR_YOU.search(text):
+        elif via != 'merged' and not media and unanswered and confirms_for_you(text):
             reason = 'confirmed'
         elif via == 'merged':
             reason = 'monologue' if monologue else 'merged'

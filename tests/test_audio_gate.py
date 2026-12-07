@@ -399,6 +399,20 @@ class AttentionTests(unittest.TestCase):
         self.assertIsNone(self.gate.confirmed_text)
         self.assertIsNone(self.gate.silenced_text)
 
+    def test_negated_confirmation_is_not_one(self):
+        for text in ("No, it wasn't for you", "It's not for you", 'it is not for you', 'No', 'Never mind', "It isn't for you"):
+            self.assertFalse(gate_module.confirms_for_you(text), text)
+            gate = AudioGate(clock=self.clock)
+            speak(gate, self.clock, 'turn the lights on in the lounge')
+            gate.end_turn('turn the lights on in the lounge', False)
+            gate.silenced()
+            self.clock.t += 2
+            speak(gate, self.clock, text)
+            gate.end_turn(text, False)
+            self.assertNotEqual((gate.pending or {}).get('reason'), 'confirmed', text)
+        for text in ('It is for you', 'Yes', "Yes, it's for you. Don't make them too bright."):
+            self.assertTrue(gate_module.confirms_for_you(text), text)
+
     def test_session_flag_wiring_tolerates_older_clients(self):
         self.gate.set_attention('on-screen')
         self.gate.set_attention(None)

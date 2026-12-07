@@ -250,7 +250,6 @@ test('a confirmation ("Yes, what is my wallet balance?") is answered but is not 
     const said = ['what about the money one', 'Yes, what is my wallet balance?'];
     let turn = 0;
     const t = local({ transcript: () => said[turn++], attention: fixed('off'), payments, reply: body => /wallet/.test(heard(body)) ? 'I can tell you when you ask me by name.' : 'Was that for me?' });
-    t.voice.skills.find(entry => entry.id === 'payments').topic = null;
     assert.equal((await t.voice.converse(new Uint8Array(200))).reply, 'Was that for me?');
     const first = t.chats.length;
     // The model calls the payments tool on the confirmation turn.
@@ -364,7 +363,6 @@ test('"Turn the lights on in the lounge" kept silent, then "It is for you": the 
     const said = ['turn the lights on in the lounge', 'It is for you'];
     let turn = 0;
     const t = local({ transcript: () => said[turn++], attention: fixed('off'), homeAssistant, reply: '<silent>' });
-    t.voice.skills.find(entry => entry.id === 'home-assistant').topic = null;
     assert.equal((await t.voice.converse(new Uint8Array(200))).silent, true);
     assert.equal(t.voice.history.length, 0, 'the silenced request is not saved');
     const calls = [];
@@ -374,6 +372,12 @@ test('"Turn the lights on in the lounge" kept silent, then "It is for you": the 
         return wav();
     };
     await t.voice.converse(new Uint8Array(200));
+    // Home Assistant's manifest offers its tools on every turn; its deep (thinking) routing reads the restored request.
+    assert.ok(calls[0].tools.some(tool => tool.function.name === 'homeassistant.control'));
+    const ha = t.voice.skills.find(entry => entry.id === 'home-assistant');
+    assert.equal(ha.topic, undefined);
+    assert.equal(ha.deep('It is for you'), false);
+    assert.equal(ha.deep('turn the lights on in the lounge It is for you'), true);
     const users = calls[0].messages.filter(m => m.role === 'user').map(m => m.content);
     assert.deepEqual(users.slice(-2), ['turn the lights on in the lounge', 'It is for you']);
     assert.equal(ctx.turn.previousUser, 'turn the lights on in the lounge');
@@ -392,4 +396,27 @@ test('a silenced request is dropped once the confirmation window ends', async ()
     t.voice.silencedRequest.at -= 60000; t.voice.silencedAt -= 60000;
     const result = await t.voice.converse(new Uint8Array(200));
     assert.equal(result.reply, 'What can I do?');
+});
+
+test('a negated confirmation ("No, it wasn\'t for you") is not one', () => {
+    const { confirmsForYou } = require('../../lib/audio-gate');
+    const now = 100000;
+    for (const text of ["No, it wasn't for you", "It's not for you", 'it is not for you', 'No', 'Never mind', "nah that wasn't for you", "It isn't for you"]) {
+        assert.equal(confirmsForYou(text), false, text);
+        assert.notEqual(localTurnGate({ text, mediaPlaying: false, now, silencedAt: now - 2000 }).reason, 'confirmed', text);
+    }
+    for (const text of ['It is for you', 'Yes', "Yes, it's for you. Don't make them too bright."]) assert.equal(confirmsForYou(text), true, text);
+});
+
+test('a confirmed request is routed by its own words: the real Jellyfin topic offers its tools on "It is for you"', async () => {
+    const jellyfin = { tools: () => [{ type: 'function', function: { name: 'jellyfin.search', description: 'x', parameters: { type: 'object', properties: {} } } }], handles: name => name === 'jellyfin.search', call: async () => ({ status: 'ok' }) };
+    const said = ['how many films do we have', 'It is for you'];
+    let turn = 0;
+    const t = local({ transcript: () => said[turn++], attention: fixed('off'), jellyfin, reply: body => heard(body) === 'It is for you' ? 'We have 120 films.' : '<silent>' });
+    const entry = t.voice.skills.find(e => e.id === 'jellyfin');
+    assert.equal(typeof entry.topic, 'function');
+    assert.equal(entry.topic('It is for you', []), false, 'not on its own words');
+    assert.equal((await t.voice.converse(new Uint8Array(200))).silent, true);
+    assert.equal((await t.voice.converse(new Uint8Array(200))).reply, 'We have 120 films.');
+    assert.ok(t.chats.filter(c => heard(c) === 'It is for you').some(c => (c.tools || []).some(tool => tool.function.name === 'jellyfin.search')));
 });
