@@ -268,7 +268,7 @@ const NodieRenderer = {
             config.SYSTEM_PROMPT += `
 ## This session
 This is a live conversation through the microphone and speaker. It began on ${startedAt}, local time; treat that as about now, and if asked the exact time say it is roughly that.
-You have memory tools: search before answering about the family, and save what someone tells you or asks you to remember. A failed search means memory is unavailable, not empty. After one successful search, answer from it; do not search the same thing again. If a save result is unknown, say you are not sure it saved and do not retry.
+When memory tools are offered, search before answering about the family, and save what someone tells you or asks you to remember. A failed search means memory is unavailable, not empty. After one successful search, answer from it; do not search the same thing again. If a save result is unknown, say you are not sure it saved and do not retry.
 When someone says your name first, the app itself can also make you full screen or small, hide or show you, mute or unmute your speaker and stop listening. Do not say one of these happened unless a result confirms it. Past sessions are not part of this conversation.`;
             if (!this.transcript) {
                 this.transcript = new window.StreamingTranscript(window.nodie, () => this.showNotification('Conversation transcript could not be saved.', 'error'), { wordDeltas: true });
@@ -307,8 +307,15 @@ When someone says your name first, the app itself can also make you full screen 
                 if (data.type === 'input_audio_buffer.speech_started') this.setAnnouncementUserSpeaking(true);
                 if (['input_audio_buffer.speech_stopped', 'response.done', 'error'].includes(data.type)) this.setAnnouncementUserSpeaking(false);
                 if(['input_audio_buffer.speech_started','conversation.item.input_audio_transcription.delta','response.created','response.audio.delta'].includes(data.type)){this.lastUserSpeech=Date.now();if(!this.lastJournalCancel||Date.now()-this.lastJournalCancel>=1000){this.lastJournalCancel=Date.now();window.nodie?.cancelJournal?.().catch(()=>{});}}
+                // Guided enrolment pauses the conversation: read-aloud phrases and the spoken name are
+                // not requests, so replies are dropped and only the guide sees the transcript.
+                if(this.enrolment?.active){
+                    this.enrolment.voiceEvent(data);
+                    if(data.type==='response.created')this.controlOnlyResponse=true;
+                    if(!data.type.startsWith('response.'))return;
+                }
                 if(window.SpokenControls)this.spokenControls ||= new window.SpokenControls(this);
-                const handledControl=await this.spokenControls?.event(data).catch(()=>{this.showNotification('Voice control could not be applied.','error');return false;});
+                const handledControl=this.enrolment?.active?true:await this.spokenControls?.event(data).catch(()=>{this.showNotification('Voice control could not be applied.','error');return false;});
                 if(data.type==='response.created')this.controlOnlyResponse=Boolean(handledControl);
                 // Local controls confirm through their actual UI state. Do not play
                 // model claims generated without knowledge of the action result.
@@ -438,6 +445,7 @@ When someone says your name first, the app itself can also make you full screen 
 
     async startMicrophone() {
         if (this.state.isMuted || !this.state.isConnected || this.state.audioCapture) return;
+        if (this.mayCapture?.('mic', 'unmute') === false) return;
         const capture = new AudioCapture(audioData => {
             if (!this.announcements?.active && this.state.audioCapture === capture && !this.state.isMuted && this.state.isConnected && audioData.length >= 8) {
                 this.state.wsHandler?.send({ type: 'input_audio_buffer.append', audio: audioData });
@@ -446,7 +454,7 @@ When someone says your name first, the app itself can also make you full screen 
         this.state.audioCapture = capture;
         try {
             await capture.start();
-            if (this.state.audioCapture !== capture || this.state.isMuted) { capture.stop(); return; }
+            if (this.state.audioCapture !== capture || this.state.isMuted || this.presence?.away) { capture.stop(); if (this.state.audioCapture === capture) this.state.audioCapture = null; return; }
             this.recognition?.start();
             this.state.analyser = capture.getAnalyser();
             this.controls?.update();
@@ -466,6 +474,59 @@ When someone says your name first, the app itself can also make you full screen 
         capture?.stop();
         this.controls?.update();
     },
+    // Off screen (the TV launcher's --presence=away): microphone and camera off; back on with 'here'.
+    // The main process holds the value, so a reload while away comes back with the mic off.
+    async setupPresence() {
+        if (!window.PresenceState || !window.nodie?.onPresence || this.presence) return;
+        const camera = () => this.controls?.cameraSource;
+        const blockedSeen = new Set();
+        this.presence = new window.PresenceState({
+            micOn: () => this.localVoice ? this.localVoice.listeningEnabled || this.localVoice.state !== 'idle' : !this.state.isMuted,
+            micOff: () => {
+                if (this.localVoice) { this.localVoice.cancel(); this.localVoice.status(''); return; }
+                this.state.isMuted = true; this.setStatus('idle'); this.stopMicrophone();
+            },
+            micRestore: () => {
+                if (this.localVoice) { void this.localVoice.toggleListening(); return; }
+                this.state.isMuted = false; this.setStatus('idle'); void this.startMicrophone();
+            },
+            cameraOn: () => Boolean(camera()?.active || camera()?.starting),
+            cameraOff: () => camera()?.stop(),
+            cameraRestore: () => { void camera()?.start(); },
+            blocked: (kind, source) => {
+                const key = `${kind}:${source}`;
+                if (!blockedSeen.has(key)) { blockedSeen.add(key); console.log(`👀 Off screen: ${source} may not open the ${kind}`); }
+            },
+        });
+        const apply = value => {
+            if (value === 'away') {
+                blockedSeen.clear();
+                // The guided enrolment opens its own camera and microphone; leaving the screen ends it.
+                if (this.enrolment?.active) this.enrolment.close();
+            }
+            const changed = value === 'away' ? this.presence.setAway() : value === 'here' ? this.presence.setHere() : false;
+            console.log(`👀 Presence ${value}${changed ? '' : ' (no change)'}`);
+            this.controls?.update();
+        };
+        let pushed = false;
+        window.nodie.onPresence(value => { pushed = true; apply(value); });
+        try {
+            const current = await window.nodie.presence?.();
+            // A push that arrived while asking is newer than this answer.
+            if (!pushed && current === 'away') apply(current);
+        } catch {}
+    },
+    /** The single gate: may `source` open the microphone or camera now? False while off screen. */
+    mayCapture(kind, source) { return this.presence ? this.presence.mayCapture(kind, source) : true; },
+    /** A user switching the mic or camera while off screen changes what 'here' turns back on. */
+    presenceUserToggle(kind) {
+        const next = this.presence?.userToggle(kind);
+        if (next === null || next === undefined) return false;
+        const what = kind === 'mic' ? 'Microphone' : 'Camera';
+        this.showNotification(`${what} stays off while Nod.ie is off screen${next ? '; it turns on when she is back' : ''}.`, 'info');
+        this.controls?.update();
+        return true;
+    },
     stopPlayback() {
         const lipStop = this.streamingLips?.cancel();
         const playback = this.state.audioPlayback;
@@ -477,6 +538,7 @@ When someone says your name first, the app itself can also make you full screen 
     },
     toggleMute() {
         if (this.announcements?.active && this.state.isMuted) return;
+        if (this.presenceUserToggle('mic')) return;
         if (this.localVoice) {
             if (this.announcements?.active) { this.localVoice.cancel(); this.localVoice.status(''); }
             else this.localVoice.toggle();
@@ -624,6 +686,7 @@ When someone says your name first, the app itself can also make you full screen 
         } catch (error) { this.showNotification(error.message, 'error'); }
         if (window.nodie) {
             window.nodie.onToggleMute(() => this.toggleMute());
+            await this.setupPresence();
             // A subtle version number, bottom right on the full-screen (TV) layout.
             window.nodie.appVersion?.().then(version => { const label = document.getElementById('app-version'); if (label && typeof version === 'string' && /^[0-9][0-9A-Za-z.+-]{0,30}$/.test(version)) { label.textContent = `Nod.ie v${version}`; label.hidden = false; } }).catch(() => {});
             window.nodie.onQuit(() => this.cleanup());

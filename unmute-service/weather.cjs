@@ -287,7 +287,7 @@ class WeatherService {
 
 const weatherToolSchema = {
     name: 'get_weather_forecast',
-    description: 'Get the Met Office weather forecast for home. Call this before answering any question about weather, rain, snow, sun, wind, outdoor temperature, or what to wear, e.g. "Will it rain tomorrow?" uses when "tomorrow". The place is already set to home: never ask where. when: now, today (rest of today), tonight, tomorrow, weekend, or next_days (about five days); use today if no time is mentioned. Answer from the summary in the result; if it says unavailable, say so and do not guess.',
+    description: 'Get the Met Office weather forecast for home. Call this before answering any question about weather, rain, snow, sun, wind, outdoor temperature, or what to wear, e.g. "Will it rain tomorrow?" uses when "tomorrow". The place is already set to home: never ask where. when: now, today (rest of today), tonight, tomorrow, weekend, or next_days (about five days); use today if no time is mentioned. Answer from the summary in the result; if it says stale, say it may be out of date; if it says unavailable, say so and do not guess.',
     inputSchema: { type: 'object', properties: { when: { type: 'string', enum: PERIODS, description: 'Forecast period.' } }, required: ['when'], additionalProperties: false }
 };
 function validArgs(args) { return Boolean(args) && typeof args === 'object' && !Array.isArray(args) && Object.keys(args).length === 1 && PERIODS.includes(args.when); }
