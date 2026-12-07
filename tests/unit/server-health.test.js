@@ -1,0 +1,39 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs/promises');
+const os = require('node:os');
+const path = require('node:path');
+const { serverHealth, requiresServerHealth } = require('../../lib/server-health');
+const tempDir = () => fs.mkdtemp(path.join(os.tmpdir(), 'nodie-server-'));
+const health = now => ({ checkedAt: new Date(now).toISOString(), scope: 'This server; read-only', state: 'checked', disks: [{ mount: '/', name: 'system', sizeGiB: 1800, freeGiB: 900, usedPercent: 50 }], raid: { state: 'checked', arrays: [{ name: 'md0', level: 'raid1', state: 'degraded', devices: '1 of 2' }] }, cpu: { tempC: 52 }, problems: ['RAID md0 is degraded (1 of 2 disks)'], allOk: false });
+
+test('server health questions and follow-ups are recognised; unrelated speech is not', () => {
+    for (const text of ['Is the server OK?', 'How is Black Panther doing?', 'How much disk space is left?', 'Is the RAID healthy?', 'When was the last backup?', 'How many CrowdSec bans today?', 'Any pending OS updates?', 'How hot is the GPU?', 'Is the server running hot?', "What's the CPU temperature?"]) assert.equal(requiresServerHealth(text), true, text);
+    for (const text of ['Hello', 'Is Lightning running?', 'How many containers are running?', "What's the temperature outside?", 'Do you remember my birthday?', 'Install the update please']) assert.equal(requiresServerHealth(text), false, text);
+    assert.equal(requiresServerHealth('And how full is it?', [{ role: 'user', content: 'Is the server healthy?' }]), true);
+    assert.equal(requiresServerHealth('And how full is it?', [{ role: 'user', content: 'Hello' }]), false);
+});
+test('server health reads only a fresh, bounded, checked file', async () => {
+    const dir = await tempDir(); const file = path.join(dir, 'server-status.json'); const now = Date.now();
+    try {
+        await fs.writeFile(file, JSON.stringify(health(now)));
+        assert.deepEqual((await serverHealth({ file, now })).problems, ['RAID md0 is degraded (1 of 2 disks)']);
+        assert.equal((await serverHealth({ file, now: now + 91000 })).state, 'unavailable');
+        await fs.writeFile(file, JSON.stringify({ ...health(now), state: 'unavailable' }));
+        assert.equal((await serverHealth({ file, now })).state, 'unavailable');
+        await fs.writeFile(file, JSON.stringify({ ...health(now), pad: 'x'.repeat(16000) }));
+        assert.equal((await serverHealth({ file, now })).state, 'unavailable');
+        assert.equal((await serverHealth({ file: path.join(dir, 'missing.json'), now })).state, 'unavailable');
+        const disks = Array.from({ length: 12 }, (_, i) => ({ mount: `/mnt/disk-${i}`, name: `disk-${i}`.padEnd(600, 'x'), sizeGiB: 100, freeGiB: 50, usedPercent: 50 }));
+        await fs.writeFile(file, JSON.stringify({ ...health(now), disks }));
+        const trimmed = await serverHealth({ file, now });
+        assert.equal(trimmed.disks.length, 6); assert.equal(trimmed.trimmed, true); assert.equal(trimmed.problems.length, 1);
+    } finally { await fs.rm(dir, { recursive: true, force: true }); }
+});
+test('the Unmute injector uses exactly the same topic patterns', async () => {
+    const py = await fs.readFile(path.join(__dirname, '../../unmute-service/server_context.py'), 'utf8');
+    const js = await fs.readFile(path.join(__dirname, '../../lib/server-health.js'), 'utf8');
+    const pyTopic = py.match(/^TOPIC=r"(.*)"$/m)[1], pyFollow = py.match(/^FOLLOW_UP=r'(.*)'$/m)[1];
+    assert.equal(js.match(/^const TOPIC = \/(.*)\/i;$/m)[1], pyTopic);
+    assert.equal(js.match(/^const FOLLOW_UP = \/(.*)\/i;$/m)[1], pyFollow);
+});
