@@ -54,7 +54,7 @@ Local voice mode picks the file up on the next turn.
 cd unmute-service
 node prepare-home-assistant.cjs            # [config-path] [docker-hostname]
 python3 prepare-backend.py <unmute_root>   # adds the turn hook
-docker compose -f <ai-stack compose> -f compose.override.yml -f compose.home-assistant.yml up -d unmute-backend
+docker compose -f <ai-stack compose> -f compose.override.yml -f compose.home-assistant.yml up -d --force-recreate unmute-backend
 ----
 +
 Notes:
@@ -62,6 +62,10 @@ Notes:
 * *Host address:* a loopback URL is rewritten to `host.docker.internal`. This requires Home Assistant's port to be published on the host's interfaces. If Home Assistant runs on the same Docker network, pass its container name as the second argument instead.
 * *Intent check:* it uses the backend's `KYUTAI_LLM_URL`, `KYUTAI_LLM_MODEL` and `OLLAMA_NUM_CTX` (default 8192). Override them with `NODIE_HA_INTENT_LLM_URL` and `NODIE_HA_INTENT_LLM_MODEL` when running the script. If these are empty, every device change is refused.
 . To remove the integration, delete the configuration file and run `node prepare-home-assistant.cjs --remove`. Regenerating the memory configuration also drops the entry once the file is gone.
+
+=== Room lights while learning a face
+
+Guided enrolment (see VISION.adoc, _Lighting and the room setting_) is the one place Nod.ie changes a device without being asked in that moment. Choosing a room under *Settings > Faces > Which room is Nodie in?* is the permission. If a face is too dark to learn, the lights of that one Home Assistant area are turned up for the face step and then returned to exactly the state they were in. Only `light` entities in that area are used, the `exclude` list and the essential and security name checks above still apply, and the same private configuration and client are used; the token stays in the main process. Leave the setting at *Not set* to keep Nod.ie from touching the lights.
 
 === Limitations
 

@@ -7,6 +7,12 @@ const { getConfig } = require(configPath);
 const source = JSON.parse(fs.readFileSync(getConfig('REVERIE_CONFIG_PATH'), 'utf8')).mcpServers?.[getConfig('REVERIE_CONFIG_SERVER')];
 if (!source?.env) throw new Error('Existing Reverie connection is not configured');
 const env = Object.fromEntries(['NEO4J_URI', 'NEO4J_USERNAME', 'NEO4J_PASSWORD', 'NEO4J_DATABASE'].filter(k => typeof source.env[k] === 'string').map(k => [k, source.env[k]]));
+// Settings → Memory connection moves the password out of this file into Nodie's keyring, which a
+// plain Node script can't read. Pass it for this run instead: NEO4J_PASSWORD=... node prepare-memory.cjs ...
+if (!env.NEO4J_PASSWORD) {
+    if (!process.env.NEO4J_PASSWORD) throw new Error("The memory password is no longer in the setup file (Nodie keeps it in the keyring). Run again with NEO4J_PASSWORD set for this command.");
+    env.NEO4J_PASSWORD = process.env.NEO4J_PASSWORD;
+}
 const uri = new URL(env.NEO4J_URI);
 if (['localhost', '127.0.0.1', '[::1]'].includes(uri.hostname)) {
     if (!process.argv[3]) throw new Error('Pass the Docker-network hostname for the existing Neo4j instance');

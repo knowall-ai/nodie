@@ -7,13 +7,22 @@
  * Scrollable regions marked [data-remote-scroll] (the debug log) take focus and scroll with
  * Up/Down until their edge, then focus moves on. Entering such a region from outside lands on the
  * region itself, never on a control inside it (Clear), which is then one Up away from its top.
+ *
+ * Text fields marked [data-remote-text] (the name in an introduction prompt) are reachable too and
+ * behave as in TV Settings (#115): the value on entering is the baseline for that visit; typing,
+ * including Sofa's on-screen keyboard (real key presses), is native; OK presses the button named
+ * by data-remote-submit; Back puts back the baseline if the text changed, otherwise leaves the
+ * field for that button; Left/Right move the caret until its edge, then move focus like Up/Down.
+ * A window blur (Sofa's keyboard taking focus) does not end the visit.
  */
 (() => {
     const nav = window.NodieSpatialNav;
+    const BACK = ['Escape', 'BrowserBack', 'GoBack']; // Backspace deletes text in a field.
+    const textField = el => Boolean(el?.matches?.('input[data-remote-text]'));
     const editing = target => target?.closest?.('input, textarea, select, [contenteditable="true"]');
     const usable = el => !el.hidden && !el.disabled && el.getAttribute('aria-disabled') !== 'true' && el.getClientRects().length > 0 && !el.closest?.('[hidden],[inert]');
     const scrollable = el => el.matches?.('[data-remote-scroll]');
-    const candidates = () => [...document.querySelectorAll('button, [data-remote-scroll]')]
+    const candidates = () => [...document.querySelectorAll('button, [data-remote-scroll], input[data-remote-text]')]
         .filter(el => usable(el) && (!scrollable(el) || el.scrollHeight > el.clientHeight + 1));
     const group = el => el?.closest?.('[role="group"]') || null;
     const rect = el => el.getBoundingClientRect();
@@ -54,6 +63,39 @@
         return true;
     }
 
+    const caret = input => {
+        const value = input.value, start = input.selectionStart;
+        return start === null || start === undefined || value === '' ? 'empty' : start === 0 && input.selectionEnd === 0 ? 'start' : start >= value.length ? 'end' : 'middle';
+    };
+    // One visit, one baseline: a focus event while the field already has one (the window came back
+    // after Sofa's keyboard) must not replace it with the unsaved text.
+    document.addEventListener('focusin', event => { const input = event.target; if (textField(input) && input.dataset.remoteSaved === undefined) input.dataset.remoteSaved = input.value; });
+    // Decided once focus has settled: if the field is still the active element only the window lost focus.
+    document.addEventListener('focusout', event => { const input = event.target; if (textField(input)) setTimeout(() => { if (document.activeElement !== input) delete input.dataset.remoteSaved; }); });
+    function textKey(event, input) {
+        const key = event.key;
+        if (key === 'Backspace') return;
+        const submit = input.dataset.remoteSubmit ? document.getElementById(input.dataset.remoteSubmit) : null;
+        if (BACK.includes(key)) {
+            event.preventDefault();
+            if (event.repeat) return;
+            const saved = input.dataset.remoteSaved;
+            if (saved !== undefined && saved !== input.value) {
+                input.value = saved;
+                window.NodieRenderer?.showNotification?.('Change discarded', 'info');
+            } else if (submit && usable(submit)) { submit.focus(); memory = null; }
+            return;
+        }
+        if (key === 'Enter') {
+            event.preventDefault();
+            if (!event.repeat && submit && usable(submit)) submit.click();
+            return;
+        }
+        if (key === 'ArrowLeft' && !['start', 'empty'].includes(caret(input))) return;
+        if (key === 'ArrowRight' && !['end', 'empty'].includes(caret(input))) return;
+        if (nav.DIRECTIONS[key] && move(key)) event.preventDefault();
+    }
+
     document.addEventListener('keydown', event => {
         // Sofa's app controls are local to this focused window, never global.
         const action = event.ctrlKey && event.shiftKey && !event.altKey && !event.metaKey &&
@@ -68,6 +110,7 @@
             return;
         }
         if (event.ctrlKey || event.altKey || event.metaKey || event.defaultPrevented) return;
+        if (textField(event.target)) { textKey(event, event.target); return; }
         if (editing(event.target)) return;
         const current = document.activeElement;
         if (event.key === 'Escape') {

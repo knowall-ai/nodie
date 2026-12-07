@@ -34,6 +34,12 @@ include::UNMUTE.adoc[]
 
 include::HOME-ASSISTANT.adoc[]
 
+include::WEATHER.adoc[]
+
+include::SOFA-SCREEN.adoc[]
+
+include::SOFA-VOICE.adoc[]
+
 include::VISION.adoc[]
 
 include::TESTING.adoc[]

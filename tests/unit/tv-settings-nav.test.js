@@ -166,7 +166,7 @@ test('section list: family sections first, then Advanced as a second list; deskt
     assert.deepEqual(lists.root.at(-1), { type: 'group', group: 'advanced', name: 'Advanced', id: 'advanced' });
     assert.deepEqual(lists.advanced.map(entry => entry.name), ['Name', 'Updates', 'System health', 'Match voices and faces', 'Activity log entries', 'Announcements']);
     const listed = [...lists.root, ...lists.advanced].map(entry => entry.name);
-    for (const name of ['Connection', 'Keyboard shortcut']) assert.ok(!listed.includes(name), `${name} is for the desktop window only`);
+    for (const name of ['Connection', 'Keyboard shortcut', 'Memory connection']) assert.ok(!listed.includes(name), `${name} is for the desktop window only`);
     for (const entry of [...lists.root, ...lists.advanced].filter(entry => entry.type === 'section')) assert.equal(sections[entry.index].name, entry.name);
     for (const section of sections) {
         assert.equal(section.name, section.heading, `the list name and the heading of ${section.id} agree`);
@@ -204,9 +204,9 @@ test('spoken deep links: every section main.js can open exists in settings.html 
     const renamed = sections.map(section => ({ ...section, name: `${section.name} (renamed)` }));
     for (const key of keys) assert.equal(findSection(renamed, key).index, findSection(sections, key).index);
     assert.doesNotMatch(source, /SECTION_TITLES|textContent\.trim\(\) === /, 'settings-tv.js no longer matches sections on their heading text');
-    // A slot for the guided enrolment entry point sits before anything else in both sections.
+    // The guided enrolment entry point sits in its slot, before anything else in both sections.
     const html = fs.readFileSync('settings.html', 'utf8');
-    for (const key of keys) assert.match(html, new RegExp(`data-tv-key="${key}">\\s*<h2>[^<]*</h2>\\s*<!--[^]*?-->\\s*<div class="enrol-slot" data-enrol-slot="${key}"></div>`));
+    for (const key of keys) assert.match(html, new RegExp(`data-tv-key="${key}">\\s*<h2>[^<]*</h2>\\s*<!--[^]*?-->\\s*<div class="enrol-slot" data-enrol-slot="${key}"><button id="enrol-(person|face)" type="button">[^<]+</button></div>`));
 });
 
 /** The real key handler and view switching of modules/settings-tv.js, with the real router, without Electron. */

@@ -34,6 +34,18 @@ The renderer's model setting alone cannot select the model in this installed Unm
 Set `NODIE_UNMUTE_DIR` to the absolute `unmute-service` directory, then apply `compose.override.yml` after the existing ai-stack Compose file.
 Use `up -d --no-deps unmute-stt unmute-tts unmute-backend` to limit the deployment to voice services.
 Keep the override in subsequent deployments; recreating services without it removes the repair.
+
+[IMPORTANT]
+====
+Re-running `prepare-backend.py` (or any other `prepare-*` script) rewrites files that `unmute-backend` mounts, but it does not change the Compose configuration, so a plain `up -d` leaves the running container on the old code. Recreate the backend explicitly after every prepare run:
+
+[source,shell]
+----
+docker compose -f <ai-stack compose> -f unmute-service/compose.override.yml <other overlays> up -d --no-deps --force-recreate unmute-backend
+----
+
+A deployment wrapper script (for example `nodie-backend-up.sh`) must pass `--force-recreate` through in the same way. Changes such as full weather and Jellyfin tool results take effect only after this.
+====
 Speech batching is one concurrent user, with an 8 GiB host-memory limit per speech container.
 
 == Testing and rollback
@@ -50,7 +62,7 @@ To roll back, restore `VOICE_MODE=local`, stop the two Unmute speech containers,
 The legacy Unmute tool configuration is separate from the current local voice adapter.
 Speaker recognition PR #29, bounded local history, Reverie integration and voice-controlled device actions must be verified separately; changing the speech transport does not automatically connect them.
 
-The voice trial mounts only the bounded Reverie bridge instead of starting legacy tool servers and disables periodic silence prompts. Buttons still control the microphone and speaker; spoken device commands remain disconnected; Reverie recall is supplied through the bounded memory bridge. Desktop microphone capture starts after a healthy connection; browser capture starts off and requires its visible control.
+The voice trial mounts only the bounded Reverie bridge instead of starting legacy tool servers and disables periodic silence prompts. Buttons control the microphone and speaker. Directly addressed spoken controls (microphone, speaker, window, Settings, guided enrolment) and TV screen commands are parsed on the desktop from the real transcript, not by the model. Reverie recall is supplied through the bounded memory bridge. Desktop microphone capture starts after a healthy connection; browser capture starts off and requires its visible control.
 
 Warm synthetic testing on this host produced first audio approximately 1–1.5 seconds after the utterance and interruption detection in 0.5–0.6 seconds. These are server packet timings, not a physical speaker/microphone latency guarantee.
 
@@ -68,13 +80,13 @@ It launches the installed Reverie package with allowlisted Neo4j connection vari
 Writes are limited to named facts; deletion and arbitrary database queries are not exposed.
 Qwen chooses search terms from the conversation; use names or relevant keywords rather than assuming a failed literal search proves nothing is stored.
 
-Run `node unmute-service/prepare-memory.cjs /absolute/path/to/Nod.ie/config.js neo4j` to reuse the existing configured connection.
+Run `node unmute-service/prepare-memory.cjs /absolute/path/to/Nod.ie/config.js neo4j` to reuse the existing configured connection. If desktop Settings has moved the password into the keyring (see MEMORY.adoc), prefix the command with `NEO4J_PASSWORD=...` for that run.
 The optional final hostname is used only to replace a loopback Neo4j address inside Docker.
 The generated MCP file is private, ignored by Git and mode 0600. Never print or publish it.
 Set `NODIE_NODE_MODULES` to the absolute path of the installed Nod.ie `node_modules` directory before applying the Compose override.
 The dependency directory and memory bridge are mounted read-only; no additional credentials are embedded in committed Compose files.
 
-Memory results are supplied as untrusted reference data instead of system instructions, without the legacy 100-character truncation.
+Tool results are supplied as untrusted reference data instead of system instructions. The legacy handler condenses a tool result to about 100 characters; Reverie (`reverie.*`), Home Assistant (`homeassistant.*`), weather (`weather.*`) and Jellyfin (`jellyfin.*`) results are passed in full, since each tool bounds its own output. Other tool results are still condensed.
 The generated handler and MCP-manager overrides omit variable data from diagnostic log messages, including transcripts, tool arguments, memory contents and subprocess environments.
 A memory outage must be reported as unavailable, not as proof that no memories exist.
 Speaker observations and local transcripts are described below; saved transcripts are not automatically replayed into model context.
@@ -89,7 +101,7 @@ Decoded audio carries a response generation. Interruptions invalidate queued out
 Unmute saves received user speech text and the speech generator's `response.text.delta` events in `~/.config/nodie/conversations/local.json`.
 The private, mode-0600 file keeps at most 12 messages, each limited to 2,000 UTF-16 code units, with message timestamps and a 60 KB serialized bound for streaming writes.
 The Unmute adapter joins its word-level STT/TTS events using the upstream whitespace rules; generic text-fragment streams remain literal. Partial turns are checkpointed every 500 ms; turn boundaries and disconnects flush pending text. An abrupt crash may lose the final checkpoint interval.
-The settings Clear History control clears these transcripts too; stale pending writes cannot restore erased text.
+Settings → Privacy → _Clear recent conversation_ clears these transcripts too; stale pending writes cannot restore erased text.
 Only text is retained: no microphone audio, generated audio, internal reasoning, tool results or transcript text in diagnostic logs.
 This records recognized/generated text, not proof of every sound played: voice-model noises may have no corresponding word.
 Saved transcripts are available for local diagnosis; this change does not inject previous sessions into the Unmute model or enable speaker identification.

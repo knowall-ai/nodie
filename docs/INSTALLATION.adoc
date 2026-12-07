@@ -55,7 +55,7 @@ Model downloads are separate from Nod.ie's MIT source. The Reverb segmentation w
 
 Install and start the speaker service from the speaker-diarization instructions first. Enable recognition in Settings > Voices; it is disabled by default.
 
-Run `python3 unmute-service/prepare-backend.py /path/to/unmute --with-speakers`. This prepares memory/privacy adapters, speaker schemas, exact-clock audio windows and word-end propagation together. Set `NODIE_SPEAKERS_DIR` to this branch’s `unmute-service` directory and append `compose.speakers.yml` after the other backend Compose overlays. Recreate only `unmute-backend`.
+Run `python3 unmute-service/prepare-backend.py /path/to/unmute --with-speakers`. This prepares memory/privacy adapters, speaker schemas, exact-clock audio windows and word-end propagation together. Set `NODIE_SPEAKERS_DIR` to this checkout's `unmute-service` directory and append `compose.speakers.yml` after the other backend Compose overlays. Recreate only `unmute-backend`, with `--force-recreate` (see the Unmute chapter).
 
 Without this backend overlay, older Unmute ignores the new field; speech continues but identity hints do not reach the model. Browser-only recognition is not exposed by this change. Raw audio remains in memory and is not retained.
 
@@ -70,6 +70,7 @@ preserving microphone state and conversations.
 |Flag |Behaviour
 |none |Compact floating avatar (unchanged). Linux uses `type: 'dock'` to avoid KWin panel avoidance and resize drift. Full screen is a toggle; Escape restores the previous position and size.
 |`--fullscreen` |Standalone full screen that Nod.ie owns, for a TV PC without a launcher: `npm start -- --fullscreen --keep-awake`. Escape, Restore controls and voice restore requests are ignored. If the window manager leaves full screen, Nod.ie re-enters it (on X11 Electron does not report this exit, so it is detected from the window bounds).
+|`--background` |No window at start-up: no microphone, camera or Unmute session, only the Sofa voice service. Presence starts `away` unless `--presence=here` is also given. Sofa Launcher starts Nod.ie with `--tv --background`; a later launch without `--background`, the tray or Ctrl+Shift+A creates and shows the window. See the Sofa voice service chapter.
 |`--tv` |Managed by a TV launcher such as Sofa Launcher (which runs `nodie-desktop --tv`). Nod.ie starts full screen but never fights the launcher: when the launcher un-fullscreens and moves it (Sofa's screen-in-screen corner), Nod.ie keeps that geometry, keeps the full-window layout and never saves it as the floating position. Restore and tray requests are refused ("Use the TV launcher"), the floating/tray buttons are hidden, Escape is left to the page, and full-screen Nod.ie is not always-on-top so launcher menus can appear above it. Arrow keys reach every button (nearest in that direction, including Debug above the device controls); OK presses it; Ctrl+Shift+C/M/S toggle camera, microphone and speaker. Settings opens as a TV settings screen (see below). SIGTERM uses the normal quit cleanup. While full screen, Nod.ie paints the launcher's background (see below).
 |===
 
@@ -78,8 +79,11 @@ command to desktop login autostart to restore the TV display after signing in; i
 not enable automatic login. `--keep-awake` works with any mode: it inhibits display
 sleep while the desktop process runs, using one idempotent blocker that is stopped on quit.
 
-Nod.ie runs as a single instance. A second launch always shows and focuses the
-running window and applies `--keep-awake` if supplied. Forwarding a different mode
+Nod.ie runs as a single instance. A second launch shows and focuses the running
+window (creating it after a `--background` start) and applies `--keep-awake` if
+supplied. The exceptions never show a window: a second launch with `--background`
+does nothing, one with `--presence` only sets presence, and one with `--say` only
+queues an announcement. Forwarding a different mode
 flag does not change modes: it logs and, where desktop notifications are supported,
 displays for example "Restart Nod.ie with --tv to use TV mode" or "Restart Nod.ie with
 --fullscreen to use full-screen mode". Repeating the running mode's flag, or launching
@@ -101,8 +105,8 @@ is Nod.ie's child window: it stays above her without being always-on-top, so Sof
 keyboard can still appear above it. The panel lists the sections (Appearance, Voices, Faces,
 Questions, Privacy, Advanced), each with its current state beside it ("On · 3 people",
 "2 updates"). Up/Down move through them; Right or OK opens one, which then fills the panel;
-Advanced opens a second list (Name, Updates, System health, Match voices and faces, Activity log
-entries, Announcements). Back goes up one level; Back from the first list closes Settings and
+Advanced opens a second list (Name, Updates, System health, Match voices and faces, Memory,
+Activity log entries, Announcements). Back goes up one level; Back from the first list closes Settings and
 returns focus to Nod.ie. Back is the only way out of a section: Left and Right never leave it.
 
 Inside a section, Up/Down move through its controls in reading order and Left/Right between
@@ -121,8 +125,11 @@ are no Refresh buttons: a section reloads when it is opened.
 Text fields stay editable: under Sofa Launcher, select the field, open Sofa's menu →
 Keyboard / mic and type (Sofa types into the app in front), then press OK to save. A field is
 saved with OK only: Back, or moving on without OK, discards the edit. In `--fullscreen` without
-Sofa a keyboard is needed for these fields. The voice service address, the voice path and the
-keyboard shortcut are desktop-only and do not appear on the TV.
+Sofa a keyboard is needed for these fields. Desktop-only, and never shown on the TV: Connection
+(voice service address and voice), Memory connection, Keyboard shortcut, the recent names and
+name search in Memory, the test-mode curiosity level and the raw diagnostics.
+
+image::settings-memory-tv-list-advanced.png[The Advanced list on the TV,336]
 
 The desktop Settings window shows the same sections and wording as one page. The TV layout is
 `settings-tv.css` and `modules/settings-tv.js`, which reorganise the same `settings.html`; key
@@ -130,7 +137,7 @@ routing and the list's shape are `modules/tv-settings-nav.js`; wording (dates, p
 lines) is `modules/settings-copy.js`. Each section declares its place with attributes, never its
 visible text: `data-tv-name` (name in the list), `data-tv-group="advanced"` (the Advanced list),
 `data-tv-hide` (desktop only; also valid on any element inside a section) and `data-tv-key` (the
-key a spoken command such as "Nodie, add my voice" opens it with).
+key a spoken command such as "Nodie, open the faces settings" opens it with).
 
 === Sofa Launcher backdrop (`--tv` only)
 
@@ -153,13 +160,13 @@ list, CSS rules and pictures disagree.
 
 The desktop has small Full screen / Restore and Minimize to system tray controls centred on the upper-right arc of the avatar boundary. The fullscreen camera preview remains clipped and positioned inside its own control. Full screen presents the enlarged avatar with a dark background and bottom controls; in compact mode, Escape restores the previous compact position and size. Hiding does not end the conversation. Tray click or the existing show shortcut reopens it.
 
-Directly address Nodie's name for voice controls: natural variants of fullscreen, restore, hide/minimize, show/open, speaker mute/unmute and microphone stop are supported. Overheard keywords, quoted commands, hypothetical discussion and negated window commands do not activate them. This is a bounded intention parser, not unrestricted voice automation. Stop talking means persistent speaker mute, as requested; it does not stop microphone capture. A hidden app can hear an addressed open request while the microphone remains enabled. Once listening is stopped, use the tray or hotkey to enable it again. No secondary always-listening wake-word microphone is opened.
+Directly address Nodie's name for voice controls: natural variants of fullscreen, restore, hide/minimize, show/open, speaker mute/unmute and microphone stop are supported, in both voice modes. "Nodie, open settings" opens Settings, and "Nodie, open the voices settings" or "open the faces settings" opens it at that section. "Nodie, learn who I am", "learn my face" and "learn my voice" start the guided enrolment (see the camera chapter); it asks for consent on screen before anything is captured, and it does not start while Nod.ie is off screen. TV screen commands are described in the TV screen control chapter. Overheard keywords, quoted commands, hypothetical discussion and negated window commands do not activate them. This is a bounded intention parser, not unrestricted voice automation. Stop talking means persistent speaker mute, as requested; it does not stop microphone capture. A hidden app can hear an addressed open request while the microphone remains enabled. Once listening is stopped, use the tray or hotkey to enable it again. No secondary always-listening wake-word microphone is opened.
 
 Known people are resolved from names and nicknames in the microphone transcript using a bounded private index. Phonetic variants and ambiguous first names are candidates requiring clarification or spelling; they are never automatically saved or merged. Only matched person facts are supplied to the conversation, without embedding vectors. Cold lookups wait up to 1.5 seconds on the response path and complete privately under a serialized MCP transport.
 
 Directly addressed local controls confirm through the resulting window or mute state. Their model reply is suppressed because the model has not received the local action result. In compact mode, Escape is registered while the fullscreen window is visible and focused, and released when hidden, unfocused or restored. In both full-screen modes Escape is passed to the page (for example, Back closes the debug log); it never leaves full screen.
 
-The event journal defaults to 30-day retention. Settings provides refresh, retention selection and clear; fullscreen Debug toggles a separate in-memory stream. Backend deployment requires `NODIE_EVENTS_DIR=$HOME/.config/nodie/events` as a read-only mount for dated recall.
+The event journal defaults to 30-day retention. Settings → Privacy switches it on or off, sets retention (a week, a month, or until cleared) and clears it; Settings → Advanced → Activity log entries lists the entries. Fullscreen Debug toggles a separate in-memory stream. Backend deployment requires `NODIE_EVENTS_DIR=$HOME/.config/nodie/events` as a read-only mount for dated recall.
 
 The same optional read-only events-directory mount carries a compact Bitcoin/Lightning status snapshot. Desktop refreshes fixed read-only metrics every 30 seconds; Unmute supplies them only on node questions and rejects snapshots older than 60 seconds. The voice container receives no Docker socket, wallet credentials, payment tools or channel-management tools. Camera context does not block this fixed read-only reference.
 
@@ -167,6 +174,10 @@ Append `-f unmute-service/compose.events.yml` to the backend Compose overlays to
 
 The Unmute Compose overlay requires `LLM_MODEL` to name an installed model with image support; it no longer silently selects a workstation-specific model alias. Pass your configuration with Compose's `--env-file` or export the variable. `OLLAMA_NUM_CTX` defaults to 8192 and may be overridden to fit the model and hardware.
 
+
+=== On screen or not (`--presence`)
+
+A TV launcher tells Nod.ie whether she is on screen with `nodie --presence=away` or `nodie --presence=here`, or with a `presence` message on the voice socket (see the Sofa voice service chapter). `away` turns off her own microphone and camera; `here` turns back on only what `away` turned off. A `--presence` launch forwards to the running instance without showing or focusing a window and never starts Nod.ie (it exits 0 if she is not running; malformed values exit 2). Repeats are ignored. The main process holds the value, so a window reload while away keeps the devices off. While away, curiosity holds back, `--say` still speaks but never listens, the guided enrolment closes and will not open, and the page's media permission requests are refused. Switching the microphone or camera while away changes what `here` turns back on, not the device. Sofa's push-to-talk requests (`ask`, `transcribe`) use Sofa's own microphone, so they are not gated. The README has the details for developers adding a feature that opens a device.
 
 === Local app announcements
 
@@ -186,7 +197,7 @@ Kyutai API header. Make the TTS endpoint reachable, preferably via a loopback po
 no containers or models are started by the command. Custom cloned Unmute voices are not
 supported by this direct interface; use an installed moshi voice file.
 
-The Connection Settings announcement toggle defaults on and is persisted locally.
+Settings → Advanced → Announcements → _Spoken announcements_ defaults on and is persisted locally.
 Disabled commands and delivery failures are logged without announcement text. Input
 is stripped of C0/C1 control characters, trimmed, then limited to 1–200 Unicode code
 points. One command is admitted per five seconds with one waiting slot. Playback waits
