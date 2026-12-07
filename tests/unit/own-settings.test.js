@@ -46,7 +46,8 @@ function desktop({ front = true } = {}) {
             show: () => { events.push(`show:${state.front ? 'front' : 'not-front'}`); if (!state.front) throw new Error('off screen'); if (state.showWorks) state.shown = true; },
             shown: () => state.shown,
             close: () => { events.push('close'); state.shown = false; },
-            frontMs: 300, shownMs: 200, pollMs: 10
+            cancel: () => events.push('cancel'),
+            frontMs: 300, shownMs: 200, pollMs: 10, pipPollMs: 40
         }
     };
 }
@@ -107,14 +108,32 @@ test('not in front: Sofa is asked to bring her forward first, then Settings open
     } finally { await sofa.close(); }
 });
 
-test('in Sofa\'s picture-in-picture corner counts as not in front', async () => {
+test('in Sofa\'s picture-in-picture corner: Settings waits until the corner has really ended', async () => {
     const d = desktop({ front: true });
-    const sofa = await fakeSofa(message => message.cmd === 'list' ? listReply({ base: 'netflix', inset: 'nodie', focused: 'base' }) : { ok: true });
+    let pip = { base: 'netflix', inset: 'nodie', focused: 'base' };
+    const sofa = await fakeSofa(message => {
+        // Her window is visible the whole time (isFront() is true in the corner); only Sofa's pip says otherwise.
+        if (message.cmd === 'open') setTimeout(() => { d.events.push('pip-ended'); pip = null; }, 60);
+        return message.cmd === 'list' ? listReply(pip) : { ok: true };
+    });
     try {
         const result = await new OwnSettings({ ...d.options, sofa: new SofaScreen({ file: sofa.file }) }).run({ action: 'open', owner: 'own' });
-        assert.deepEqual(sofa.requests.map(r => r.cmd), ['list', 'open']);
-        assert.equal(sofa.requests[1].appId, 'nodie');
         assert.equal(result.status, 'done');
+        assert.deepEqual(sofa.requests.slice(0, 2).map(r => r.cmd), ['list', 'open']);
+        assert.equal(sofa.requests[1].appId, 'nodie');
+        assert.ok(sofa.requests.filter(r => r.cmd === 'list').length >= 2, 'the corner is checked again after the open');
+        assert.ok(sofa.requests.filter(r => r.cmd === 'list').length <= 6, 'spaced out for Sofa\'s rate limit');
+        assert.deepEqual(d.events, ['pip-ended', 'show:front'], 'Settings opens only after the corner ended');
+    } finally { await sofa.close(); }
+});
+
+test('no false success: still in the corner when the wait ends, so Settings is not opened', async () => {
+    const d = desktop({ front: true });
+    const sofa = await fakeSofa(message => message.cmd === 'list' ? listReply({ base: 'nodie', inset: 'garden', focused: 'inset' }) : { ok: true });
+    try {
+        const result = await new OwnSettings({ ...d.options, sofa: new SofaScreen({ file: sofa.file }) }).run({ action: 'open', owner: 'own' });
+        assert.deepEqual([result.status, result.say], ['error', LINES['not-front']]);
+        assert.deepEqual(d.events, []);
     } finally { await sofa.close(); }
 });
 
@@ -142,6 +161,7 @@ test('no false success: Sofa refuses (locked), or the panel never appears', asyn
     stuck.state.showWorks = false;
     const result = await new OwnSettings(stuck.options).run({ action: 'open', owner: 'own' });
     assert.deepEqual([result.status, result.say], ['error', LINES.failed]);
+    assert.deepEqual(stuck.events, ['show:front', 'cancel'], 'the panel that never showed is dropped, so it cannot open later');
 });
 
 test('without Sofa: opens only if she is already on screen, otherwise asks to be opened first', async () => {
@@ -164,6 +184,8 @@ test("Sofa's settings are not opened and nothing is sent; close reports the real
         assert.equal(sofa.requests.length, 0);
         assert.deepEqual(d.events, []);
         assert.deepEqual((await settings.run({ action: 'close', owner: 'own' })).say, LINES['not-open']);
+        assert.deepEqual(d.events, ['close'], 'a panel still loading is dropped too');
+        d.events.length = 0;
         await settings.run({ action: 'open', owner: 'own' });
         const closed = await settings.run({ action: 'close', owner: 'own' });
         assert.deepEqual([closed.status, closed.say], ['done', LINES.closed]);
@@ -229,17 +251,49 @@ test('no false success: she goes off screen while the panel loads, so it is canc
     const result = await new OwnSettings(d.options).run({ action: 'open', owner: 'own' });
     assert.deepEqual([result.status, result.say], ['error', LINES['not-front']]);
     assert.equal(d.state.shown, false);
+    assert.deepEqual(d.events, ['show', 'cancel'], 'the loading panel is invalidated, so returning later cannot show it');
     // Shown, but she left before the check: the runner closes it and still reports failure.
     const late = desktop({ front: true });
     late.options.show = () => { late.state.shown = true; late.state.front = false; };
     const second = await new OwnSettings(late.options).run({ action: 'open', owner: 'own' });
     assert.equal(second.status, 'error');
-    assert.deepEqual(late.events, ['close']);
+    assert.deepEqual(late.events, ['close', 'cancel']);
     assert.equal(late.state.shown, false);
 });
 
 test('main: a voice open is re-checked against presence when the panel is ready to show', () => {
     const main = fs.readFileSync(path.join(__dirname, '../../main.js'), 'utf8');
-    assert.match(main, /showSettings\(null, \{ permitted: onScreen \}\)/);
-    assert.match(main, /if \(permitted && !permitted\(\)\) \{.*pending\.close\(\); return; \}\n\s*pending\.show\(\);/);
+    assert.match(main, /permitted: \(\) => onScreen\(\) && generation === voiceSettings\.generation/);
+    assert.match(main, /cancel: \(\) => \{\s*voiceSettings\.generation\+\+;/);
+    assert.match(main, /if \(settingsWindow === pending\) settingsWindow = null;/);
+    assert.match(main, /if \(permitted && !permitted\(\)\) \{.*pending\.destroy\(\); return; \}\n\s*pending\.show\(\);/);
+});
+
+test('local voice mode: settings is a fast command in the voice turn (no model call), and her window does not repeat it', async () => {
+    const d = desktop({ front: true });
+    const missing = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'no-sofa-')), 'control.sock');
+    const screen = new SofaScreen({ file: missing });
+    screen.settings = new OwnSettings(d.options);
+    const { LocalVoice } = require('../../lib/local-voice');
+    const chats = [];
+    const values = { VOICE_MODE: 'local', LOCAL_STT_URL: 'http://stt', LOCAL_TTS_URL: 'http://tts', OLLAMA_URL: 'http://ollama', LOCAL_LLM_MODEL: 'test' };
+    const voice = new LocalVoice({ config: (key, fallback) => values[key] ?? fallback, sofaScreen: screen, fetchImpl: async (url, options) => {
+        if (url.includes('transcriptions')) return Response.json({ text: 'Nodie, open your settings' });
+        if (url.includes('/api/chat')) { chats.push(JSON.parse(options.body)); return Response.json({ message: { content: 'Sure, opening them.' } }); }
+        const wav = Buffer.alloc(64); wav.write('RIFF', 0); return new Response(wav);
+    } });
+    const result = await voice.converse(new Uint8Array(200));
+    assert.equal(result.reply, LINES.opened);
+    assert.deepEqual(result.action, { kind: 'sofa', action: 'settings', status: 'done' });
+    assert.equal(chats.length, 0, 'no model turn');
+    assert.deepEqual(d.events, ['show:front']);
+    // Her window then sees the transcript: it must not run the request again, and lets the turn's reply play.
+    const calls = [];
+    global.window = { nodie: { settingsVoiceCommand: async text => { calls.push(text); return { handled: true, status: 'done', say: LINES.opened }; }, openSettings: async section => calls.push(section) } };
+    try {
+        const controls = new SpokenControls({ localVoice: {}, showNotification: () => {} });
+        assert.equal(await controls.accept('Nodie, open your settings'), false);
+        assert.equal(await controls.accept('Nodie settings'), false);
+        assert.deepEqual(calls, []);
+    } finally { delete global.window; }
 });

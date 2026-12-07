@@ -44,6 +44,8 @@ class SpokenControls {
             void r.enrolment.open(intent.slice('enrol-'.length));
         }
         // Her whole Settings panel goes through main's runner (presence, bring-to-front, the real outcome spoken).
+        // Local voice mode: main already ran it in the voice turn (lib/local-voice.js) and the reply is its outcome.
+        else if(intent==='settings'&&r.localVoice)return false;
         else if(intent==='settings'&&window.nodie?.settingsVoiceCommand)return this.settings(text);
         else if(intent.startsWith('settings')){
             if(!window.nodie?.openSettings)return false;
@@ -60,7 +62,8 @@ class SpokenControls {
     /** Both voice modes: "Nodie settings", "close your settings", "open Sofa's settings": main opens or closes the panel and returns the real outcome. */
     async settings(text){
         const parse=(typeof window!=='undefined'&&window.SettingsRequest?.parse)||require('./settings-request').parse;
-        if(typeof window==='undefined'||!window.nodie?.settingsVoiceCommand||!parse(text))return false;
+        // Local voice mode: main's voice turn already ran it (lib/local-voice.js); never twice.
+        if(this.renderer.localVoice||typeof window==='undefined'||!window.nodie?.settingsVoiceCommand||!parse(text))return false;
         let result;
         try{result=await window.nodie.settingsVoiceCommand(text);}catch{return false;}
         return this.speak(result);

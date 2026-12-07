@@ -176,7 +176,8 @@ function start() {
         if (section !== null && !SETTINGS_SECTIONS.includes(section)) throw new Error('Unknown settings section');
         if (settingsWindow && !settingsWindow.isDestroyed()) {
             if (section) settingsWindow.webContents.send('settings-section', section);
-            return settingsWindow.focus();
+            settingsWindow.focus();
+            return settingsWindow;
         }
         pendingSettingsSection = section;
         const tv = launchMode !== 'compact';
@@ -189,14 +190,16 @@ function start() {
         const pending = settingsWindow;
         pending.once('ready-to-show', () => {
             if (pending.isDestroyed()) return;
-            if (permitted && !permitted()) { logger.write('info', 'settings.voice', { stage: 'open', status: 'cancelled', code: 'off-screen' }); pending.close(); return; }
+            if (permitted && !permitted()) { logger.write('info', 'settings.voice', { stage: 'open', status: 'cancelled', code: 'off-screen' }); pending.destroy(); return; }
             pending.show(); pending.focus();
         });
-        settingsWindow.on('closed', () => {
-            settingsWindow = null;
+        pending.on('closed', () => {
+            // A cancelled panel must not clear a newer one.
+            if (settingsWindow === pending) settingsWindow = null;
             // The remote goes back to Nod.ie, not to whatever the window manager picks.
             if (panel && mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible()) mainWindow.focus();
         });
+        return pending;
     }
     function shortcuts() {
         globalShortcut.unregisterAll();
@@ -625,13 +628,28 @@ function start() {
     });
     // Her own Settings panel by voice (lib/own-settings.js): the gear button's panel, opened only while she is
     // on screen. Asked from Sofa's mic while she is not in front, Sofa is asked to bring her forward first.
+    const voiceSettings = { generation: 0, pending: null };
     const onScreen = () => !presenceGate.away && Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && !mainWindow.isMinimized());
     sofaScreen.settings = new (require('./lib/own-settings').OwnSettings)({
         sofa: sofaScreen,
         front: onScreen,
-        show: () => { if (!onScreen()) throw new Error('Nodie is off screen'); showSettings(null, { permitted: onScreen }); },
+        // A voice-opened panel carries a generation: when the request ends unsuccessfully (cancel), or a newer
+        // request starts, the panel that has not shown yet is destroyed unseen and its ready-to-show does nothing.
+        show: () => {
+            if (!onScreen()) throw new Error('Nodie is off screen');
+            const generation = ++voiceSettings.generation;
+            const win = showSettings(null, { permitted: () => onScreen() && generation === voiceSettings.generation });
+            // A panel not yet visible (new, or one the gear button started that is still loading) is this request's to drop.
+            voiceSettings.pending = win && !win.isDestroyed() && !win.isVisible() ? win : null;
+        },
+        cancel: () => {
+            voiceSettings.generation++;
+            const win = voiceSettings.pending; voiceSettings.pending = null;
+            if (win && !win.isDestroyed() && !win.isVisible()) win.destroy();
+        },
         shown: () => Boolean(settingsWindow && !settingsWindow.isDestroyed() && settingsWindow.isVisible()),
-        close: () => settingsWindow?.close(),
+        // Also drops a panel still loading, so it cannot appear after "My settings aren't open."
+        close: () => { const win = settingsWindow; if (win && !win.isDestroyed()) { if (win.isVisible()) win.close(); else win.destroy(); } },
         logger
     });
     // Her window's spoken controls (both voice modes): the same runner and the real outcome, spoken.
