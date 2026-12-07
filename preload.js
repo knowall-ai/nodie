@@ -73,6 +73,11 @@ contextBridge.exposeInMainWorld('nodie', {
     announcementWaiting: () => ipcRenderer.invoke('announcement-waiting'),
     // Settings only: whether the Sonarr/Radarr listener is on, and when it last heard something (never titles).
     mediaAnnouncementsStatus: () => ipcRenderer.invoke('media-announcements-status'),
+    // Settings only: YouTube channels followed for new-video announcements.
+    youtubeChannels: () => ipcRenderer.invoke('youtube-channels'),
+    youtubeAdd: input => ipcRenderer.invoke('youtube-add', input),
+    youtubeRemove: id => ipcRenderer.invoke('youtube-remove', id),
+    youtubeEnable: (id, enabled) => ipcRenderer.invoke('youtube-enable', id, enabled),
     voiceHealth: () => ipcRenderer.invoke('voice-health'),
     sofaVoiceCommand: text => ipcRenderer.invoke('sofa-voice-command', text),
     sofaScreenAvailable: () => ipcRenderer.invoke('sofa-screen-available'),

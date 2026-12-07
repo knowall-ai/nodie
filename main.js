@@ -79,6 +79,17 @@ function start() {
     });
     void mediaHook.reconcile().catch(() => logger.write('error', 'media.listen-failed', { code: 'start-failed' }));
     app.on('before-quit', () => { void mediaHook.stop('off'); });
+    // New YouTube videos (lib/youtube-announcements.js): off by default; reads each followed channel's
+    // public feed about every 30 minutes. The channel list is kept in the settings store (not secret).
+    const youtube = new (require('./lib/youtube-announcements').YouTubeAnnouncer)({
+        enabled: () => config().YOUTUBE_ANNOUNCEMENTS_ENABLED,
+        skipShorts: () => config().YOUTUBE_SKIP_SHORTS,
+        store,
+        deliver: item => spokenMedia.deliver(item),
+        log: (event, fields) => logger.write('info', event, fields)
+    });
+    youtube.reconcile();
+    app.on('before-quit', () => youtube.stop());
     // On screen or not: the launcher (--presence) and her own window (followWindow). Held here so a
     // window reload while away keeps the mic off; presenceGate.mayCapture(source) is the
     // main-process gate and presenceGate.guard() drops audio/frames from the page while away (see
@@ -216,6 +227,12 @@ function start() {
     handle('announcement-take', busy => announcements.take(busy));
     handle('announcement-waiting', () => announcements.waiting(), true);
     handle('media-announcements-status', () => mediaHook.status(), true);
+    // Settings only: the followed YouTube channels. Errors carry a plain-English message for the page.
+    const youtubeCall = action => { try { return action(); } catch (error) { throw new Error(error.message || 'Not changed'); } };
+    handle('youtube-channels', () => youtube.list(), true);
+    handle('youtube-add', async input => { try { return await youtube.add(input); } catch (error) { logger.write('warn', 'youtube.add-failed', { code: error.code || 'unknown' }); throw new Error(error.message || 'Not added'); } }, true);
+    handle('youtube-remove', id => youtubeCall(() => { const list = youtube.remove(id); youtube.reconcile(); return list; }), true);
+    handle('youtube-enable', (id, enabled) => youtubeCall(() => { const list = youtube.setEnabled(id, enabled); youtube.reconcile(); return list; }), true);
     handle('voice-health', () => voice.health());
     // Unmute mode: the renderer forwards each real speech transcript; main parses, gates on direct
     // address and executes it here. The backend container never sees the Sofa socket.
@@ -383,6 +400,7 @@ function start() {
             stage = 'apply';
             shortcuts();
             if ('MEDIA_ANNOUNCEMENTS_ENABLED' in settings) void mediaHook.reconcile().catch(() => {});
+            if ('YOUTUBE_ANNOUNCEMENTS_ENABLED' in settings) youtube.reconcile();
             mainWindow?.webContents.send('config-changed', next);
             logger.write('info', 'settings.saved', { count: Object.keys(settings).length });
             return next;

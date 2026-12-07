@@ -281,3 +281,33 @@ In Sonarr (v4) and Radarr (v5): Settings → Connect → + → _Webhook_.
 * Press _Test_. Sonarr/Radarr should show success, and Settings shows "Last heard from Sonarr just
   now (a test)". While Nod.ie's Settings is open she also says "Sonarr is connected."
   (at most once every ten minutes); otherwise a test is only recorded, never spoken.
+
+=== New YouTube videos
+
+Nod.ie can say when a channel the family follows posts a video: "New video from _Channel_: _Title_."
+Several new videos in one check become one line ("Three new videos from _Channel_." or "Four new
+videos, from _A_ and _B_."). Lines are at most 140 characters.
+
+Settings → Advanced → Announcements:
+
+* _New YouTube videos_ turns it on (off by default).
+* _Skip Shorts_ (on by default) leaves out videos whose feed link is a `/shorts/` link.
+* _YouTube channels_ lists the channels, each with its own on/off switch and _Remove_ (both work
+  with the remote). To add one, type or paste its channel link (`https://www.youtube.com/channel/UC…`)
+  or channel ID (`UC…`, 24 characters) and choose _Add_. This needs a keyboard: the desktop
+  settings window, or Sofa's on-screen keyboard. `@handles` are not accepted: looking one up means
+  loading the channel page, which YouTube puts behind a cookie-consent redirect in the UK and EU.
+  To find the ID, open the channel, choose its description (_About_) → _Share channel_ →
+  _Copy channel ID_.
+
+No API key or account is used. Every 30 minutes (plus up to five minutes' random delay, and a
+first check about a minute after it is turned on) Nod.ie reads each switched-on channel's public
+feed, `https://www.youtube.com/feeds/videos.xml?channel_id=UC…`, without following redirects,
+with a ten-second timeout and a 1 MB limit. YouTube therefore sees this computer's address
+asking for those feeds. Only videos published after the channel was added (and within the last
+48 hours) are announced, so adding a channel never reads out its back catalogue, and each video
+is announced once. The lines go through the same queue as `--say`, so they wait until she is
+on screen. Titles and channel names are cleaned and only spoken, never sent to the language
+model; the log records codes and counts only (`youtube.checked`, `youtube.ignored`,
+`youtube.failed`, `youtube.channel-added`), never titles or channels. The channel list is kept
+in Nod.ie's settings store with her other settings (it is not secret).

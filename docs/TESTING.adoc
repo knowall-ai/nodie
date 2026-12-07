@@ -89,6 +89,13 @@ and the hour's de-duplication, listen-address rules, and a real loopback listene
 (Basic auth and header), 401/413/415/405/404/429, off by default and when the setting is off,
 codes-only logs, and delivery through `Announcements.offer()` with presence holding.
 
+`tests/unit/youtube-announcements.test.js` uses a fixture channel feed (`tests/fixtures/youtube/`,
+placeholder names): channel input forms and the `@handle` hint, feed parsing (entities, Shorts
+links, malformed entries, DOCTYPE refused, descriptions never read), the 140-character line,
+no backlog on adding, once-only announcements, the 48-hour limit, Shorts setting, several channels
+in one line, failures skipped, fetch options (no redirects, timeout, size cap), the poll schedule
+and jitter, per-channel switch and removal, codes-only logs, and delivery through the queue.
+
 The announcement settings before/after screenshots are static Chromium fixtures of
 the real Connection Settings markup and stylesheet; they do not establish live
 Electron/audio behaviour. Live acceptance still requires the deployed TTS endpoint

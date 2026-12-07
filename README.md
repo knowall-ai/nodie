@@ -65,6 +65,8 @@ Settings → Advanced → Announcements → **Spoken announcements** defaults ON
 
 **New episodes and films.** Optionally, Sonarr and Radarr can tell Nod.ie when an episode or film has been imported ("A new episode of _Series_ is ready: series 2, episode 3."). It is off by default: set `MEDIA_WEBHOOK_SECRET` in `.env`, turn on Settings → Advanced → Announcements → **New episodes and films**, and add a _Webhook_ connection in Sonarr/Radarr. The lines go through the same queue, so they also wait until she is on screen. Setup, addresses for Docker and firewall notes: [installation](docs/INSTALLATION.adoc) (New episodes and films).
 
+**New YouTube videos.** Optionally, Nod.ie can say when a followed channel posts a video ("New video from _Channel_: _Title_."). Off by default: turn on Settings → Advanced → Announcements → **New YouTube videos** and add channels by link or channel ID. She reads each channel's public feed about every 30 minutes (no API key) and announces only videos published after the channel was added. See [installation](docs/INSTALLATION.adoc) (New YouTube videos).
+
 ### On screen or not (`--presence`)
 
 **The rule: no live microphone or camera when she is not visible.** Nod.ie is `here` only when both reasons agree:
