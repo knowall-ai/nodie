@@ -276,6 +276,39 @@ class AdapterTests(unittest.TestCase):
         self.assertIn('already prepared', self.again.stderr)
         self.assertIn('nodie_local_time: str | None = Field(default=None, max_length=40)', self.events)
 
+    def test_unmatched_anchors_leave_the_handler_unchanged_warn_and_succeed(self):
+        good = HANDLER.replace('if len(self.chatbot.chat_history) == 1 and self.instructions is not None',
+                               'if len(self.chatbot.chat_history) == 1 and self.chatbot.get_instructions() is not None')
+        events = 'from pydantic import BaseModel, Field\nclass SessionConfig(BaseModel):\n    voice: str | None = None\n'
+        variants = {
+            'initial response': good.replace('self.chatbot.get_instructions() is not None', 'self.ready'),
+            'preprocessed': good.replace('messages = self.chatbot.preprocessed_messages()', 'messages = self.chatbot.history()'),
+            'tool blocking': good.replace('scene_tools_blocked = self._scene_tools_blocked\n', 'blocked = False\n'),
+            'curiosity': good.replace('if curiosity:\n', 'if curiosity and True:\n'),
+            'update_session': good.replace('async def update_session', 'async def update_config'),
+            'audio clock': good.replace('def audio_received_sec', 'def audio_seconds'),
+            'not python': 'class UnmuteHandler(:\n',
+        }
+        for name, handler in list(variants.items()) + [('schema', good)]:
+            self.assertTrue(name in ('schema', 'not python') or handler != good, name)
+            with self.subTest(name), tempfile.TemporaryDirectory() as d:
+                d = Path(d)
+                (d / 'generated').mkdir()
+                shutil.copy(ROOT / 'unmute-service/prepare-opener.py', d)
+                (d / 'generated/unmute_handler.py').write_text(handler)
+                schema = events if name != 'schema' else 'class Other(BaseModel):\n    pass\n'
+                (d / 'generated/openai_realtime_api_events.py').write_text(schema)
+                # prepare-backend.py runs it with check=True: it must still succeed.
+                run = subprocess.run([sys.executable, str(d / 'prepare-opener.py')], capture_output=True, text=True, check=True)
+                self.assertIn('WARNING: unprompted-line adapter NOT applied', run.stderr)
+                self.assertIn('handler is unchanged', run.stderr)
+                self.assertEqual((d / 'generated/unmute_handler.py').read_text(), handler)
+                self.assertEqual((d / 'generated/openai_realtime_api_events.py').read_text(), schema)
+
+    def test_prepare_backend_runs_the_opener_step_last_with_check(self):
+        source = (ROOT / 'unmute-service/prepare-backend.py').read_text()
+        self.assertTrue(source.rstrip().endswith('subprocess.run([sys.executable,str(Path(__file__).with_name("prepare-opener.py"))],check=True)'))
+
     def test_greeting_waits_for_the_tv_report_then_speaks_once(self):
         h = self.Handler([system()])
         asyncio.run(h.receive(24000))  # 1 s of audio, no report yet
