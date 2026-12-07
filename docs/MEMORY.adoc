@@ -10,7 +10,7 @@ A memory failure does not prevent conversation: the UI and model receive an expl
 
 The latest six conversation turns are saved at `~/.config/nodie/conversations/local.json`, separately from Reverie and diagnostic logs. Desktop and browser share this file. It is plaintext with owner-only file permissions, written atomically, and limited to twelve messages of at most 2,000 characters each. It survives application restarts. Older turns are discarded; this is not a full conversation archive.
 
-Use *Clear saved conversation history* in desktop Settings or the browser to erase the stored turns. Clearing also invalidates pending writes so an older in-flight turn cannot restore deleted history. Clearing this file does not delete Reverie memories. New conversations after clearing are retained normally. Nod.ie must distinguish the supplied recent history, recalled Reverie records and unavailable older conversations.
+Use *Clear recent conversation* under Settings → Privacy (desktop or TV) to erase the stored turns. Clearing also invalidates pending writes so an older in-flight turn cannot restore deleted history. Clearing this file does not delete Reverie memories. New conversations after clearing are retained normally. Nod.ie must distinguish the supplied recent history, recalled Reverie records and unavailable older conversations.
 
 == Unmute memory writing
 
@@ -28,11 +28,25 @@ The Unmute memory bridge first uses bounded keyword search. On a miss, it asks R
 
 Local CPU embeddings use Reverie's quantized MiniLM model and a persistent Compose cache volume. The first use can download model weights; slow or unavailable embeddings leave keyword retrieval available and mark an incomplete semantic search explicitly. No additional GPU model or cloud embedding provider is configured. Cold-start and CPU contention can still affect latency. `REVERIE_EMBEDDINGS=none` in the bridge process environment disables semantic fallback. Vector arrays are removed from returned memory context without discarding relationships or match metadata.
 
-This PR does not schedule the `dream` tool or expand transcript retention. Confirming ambiguous identities and organising daily conversations are separate workflows.
+Nod.ie does not schedule the `dream` tool or expand transcript retention. Confirming ambiguous identities and organising daily conversations are separate workflows.
 
 Existing graphs need stored embeddings for semantic matching. Before first use, an administrator should back up the graph, inspect Reverie's `dream` dry-run report, and apply only an acceptable maintenance plan. This refreshes old embeddings outside a live speech turn. `dream` can also relabel and merge records, so do not run it blindly just to warm a model. Hybrid fallback uses Reverie's default similarity threshold (0.4); scores indicate similarity, not confirmed identity.
 
 Reverie 0.5.2 does not expose a completion flag for empty semantic searches. The bridge reports hybrid retrieval only when a returned row carries semantic-match metadata. Empty or keyword-only fallback results conservatively mark semantic recall incomplete, even when a semantic search may have succeeded without a match.
+
+== Memory overview in Settings
+
+Settings → Advanced → _Memory_ shows what Nodie remembers, read only, on the TV and the desktop. There is no edit or delete: people are told to ask Nodie to change a memory.
+
+* A status line: "39 memories", "Nothing remembered yet." or "Nodie can't reach her memory right now." with a plain reason (not set up, settings file missing or unreadable, not answering, too slow). The Advanced list row shows the count or "Can't reach".
+* Large numbers for the three largest kinds and for the links between memories, then the full breakdown by kind and by link type.
+* *Desktop only:* the five most recently added names with kind and age, a _Find a name_ box showing the top five matches, and the memory service version. The TV is a shared screen, so names never go there: the block is marked `data-tv-hide`, and the main process also sends the TV layouts counts only and refuses name search from them.
+
+It uses the main process's existing Reverie client, the same connection as desktop local voice, and only Reverie's read-only tools: `memory_stats` (falling back to `list_memory_labels` on older Reverie servers) and `search_memories`. The renderer never sends a query language. The reply holds counts, names, kinds and times only, with no notes, credentials, addresses or error text. Output is bounded (12 kinds, 8 link types, 5 names, 5 matches, names cut to 80 characters), each call times out after 5 seconds, and results are cached for 30 seconds; opening the section bypasses the cache. The section reloads when it is opened on the TV, or when the desktop window regains focus. The code is `lib/memory-overview.js`.
+
+image::settings-memory-tv-rich.png[Memory on the TV: counts only,336]
+
+image::settings-memory-desktop.png[Memory on the desktop, with recent names and a name search]
 
 == Managing recognised people
 

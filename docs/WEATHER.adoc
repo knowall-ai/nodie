@@ -12,12 +12,12 @@ Nod.ie answers weather questions with the read-only `get_weather_forecast` tool 
 install -d -m 700 ~/.config/nodie
 install -m 600 /dev/null ~/.config/nodie/weather.json
 # Edit it to contain, for example:
-# {"apiKey":"<key>","latitude":51.81,"longitude":-0.35,"placeName":"Home"}
+# {"apiKey":"<key>","latitude":<latitude>,"longitude":<longitude>,"placeName":"Home"}
 ----
 +
 Optional fields: `timeZone` (default `Europe/London`), `cacheMinutes` (15 to 30, default 20) and `dailyCallLimit` (default 170). The file is ignored unless only its owner can read it.
 . Local voice: restart Nod.ie.
-. Unmute: re-run `node unmute-service/prepare-memory.cjs /abs/path/config.js <neo4j-host>`, then recreate `unmute-backend`. The container needs outbound HTTPS to `data.hub.api.metoffice.gov.uk`.
+. Unmute: re-run `node unmute-service/prepare-memory.cjs /abs/path/config.js <neo4j-host>`, then recreate `unmute-backend` with `--force-recreate` (see the Unmute chapter). The container needs outbound HTTPS to `data.hub.api.metoffice.gov.uk`.
 
 === Daily call budget
 
@@ -33,4 +33,4 @@ The API key is sent only in the `apikey` request header. It is never written to 
 * Local voice fetches the forecast up front on a clear weather question, or an "and/what about…" follow-up to one, so the model cannot decline to check. The period comes from the words used (`now`, `today`, `tonight`, `tomorrow`, `weekend` or `next_days`, defaulting to `today`; "next week" and "the day after tomorrow" become `next_days`). Small talk ("That would be nice"), device temperatures and turns about the node, Docker, server health, now playing or the media library are not fetched; the tool is still offered when weather words appear, and the model can ask for any period.
 * In Unmute mode, MCP tools (weather and Jellyfin) are withheld for the rest of the session once a camera snapshot has been sent, and on now-playing turns. Nod.ie will then say she can't check the weather; start a new session to restore them.
 * Server health in Unmute mode is read from the host-written status file, so it needs the `unmute-service/compose.events.yml` overlay mounted (see the installation guide). Without it, Nod.ie reports server health as unavailable.
-* The Unmute handler condenses non-Reverie tool results. Weather results are short, but on the first live run, check that the summary reaches the model intact.
+* The Unmute handler passes weather results to the model in full (other tool results are condensed to about 100 characters). This needs `prepare-backend.py` re-run and the backend recreated; an older backend cuts the forecast off after its status line, and Nod.ie may then say she has no weather data.

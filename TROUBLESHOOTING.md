@@ -1,5 +1,7 @@
 # Nod.ie Troubleshooting Guide
 
+> **Historical.** These notes date from the early Unmute-only builds. For current troubleshooting see [docs/TROUBLESHOOTING.adoc](docs/TROUBLESHOOTING.adoc).
+
 ## Quick Reference
 
 | Problem | Solution |
