@@ -37,7 +37,7 @@ function rig({ mode = 'screen', here = true, corner = false, avatarEnabled = tru
     };
     // svc.ollama: queue of outcomes for the next unloads ('unloaded' by default, 'pending' or 'throw').
     svc.ollama = [];
-    const llm = { unload: async () => { steps.push('ollama.unload'); const outcome = svc.ollama.shift() || 'unloaded'; if (outcome === 'throw') throw new Error('down'); return { count: 1, status: outcome }; }, warm: async () => { steps.push('ollama.warm'); }, placement: async () => (svc.placement ? svc.placement() : null) };
+    const llm = { unload: async () => { steps.push('ollama.unload'); const outcome = svc.ollama.shift() || 'unloaded'; if (outcome === 'throw') throw new Error('down'); return { count: 1, status: outcome }; }, warm: async () => { steps.push('ollama.warm'); }, placement: async () => (svc.placement ? svc.placement() : { sizeMiB: 3321, vramMiB: 3321 }) };
     const residency = new LipSyncResidency({
         want: () => lipSyncWanted({ configured: true, ...world }), service, llm, busy: () => world.busy, timers,
         log: (level, event, fields) => logs.push({ level, event, ...fields }),
@@ -308,7 +308,8 @@ test('web app: Always on unless LIP_SYNC_MODE=off; the server reports state and 
     const make = (values, calls) => webLipSync({ getConfig: key => values[key], fetchImpl: async (url, options = {}) => {
         const path = new URL(url).pathname; calls.push(`${options.method || 'GET'} ${path}`);
         if (path === '/health') return { ok: true, json: async () => ({ status: calls.includes('POST /load') ? 'ready' : 'unloaded', residency: 'on-demand' }) };
-        if (path === '/api/ps') return { ok: true, json: async () => ({ models: [] }) };
+        // After MuseTalk loads and the model is warmed, /api/ps shows it entirely on the GPU (verified).
+        if (path === '/api/ps') return { ok: true, json: async () => ({ models: calls.includes('POST /load') ? [{ name: 'nodie-qwen3.5:9b', size: 3321 * 2 ** 20, size_vram: 3321 * 2 ** 20 }] : [] }) };
         return { ok: true, json: async () => ({ done: true }) };
     } });
     assert.equal(webLipSync({ getConfig: () => undefined }), null, 'not configured: nothing');
@@ -418,5 +419,62 @@ test('giving way: the chat-model reload waits for a real idle gap (talking began
     h.world.busy = false; await h.timers.advance(4000);
     assert.deepEqual(h.steps.slice(4), ['ollama.unload', 'ollama.warm'], 'reloaded in the first gap');
     assert.ok(!h.seen.includes(true));
+    h.residency.stop();
+});
+
+test('a pending yield is finished before anything else, even if she leaves and comes back in between', async () => {
+    const h = rig();
+    h.svc.placement = () => (h.svc.loaded ? { sizeMiB: 3321, vramMiB: 2514 } : { sizeMiB: 3321, vramMiB: 3321 });
+    h.svc.unloadFails = 2;
+    h.residency.start(); await h.timers.advance(12000);
+    assert.equal(h.residency.yieldPending, true);
+    // She leaves and comes back before the retry: a new visit must not load or offer the still-loaded MuseTalk.
+    h.world.here = false; h.residency.evaluate(); await h.timers.advance(2000);
+    h.world.here = true; h.residency.evaluate(); await h.timers.advance(2000);
+    assert.equal(h.residency.yieldPending, true);
+    assert.equal(h.steps.filter(s => s === 'musetalk.load').length, 1, 'no second load while the yield is pending');
+    await h.timers.advance(120000);
+    assert.equal(h.residency.yieldPending, false, 'the unload was retried until it succeeded');
+    assert.equal(h.svc.loaded, false);
+    assert.ok(!h.seen.includes(true), 'never offered');
+    h.residency.stop();
+});
+
+test('unverified placement (warm-up or /api/ps failed): not offered, checked again after 5, 15 and 30 s, then gives way', async () => {
+    const h = rig();
+    h.svc.placement = () => (h.svc.loaded ? null : { sizeMiB: 3321, vramMiB: 3321 });
+    h.residency.start(); await h.timers.advance(10000);
+    assert.ok(!h.seen.includes(true), 'not offered unverified');
+    assert.ok(h.logs.some(l => l.event === 'lipsync.verify' && l.status === 'unverified'));
+    assert.ok(!h.steps.includes('musetalk.unload'));
+    await h.timers.advance(5000 + 15000 + 30000 + 2000);
+    assert.ok(h.steps.includes('musetalk.unload'), 'still unverified after three checks: gives way');
+    assert.ok(h.logs.some(l => l.event === 'lipsync.yielded' && l.code === 'unverified'));
+    assert.ok(!h.seen.includes(true));
+    h.residency.stop();
+
+    const g = rig();
+    let checks = 0;
+    g.svc.placement = () => (g.svc.loaded && ++checks === 1 ? null : { sizeMiB: 3321, vramMiB: 3321 });
+    g.residency.start(); await g.timers.advance(10000);
+    assert.equal(g.residency.available, false);
+    await g.timers.advance(6000);
+    assert.equal(g.residency.available, true, 'verified on the second look: offered');
+    assert.ok(!g.steps.includes('musetalk.unload'));
+    g.residency.stop();
+});
+
+test('while lip sync is on, the health poll checks placement: a chat model found partly on the CPU makes lip sync give way', async () => {
+    const h = rig();
+    let reloadedOntoCpu = false;
+    h.svc.placement = () => (reloadedOntoCpu && h.svc.loaded ? { sizeMiB: 3321, vramMiB: 2900 } : { sizeMiB: 3321, vramMiB: 3321 });
+    h.residency.start(); await h.timers.advance(10000);
+    assert.equal(h.residency.available, true);
+    // Later Ollama reloads the model by itself (keep_alive expired) with MuseTalk resident: part of it lands on the CPU.
+    reloadedOntoCpu = true;
+    await h.timers.advance(30000 + 3000);
+    assert.equal(h.residency.available, false);
+    assert.ok(h.logs.some(l => l.event === 'lipsync.yielded' && l.code === 'llm-on-cpu' && l.count === 421));
+    assert.equal(h.svc.loaded, false, 'MuseTalk unloaded');
     h.residency.stop();
 });
