@@ -5,6 +5,13 @@ Nod.ie (lib/wake-word.js) pipes the audio Sofa streams on a `wake` request to th
 
     {"type":"ready","engine":"vosk"}
     {"type":"wake","start":<sample>,"end":<sample>,"score":<0..1>}
+    {"type":"near","reason":"low-confidence"|"no-match","start":<sample>,"end":<sample>,"score":<0..1>}
+
+A `near` event (vosk only) is a miss, reported once at the end of an utterance that began like the wake phrase
+but did not wake her: `low-confidence` when "hey noddy" (or another of her greetings and names) was recognised
+below the threshold, `no-match` when a greeting was recognised but none of her names followed it ("hey nobody",
+"hey" and an unknown word). `score` is the best confidence such a phrase reached. Speech without a greeting is
+never reported. Like `wake`, it carries codes and numbers only.
 
 `start` and `end` count samples from the first byte read, so the caller can cut the wake phrase and
 what follows out of its own short in-memory buffer. The event is sent as soon as the phrase shows up in
@@ -66,6 +73,34 @@ def wake_span(words, min_conf, names=NAMES):
     return None
 
 
+def near_span(words, names=NAMES):
+    """The closest a greeting came to the wake phrase in Vosk's word list: (reason, start, end, score) or None.
+
+    reason 'low-confidence': a greeting and one of her names, whatever their confidence (the caller knows it was
+    below the threshold); 'no-match': a greeting followed by anything else, or nothing. score: the lowest word
+    confidence in the greeting and the word after it (the same measure as a wake's score)."""
+    tokens = [w.get('word', '') for w in words]
+    best = None
+    for i, token in enumerate(tokens):
+        if token not in GREETINGS:
+            continue
+        found = None
+        for name in names:
+            parts = name.split(' ')
+            if tokens[i + 1:i + 1 + len(parts)] == parts:
+                found = ('low-confidence', words[i:i + 1 + len(parts)])
+                break
+        if found is None:
+            found = ('no-match', words[i:i + 2])
+        reason, span = found
+        score = min(float(w.get('conf', 1.0)) for w in span)
+        candidate = (reason, span[0]['start'], min(span[-1]['end'], span[-1]['start'] + NAME_MAX_S), score)
+        # A recognised name beats a mere greeting; then the higher score.
+        if best is None or (candidate[0] == 'low-confidence', candidate[3]) > (best[0] == 'low-confidence', best[3]):
+            best = candidate
+    return best
+
+
 class VoskEngine:
     name = 'vosk'
 
@@ -81,6 +116,7 @@ class VoskEngine:
             recognizer = lambda grammar: KaldiRecognizer(self.model, RATE, grammar)  # noqa: E731
         self.make = lambda: recognizer(self.grammar)
         self.min_conf = min_conf
+        self.near = None  # a finished utterance's miss, for run() to report: (reason, start, end, score) in samples
         self.reset(0)
 
     def reset(self, offset):
@@ -88,6 +124,7 @@ class VoskEngine:
         self.rec.SetWords(True)
         self.rec.SetPartialWords(True)
         self.offset = offset  # sample offset of this recogniser's first sample
+        self.closest = None   # this utterance's closest miss so far (near_span), in seconds
 
     def feed(self, pcm, position):
         """pcm: bytes; position: sample offset just after this chunk. Returns (start, end, score) in samples or None.
@@ -99,8 +136,16 @@ class VoskEngine:
         result = json.loads(self.rec.Result() if final else self.rec.PartialResult())
         words = result.get('result') if final else result.get('partial_result')
         hit = wake_span(words or [], self.min_conf, self.names)
+        if not hit:
+            seen = near_span(words or [], self.names)
+            if seen and (self.closest is None or (seen[0] == 'low-confidence', seen[3]) > (self.closest[0] == 'low-confidence', self.closest[3])):
+                self.closest = seen
         if final and not hit:
-            # Utterance over with no wake phrase: start a fresh recogniser so timings stay small.
+            # Utterance over with no wake phrase: report how close it came (if it began like one), then start a fresh
+            # recogniser so timings stay small.
+            if self.closest:
+                reason, start, end, score = self.closest
+                self.near = (reason, self.offset + int(start * RATE), min(position, self.offset + int(end * RATE)), score)
             self.reset(position)
             return None
         if not hit:
@@ -149,6 +194,9 @@ def run(engine, stream, refractory_samples=RATE):
         pcm, rest = data[:usable], data[usable:]
         position += len(pcm) // 2
         hit = engine.feed(pcm, position)
+        near, engine.near = getattr(engine, 'near', None), None
+        if near and not hit:
+            emit({'type': 'near', 'reason': near[0], 'start': near[1], 'end': near[2], 'score': round(near[3], 3)})
         if hit and hit[0] - last >= refractory_samples:
             last = hit[1]
             emit({'type': 'wake', 'start': hit[0], 'end': hit[1], 'score': round(hit[2], 3)})

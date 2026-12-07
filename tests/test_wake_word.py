@@ -183,3 +183,33 @@ def test_vosk_engine_stays_quiet_on_silence():
     pytest.importorskip('vosk')
     engine = ww.VoskEngine(str(MODEL), 0.5)
     assert [e for e in run_events(engine, 3) if e['type'] == 'wake'] == []
+
+
+def near_events(engine, seconds):
+    return [e for e in run_events(engine, seconds) if e['type'] == 'near']
+
+
+def test_a_wake_phrase_below_the_threshold_is_reported_once_as_a_low_confidence_near_miss():
+    low = [(False, timed(('hey', 0.2, 0.45, 0.9), ('noddy', 0.45, 0.9, 0.3)))] * 5 + [(False, timed(('hey', 0.2, 0.45, 0.9), ('noddy', 0.45, 0.9, 0.42)))] * 4 + [(True, timed(('hey', 0.2, 0.45, 0.9), ('noddy', 0.45, 0.9, 0.38)))]
+    events = run_events(scripted_engine(low), 2)
+    assert [e['type'] for e in events if e['type'] != 'ready'] == ['near']
+    near = near_events(scripted_engine(low), 2)
+    assert near == [{'type': 'near', 'reason': 'low-confidence', 'start': int(0.2 * ww.RATE), 'end': int(0.9 * ww.RATE), 'score': 0.42}], 'the best score the phrase reached'
+
+
+def test_a_greeting_without_her_name_is_a_no_match_near_miss_and_speech_without_a_greeting_is_never_reported():
+    decoy = [(False, timed(('hey', 0.2, 0.45, 0.8), ('nobody', 0.45, 0.9, 0.7)))] * 9 + [(True, timed(('hey', 0.2, 0.45, 0.8), ('nobody', 0.45, 0.9, 0.7)))]
+    assert near_events(scripted_engine(decoy), 2) == [{'type': 'near', 'reason': 'no-match', 'start': int(0.2 * ww.RATE), 'end': int(0.9 * ww.RATE), 'score': 0.7}]
+    unknown = [(True, timed(('hey', 0.2, 0.45, 0.6), ('[unk]', 0.45, 1.2, 1.0)))]
+    assert near_events(scripted_engine(unknown), 2)[0]['reason'] == 'no-match'
+    ambient = [(False, timed(('[unk]', 0.0, 0.9, 1.0)))] * 9 + [(True, timed(('nobody', 0.1, 0.4, 0.9), ('[unk]', 0.4, 0.9, 1.0)))]
+    assert near_events(scripted_engine(ambient), 2) == []
+
+
+def test_a_full_hit_still_wakes_with_no_near_miss_and_events_carry_no_words():
+    events = run_events(scripted_engine(ONE_BREATH), 3)
+    assert [e['type'] for e in events if e['type'] != 'ready'] == ['wake']
+    low = [(True, timed(('hey', 0.2, 0.45, 0.9), ('noddy', 0.45, 0.9, 0.3)))]
+    for event in run_events(scripted_engine(low), 1) + run_events(scripted_engine(ONE_BREATH), 3):
+        assert set(event) <= {'type', 'engine', 'reason', 'start', 'end', 'score'}
+        assert 'noddy' not in json.dumps(event) and 'hey' not in json.dumps(event)

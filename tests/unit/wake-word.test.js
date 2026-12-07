@@ -154,3 +154,23 @@ test('a detector that stops reading is stopped before audio piles up (bounded me
     assert.deepEqual(late, ['detector-stalled']);
     h2.close();
 });
+
+test('a near miss is logged as its reason code, best score and phrase length only; a full hit still wakes', async () => {
+    const { wake, spawn, logs } = make();
+    const wakes = [];
+    wake.start({ onWake: (s, e) => wakes.push([s, e]), onError: () => {} });
+    const proc = spawn.procs[0];
+    line(proc, { type: 'ready', engine: 'vosk' });
+    line(proc, { type: 'near', reason: 'low-confidence', start: 3200, end: 14400, score: 0.42 });
+    line(proc, { type: 'near', reason: 'no-match', start: 0, end: 8000, score: 0.7 });
+    line(proc, { type: 'near', reason: 'hey noddy', start: 0, end: 8000, score: 0.7, words: 'hey noddy' });
+    line(proc, { type: 'wake', start: 3200, end: 14400, score: 0.9 });
+    await tick();
+    const near = logs.filter(l => l.event === 'wake-word.near');
+    assert.deepEqual(near, [{ event: 'wake-word.near', code: 'low-confidence', score: 0.42, durationMs: 700 }, { event: 'wake-word.near', code: 'no-match', score: 0.7, durationMs: 500 }], 'unknown reasons are dropped');
+    assert.deepEqual(wakes, [[3200, 14400]], 'a near miss never wakes; a hit does');
+    assert.ok(!JSON.stringify(logs).includes('noddy'), 'no words');
+    const { Logger } = require('../../lib/logger');
+    const entry = new Logger(fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'nodie-log-'))).write('info', 'wake-word.near', { code: 'low-confidence', score: 0.42, durationMs: 700, words: 'hey noddy' });
+    assert.deepEqual(Object.keys(entry).sort(), ['at', 'code', 'durationMs', 'event', 'level', 'score']);
+});
