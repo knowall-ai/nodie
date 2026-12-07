@@ -54,7 +54,10 @@ FINISHED = r"^(?:all\s+)?done\s*[,;:!-]\s*\w|^(?:(?:all\s+)?done|(?:it's|that's|
 FINITE = r"\b(?:is|are|was|were|be|been|being|has|have|had|can|could|will|would|should|may|might|must|does|do|did|makes?|helps?|saves?|improves?|keeps?|gives?|takes?|means?|seems?|sounds?|feels?|looks?|works?|costs?|uses?|wastes?|reduces?|increases?|gets?|needs?|requires?|matters?|beats?|tends?|becomes?|causes?|lets?|stops?|starts?)\b"
 HERE = r"\b(?:now|right away|for you|on (?:the |your )?(?:[\w']+ )?(?:tv|telly|screen))\b"
 NEGATED = r"\b(?:can't|cannot|can not|couldn't|could not|unable|not able|didn't|did not|don't|do not|won't|wasn't|isn't|haven't|not)\b"
-REQUEST = r"^\W*(?:[\w']+\W+){0,2}?(?:open|launch|play|put|turn|switch|show|start|stop|pause|resume|mute|unmute|close|skip|set|change|go|bring|pull|watch|find|search|lower|raise)\b|\b(?:can|could|would|will) you\b|\bplease\b|\b(?:i want|i'd like|i would like|let's)\b"
+# Request verbs beyond the action table; built from the same table as the claims (base forms), like the JS twin.
+REQUEST_EXTRA = ['go', 'watch', 'find', 'search']
+REQUEST_VERBS = '(?:' + '|'.join([v[0] for v in VERBS + PARTICLE_VERBS + SETTING_VERBS] + REQUEST_EXTRA) + ')'
+REQUEST = r"^\W*(?:[\w']+\W+){0,2}?" + REQUEST_VERBS + r"\b|\b(?:can|could|would|will) you\b|\bplease\b|\b(?:i want|i'd like|i would like|let's)\b"
 # Where a clause can start inside a sentence: after a comma, semicolon or colon, or before but / and / so / then.
 CLAUSE = r"[,;:]\s*|\s(?=(?:but|and|so|then)\s)"
 PATTERNS = {'LEAD': LEAD, 'DOING_I': DOING_I, 'DOING': DOING, 'DONE': DONE, 'WILL': WILL, 'FINISHED': FINISHED,

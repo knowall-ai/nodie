@@ -103,5 +103,39 @@
     "I opened a book yesterday",
     "Is anything playing?",
     "Tell me a joke"
+  ],
+  "pairs": [
+    [
+      "Nodie, record the match",
+      "I'll record the match for you."
+    ],
+    [
+      "Nodie, send it to my phone",
+      "Sending it to your phone now."
+    ],
+    [
+      "Nodie, book a table for two",
+      "I've booked a table for two."
+    ],
+    [
+      "Nodie, add milk to the list",
+      "I've added milk to the list."
+    ],
+    [
+      "Nodie, cast it to the TV",
+      "Casting it to the TV now."
+    ],
+    [
+      "Nodie, play Bluey",
+      "I'll play Bluey on the TV."
+    ],
+    [
+      "Can you start the film?",
+      "Starting the film now."
+    ],
+    [
+      "Please pause it",
+      "I've paused it."
+    ]
   ]
 }

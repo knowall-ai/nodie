@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { claimsAction, looksLikeRequest, confirmedChange, NOT_DONE, CANT_YET } = require('../../lib/action-claims');
+const { claimsAction, looksLikeRequest, confirmedChange, NOT_DONE, CANT_YET, VERBS, PARTICLE_VERBS, SETTING_VERBS } = require('../../lib/action-claims');
 const { LocalVoice } = require('../../lib/local-voice');
 const corpus = require('../fixtures/action-claims.json');
 
@@ -33,6 +33,19 @@ test('the corpus: action claims are found, questions, refusals, reports and chat
     // The honest lines are never claims themselves.
     assert.equal(claimsAction(NOT_DONE), false);
     assert.equal(claimsAction(CANT_YET), false);
+});
+
+test('every claim verb is also a request verb (one table), and paired requests and replies are both caught', () => {
+    for (const [base] of [...VERBS, ...PARTICLE_VERBS, ...SETTING_VERBS]) assert.equal(looksLikeRequest(`Nodie, ${base} it`), true, base);
+    for (const [request, reply] of corpus.pairs) {
+        assert.equal(looksLikeRequest(request), true, request);
+        assert.equal(claimsAction(reply), true, reply);
+    }
+});
+
+test('"Nodie, record the match" then "I\'ll record the match for you." with no tool gets the honest line', async () => {
+    const { voice } = voiceWith([said("I'll record the match for you.")]);
+    assert.equal((await turn(voice, 'Nodie, record the match')).reply, NOT_DONE);
 });
 
 test('a claim with no tool is re-routed: the user\'s words run on the fast Sofa runner and its real result is spoken', async () => {

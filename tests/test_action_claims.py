@@ -61,6 +61,14 @@ class CorpusTests(unittest.TestCase):
         self.assertFalse(claims.claims_action(claims.NOT_DONE))
         self.assertFalse(claims.claims_action(claims.CANT_YET))
 
+    def test_every_claim_verb_is_a_request_verb_and_pairs_are_caught(self):
+        for verb in claims.VERBS + claims.PARTICLE_VERBS + claims.SETTING_VERBS:
+            self.assertTrue(claims.looks_like_request('Nodie, ' + verb[0] + ' it'), verb[0])
+        for request, reply in CORPUS['pairs']:
+            self.assertTrue(claims.looks_like_request(request), request)
+            self.assertTrue(claims.claims_action(reply), reply)
+            self.assertEqual(said([reply], tools=TOOLS, requested=claims.looks_like_request(request)), claims.NOT_DONE, reply)
+
     def test_patterns_match_the_javascript_twin(self):
         source = (ROOT / 'lib/action-claims.js').read_text()
         for name in ('NOT_DONE', 'CANT_YET'):
@@ -68,6 +76,9 @@ class CorpusTests(unittest.TestCase):
         js = json.loads(subprocess.run(['node', '-e', "process.stdout.write(JSON.stringify(require('./lib/action-claims').PATTERNS))"],
                                        cwd=ROOT, check=True, capture_output=True, text=True).stdout)
         self.assertEqual(js, claims.PATTERNS)
+        tables = json.loads(subprocess.run(['node', '-e', "const a=require('./lib/action-claims');process.stdout.write(JSON.stringify([a.VERBS,a.PARTICLE_VERBS,a.SETTING_VERBS]))"],
+                                           cwd=ROOT, check=True, capture_output=True, text=True).stdout)
+        self.assertEqual(tables, [[list(v) for v in t] for t in (claims.VERBS, claims.PARTICLE_VERBS, claims.SETTING_VERBS)])
 
 
 class StreamTests(unittest.TestCase):
