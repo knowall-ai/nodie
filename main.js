@@ -204,6 +204,26 @@ function start() {
     handle('memory-removal-offer',desktopOnly(input=>memorySettings.offersRemoval(input)),true);
     handle('memory-save',desktopOnly((input,options)=>memorySettings.save(input,{removeFromFile:options?.removeFromFile===true})),true);
     handle('memory-reset',desktopOnly(()=>memorySettings.reset()),true);
+    // Google account (Settings only, TV and desktop): device-flow sign-in, YouTube read-only.
+    // Tokens stay in this process (lib/google-account.js); Settings gets status() and channel
+    // ids/titles only. Client id/secret: GOOGLE_OAUTH_CLIENT_ID / _SECRET (docs/GOOGLE.adoc).
+    const google = new (require('./lib/google-account').GoogleAccount)({
+        store, safeStorage,
+        clientId: () => env.getConfig('GOOGLE_OAUTH_CLIENT_ID'), clientSecret: () => env.getConfig('GOOGLE_OAUTH_CLIENT_SECRET'),
+        log: (event, code) => logger.write('info', event, { code }),
+        onChange: status => { if (settingsWindow && !settingsWindow.isDestroyed()) settingsWindow.webContents.send('google-status', status); }
+    });
+    const followedChannels = new (require('./lib/youtube-channels').FollowedChannels)({ store });
+    handle('google-status', () => google.status(), true);
+    handle('google-sign-in', () => google.startSignIn(), true);
+    handle('google-cancel', () => google.cancelSignIn(), true);
+    handle('google-sign-out', () => google.signOut(), true);
+    handle('google-subscriptions', () => google.subscriptions(), true);
+    // Named apart from the YouTube announcer's own channel handlers (lib/youtube-announcements.js).
+    handle('google-followed-channels', () => followedChannels.list(), true);
+    // The announcer starts or stops polling straight away (as youtube-remove / youtube-enable do).
+    handle('google-follow-channels', (shown, ticked) => { const list = followedChannels.choose(shown, ticked); youtube.reconcile(); return list; }, true);
+    app.on('before-quit', () => google.cancelSignIn({ quiet: true }));
     handle('app-version', () => app.getVersion());
     handle('open-settings', section => { showSettings(section ?? null); return { status: 'opened' }; });
     // Both full-screen modes get the remote-friendly settings layout; only --tv follows Sofa's look.

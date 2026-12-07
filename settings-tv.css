@@ -230,3 +230,21 @@ html.tv .connection-form .setting-row > input, html.tv .connection-form .setting
 html.tv #connections-apply-result { font-weight: 650; color: var(--tv-ink); }
 html.tv #connections-apply-result[data-tone='ok'] { color: #7fd66a; }
 html.tv #connections-apply-result[data-tone='warn'] { color: #ff9a7a; }
+/* Google account: the code is read from the sofa and typed on a phone, so it is the biggest thing on screen. */
+html.tv .google-privacy, html.tv .google-followed { color: var(--tv-ink); }
+html.tv .google-status { display: flex; align-items: center; gap: .8rem; font-size: 1.45rem; font-weight: 650; color: var(--tv-ink); }
+html.tv .google-status::before { content: ''; width: .9rem; height: .9rem; margin: 0; border-radius: 50%; background: var(--tv-muted); flex-shrink: 0; }
+html.tv .google-status[data-state='ok']::before { background: #5fbf4a; }
+html.tv .google-status[data-state='off']::before { background: #e0533d; }
+html.tv .google-status[data-state='waiting']::before { background: var(--tv-accent); }
+html.tv .google-device { margin: .6rem 0 1.2rem; padding: 1.4rem 1rem; border-radius: 1rem; background: rgba(255, 255, 255, 0.06); }
+html.tv .google-step { font-size: 1.35rem; color: var(--tv-muted); }
+html.tv .google-url { margin: .3rem 0 1rem !important; font-size: 2.3rem; color: #fff; }
+html.tv .google-code { margin: .4rem 0 .8rem !important; font-size: 3.6rem; letter-spacing: .14em; color: var(--tv-accent); }
+html.tv .google-expiry { font-size: 1.2rem; color: var(--tv-muted); }
+html.tv .google-actions { gap: 0; margin: 0 0 .8rem; }
+html.tv .google-channels { margin-top: .8rem; padding-top: 1rem; border-top: 1px solid var(--tv-line); }
+html.tv .google-channel { gap: 1rem; padding: .45rem 0; font-size: 1.45rem; color: var(--tv-ink); }
+html.tv .google-all { border-bottom: 1px solid var(--tv-line); }
+/* The panel scrolls, so the list doesn't need its own scrollbar on the TV. */
+html.tv .google-channel-list { max-height: none; overflow: visible; }

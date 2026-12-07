@@ -202,6 +202,29 @@ dialog.choice h2 { margin: 0 0 10px; line-height: 1.35; }
 #connections-apply-result[data-tone='warn'] { color: #8a2b17; }
 /* The certificate box needs the full width: label above it. */
 .connection-form .setting-row:has(textarea) { flex-direction: column; align-items: stretch; }
+/* Google account: the sign-in code is typed on another device, so it is big and spaced. */
+.google-privacy { font-weight: 600; color: var(--ink); }
+.google-status { font-weight: 600; color: var(--ink); }
+.google-status::before { content: ''; display: inline-block; width: 9px; height: 9px; margin-right: 8px; border-radius: 50%; background: #bda17b; }
+.google-status[data-state='ok']::before { background: #4f8a2b; }
+.google-status[data-state='off']::before { background: #c0412c; }
+.google-status[data-state='waiting']::before { background: var(--amber); }
+.google-device { margin: 4px 0 16px; padding: 18px 20px; border-radius: 14px; background: #f6ecd9; text-align: center; }
+.google-device p { margin: 0; }
+.google-step { font-size: 13px; }
+.google-url { margin: 4px 0 12px !important; font-size: 22px; font-weight: 700; color: var(--ink); }
+.google-code { margin: 6px 0 10px !important; font: 700 38px/1.1 ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace; letter-spacing: .12em; color: var(--ink); }
+.google-expiry { font-size: 12px; }
+.google-actions { display: flex; flex-wrap: wrap; gap: 10px; margin: 0 0 12px; }
+.google-actions button[hidden] { display: none; }
+.google-channels { margin-top: 12px; padding-top: 14px; border-top: 1px solid var(--line); }
+.google-channels[hidden] { display: none; }
+.google-channel { display: flex; align-items: center; gap: 12px; padding: 7px 2px; color: var(--ink); cursor: pointer; }
+.google-channel[hidden] { display: none; }
+.google-all { font-weight: 650; border-bottom: 1px solid var(--line); margin-bottom: 4px; }
+.google-channel-list { max-height: 340px; overflow: auto; margin-bottom: 12px; }
+.google-followed { font-weight: 600; color: var(--ink); }
+.google-account [hidden] { display: none !important; }
 .youtube-channels { list-style: none; margin: 6px 0 10px; padding: 0; }
 .youtube-channels:empty { display: none; }
 .youtube-channel button { margin-left: 10px; }
