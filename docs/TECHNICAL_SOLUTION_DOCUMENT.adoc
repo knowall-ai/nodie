@@ -36,6 +36,8 @@ include::HOME-ASSISTANT.adoc[]
 
 include::WEATHER.adoc[]
 
+include::INTEGRATIONS.adoc[]
+
 include::SOFA-SCREEN.adoc[]
 
 include::SOFA-VOICE.adoc[]

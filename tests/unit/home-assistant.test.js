@@ -216,7 +216,7 @@ test('MCP bridge authorises only from the backend-published turn, not tool argum
     const fetchImpl = async (url, options) => url.includes('/api/chat') ? (intentCalls++, Response.json({ message: { content: '{"allowed":true}' } })) : fake.fetchImpl(url, options);
     const env = { HA_URL: 'http://host.docker.internal:8123', HA_TOKEN: TOKEN, HA_INTENT_LLM_URL: 'http://ollama:11434', HA_INTENT_LLM_MODEL: 'qwen3.5:9b' };
     const call = async (extraEnv, args) => {
-        const server = createHomeAssistantServer({ env: { ...env, ...extraEnv }, fetchImpl, now: () => NOW, sleep: async () => {} });
+        const server = createHomeAssistantServer({ env: { ...env, ...extraEnv }, fetchImpl, lookup: async () => [{ address: '172.17.0.1', family: 4 }], now: () => NOW, sleep: async () => {} });
         const c = new Client({ name: 'test', version: '1' }); const [a, b] = InMemoryTransport.createLinkedPair();
         await server.connect(b); await c.connect(a);
         try {
@@ -284,7 +284,7 @@ function probe(states, { serviceMs = 50, stateMs = 20, onService, exclude = [] }
         if (p.startsWith('/api/services/')) { const body = JSON.parse(options.body); calls.push(`${p.slice(14)}:${body.entity_id}`); onService?.(body, states.find(s => s.entity_id === body.entity_id)); return reply([], serviceMs); }
         return new Response('', { status: 404 });
     };
-    return { calls, ha: new ha.HomeAssistant({ url: 'http://ha.invalid:8123', token: TOKEN, fetchImpl, now: () => clock, sleep: async ms => { clock += ms; }, requestTimeoutMs: 2500, budgetMs: 7500, exclude }) };
+    return { calls, ha: new ha.HomeAssistant({ url: 'http://192.168.1.21:8123', token: TOKEN, fetchImpl, now: () => clock, sleep: async ms => { clock += ms; }, requestTimeoutMs: 2500, budgetMs: 7500, exclude }) };
 }
 
 test('B1: doors, gates, latches, window covers, risky scenes and essential switches are refused', async () => {

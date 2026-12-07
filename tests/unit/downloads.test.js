@@ -289,7 +289,8 @@ test('local voice offers the tool only when configured and on download turns, an
     const config = (key, fallback) => values[key] || fallback;
     const wav = Buffer.alloc(44); wav.write('RIFF');
     let chats = 0, spoken = "How long until the film's downloaded?";
-    const voice = new LocalVoice({ config, nodeSnapshot: async () => ({}), dockerStatus: async () => ({}), fetchImpl: async (url, options) => {
+    // Integration skills use the kit's pinned fetch, never local voice's; the fake reaches them explicitly.
+    const fetchImpl = async (url, options) => {
         if (url.includes('transcriptions')) return Response.json({ text: spoken });
         if (url.startsWith('http://radarr.local')) return Response.json({ records: [film()] });
         if (url.includes('/api/chat')) {
@@ -306,7 +307,8 @@ test('local voice offers the tool only when configured and on download turns, an
             return Response.json({ message: { content: '', tool_calls: [{ function: { name: 'download_progress', arguments: {} } }] } });
         }
         return new Response(wav);
-    } });
+    };
+    const voice = new LocalVoice({ config, nodeSnapshot: async () => ({}), dockerStatus: async () => ({}), fetchImpl, downloads: createDownloadsSkill({ config, fetchImpl }) });
     const result = await voice.converse(new Uint8Array(200));
     assert.match(result.reply, /20 minutes/);
     assert.equal(chats, 2);

@@ -33,23 +33,10 @@ const tools = [
 ];
 const NAMES = new Set(tools.map(t => t.name));
 
-// ---- Private-network guard (mirrors lib/ai-endpoints.js; the bridge runs without lib/) ----
-function privateV4(ip) { const [a, b] = ip.split('.').map(Number); return a === 127 || a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168); }
-/** True for loopback, home-network, .local and single-label hosts. Hostnames are not resolved. */
-function privateHost(value) {
-    let host;
-    try { host = new URL(value).hostname.replace(/^\[|\]$/g, '').toLowerCase(); } catch { return false; }
-    if (/^\d+\.\d+\.\d+\.\d+$/.test(host)) return host.split('.').every(n => Number(n) <= 255) && privateV4(host);
-    if (host.includes(':')) {
-        if (host === '::1' || /^fd[0-9a-f]{2}:/.test(host)) return true;
-        const mapped = host.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/);
-        if (mapped) return privateV4(mapped[1]);
-        const hex = host.match(/^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
-        if (hex) { const hi = parseInt(hex[1], 16), lo = parseInt(hex[2], 16); return privateV4(`${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`); }
-        return false;
-    }
-    return host === 'localhost' || host === 'host.docker.internal' || host.endsWith('.local') || !host.includes('.');
-}
+// ---- Private-network guard: the kit's lookup-free check (every request also runs the full one) ----
+const { staticRefusal } = require('./kit/hosts.cjs');
+/** True for loopback, home-network, .local, single-label and Docker host-alias hosts. Hostnames are not resolved. */
+const privateHost = value => !staticRefusal(value);
 
 /** Validate the optional `music` block of the Home Assistant config: {players: [globs], maxVolume}. */
 function validateMusic(music, fail) {
