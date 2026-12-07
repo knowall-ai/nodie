@@ -1396,6 +1396,18 @@ test('camera picture-in-picture end to end: ids only, short replies, moving, clo
         pip = { base: 'netflix', inset: 'cot', focused: 'base' };
         assert.equal((await screen.voiceCommand('Nodie, move it to the top left')).say, 'Cot camera on.');
         assert.deepEqual(commands().at(-1), { v: 1, cmd: 'pip', inset: 'cot', base: 'netflix', corner: 'top-left' });
+        // Changed in Sofa itself within the 10 s cache: "move it" reads the live state, not the cached one.
+        await screen.list();
+        pip = { base: 'netflix', inset: 'garden', focused: 'base' };
+        assert.equal((await screen.voiceCommand('Nodie, move it to the bottom left')).say, 'Garden camera on.');
+        assert.deepEqual(commands().at(-1), { v: 1, cmd: 'pip', inset: 'garden', base: 'netflix', corner: 'bottom-left' });
+        await screen.list();
+        pip = null;
+        const sent = commands().length;
+        assert.deepEqual(await screen.voiceCommand('Nodie, move it to the top left'), { handled: false }, 'nothing open now: left to the model');
+        assert.equal(commands().length, sent);
+        pip = { base: 'netflix', inset: 'cot', focused: 'base' };
+        assert.equal((await screen.voiceCommand('Nodie, move it to the top left')).say, 'Cot camera on.', 'a cached "none open" is not trusted either');
         assert.deepEqual(await screen.voiceCommand('Nodie, close the camera'), { handled: true, action: 'pip_close', status: 'done', say: 'Camera closed.' });
         assert.deepEqual(commands().at(-1), { v: 1, cmd: 'pip-close', keep: 'base' });
         // Unknown camera: say which cameras there are. Several fit: ask which, and a short answer picks one.
