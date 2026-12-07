@@ -53,6 +53,15 @@ async function loadAnnouncementsWaiting() {
     note.textContent = count > 0 ? `${count} waiting for you.` : '';
 }
 
+/** "Hey Nodie" wake word: whether the microphone is listening for it now, and why not. Codes only. */
+async function loadWakeWordStatus() {
+    const note = el('wake-word-status');
+    if (!note || !api.wakeWordStatus) return;
+    note.textContent = window.NodieSettingsCopy?.wakeWordStatus?.(await api.wakeWordStatus()) || '';
+}
+setInterval(() => { if (!document.hidden) loadWakeWordStatus().catch(() => {}); }, 5000);
+el('wakeWord').addEventListener('change', () => setTimeout(() => loadWakeWordStatus().catch(() => {}), 800));
+
 /** "Listening on 127.0.0.1:8798. Last heard from Sonarr 5 minutes ago." Never titles. */
 async function loadMediaStatus() {
     const note = el('media-announcements-status');
@@ -119,6 +128,8 @@ async function load() {
     loadYouTube().catch(() => {});
     el('curiosityLevel').value = config.CURIOSITY_LEVEL;
     el('thinkMode').value = config.THINK_MODE;
+    el('wakeWord').value = config.WAKE_WORD;
+    loadWakeWordStatus().catch(() => {});
     el('avatarEnabled').checked = config.AVATAR_ENABLED;
     el('avatarIdleEnabled').checked = config.AVATAR_IDLE_ENABLED;
     el('theme').value = config.THEME;
@@ -412,7 +423,7 @@ el('cancel').onclick = () => window.close();
 el('save').onclick = async () => {
     el('settings-error').textContent = '';
     el('save').disabled = true;
-    try { await api.saveSettings({ ANNOUNCEMENTS_ENABLED: el('announcementsEnabled').checked, ANNOUNCEMENTS_AWAY: el('announcementsAway').value, MEDIA_ANNOUNCEMENTS_ENABLED: el('mediaAnnouncementsEnabled').checked, YOUTUBE_ANNOUNCEMENTS_ENABLED: el('youtubeAnnouncementsEnabled').checked, YOUTUBE_SKIP_SHORTS: el('youtubeSkipShorts').checked, CURIOSITY_LEVEL: el('curiosityLevel').value, THINK_MODE: el('thinkMode').value, AVATAR_ENABLED: el('avatarEnabled').checked, AVATAR_IDLE_ENABLED: el('avatarIdleEnabled').checked, THEME: el('theme').value, ...Object.fromEntries(themes.options().map(option => [option.key, el(option.alias).value])), NODIE_ROOM: el('room').value, ASSISTANT_NAME: el('assistantName').value, UNMUTE_BACKEND_URL: el('unmuteBackendUrl').value, VOICE_MODEL: el('voiceModel').value, GLOBAL_HOTKEY: el('globalHotkey').value }); window.close(); }
+    try { await api.saveSettings({ ANNOUNCEMENTS_ENABLED: el('announcementsEnabled').checked, ANNOUNCEMENTS_AWAY: el('announcementsAway').value, MEDIA_ANNOUNCEMENTS_ENABLED: el('mediaAnnouncementsEnabled').checked, YOUTUBE_ANNOUNCEMENTS_ENABLED: el('youtubeAnnouncementsEnabled').checked, YOUTUBE_SKIP_SHORTS: el('youtubeSkipShorts').checked, CURIOSITY_LEVEL: el('curiosityLevel').value, THINK_MODE: el('thinkMode').value, WAKE_WORD: el('wakeWord').value, AVATAR_ENABLED: el('avatarEnabled').checked, AVATAR_IDLE_ENABLED: el('avatarIdleEnabled').checked, THEME: el('theme').value, ...Object.fromEntries(themes.options().map(option => [option.key, el(option.alias).value])), NODIE_ROOM: el('room').value, ASSISTANT_NAME: el('assistantName').value, UNMUTE_BACKEND_URL: el('unmuteBackendUrl').value, VOICE_MODEL: el('voiceModel').value, GLOBAL_HOTKEY: el('globalHotkey').value }); window.close(); }
     catch (err) { error(err); }
     finally { el('save').disabled = false; }
 };

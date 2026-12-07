@@ -130,6 +130,18 @@
         </div>
         <div class="setting-row">
             <div class="setting-label">
+                <h3><label for="wakeWord">"Hey Nodie" wake word</label></h3>
+                <p>Say "Hey Nodie" to talk to Nodie while she is off screen, like pressing the mic button. Sofa shares its microphone so Nodie can listen for it, and it is checked on this computer only: nothing is recorded, kept or sent anywhere unless you say "Hey Nodie". Sofa shows a dot while its microphone is shared.</p>
+            </div>
+            <select id="wakeWord" data-title="&quot;Hey Nodie&quot; wake word">
+                <option value="off">Off</option>
+                <option value="home">Sofa home screen only</option>
+                <option value="all">All apps</option>
+            </select>
+        </div>
+        <p id="wake-word-status" role="status"></p>
+        <div class="setting-row">
+            <div class="setting-label">
                 <h3><label for="journal-enabled">Keep an activity log</label></h3>
                 <p>A short written note of who and what Nodie noticed, and when. No pictures or sound are kept.</p>
             </div>

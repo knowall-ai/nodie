@@ -432,10 +432,20 @@ function start() {
         speakerMuted: () => store.get('speakerMuted') === true,
         speak: (text, options) => require('./lib/audio-out').speak(text, { ...options, synthesize: (chunk, timeout) => require('./lib/announcement-tts').synthesize(chunk, timeout, { config: (key, fallback) => config()[key] ?? env.getConfig(key, fallback) }) })
     });
+    // "Hey Nodie" on the TV (opt-in, Settings → Privacy): Sofa streams its echo-cancelled mic on a `wake` request and
+    // the local detector listens for the wake word (lib/wake-word.js). Nod.ie never opens a wake microphone herself.
+    const wakeWord = new (require('./lib/wake-word').WakeWord)({
+        mode: () => config().WAKE_WORD,
+        presence: () => presenceGate.value,
+        detector: () => require('./lib/wake-word').detectorCommand((key, fallback) => env.getConfig(key, fallback), __dirname),
+        logger
+    });
+    handle('wake-word-status', () => wakeWord.status(), true);
+    voiceService.attachWake(wakeWord);
     voiceService.start().then(file => console.info(`Nod.ie voice service: ${file}`)).catch(() => logger.write('error', 'voice-service.failed', { code: 'start-failed' }));
     // The photo slideshow ends when she goes off screen; its ids are forgotten (lib/immich.js).
     const presenceChanged = presenceGate.onChange;
-    presenceGate.onChange = (value, reason) => { presenceChanged(value, reason); if (value === 'away') photos.stop(); };
+    presenceGate.onChange = (value, reason) => { presenceChanged(value, reason); if (value === 'away') photos.stop(); voiceService.checkArmed(); };
     handle('voice-turn', presenceGate.guard('voice-turn', OFF_SCREEN.voiceTurn, async audio => {
         // While the enrolment guide is open, speech is only read as a name: no model turn, no history.
         try { return await voice.converse(audio, { transcribeOnly: Boolean(enrolment.session) }); }
@@ -587,6 +597,7 @@ function start() {
             shortcuts();
             if ('MEDIA_ANNOUNCEMENTS_ENABLED' in settings) void mediaHook.reconcile().catch(() => {});
             if ('YOUTUBE_ANNOUNCEMENTS_ENABLED' in settings) youtube.reconcile();
+            if ('WAKE_WORD' in settings) voiceService.checkArmed();
             mainWindow?.webContents.send('config-changed', next);
             logger.write('info', 'settings.saved', { count: Object.keys(settings).length });
             return next;

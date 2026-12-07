@@ -82,6 +82,7 @@ docs/.asciidoctor/
 !docs/brand/knowall-logo-white.png
 
 .venv-voice/
+.venv-wake/
 voice-models/
 
 __pycache__/

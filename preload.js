@@ -82,6 +82,7 @@ contextBridge.exposeInMainWorld('nodie', {
     announcementWaiting: () => ipcRenderer.invoke('announcement-waiting'),
     // Settings only: whether the Sonarr/Radarr listener is on, and when it last heard something (never titles).
     mediaAnnouncementsStatus: () => ipcRenderer.invoke('media-announcements-status'),
+    wakeWordStatus: () => ipcRenderer.invoke('wake-word-status'),
     // Settings only: YouTube channels followed for new-video announcements.
     youtubeChannels: () => ipcRenderer.invoke('youtube-channels'),
     youtubeAdd: input => ipcRenderer.invoke('youtube-add', input),

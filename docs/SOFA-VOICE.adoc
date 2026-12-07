@@ -6,6 +6,8 @@ Nod.ie runs a small voice service so that Sofa Launcher can use her voice from i
 * `transcribe`: Sofa streams speech and gets the text back for its keyboard. There are no actions and no speech.
 * `ping`: checks that the service is up, whether it is busy and Nod.ie's presence.
 * `presence`: tells Nod.ie whether she is on screen (`away` or `here`), without spawning a `--presence` launch.
+* `wake`: Sofa streams its echo-cancelled microphone and Nod.ie's local detector listens for "Hey Nodie". When it hears it, the same connection becomes an `ask` (see the wake word chapter).
+* `screen`: tells Nod.ie whether Sofa's home screen or an app is in front, for the wake word's "Sofa home screen only" setting.
 
 Sofa does no command matching of its own.
 
@@ -44,7 +46,7 @@ const audio = pcm => frame(0x41, pcm);
 
 One request per connection:
 
-. The client sends a header JSON frame: `{"v":1,"type":"ask"}`, `{"v":1,"type":"transcribe"}`, `{"v":1,"type":"ping"}` or `{"v":1,"type":"presence","value":"away"|"here"}`. `presence` takes only `value`. `ask` and `transcribe` may add `"format":"s16le","rate":16000,"channels":1`. `ask` may add `"source":"push"|"wake"` (default `push`; see Push-to-talk and wake word). Other values, and any other field, are refused.
+. The client sends a header JSON frame: `{"v":1,"type":"ask"}`, `{"v":1,"type":"transcribe"}`, `{"v":1,"type":"ping"}`, `{"v":1,"type":"presence","value":"away"|"here"}`, `{"v":1,"type":"screen","value":"home"|"app"}` or `{"v":1,"type":"wake"}`. `presence` and `screen` take only `value`. `ask`, `transcribe` and `wake` may add `"format":"s16le","rate":16000,"channels":1`. `ask` may add `"source":"push"|"wake"` (default `push`; see Push-to-talk and wake word). Other values, and any other field, are refused.
 . For `ask` and `transcribe`, the client streams audio frames, then sends `{"type":"end"}`. The server also ends listening by itself (endpointing): after speech followed by about 1 s of quiet, or after 15 s of listening, it sends a `status` with `state` `endpoint` and carries on as if `end` had arrived. If the first 4 s of audio hold only silence or a short blip (under 0.25 s of any sound, and none in the last second), listening ends with the error `no-speech` instead, without transcribing. Soft, far-field or clipped speech that the endpointer does not count as clear speech keeps listening while it lasts and is transcribed once it goes quiet, so the speech-to-text service decides. Sound is measured against the line's own floor (its quietest second), so a steady hum or fan stops counting, and if nothing has sounded like clear speech by 8 s, listening stops early. It is `no-speech` only if the line was flat throughout; a short request spoken over a hum is transcribed. An `end` or audio sent after that is ignored without error, so Sofa can keep its own end-of-speech logic or stop streaming when it sees `endpoint`. Sending `{"type":"cancel"}`, or simply closing the connection, cancels at any point, including while Nod.ie is thinking or speaking. Cancelling (or a timeout) stops whatever has not happened yet. It does not undo a Sofa command that was already sent: if the screen already changed, it stays changed. Cancelling also stops Nod.ie speaking.
 . The server sends `status` frames while it works, then exactly one `result` or `error` frame, and closes the connection. A client that keeps its side open is dropped about 1 s later.
 
@@ -52,11 +54,13 @@ One request per connection:
 
 [cols="1,3"]
 |===
-|`{"type":"status","state","level","caption"}` |About 30 times a second while a request is active, for Sofa's ring, including all through `thinking` and `speaking`: the stream never goes quiet for more than a second until the result or error. `state` is `listening`, `endpoint` (sent once, when the server ends listening itself), `thinking`, `speaking` or `idle`. `level` is loudness from 0 to 1: the mic while listening, Nod.ie's voice while speaking. `caption` while listening is the words heard so far, with `"partial":true` (partial captions, on by default; empty when they are off or for wake audio), the transcript while thinking (`ask` only) and the reply while speaking. A final `idle` status comes just before the result or error.
+|`{"type":"status","state","level","caption"}` |About 30 times a second while a request is active, for Sofa's ring, including all through `thinking` and `speaking`: the stream never goes quiet for more than a second until the result or error. `state` is `listening`, `endpoint` (sent once, when the server ends listening itself), `thinking`, `speaking` or `idle`. A `wake` request sends only `{"type":"status","state":"armed"}` (once, then every 5 s) and `{"type":"status","state":"wake"}` (see the wake request below). `level` is loudness from 0 to 1: the mic while listening, Nod.ie's voice while speaking. `caption` while listening is the words heard so far, with `"partial":true` (partial captions, on by default; empty when they are off or for wake audio), the transcript while thinking (`ask` only) and the reply while speaking. A final `idle` status comes just before the result or error.
 |`{"type":"result","text","final":true}` |`transcribe` result.
-|`{"type":"result","transcript","reply","action"?,"spoken"}` |`ask` result, sent after Nod.ie has finished speaking. `action` is present when the screen was changed or a change was attempted, for example `{"kind":"sofa","action":"open","status":"done"}` or `{"kind":"sofa","action":"search","status":"confirm"}` (she asked first; see Follow-up presses). `action` is one of `open`, `pip`, `pip_close`, `home`, `search`, `recent` (she read out the watch history; `status` `ok`) or `resume` (put something back on; `status` `done`, `confirm`, `not-found`, `expired` and so on). Sofa has already received the real request on its control socket. `spoken` is false if her speech output failed; the reply text is still valid.
-|`{"type":"pong","v":1,"busy","presence","caps"}` |`ping` result. `presence` is `away` or `here`. `caps` lists what this build supports: `ask`, `transcribe`, `presence` and `endpoint`; `wake` only once an audio gate is wired (not yet, see #121); `partials` when partial captions are on (the default). It never counts as the one active request.
+|`{"type":"result","transcript","reply","action"?,"spoken"}` |`ask` result, sent after Nod.ie has finished speaking. A request that began as `wake` adds `"source":"wake"`. `action` is present when the screen was changed or a change was attempted, for example `{"kind":"sofa","action":"open","status":"done"}` or `{"kind":"sofa","action":"search","status":"confirm"}` (she asked first; see Follow-up presses). `action` is one of `open`, `pip`, `pip_close`, `home`, `search`, `recent` (she read out the watch history; `status` `ok`), `resume` (put something back on; `status` `done`, `confirm`, `not-found`, `expired` and so on) or `media` (pause or play; `status` `done` or `error`). `"quiet": true` means the reply was deliberately not spoken (pause and play, so she never talks over the programme). Show it briefly on the voice bar and do not show a "muted" hint. Sofa has already received the real request on its control socket. `spoken` is false if her speech output failed; the reply text is still valid.
+|`{"type":"pong","v":1,"busy","presence","caps"}` |`ping` result. `presence` is `away` or `here`. `caps` lists what this build supports: `ask`, `transcribe`, `presence` and `endpoint`; `partials` when partial captions are on (the default); `wake` when the wake word detector is installed (so a `wake` request can work); `screen` when the wake word is wired; `media` when pause and play are supported. It never counts as the one active request.
 |`{"type":"ok","presence"}` |`presence` result: the value now in force. It is the only frame sent; there are no status frames.
+|`{"type":"ok","screen"}` |`screen` result, the value just reported. It is the only frame sent.
+|`{"type":"result","woke":false}` |A `wake` request ended without the wake word: Sofa sent `end`, or Nod.ie refused or disarmed it (Settings off, Nod.ie on screen, or not the home screen in "home screen only" mode).
 |`{"type":"error","code","message"}` |`message` is a short line that Sofa may show. Codes are listed below.
 |===
 
@@ -64,13 +68,14 @@ One request per connection:
 
 [cols="1,3"]
 |===
-|`busy` |Another request is active, or a local voice turn is in progress. Only one request runs at a time.
+|`busy` |Another request is active, or a local voice turn is in progress. Only one request runs at a time. For `wake`: another `wake` request is already armed. An armed `wake` request does not make `ask` or `transcribe` busy.
 |`in-conversation` |Nod.ie's own window is on screen with her microphone live. See below.
 |`invalid` |Bad header, unknown field, wrong audio format, malformed frame or an unexpected message.
 |`too-long` |More than 30 s of audio (960,000 bytes). In practice the 15 s endpoint cap ends listening first.
 |`timeout` |No header within 2 s, more than 5 s between frames while listening, transcription over 20 s (`transcribe`), or listening plus thinking over 60 s (`ask`). Speaking has its own bound (see below) and never causes this error.
 |`not-addressed` |`source` `wake` and the transcript does not start with her name.
 |`ignored` |`source` `wake` and the audio gate judged it to be TV audio or a repeat (reserved until the audio gate lands; see #121).
+|`wake-unavailable` |`wake` request: the detector is not installed, failed, stopped keeping up or did not start in time. Sofa should wait at least 60 s before arming again. With the wake word off the reply is `woke:false` instead.
 |`no-speech` |Less than 0.2 s of audio, only silence or a short blip in the first 4 s of audio, or nothing was transcribed.
 |`unavailable` |The transcription service, or the model behind an answer, could not be reached, or one of them is not on this machine or the home network (see Configuration).
 |`failed` |Anything else.
@@ -96,6 +101,22 @@ All of this applies to `"source":"push"` (the default). `"source":"wake"` is for
 * The model's intent check gets no push-to-talk instruction, and microphone and speaker controls are never offered.
 * Wake audio is passed to an audio-gate hook before transcription. Today the hook is not connected, so `pong.caps` does not list `wake` and Sofa should not send wake audio yet. When the audio gate (#121: TV audio, repeats) lands it plugs in there, `wake` appears in `caps`, and a rejected clip fails with `ignored`. A wake request sent before then is still accepted, protected only by the name check and the guards above, the same as her own room microphone.
 * Partial captions are never produced for wake audio: they would send unaddressed room speech to transcription and show it before the name check and the gate.
+
+==== The wake request
+
+Nod.ie's own wake word (see the "Hey Nodie" wake word chapter) uses a separate request. Sofa owns the microphone: it streams audio, and Nod.ie never opens a microphone for the wake word.
+
+. Sofa sends `{"v":1,"type":"wake"}`, then streams `A` frames: 16 kHz mono `s16le` from its echo-cancelled source (`echo-cancel-source`). It keeps streaming for as long as it wants the wake word.
+. Nod.ie replies `{"type":"status","state":"armed"}` once, then the same frame every 5 s as a heartbeat. There is no 30 Hz status stream while armed. She pipes the audio to her local detector and keeps only a rolling ~3 s in memory (audio is not queued while the detector loads; a detector that stops keeping up is stopped with `wake-unavailable`). Nothing is logged but codes.
+. If Settings do not allow it now, she replies `{"type":"result","woke":false}` and closes instead of arming. That happens when the wake word is off, when she is on screen, or in "Sofa home screen only" mode when the last `screen` report is not `home` or is older than 75 s. She also disarms an armed request the same way when any of these changes.
+. On "Hey Nodie" she sends `{"type":"status","state":"wake"}`, and the same connection becomes an `ask`. Sofa should pop up its voice bar now and keep streaming. The audio used for the request starts 0.3 s before the wake phrase. The wake phrase counts for the transcript but not the endpointer, so a pause after "Hey Nodie" does not end listening. If the speech-to-text service writes the wake phrase as something other than her name ("Hey naughty, …"), it is removed. The turn is addressed, like push-to-talk, and partial captions are sent. After that come the usual `listening`, `endpoint`, `thinking`, `speaking` and `idle` statuses and endpointing, then one `result` with `"source":"wake"` (and `"quiet":true` for pause and play). Then the connection closes, and Sofa re-arms with a new `wake` request.
+. To disarm, Sofa sends `{"type":"end"}` (or `{"type":"cancel"}`) or closes the connection while armed. The reply is `{"type":"result","woke":false}`, then close. The buffer is dropped and the detector stopped.
+. Errors: `wake-unavailable` (detector missing or failed; back off at least 60 s), `busy` (another `wake` request is armed), `timeout` (no frame for 5 s), `invalid`. A wake heard while another request is running is ignored, and the request stays armed.
+. Sofa shows its own microphone indicator (a dot) for as long as it streams. Nod.ie has no indicator command.
+
+==== Pause and play
+
+For any addressed `ask` (push, a request woken by the `wake` request, or a `"source":"wake"` ask that starts with her name), a request that is only "pause" or "stop" (optionally "it", "the film", "please"), or only "play", "resume", "continue" or "carry on", pauses or plays the app in front through Sofa's `media` command. Nothing else is involved: no model, no speech. The result is `{"type":"result","transcript","reply":"Paused.","action":{"kind":"sofa","action":"media","status":"done"},"spoken":false,"quiet":true}` (plus `"source":"wake"` after a wake). "Stop" pauses. "Pause" inside a longer sentence is never a media command. "Play it", "resume that", "resume the film" and "continue the show" stay watch-history follow-ups, and when a list, question or offer is waiting for an answer it goes first. If Sofa replies `no_base` (nothing in front), the request goes on as an ordinary `ask`.
 
 === Speaking
 
@@ -166,7 +187,7 @@ Screen commands need only Sofa's control socket. If transcription is down, every
 
 === Not in this release
 
-* The wake-word detector itself. Sofa (or a later Nod.ie listener) detects the wake word; the service only accepts `"source":"wake"` audio and applies the room guards. The audio gate for it arrives with #121.
+* An audio gate for `"source":"wake"` asks (#121). Nod.ie's own "Hey Nodie" detector, fed by the `wake` request, is in this release (see the wake word chapter).
 * `--say` announcements still need Nod.ie's window. In `--background` she is away, so they are held (up to 15 minutes, `ANNOUNCEMENTS_HOLD_MINUTES`) and play once her window is shown.
 * The avatar does not lip-sync replies spoken through the service.
 
@@ -202,3 +223,24 @@ Compared with the first v2 build (#132):
 
 * Frame size: every JSON frame Nod.ie sends is at most 4096 bytes of UTF-8 after JSON encoding, including status captions, results, errors and `pong`. Long text is cut by bytes, never in the middle of a character or emoji, and ends with "…". The budgets are `reply` 2400 bytes, `transcript` 1000, `text` (dictation) 3000, `caption` 1500 and error `message` 400. If a frame is still too big, the longest text in it is shortened until it fits. A frame is never dropped and never refused for its size. She still speaks the whole reply; only the text sent to Sofa is shortened.
 * Status stream: `status` frames arrive about 30 times a second from the header until the final `idle`, all through transcription, thinking and speaking, however slow the speech or model service is. A gap of more than a second means the request has stalled, so Sofa's 2 s silence cancel is safe.
+
+=== Contract changes (wake word, screen and media)
+
+Every change is additive. A Sofa that sends none of it keeps working.
+
+On Nod.ie's voice socket (Sofa → Nod.ie):
+
+* New request `{"v":1,"type":"wake"}` followed by `A` frames (16 kHz mono `s16le` from `echo-cancel-source`). Statuses `armed` (once, then every 5 s) and `wake`. It becomes an `ask` on the wake word, or ends with `{"type":"result","woke":false}` on `end`, on close, or when refused or disarmed. New error `wake-unavailable` (back off at least 60 s). See The wake request.
+* New message `{"v":1,"type":"screen","value":"home"|"app"}`. `home` is Sofa's home screen in front; `app` is anything else, including the lock screen, settings and any app or camera. The voice bar and toasts do not change it. Send it when the front changes and re-assert it every 30 s, like presence. A report older than 75 s no longer counts, so in "Sofa home screen only" mode a `wake` request is refused or disarmed until the next `home`. Reply `{"type":"ok","screen"}`; it is allowed while other requests are active. Without the wake word wired the reply is `unavailable`.
+* `ask` results after a wake carry `"source":"wake"`. New result field `"quiet": true` (show the reply briefly; no "muted" hint). New action `media`.
+* `pong.caps`: `wake` now means the detector is installed and the `wake` request works. `screen` and `media` are new.
+
+On Sofa's control socket (Nod.ie → Sofa), one request per connection as before:
+
+[cols="2,3"]
+|===
+|Request |What Sofa does
+|`{"v":1,"cmd":"media","action":"play"\|"pause"}` |Play or pause whatever is in front (the app's media session or a play/pause key; picture-in-picture: the focused one). Reply `{"ok":true}`, or `no_base` when nothing is in front, or `invalid` when that app cannot be controlled. `toggle` is reserved. It counts towards Sofa's usual rate limit.
+|===
+
+An older Sofa replies "Unknown command" to `media`, which Nod.ie reads as `needs-update` ("That needs a newer Sofa."). The microphone indicator is Sofa's own (a dot while it streams a `wake` request); there is no command for it.
