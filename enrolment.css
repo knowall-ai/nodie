@@ -62,13 +62,15 @@ body.enrolling #recognition-confirm, body.enrolling #notification { display: non
 .enrol-button {
     font-size: 1.7em; font-weight: 650; line-height: 1.2; font-family: inherit; color: var(--enrol-ink); background: var(--enrol-chip);
     border: .1em solid #ffffff1f; border-radius: .7em; padding: .7em 1.5em; cursor: pointer;
-    transition: transform .14s ease-out, background-color .14s, box-shadow .14s;
+    transition: transform .14s ease-out, background-color .14s;
 }
 .enrol-button.enrol-primary { border-color: var(--enrol-accent); }
 .enrol-button:disabled { opacity: .55; cursor: wait; }
-.enrol-button:focus { outline: .14em solid #fff; outline-offset: .14em; background: var(--enrol-accent); color: #17120a; transform: scale(1.06); box-shadow: 0 0 0 .5em #9c4c00aa, 0 0 1.6em .5em #ff8c0066; }
+/* Focus is one bold white border, nothing else around it (no halo, no glow). */
+.enrol-button:focus { outline: .2em solid #fff; outline-offset: .14em; background: var(--enrol-accent); color: #17120a; transform: scale(1.06); }
+#enrolment:focus { outline: none; }
 .enrol-input { font-size: 2.2em; font-weight: 600; line-height: 1.2; font-family: inherit; color: #fff; background: #0b0e14; border: .08em solid #ffffff3d; border-radius: .5em; padding: .5em .8em; width: 16em; max-width: 100%; }
-.enrol-input:focus { outline: .12em solid #fff; outline-offset: .1em; border-color: var(--enrol-accent); box-shadow: 0 0 0 .35em #9c4c00aa; }
+.enrol-input:focus { outline: .2em solid #fff; outline-offset: .1em; border-color: var(--enrol-accent); }
 #enrolment [hidden] { display: none; }
 
 .enrol-hints { display: flex; align-items: center; gap: .7em; font-size: 1.2em; color: var(--enrol-muted); min-height: 2em; }

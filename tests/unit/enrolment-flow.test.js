@@ -127,7 +127,7 @@ test('a spoken request opens the guide in the right mode, from the microphone tr
 test('while the guide is open speech is not conversation: only the name step listens', () => {
     const overlay = new EnrolmentOverlay({}, { api: {}, flow });
     assert.equal(overlay.active, false); assert.equal(overlay.available, false);
-    const went = []; overlay.go = (...args) => went.push(args);
+    const went = []; overlay.choose = name => { went.push(['name', name]); };
     overlay.heard = { textContent: '' };
     overlay.state = run('both', 'start', 'captured');
     assert.equal(overlay.active, true);
@@ -161,4 +161,70 @@ test('the guide is wired into the avatar window, Settings and the web allow-list
     const css = fs.readFileSync('enrolment.css', 'utf8');
     assert.match(css, /@media \(prefers-reduced-motion: reduce\)/);
     for (const file of ['modules/enrolment-flow.js', 'modules/enrolment-overlay.js', 'enrolment.css']) assert.ok(fs.readFileSync('lib/web-server.js', 'utf8').includes(`'${file}'`), file);
+});
+
+test('a name that belongs to someone else asks before replacing, with the safe answer first', () => {
+    const named = run('both', 'start', 'captured', 'captured');
+    const same = flow.transition(named, 'name', { name: 'Ben', known: true, mismatch: [] });
+    assert.deepEqual([same.step, same.known, flow.transition(same, 'save').replace], ['confirm', true, false], 'a match is an ordinary confirm and never sends replace');
+    const other = flow.transition(named, 'name', { name: 'Ben', known: true, mismatch: ['face', 'bogus'] });
+    assert.deepEqual([other.step, other.name, other.mismatch], ['replace', 'Ben', ['face']]);
+    assert.equal(flow.transition(other, 'rename').step, 'name');
+    assert.equal(flow.transition(other, 'back').step, 'closed');
+    const saving = flow.transition(other, 'save');
+    assert.deepEqual([saving.step, saving.replace], ['saving', true]);
+    assert.equal(flow.transition(saving, 'failed', 'x').step, 'replace', 'a failed replace returns to the question');
+    // The stores changed between the check and the save: main reports it, and the question is asked.
+    const late = flow.transition(flow.transition(same, 'save'), 'mismatch', { name: 'Ben', mismatch: ['voice'] });
+    assert.deepEqual([late.step, late.mismatch, late.replace], ['replace', ['voice'], false]);
+    assert.equal(flow.transition(same, 'mismatch', { mismatch: ['face'] }), same, 'only a save can report it');
+    assert.equal(flow.trail(other).length, flow.trail(named).length);
+});
+
+test('the guide is hard to trip over: focus, timers, microphone, playback and copy', () => {
+    const overlay = fs.readFileSync('modules/enrolment-overlay.js', 'utf8'), css = fs.readFileSync('enrolment.css', 'utf8'), main = fs.readFileSync('main.js', 'utf8');
+    // One bold white border on focus, no halo or glow (the owner's rule).
+    for (const rule of css.match(/[^{}]*:focus[^{}]*\{[^}]*\}/g)) assert.doesNotMatch(rule, /box-shadow/, rule);
+    assert.match(css, /\.enrol-button:focus \{ outline: \.2em solid #fff;/);
+    // Looking and listening steps focus the guide itself, never Stop; a non-matching name is never focused.
+    assert.match(overlay, /this\.capturing \? this\.root : /);
+    assert.match(overlay, /if \(hadFocus && match\) this\.chips\.querySelector\('\.enrol-primary'\)/);
+    assert.doesNotMatch(overlay, /chips\.querySelector\('button'\)\.focus/);
+    assert.match(overlay, /this\.button\('Change the name', \(\) => this\.go\('rename'\), true\), this\.button\(`Replace \$\{name\}’s \$\{what\}`/, 'on the replace question the safe answer is primary');
+    // Walk-away timer, restarted only by a key, a face in view or a voice.
+    assert.equal(EnrolmentOverlay.IDLE_MS, 90000);
+    assert.match(overlay, /if \(reply\.code !== 'no-face'\) this\.touch\(\);/);
+    assert.match(overlay, /if \(reply\.code !== 'quiet'\) this\.touch\(\);/);
+    assert.match(overlay, /onEnrolmentExpired\?\.\(\(\) => this\.close\(\)\)/);
+    // A muted microphone is asked for, like the camera; a playing reply stops; a late open is undone.
+    assert.match(overlay, /if \(this\.renderer\?\.controls\?\.microphoneOn\?\.\(\)\) this\.showVoiceLive\(\); else this\.microphoneOff\(\);/);
+    assert.match(overlay, /void this\.renderer\?\.stopPlayback\?\.\(\);/);
+    assert.match(overlay, /if \(generation !== this\.generation\) \{ if \(borrowed && !this\.active\) this\.api\.windowAction\('restore'\)/);
+    assert.match(overlay, /Come within about a metre and a half of the camera/);
+    assert.doesNotMatch(overlay, /Sit where you normally would/);
+    // Main: reload or crash of the avatar window drops the session; local speech is only transcribed.
+    assert.match(main, /for \(const gone of \['did-navigate', 'render-process-gone', 'destroyed'\]\) win\.webContents\.on\(gone, \(\) => enrolment\.cancel\(\)\);/);
+    assert.match(main, /voice\.converse\(audio, \{ transcribeOnly: Boolean\(enrolment\.session\) \}\)/);
+    assert.match(fs.readFileSync('lib/local-voice.js', 'utf8'), /if \(transcribeOnly\) return \{ transcript: text, silent: true \};\n\s+const \[speakerObservation, memory\]/, 'no speaker analysis, memory, model turn, reply or history');
+});
+
+test('the walk-away timer closes the guide; a key press restarts it', async () => {
+    const overlay = new EnrolmentOverlay({}, { api: {}, flow });
+    let closed = 0; overlay.close = () => { closed++; overlay.state = null; };
+    const before = EnrolmentOverlay.IDLE_MS; EnrolmentOverlay.IDLE_MS = 60;
+    try {
+        overlay.state = run('both', 'start');
+        overlay.touch();
+        await new Promise(resolve => setTimeout(resolve, 40));
+        overlay.key({ key: 'ArrowRight', target: null, preventDefault() {}, stopPropagation() {} });
+        await new Promise(resolve => setTimeout(resolve, 40));
+        assert.equal(closed, 0, 'a key press is activity');
+        await new Promise(resolve => setTimeout(resolve, 60));
+        assert.equal(closed, 1);
+        overlay.state = { ...run('both', 'start', 'captured', 'captured'), step: 'saving' };
+        overlay.touch();
+        await new Promise(resolve => setTimeout(resolve, 90));
+        assert.equal(closed, 1, 'never in the middle of a save');
+        overlay.state = null; clearTimeout(overlay.idleTimer);
+    } finally { EnrolmentOverlay.IDLE_MS = before; }
 });

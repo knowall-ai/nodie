@@ -8,12 +8,25 @@
  * While the guide is open the conversation is paused: Nodie's replies are dropped (renderer.js
  * and local-voice-session.js ask `active`) and, on the name step, the microphone transcript is
  * read here as the answer to "What should I call you?".
+ *
+ * Left alone, the guide closes itself: 90 seconds with no key press, no face in view and no
+ * speech heard discards everything and gives the screen back (the main process has its own timer).
  */
 class EnrolmentOverlay {
     constructor(renderer, { api = window.nodie, flow = window.NodieEnrolmentFlow } = {}) {
         Object.assign(this, { renderer, api, flow });
         this.state = null; this.generation = 0;
         this.onKey = event => this.key(event);
+    }
+    /** Someone is here (a key, a face in view, speech): restart the 90-second walk-away clock. */
+    touch() {
+        clearTimeout(this.idleTimer);
+        if (!this.active) return;
+        this.idleTimer = setTimeout(() => {
+            // A save in flight finishes first; the done screen has its own, shorter timer.
+            if (this.state?.step === 'saving') this.touch(); else this.close();
+        }, EnrolmentOverlay.IDLE_MS);
+        this.idleTimer?.unref?.(); // Node (tests) only: never hold the process open
     }
     get active() { return Boolean(this.state); }
     get available() { return typeof this.api?.enrolBegin === 'function'; }
@@ -50,7 +63,7 @@ class EnrolmentOverlay {
         const generation = ++this.generation;
         this.state = this.flow.create(mode); this.session = null; this.saved = false;
         this.returnFocus = document.activeElement;
-        this.root = this.el('div', { id: 'enrolment', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Learn a face and voice' });
+        this.root = this.el('div', { id: 'enrolment', tabindex: '-1', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Learn a face and voice' });
         this.trailNode = this.el('ol', { class: 'enrol-trail' });
         this.stage = this.el('div', { class: 'enrol-stage' });
         this.hints = this.el('p', { class: 'enrol-hints' });
@@ -62,14 +75,27 @@ class EnrolmentOverlay {
         document.addEventListener('keydown', this.onKey, true);
         document.body.classList.add('enrolling');
         this.stopWindowWatch = this.api.onWindowMode?.(mode => { if (this.forcedFullscreen && this.active && !mode.fullscreen && !mode.tv) { this.forcedFullscreen = false; this.close(); } });
+        this.stopExpiry = this.api.onEnrolmentExpired?.(() => this.close());
+        // Nodie stops talking: a reply must not carry on over the consent screen.
+        try {
+            void this.renderer?.stopPlayback?.();
+            const local = this.renderer?.localVoice;
+            // Local voice mode: end the reply as if it had finished, so listening resumes.
+            if (local?.player) { local.releasePlayback(); local.state = 'idle'; local.status(''); local.resumeListening(); }
+        } catch { /* nothing was playing */ }
         this.render();
         // The floating avatar is far too small for the guide: borrow the screen, then give it back.
         if (!document.body.classList.contains('fullscreen') && this.api.windowAction) {
-            try { await this.api.windowAction('fullscreen'); this.forcedFullscreen = true; } catch { /* stay as we are */ }
+            let borrowed = false;
+            try { await this.api.windowAction('fullscreen'); borrowed = true; } catch { /* stay as we are */ }
+            // Back was pressed while the window was growing: close() has run, so undo the borrow here.
+            if (generation !== this.generation) { if (borrowed && !this.active) this.api.windowAction('restore').catch(() => {}); return false; }
+            this.forcedFullscreen = borrowed;
         }
         try {
             const session = await this.api.enrolBegin(mode);
-            if (generation !== this.generation) return false;
+            // Closed while this was in flight: close()'s cancel ran first, so drop the session it missed.
+            if (generation !== this.generation) { if (!this.active) this.api.enrolCancel?.().catch(() => {}); return false; }
             this.session = session; this.render();
         } catch {
             if (generation !== this.generation) return false;
@@ -80,7 +106,8 @@ class EnrolmentOverlay {
     close() {
         if (!this.active) return;
         const finished = this.saved;
-        ++this.generation; this.leaveStep(); clearTimeout(this.closeTimer);
+        ++this.generation; this.leaveStep(); clearTimeout(this.closeTimer); clearTimeout(this.idleTimer);
+        this.stopExpiry?.(); this.stopExpiry = null;
         this.stopPrivateCamera();
         this.state = null; this.session = null;
         document.removeEventListener('keydown', this.onKey, true);
@@ -116,6 +143,7 @@ class EnrolmentOverlay {
     stopPrivateCamera() { this.privateCamera?.getTracks().forEach(track => track.stop()); this.privateCamera = null; }
     key(event) {
         if (!this.active || event.ctrlKey || event.altKey || event.metaKey) return;
+        this.touch();
         const typing = event.target?.matches?.('input');
         if (event.key === 'Escape' || event.key === 'BrowserBack') {
             event.preventDefault(); event.stopPropagation();
@@ -133,12 +161,17 @@ class EnrolmentOverlay {
             this.typed.focus();
         }
     }
-    focusFirst() { (this.stage.querySelector('.enrol-primary') || this.stage.querySelector('button'))?.focus({ preventScroll: true }); }
+    /**
+     * Focus the step's safe choice. A step with none (looking, listening) focuses the guide itself,
+     * so a reflex OK does nothing and Stop takes a deliberate arrow press first.
+     */
+    focusFirst() { (this.stage.querySelector('.enrol-primary') || (this.capturing ? this.root : this.stage.querySelector('button:not([hidden])')) || this.root).focus({ preventScroll: true }); }
 
     // ---- rendering ----------------------------------------------------------------------
     render() {
         const { step } = this.state, order = this.flow.trail(this.state);
-        const index = Math.max(0, order.findIndex(([id]) => id === (step === 'confirm' || step === 'saving' || step === 'done' ? 'name' : step)));
+        const index = Math.max(0, order.findIndex(([id]) => id === (['confirm', 'replace', 'saving', 'done'].includes(step) ? 'name' : step)));
+        this.capturing = false; this.touch();
         this.root.dataset.step = step;
         this.trailNode.replaceChildren(...order.map(([id, label], i) => this.el('li', { class: step === 'done' || i < index ? 'done' : i === index ? 'current' : '', 'aria-current': i === index && step !== 'done' ? 'step' : null }, this.el('span', { class: 'enrol-trail-dot', text: step === 'done' || i < index ? '✓' : String(i + 1) }), label)));
         this.hints.replaceChildren(...(step === 'saving' ? [] : [this.el('span', { class: 'enrol-key', text: 'OK' }), 'Choose', this.el('span', { class: 'enrol-key', text: '◀ ▶' }), 'Move', this.el('span', { class: 'enrol-key', text: 'Back' }), step === 'done' ? 'Close' : 'Stop — nothing is saved']));
@@ -150,7 +183,7 @@ class EnrolmentOverlay {
     actions(...buttons) { return this.el('div', { class: 'enrol-actions' }, ...buttons); }
     /** A plain message with a way on (skip, when something else can still be learned) and a way out. */
     problem(message, extra = []) {
-        this.leaveStep();
+        this.leaveStep(); this.capturing = false;
         const skippable = this.session && this.flow.canSkip(this.state), kind = this.state.step;
         this.stage.replaceChildren();
         this.layout(this.el('div', { class: 'enrol-disc enrol-disc-off' }, this.svg(EnrolmentOverlay.ICONS.alert, 'enrol-glyph')),
@@ -220,9 +253,9 @@ class EnrolmentOverlay {
         this.count = this.el('p', { class: 'enrol-count', text: `0 of ${target}` });
         this.disc = this.el('div', { class: 'enrol-disc enrol-disc-camera' }, this.video, this.ring(target));
         this.layout(this.disc, this.el('h1', { text: 'Let me see your face' }), this.guidance, this.count,
-            this.el('p', { class: 'enrol-small', text: 'Sit where you normally would, with your face inside the circle. I only keep numbers, never the picture.' }),
+            this.el('p', { class: 'enrol-small', text: 'Come within about a metre and a half of the camera, with your face inside the circle. I only keep numbers, never the picture.' }),
             this.actions(this.button('Stop', () => this.go('back'))));
-        this.setRing(0);
+        this.setRing(0); this.capturing = true;
         this.startFace(stream);
     }
     startFace(stream) {
@@ -252,6 +285,8 @@ class EnrolmentOverlay {
         if (reply.state === 'unavailable') return this.problem('Face learning isn’t set up on this computer yet. The installation guide explains how to add it.');
         // A reply still in flight when the step finished must not finish it twice.
         if (reply.state !== 'ready' || this.disc.dataset.state === 'done') return;
+        // An empty room is not activity; a face in view is.
+        if (reply.code !== 'no-face') this.touch();
         this.setRing(reply.captured);
         this.count.textContent = `${reply.captured} of ${reply.target}`;
         this.guidance.textContent = this.flow.faceGuidance(reply);
@@ -268,6 +303,18 @@ class EnrolmentOverlay {
 
     // ---- voice --------------------------------------------------------------------------
     showVoice() {
+        // A muted microphone is opened only on request, like the camera.
+        if (this.renderer?.controls?.microphoneOn?.()) this.showVoiceLive(); else this.microphoneOff();
+    }
+    microphoneOff() {
+        this.stage.replaceChildren();
+        this.layout(this.el('div', { class: 'enrol-disc enrol-disc-off' }, this.svg(EnrolmentOverlay.ICONS.micOff, 'enrol-glyph')),
+            this.el('h1', { text: 'The microphone is off' }),
+            this.el('p', { class: 'enrol-lead', text: 'I need the microphone for a moment to learn your voice. It switches off again when this step is finished.' }),
+            this.actions(this.button('Turn the microphone on', () => { this.stage.replaceChildren(); this.showVoiceLive(); this.focusFirst(); }, true), this.flow.canSkip(this.state) ? this.button('Skip my voice', () => this.skip('voice')) : null, this.button('Stop', () => this.go('back'))));
+        this.focusFirst();
+    }
+    showVoiceLive() {
         const target = this.session.voiceTarget;
         this.guidance = this.el('p', { class: 'enrol-guidance', role: 'status', 'aria-live': 'polite', text: this.flow.voiceGuidance(null) });
         this.count = this.el('p', { class: 'enrol-count', text: `0 of ${target}` });
@@ -275,7 +322,7 @@ class EnrolmentOverlay {
         this.disc = this.el('div', { class: 'enrol-disc enrol-disc-voice' }, this.el('span', { class: 'enrol-level', 'aria-hidden': 'true' }), this.el('span', { class: 'enrol-level enrol-level-outer', 'aria-hidden': 'true' }), this.svg(EnrolmentOverlay.ICONS.mic, 'enrol-glyph'), this.ring(target));
         this.layout(this.disc, this.el('h1', { text: 'Now read this aloud' }), this.phrases, this.guidance, this.count,
             this.actions(this.button('Stop', () => this.go('back'))));
-        this.setRing(0); this.setPhrase(0);
+        this.setRing(0); this.setPhrase(0); this.capturing = true;
         void this.startVoice();
     }
     setPhrase(index) { [...this.phrases.children].forEach((li, i) => { li.classList.toggle('current', i === index); li.classList.toggle('read', i < index); }); }
@@ -322,6 +369,8 @@ class EnrolmentOverlay {
             if (generation !== this.generation || this.state?.step !== 'voice') return;
             if (reply.state === 'unavailable') return this.problem('Voice learning isn’t running on this computer. The installation guide explains how to start it.');
             if (reply.state !== 'ready' || this.disc.dataset.state === 'done') return;
+            // Silence is not activity; a voice is.
+            if (reply.code !== 'quiet') this.touch();
             this.setRing(reply.captured); this.setPhrase(Math.min(reply.captured, this.flow.PHRASES.length - 1));
             this.count.textContent = `${reply.captured} of ${reply.target}`;
             this.guidance.textContent = this.flow.voiceGuidance(reply);
@@ -349,24 +398,38 @@ class EnrolmentOverlay {
             if (generation !== this.generation || this.state?.step !== 'name') return;
             this.knownNames = names;
             const hadFocus = this.stage.contains(document.activeElement) && !this.typed.contains(document.activeElement);
-            this.chips.replaceChildren(...names.map(name => this.button(name === match ? `I’m ${name}` : name, () => this.go('name', name), name === match)));
+            this.chips.replaceChildren(...names.map(name => this.button(name === match ? `I’m ${name}` : name, () => this.choose(name), name === match)));
             if (match) this.nameNote.textContent = `You look or sound like ${match} to me. Choose a name, or ${micOn ? 'say' : 'type'} a different one.`;
             else if (names.length) this.nameNote.textContent = micOn ? 'Just your name is enough, like “Ben”. Or choose below.' : 'The microphone is off, so pick a name below or type it.';
             // Nothing to say it with and nobody to pick: go straight to typing.
             else if (!micOn) this.showTyping();
-            if (hadFocus && names.length) this.chips.querySelector('button').focus({ preventScroll: true });
+            // Only a name these samples match is ever focused for you: OK must never pick someone else's.
+            if (hadFocus && match) this.chips.querySelector('.enrol-primary')?.focus({ preventScroll: true });
         }).catch(() => { if (generation === this.generation && this.state?.step === 'name' && !micOn) this.showTyping(); });
     }
     showTyping() { this.typed.hidden = this.typeHint.hidden = false; this.typeButton.hidden = true; if (!this.chips.childElementCount && !this.heardText) this.heard.textContent = 'Type your name'; this.typed.focus(); }
     submitTyped() {
         const name = this.typed?.value.trim();
-        if (this.flow.nameOK(name)) this.go('name', name);
+        if (this.flow.nameOK(name)) void this.choose(name);
         else if (this.heard) this.heard.textContent = 'Type a name first';
+    }
+    /** A name was given: ask main whether it is already someone, and whether these samples resemble them. */
+    async choose(name) {
+        if (this.choosing || this.state?.step !== 'name') return;
+        const generation = this.generation;
+        this.choosing = true;
+        try {
+            const found = await this.api.enrolCheck(this.session.token, name);
+            if (generation === this.generation && this.state?.step === 'name') this.go('name', { name: found.name, known: found.known, mismatch: found.mismatch });
+        } catch {
+            if (generation === this.generation && this.state?.step === 'name') this.heard.textContent = 'I can’t use that name. Try another';
+        } finally { this.choosing = false; }
     }
     /** Microphone transcript while the guide is open (Unmute events); only the name step listens. */
     voiceEvent(data) {
         if (this.state?.step !== 'name') { this.heardText = ''; return; }
         if (data.type === 'conversation.item.input_audio_transcription.delta' && typeof data.delta === 'string') {
+            this.touch();
             this.heardText = ((this.heardText || '') + ' ' + data.delta).trim().slice(-200);
             this.heard.textContent = `“${this.heardText}”`;
         } else if (data.type === 'conversation.item.input_audio_transcription.completed') this.hear(data.transcript || this.heardText);
@@ -377,26 +440,39 @@ class EnrolmentOverlay {
         if (this.state?.step !== 'name') return;
         this.heardText = '';
         const name = this.flow.nameFromSpeech(text);
-        if (name) this.go('name', name);
+        this.touch();
+        if (name) void this.choose(name);
         else this.heard.textContent = 'I didn’t catch a name. Say just your name';
     }
 
     showConfirm() {
-        const { name, got, error } = this.state, known = (this.knownNames || []).some(n => n.toLocaleLowerCase() === name.toLocaleLowerCase());
+        const { name, got, error, known } = this.state;
         const learned = [got.face ? 'face' : null, got.voice ? 'voice' : null].filter(Boolean).join(' and ');
         this.layout(this.el('div', { class: 'enrol-disc enrol-disc-name' }, this.el('span', { class: 'enrol-initial', text: [...name][0].toLocaleUpperCase() }), this.ring(1)),
             this.el('h1', {}, 'Shall I call you ', this.el('em', { text: name }), '?'),
-            this.el('p', { class: 'enrol-lead', text: known ? `I already know ${name}. This adds your ${learned} to what I know about ${name}.` : `I’ll remember your ${learned} as ${name}.` }),
+            this.el('p', { class: 'enrol-lead', text: known ? `I already know ${name}, and this matches. I’ll add your ${learned} to what I have for ${name}; nothing is replaced.` : `I’ll remember your ${learned} as ${name}.` }),
             error ? this.el('p', { class: 'enrol-error', role: 'alert', text: error }) : null,
             this.actions(this.button('Yes, save', () => this.save(), true), this.button('Change the name', () => this.go('rename')), this.button('Stop', () => this.go('back'))));
         this.setRing(1);
     }
+    /** The name belongs to someone these samples do not resemble. The safe answer has the focus. */
+    showReplace() {
+        const { name, mismatch, error } = this.state, what = mismatch.join(' and ');
+        const verb = mismatch.length === 2 ? 'look or sound' : mismatch[0] === 'face' ? 'look' : 'sound';
+        this.layout(this.el('div', { class: 'enrol-disc enrol-disc-off' }, this.svg(EnrolmentOverlay.ICONS.alert, 'enrol-glyph')),
+            this.el('h1', {}, 'That doesn’t ', verb, ' like the ', this.el('em', { text: name }), ' I know'),
+            this.el('p', { class: 'enrol-lead', text: `If you are someone else, choose a different name. Replacing throws away the ${what} I have for ${name} and keeps yours instead.` }),
+            error ? this.el('p', { class: 'enrol-error', role: 'alert', text: error }) : null,
+            this.actions(this.button('Change the name', () => this.go('rename'), true), this.button(`Replace ${name}’s ${what}`, () => this.save()), this.button('Stop', () => this.go('back'))));
+    }
     async save() {
         const { name } = this.state, token = this.session.token, generation = this.generation;
         this.go('save');
+        const replace = this.state?.replace === true;
         try {
-            const result = await this.api.enrolCommit(token, name);
+            const result = await this.api.enrolCommit(token, name, replace);
             if (generation !== this.generation) return;
+            if (result.status === 'mismatch') return this.go('mismatch', result);
             this.saved = true; this.go('saved', result);
         } catch (error) {
             if (generation === this.generation) this.go('failed', String(error?.message || '').replace(/^.*?Error: /, '') || 'That could not be saved.');
@@ -431,11 +507,13 @@ EnrolmentOverlay.ICONS = {
     numbers: '<svg viewBox="0 0 24 24"><path d="M9 4L7 20M17 4l-2 16M4 9h17M3 15h17"/></svg>',
     home: '<svg viewBox="0 0 24 24"><path d="M4 11l8-7 8 7v8a1 1 0 0 1-1 1h-4v-6h-6v6H5a1 1 0 0 1-1-1v-8z"/></svg>',
     undo: '<svg viewBox="0 0 24 24"><path d="M9 7L4 12l5 5"/><path d="M4 12h10a5 5 0 0 1 0 10h-2"/></svg>',
+    micOff: '<svg viewBox="0 0 24 24"><path d="M3 3l18 18M9 9v2a3 3 0 0 0 5 2.2M15 9.500V6a3 3 0 0 0-5.800-1"/><path d="M5.500 11a6.500 6.500 0 0 0 10.500 5M18.500 11c0 .8-.1 1.500-.4 2.200M12 17.500V21"/></svg>',
     mic: '<svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg>',
     person: '<svg viewBox="0 0 24 24"><circle cx="12" cy="8.5" r="4"/><path d="M4.5 20.5c1-4 4-6 7.5-6s6.500 2 7.500 6"/></svg>',
     cameraOff: '<svg viewBox="0 0 24 24"><path d="M3 3l18 18M10 6h4l1.500 2H19a2 2 0 0 1 2 2v8M17 19H5a2 2 0 0 1-2-2V10a2 2 0 0 1 2-2h1"/><path d="M9.500 12.500a3 3 0 0 0 4 4"/></svg>',
     alert: '<svg viewBox="0 0 24 24"><path d="M12 4l9 16H3L12 4z"/><path d="M12 10v4.500M12 17.500v.01"/></svg>'
 };
+EnrolmentOverlay.IDLE_MS = 90000;
 if (typeof window !== 'undefined') {
     window.EnrolmentOverlay = EnrolmentOverlay;
     window.addEventListener('DOMContentLoaded', () => {

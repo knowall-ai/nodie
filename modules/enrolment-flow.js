@@ -3,8 +3,10 @@
  * spoken name. Pure functions with no DOM, so the flow is unit-tested in Node and reused by
  * modules/enrolment-overlay.js.
  *
- * consent → face → voice → name → confirm → saving → done. Back at any step closes the guide and
- * the caller discards whatever was captured (nothing is saved before `saved`).
+ * consent → face → voice → name → confirm → saving → done. A name that belongs to someone the
+ * new samples do not resemble goes to `replace` instead of `confirm`: an explicit question whose
+ * safe answer is to change the name. Back at any step closes the guide and the caller discards
+ * whatever was captured (nothing is saved before `saved`).
  */
 (function (root, factory) {
     const api = factory();
@@ -16,7 +18,7 @@
 
     function create(mode) {
         if (!MODES.includes(mode)) throw new Error('Invalid enrolment mode');
-        return { step: 'consent', want: { face: mode !== 'voice', voice: mode !== 'face' }, got: { face: false, voice: false }, name: null, result: null, error: null };
+        return { step: 'consent', want: { face: mode !== 'voice', voice: mode !== 'face' }, got: { face: false, voice: false }, name: null, known: false, mismatch: [], replace: false, result: null, error: null };
     }
     const afterCapture = s => s.want.voice && !s.got.voice && s.step !== 'voice' ? 'voice' : 'name';
 
@@ -41,17 +43,28 @@
             s.want[state.step] = false;
             return { ...s, step: afterCapture(state) };
         }
-        case 'name':
-            if (state.step !== 'name' || !nameOK(detail)) return state;
-            return { ...s, step: 'confirm', name: detail.trim() };
+        case 'name': {
+            // detail: the name, or { name, known, mismatch } from the main process's check.
+            const info = typeof detail === 'string' ? { name: detail } : detail || {};
+            if (state.step !== 'name' || !nameOK(info.name)) return state;
+            const mismatch = (Array.isArray(info.mismatch) ? info.mismatch : []).filter(kind => kind === 'face' || kind === 'voice');
+            return { ...s, step: mismatch.length ? 'replace' : 'confirm', name: info.name.trim(), known: Boolean(info.known) || mismatch.length > 0, mismatch, replace: false };
+        }
         case 'rename':
-            return state.step === 'confirm' ? { ...s, step: 'name', name: null } : state;
+            return state.step === 'confirm' || state.step === 'replace' ? { ...s, step: 'name', name: null, known: false, mismatch: [], replace: false } : state;
         case 'save':
-            return state.step === 'confirm' ? { ...s, step: 'saving' } : state;
+            // Only the replace screen can ask for someone's saved face or voice to be replaced.
+            return state.step === 'confirm' || state.step === 'replace' ? { ...s, step: 'saving', replace: state.step === 'replace' } : state;
         case 'saved':
             return state.step === 'saving' ? { ...s, step: 'done', result: detail } : state;
+        case 'mismatch': {
+            // The save found the mismatch itself (the stores changed since the check).
+            if (state.step !== 'saving') return state;
+            const mismatch = (Array.isArray(detail?.mismatch) ? detail.mismatch : []).filter(kind => kind === 'face' || kind === 'voice');
+            return mismatch.length ? { ...s, step: 'replace', name: nameOK(detail.name) ? detail.name.trim() : state.name, known: true, mismatch, replace: false } : state;
+        }
         case 'failed':
-            return state.step === 'saving' ? { ...s, step: 'confirm', error: String(detail || 'That could not be saved.') } : state;
+            return state.step === 'saving' ? { ...s, step: state.replace ? 'replace' : 'confirm', replace: false, error: String(detail || 'That could not be saved.') } : state;
         default:
             return state;
         }

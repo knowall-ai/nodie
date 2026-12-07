@@ -171,7 +171,8 @@ function start() {
     });
     handle('now-playing', () => require('./lib/now-playing').readNowPlaying());
     handle('voice-turn', async audio => {
-        try { return await voice.converse(audio); }
+        // While the enrolment guide is open, speech is only read as a name: no model turn, no history.
+        try { return await voice.converse(audio, { transcribeOnly: Boolean(enrolment.session) }); }
         catch (error) { return { failure: require('./lib/voice-error').publicError(error) }; }
     });
     handle('transcript-session', async () => ({ epoch: (await historyStore.load()).epoch }));
@@ -205,7 +206,9 @@ function start() {
         faceStore: faces.store, speakerStore: speakerRecognition.store, people, memoryOptions, serial: identityChange, record: event => recorder.record(event),
         analyseFace: (image, signal) => (enrolWorker ||= new (require('./lib/face-worker').FaceWorker)()).analyse(image, signal),
         closeFace: () => { enrolWorker?.close(); enrolWorker = null; },
-        diarize: (audio, signal) => speakerRecognition.diarize(audio, signal)
+        diarize: (audio, signal) => speakerRecognition.diarize(audio, signal),
+        // Timed out in main: tell the guide so it closes its camera and microphone too.
+        onExpire: () => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('enrolment-expired'); }
     });
     handleAvatar('enrol-begin', mode => enrolment.begin(mode));
     handleAvatar('enrol-consent', token => enrolment.consent(token));
@@ -213,7 +216,8 @@ function start() {
     handleAvatar('enrol-voice-clip', (token, audio) => enrolment.voiceClip(token, audio));
     handleAvatar('enrol-skip', (token, kind) => enrolment.skip(token, kind));
     handleAvatar('enrol-suggest', token => enrolment.suggest(token));
-    handleAvatar('enrol-commit', (token, name) => enrolment.commit(token, name));
+    handleAvatar('enrol-check', (token, name) => enrolment.check(token, name));
+    handleAvatar('enrol-commit', (token, name, replace) => enrolment.commit(token, name, replace === true));
     handleAvatar('enrol-link-memory', token => enrolment.linkMemory(token));
     handleAvatar('enrol-cancel', () => enrolment.cancel());
     app.on('before-quit', () => enrolment.cancel());
@@ -307,6 +311,8 @@ function start() {
         const input = require('./lib/window-hit-test');
         pointerTracker = process.platform === 'linux' && process.env.DISPLAY ? input.nativeInputRegion(mainWindow, logger) : input.trackPointer(mainWindow, require('electron').screen, () => Boolean(dragTimer));
         const win = mainWindow;
+        // A reload or crash of the avatar window ends any guided enrolment: its samples are dropped.
+        for (const gone of ['did-navigate', 'render-process-gone', 'destroyed']) win.webContents.on(gone, () => enrolment.cancel());
         windowMode=require('./lib/window-controls').windowControls(win,pointerTracker,globalShortcut,{mode:launchMode,screen:require('electron').screen});
         const position = store.get('position');
         const { screen } = require('electron');
