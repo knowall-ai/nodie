@@ -603,7 +603,7 @@ function start() {
         const [f,v]=await Promise.all([faces.store.status(),speakerRecognition.store.status()]);
         return people.save({...choice,memory}, {faces:f.profiles,voices:v.profiles});
     }),true);
-    moneyGuard=require('./lib/money-guard').createMoneyGuard({people:()=>people,voices:()=>speakerRecognition.store,desktop:()=>launchMode==='compact',
+    moneyGuard=require('./lib/money-guard').createMoneyGuard({registries:()=>require('./lib/person-link-registries').retainedRegistries(memoryLinksDir,legacyLinksFile,people),voices:()=>speakerRecognition.store,desktop:()=>launchMode==='compact',
         log:(code,fields)=>logger.write('warn',`people.${code}`,fields)});
     handle('person-remove',id=>identityChange(()=>people.remove(id)),true);
     // "Can hear money" (lightning amounts by voice): desktop only. The TV is a shared screen, so a guest

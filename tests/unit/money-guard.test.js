@@ -30,7 +30,8 @@ async function setup(t, { desktop = false } = {}) {
     const alex = await people.save({ id: null, name: 'Alex', faceId: null, voiceId: other.id, memory: null }, await profiles());
     await people.setMoney(sam.id, true);
     const state = { desktop, logged: [] };
-    const guard = createMoneyGuard({ people: () => people, voices: () => voices, desktop: () => state.desktop, log: (code, fields) => state.logged.push([code, fields]) });
+    const { retainedRegistries } = require('../../lib/person-link-registries');
+    const guard = createMoneyGuard({ registries: () => retainedRegistries(path.join(dir, 'links'), path.join(dir, 'legacy.json'), people), voices: () => voices, desktop: () => state.desktop, log: (code, fields) => state.logged.push([code, fields]) });
     let queue = Promise.resolve();
     const identityChange = operation => { const result = queue.then(() => guard(operation)); queue = result.catch(() => {}); return result; };
     const samNow = async () => (await people.read()).people.find(p => p.id === sam.id);
@@ -127,6 +128,19 @@ test('a failed change still revokes, and an unreadable "before" fails closed', a
     again.voices.voiceDigests = async () => { if (calls++ === 0) throw Error('unreadable'); return digests(); };
     await again.identityChange(async () => {});
     await revoked(again, 'unreadable before');
+});
+
+test('every retained person registry is checked: an older memory connection\'s money person is revoked too', async t => {
+    const rig = await setup(t);
+    // A registry from another memory connection, linking the same voice profile, with money on.
+    fs.mkdirSync(path.join(rig.dir, 'links'));
+    const other = new PersonRegistry(path.join(rig.dir, 'links', 'ab'.repeat(32) + '.json'));
+    const sam = await other.save({ id: null, name: 'Sam', faceId: null, voiceId: rig.owner.id, memory: null }, await rig.profiles());
+    await other.setMoney(sam.id, true);
+    await rig.identityChange(async () => { await rig.people.unlink('voices', rig.guest.id); return rig.voices.merge(rig.guest.id, rig.owner.id); });
+    const kept = (await other.read()).people[0];
+    assert.equal(kept.money, undefined); assert.equal(kept.moneyRevoked, true);
+    assert.deepEqual(rig.state.logged, [['money-revoked', { count: 2 }]]);
 });
 
 test('turning it back on (desktop) clears the note; People shows the note until then', async t => {
