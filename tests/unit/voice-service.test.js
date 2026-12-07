@@ -945,3 +945,61 @@ test('main wires the recall check through the same guard and states which servic
     assert.match(source, /recallCheck: async \(\) => \{[\s\S]*?voice\.memoryCredentials\(\)[\s\S]*?endpointRefusal\(credentials\.NEO4J_URI\)/);
     assert.doesNotMatch(source, /Audio and transcripts go only to services/);
 });
+
+// ---- no-speech only when the line was really quiet (Fable review of #135) ------------------------
+/** PCM sections: [seconds, amplitude] or [seconds, amplitude, onMs, offMs] for bursts; as 1 s audio frames. */
+function pcm(...sections) {
+    const parts = [];
+    for (const [seconds, amplitude, on, off] of sections) {
+        const count = Math.round(16000 * seconds), buf = Buffer.alloc(count * 2);
+        for (let i = 0; i < count; i++) {
+            const ms = i / 16;
+            const live = !on || ms % (on + off) < on;
+            buf.writeInt16LE(live ? Math.round(Math.sin(i / 8) * amplitude) : 0, i * 2);
+        }
+        parts.push(buf);
+    }
+    const all = Buffer.concat(parts), frames = [];
+    for (let at = 0; at < all.length; at += 32000) frames.push(encodeFrame(KIND.audio, all.subarray(at, at + 32000)));
+    return frames;
+}
+const seconds = wav => Buffer.from(wav).readUInt32LE(40) / 32000;
+
+test('no-speech: soft continuous speech (about -39 dBFS) is not cut off at 4 s; it is transcribed once quiet', async () => {
+    const s = await service();
+    try {
+        // Amplitude 500 sine: RMS about 0.0108, below the endpointer's 0.012 voiced threshold. No end is sent.
+        const r = await client(s.file, [header('transcribe'), ...pcm([6, 500], [1.5, 0])]);
+        assert.equal(r.final.type, 'result');
+        assert.ok(r.statuses.some(m => m.state === 'endpoint'));
+        assert.ok(seconds(s.calls.transcribe[0].wav) >= 6.9, 'all of the soft speech was transcribed');
+    } finally { await s.svc.close(); }
+});
+
+test('no-speech: bursty speech (200 ms on, 60 ms gaps) counts as speech', async () => {
+    const s = await service();
+    try {
+        const r = await client(s.file, [header('transcribe'), ...pcm([6, 4000, 200, 60], [1.5, 0])]);
+        assert.equal(r.final.type, 'result');
+        assert.ok(seconds(s.calls.transcribe[0].wav) >= 6.9);
+    } finally { await s.svc.close(); }
+    // The endpointer itself: a 250 ms run tolerates gaps up to gapMs.
+    const { EndOfSpeech } = require('../../modules/end-of-speech');
+    const run = gapMs => { const vad = new EndOfSpeech(0, { gapMs }); for (let t = 20; t <= 1000; t += 20) vad.observe((t % 260) < 200 ? 0.05 : 0, t); return vad.heardSpeech; };
+    assert.equal(run(100), true); assert.equal(run(0), false, 'the window keeps its old behaviour by default');
+});
+
+test('no-speech: speech starting at 3.9 s is kept; silence or a 200 ms blip still ends at 4 s', async () => {
+    const s = await service();
+    try {
+        const late = await client(s.file, [header('transcribe'), ...pcm([3.9, 0], [1.2, 4000], [1.5, 0])]);
+        assert.equal(late.final.type, 'result');
+        assert.ok(seconds(s.calls.transcribe[0].wav) >= 5);
+        s.calls.transcribe.length = 0;
+        const quiet = await client(s.file, [header('ask'), ...pcm([6, 0])]);
+        assert.equal(quiet.final.code, 'no-speech');
+        const blip = await client(s.file, [header('ask'), ...pcm([0.2, 4000], [6, 0])]);
+        assert.equal(blip.final.code, 'no-speech');
+        assert.equal(s.calls.transcribe.length, 0);
+    } finally { await s.svc.close(); }
+});
