@@ -101,7 +101,7 @@ Turn on _Recognise people_ (Settings → People), or let the guided set-up do it
 
 The guide is the supported way to teach Nod.ie who someone is. It runs full screen over the avatar and is driven by the remote alone (arrows, OK, Back).
 
-Start it with *Set up face and voice*, the first button in Settings > People (*Add their face* or *Add their voice* on a person does one half), or say "Nodie, learn my face and voice", "Nodie, get to know me" or "Nodie, learn who I am" (face and voice), "Nodie, learn my face" or "Nodie, learn my voice". The spoken form needs direct address in the real microphone transcript, like the other spoken controls; Nod.ie's own speech, quotations and questions about the phrase never start it.
+Start it with *Set up face and voice*, the first button in Settings > People (*Add their face* or *Add their voice* on a person does one half; *Redo face* or *Redo voice* learns a half again, see below), or say "Nodie, learn my face and voice", "Nodie, get to know me" or "Nodie, learn who I am" (face and voice), "Nodie, learn my face" or "Nodie, learn my voice". The spoken form needs direct address in the real microphone transcript, like the other spoken controls; Nod.ie's own speech, quotations and questions about the phrase never start it.
 
 image::enrolment-consent.png[The privacy screen: what is kept, where it stays and how to change your mind]
 
@@ -133,6 +133,16 @@ image::enrolment-replace.png[The name belongs to someone the samples do not rese
 image::enrolment-done.png[Finished: the ring closes and a tick is drawn]
 
 Saving creates or updates the face and voice profiles, switches the recognition that was used on, and links both to one person in Settings → _People_. When the confirmed name already belongs to one profile and the new samples match it (the live thresholds: 0.6 for a face, 0.8 for a voice), old and new samples are merged, keeping the most different ones within the four-face and eight-voice limits, and the stored spelling of the name is kept. When they do not match, nothing is saved: the guide says, for example, "That doesn't look like the Sam I know" with *Change the name* focused, and replaces Sam's saved face or voice only if *Replace Sam's face* is chosen. A profile with any other name is never changed, however similar it looks or sounds. Learning the face on one day and the voice on another, under the same confirmed name, joins them to the same person. If Settings already links that face and that voice to two different people, both links are left as they are and the finished screen says so. A Reverie memory with the same name is offered as a separate question and linked only on OK.
+
+=== Redo a person's face or voice
+
+To learn someone's face or voice afresh (new glasses, a beard, a cold that stuck, a poor first capture), choose the person in Settings → _People_ and then *Redo face* or *Redo voice*. These are the first entries in the person's menu, on the desktop and on the TV, so the remote reaches them with OK and the arrows; they appear only for a half that person already has (otherwise the menu offers *Add their face* / *Add their voice*).
+
+The guide opens for that one half and that one person: the privacy screen ("Learn Sam's face again?", saying that Back keeps the face she has now), then the same face step (four poses, the full-resolution camera view, the room's lights turned up when it is dark and `NODIE_ROOM` is set) or voice step as enrolment, under the same consent and presence rules: the camera and microphone are used only while Nod.ie is on screen, and only after *Yes, start*. There is no name step, because the person was chosen in Settings.
+
+When the capture finishes the new samples *replace* that person's old ones: a face profile keeps its id and name and holds only the new four samples; a voice profile's `vector` and `additionalVoices` in `speakers.json` hold only the new ones. If the person had more than one face (or voice) profile linked, the first is kept with the new samples and the others are removed and unlinked. Nothing is replaced before the capture has finished and been saved: Back, a timeout, Nod.ie leaving the screen or a failed save all keep the old samples, and a failed save ends on "Nothing was changed" with the reason. Success shows, for example, "Sam's voice updated". Redoing turns that recognition on, like enrolment. There is no "keep the old samples too" option: to add samples instead, use *Set up face and voice* with the same name, which merges samples that match.
+
+The app log records `enrolment.redo-started`, `enrolment.redo-saved` (with how many extra profiles were removed) and `enrolment.redo-failed`, each with only the kind (`face` or `voice`): never a name, an id or any samples. Main handles the save on the avatar-only `enrol-redo` channel (`Enrolment.redo()` in `lib/enrolment.js`, `redo()` in each store); Settings can only ask the avatar window to open the guide for a person (`enrol-open` with a person-link id).
 
 === Lighting and the room setting
 

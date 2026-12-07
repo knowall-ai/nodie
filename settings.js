@@ -580,6 +580,10 @@ function personActions(row, button) {
     // The guide asks for the name: the same name joins this person.
     if (!row.face) actions.push(['Add their face', () => api.openEnrolment('face').catch(error)]);
     if (!row.voice) actions.push(['Add their voice', () => api.openEnrolment('voice').catch(error)]);
+    // Learn a saved half again for this person only (no name step). The new samples replace the old
+    // only once the capture succeeds; Back in the guide keeps what was there. First in the menu.
+    const redo = [row.face ? ['Redo face', () => api.openEnrolment('face', row.id).catch(error)] : null, row.voice ? ['Redo voice', () => api.openEnrolment('voice', row.id).catch(error)] : null].filter(Boolean);
+    actions.unshift(...redo);
     for (const kind of ['face', 'voice']) if (!row[kind] && unmatched(kind).length) actions.push([`Choose their ${kind}…`, () => matchProfile(row, kind)]);
     actions.push(['Rename', () => rename(button, row.name, value => peopleChange(row.id, () => api.renamePerson(row.id, value), 'Renamed'))]);
     // Memory names stay off the TV: it is a shared screen.
