@@ -54,7 +54,7 @@ Local voice mode picks the file up on the next turn.
 cd unmute-service
 node prepare-home-assistant.cjs            # [config-path] [docker-hostname]
 python3 prepare-backend.py <unmute_root>   # adds the turn hook
-docker compose -f <ai-stack compose> -f compose.override.yml -f compose.home-assistant.yml up -d unmute-backend
+docker compose -f <ai-stack compose> -f compose.override.yml -f compose.home-assistant.yml up -d --force-recreate unmute-backend
 ----
 +
 Notes:

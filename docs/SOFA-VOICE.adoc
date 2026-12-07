@@ -2,7 +2,7 @@
 
 Nod.ie runs a small voice service so that Sofa Launcher can use her voice from its Home screen without opening her window. Pressing the mic button on Sofa's Home screen and saying "open Netflix" works even when Nod.ie is hidden. Sofa's on-screen keyboard uses the same service for dictation.
 
-* `ask`: Sofa streams the user's speech. Nod.ie transcribes it. A screen command (open, picture-in-picture, close picture-in-picture, home, search YouTube, Netflix or Prime, or watch history: "what was I watching?", "put the second one back on") runs through Sofa's own control socket, as for her other screen commands. Anything else is answered by her local voice pipeline, which can use weather, now playing, server health, Jellyfin and Home Assistant where they are configured. Nod.ie speaks the reply herself. Sofa shows only a listening ring and a caption.
+* `ask`: Sofa streams the user's speech. Nod.ie transcribes it. A screen command (open, picture-in-picture, close picture-in-picture, home, search YouTube, Netflix or Prime, or watch history: "what was I watching?", "put the second one back on") runs through Sofa's own control socket, as for her other screen commands (see the TV screen control chapter). Anything else is answered by her local voice pipeline, which can use weather, now playing, server health, Jellyfin and Home Assistant where they are configured. Nod.ie speaks the reply herself. Sofa shows only a listening ring and a caption.
 * `transcribe`: Sofa streams speech and gets the text back for its keyboard. There are no actions and no speech.
 * `ping`: checks that the service is up, whether it is busy and Nod.ie's presence.
 * `presence`: tells Nod.ie whether she is on screen (`away` or `here`), without spawning a `--presence` launch.
@@ -44,18 +44,18 @@ const audio = pcm => frame(0x41, pcm);
 
 One request per connection:
 
-. The client sends a header JSON frame: `{"v":1,"type":"ask"}`, `{"v":1,"type":"transcribe"}`, `{"v":1,"type":"ping"}` or `{"v":1,"type":"presence","value":"away"|"here"}`. `presence` takes only `value`. `ask` and `transcribe` may add `"format":"s16le","rate":16000,"channels":1`; other values, and any other field, are refused.
-. For `ask` and `transcribe`, the client streams audio frames, then sends `{"type":"end"}`. Sending `{"type":"cancel"}`, or simply closing the connection, cancels at any point, including while Nod.ie is thinking or speaking. Cancelling (or a timeout) stops whatever has not happened yet. It does not undo a Sofa command that was already sent: if the screen already changed, it stays changed. Cancelling also stops Nod.ie speaking.
+. The client sends a header JSON frame: `{"v":1,"type":"ask"}`, `{"v":1,"type":"transcribe"}`, `{"v":1,"type":"ping"}` or `{"v":1,"type":"presence","value":"away"|"here"}`. `presence` takes only `value`. `ask` and `transcribe` may add `"format":"s16le","rate":16000,"channels":1`. `ask` may add `"source":"push"|"wake"` (default `push`; see Push-to-talk and wake word). Other values, and any other field, are refused.
+. For `ask` and `transcribe`, the client streams audio frames, then sends `{"type":"end"}`. The server also ends listening by itself (endpointing): after speech followed by about 0.8 s of quiet, or after 15 s of listening, it sends a `status` with `state` `endpoint` and carries on as if `end` had arrived. An `end` or audio sent after that is ignored without error, so Sofa can keep its own end-of-speech logic or stop streaming when it sees `endpoint`. Sending `{"type":"cancel"}`, or simply closing the connection, cancels at any point, including while Nod.ie is thinking or speaking. Cancelling (or a timeout) stops whatever has not happened yet. It does not undo a Sofa command that was already sent: if the screen already changed, it stays changed. Cancelling also stops Nod.ie speaking.
 . The server sends `status` frames while it works, then exactly one `result` or `error` frame, and closes the connection. A client that keeps its side open is dropped about 1 s later.
 
 ==== Server messages
 
 [cols="1,3"]
 |===
-|`{"type":"status","state","level","caption"}` |About 30 times a second while a request is active, for Sofa's ring. `state` is `listening`, `thinking`, `speaking` or `idle`. `level` is loudness from 0 to 1: the mic while listening, Nod.ie's voice while speaking. `caption` is empty while listening, the transcript while thinking (`ask` only) and the reply while speaking. A final `idle` status comes just before the result or error.
+|`{"type":"status","state","level","caption"}` |About 30 times a second while a request is active, for Sofa's ring. `state` is `listening`, `endpoint` (sent once, when the server ends listening itself), `thinking`, `speaking` or `idle`. `level` is loudness from 0 to 1: the mic while listening, Nod.ie's voice while speaking. `caption` is empty while listening (unless partial captions are on: then the words so far, with `"partial":true`), the transcript while thinking (`ask` only) and the reply while speaking. A final `idle` status comes just before the result or error.
 |`{"type":"result","text","final":true}` |`transcribe` result.
 |`{"type":"result","transcript","reply","action"?,"spoken"}` |`ask` result, sent after Nod.ie has finished speaking. `action` is present when the screen was changed or a change was attempted, for example `{"kind":"sofa","action":"open","status":"done"}` or `{"kind":"sofa","action":"search","status":"confirm"}` (she asked first; see Follow-up presses). `action` is one of `open`, `pip`, `pip_close`, `home`, `search`, `recent` (she read out the watch history; `status` `ok`) or `resume` (put something back on; `status` `done`, `confirm`, `not-found`, `expired` and so on). Sofa has already received the real request on its control socket. `spoken` is false if her speech output failed; the reply text is still valid.
-|`{"type":"pong","v":1,"busy","presence"}` |`ping` result. `presence` is `away` or `here`. It never counts as the one active request.
+|`{"type":"pong","v":1,"busy","presence","caps"}` |`ping` result. `presence` is `away` or `here`. `caps` lists what this build supports: `ask`, `transcribe`, `presence`, `endpoint`, `wake`, and `partials` only when partial captions are switched on. It never counts as the one active request.
 |`{"type":"ok","presence"}` |`presence` result: the value now in force. It is the only frame sent; there are no status frames.
 |`{"type":"error","code","message"}` |`message` is a short line that Sofa may show. Codes are listed below.
 |===
@@ -67,14 +67,16 @@ One request per connection:
 |`busy` |Another request is active, or a local voice turn is in progress. Only one request runs at a time.
 |`in-conversation` |Nod.ie's own window is on screen with her microphone live. See below.
 |`invalid` |Bad header, unknown field, wrong audio format, malformed frame or an unexpected message.
-|`too-long` |More than 30 s of audio (960,000 bytes), or 40 s of listening before `end`.
-|`timeout` |No header within 2 s, more than 5 s between frames while listening, or processing over 20 s (`transcribe`) or 60 s (`ask`, including speech).
+|`too-long` |More than 30 s of audio (960,000 bytes). In practice the 15 s endpoint cap ends listening first.
+|`timeout` |No header within 2 s, more than 5 s between frames while listening, transcription over 20 s (`transcribe`), or listening plus thinking over 60 s (`ask`). Speaking has its own bound (see below) and never causes this error.
+|`not-addressed` |`source` `wake` and the transcript does not start with her name.
+|`ignored` |`source` `wake` and the audio gate judged it to be TV audio or a repeat (reserved until the audio gate lands; see #121).
 |`no-speech` |Less than 0.2 s of audio, or nothing was transcribed.
-|`unavailable` |The transcription service, or the model behind an answer, could not be reached.
+|`unavailable` |The transcription service, or the model behind an answer, could not be reached, or one of them is not on this machine or the home network (see Configuration).
 |`failed` |Anything else.
 |===
 
-=== Push-to-talk and direct address
+=== Push-to-talk and wake word
 
 Nod.ie normally acts on a screen command only when it starts with her name ("Nod.ie, open Netflix"). That is because her own microphone hears the whole room and the TV. Pressing Sofa's mic button is a deliberate push-to-talk act aimed at Nod.ie, and nothing reaches the service unless it is pressed. So for `ask`, her name is optional: "open Netflix" works, and so does "Nod.ie, open Netflix".
 
@@ -86,6 +88,17 @@ Every other guard still applies:
 * Broad verbs such as "watch" or "show me" act only when they name a real tile.
 * Watch history uses the same parsers and guards as her own conversations. Reading the household's watch history aloud normally needs her name so that TV dialogue never triggers it. From Sofa's mic, the button press stands in for the name, so "what was I watching?" is read out. Titles are untrusted labels; she speaks the cleaned list herself and the model never reads them.
 * When the model answers instead, its `sofa_screen` intent check gets a push-to-talk instruction that drops only the name requirement. Microphone and speaker controls are not offered for push-to-talk turns.
+
+All of this applies to `"source":"push"` (the default). `"source":"wake"` is for audio Sofa captured after its own wake-word detector fired, so nobody pressed anything:
+
+* The transcript must start with her name ("Nod.ie, open Netflix", "Hey Nod.ie, …"), or the request fails with `not-addressed` before any command or answer.
+* Screen commands and watch history go through the same name-required parser as her own room microphone, with every guard above.
+* The model's intent check gets no push-to-talk instruction, and microphone and speaker controls are never offered.
+* Wake audio is passed to an audio-gate hook before transcription. Today the hook is not connected; when the audio gate (#121: TV audio, repeats) lands it plugs in there and a rejected clip fails with `ignored`.
+
+=== Speaking
+
+An `ask` reply is spoken after the 60 s listening-and-thinking bound has stopped, under its own bound: 10 s plus the reply length at 12 characters a second, at most 120 s. A 240-character reply gets 30 s. If speech overruns, it is stopped and the result still arrives with `"spoken": false`. Cancelling or closing the connection still stops her at once.
 
 === When Nod.ie's window is open
 
@@ -134,6 +147,8 @@ The service uses the local voice pipeline's settings in both voice modes:
 * `LOCAL_STT_URL`, for example `http://127.0.0.1:8100`: an OpenAI-compatible `/v1/audio/transcriptions` service (faster-whisper/speaches). `LOCAL_STT_MODEL` is optional.
 * `OLLAMA_URL` and `LOCAL_LLM_MODEL` (falls back to `LLM_MODEL`): used for answers.
 * TTS: `LOCAL_TTS_URL` in local mode, `KYUTAI_TTS_URL` in Unmute mode.
+* Every one of these URLs must point at this machine or the home network: `127.0.0.0/8`, `::1`, `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `fd00::/8`, `localhost`, or a `*.local` or single-label hostname (such as `http://whisper:8100`) whose addresses are all in those ranges. Other hosts are refused with `unavailable` before any audio is sent; the log records only `voice-service.endpoint-refused` and a code (`remote-host`, `dns-failed`, `bad-url`, `not-configured`), never the URL. `transcribe` checks only the STT URL. `NODIE_ALLOW_REMOTE_AI=1` turns the check off.
+* `NODIE_VOICE_PARTIALS=1` turns on partial captions: about every 1.2 s while listening, the audio so far is transcribed again and sent as a `listening` status with `caption` and `"partial":true`. Off by default because it re-runs transcription on audio already heard (see Contract changes).
 
 Screen commands need only Sofa's control socket. If transcription is down, every request returns `unavailable`.
 
@@ -141,13 +156,23 @@ Screen commands need only Sofa's control socket. If transcription is down, every
 
 * Audio and transcripts stay in memory. They go only to the local speech and model services, and back to the client that sent the audio. Nothing is written to disk.
 * `ask` turns are not saved to Nod.ie's conversation history. The two-minute follow-up context above lives only in memory.
-* Logs record only event names, codes and durations (`voice-service.request` with `stage`, `status` and `durationMs`).
+* Logs record only event names, codes and durations (`voice-service.request` with `stage`, `status` and `durationMs`; `voice-service.partial` with `durationMs`; `voice-service.endpoint-refused` with `code`).
 * The transcript and reply of an `ask` are sent to Nod.ie's on-screen debug stream. Like her own conversations, they are shown only when Debug is switched on and are never stored. Dictation (`transcribe`) is never sent there.
 * Voice matching (speaker recognition) is not run on Sofa audio.
 
 === Not in this release
 
-* Wake word ("Hey Nod.ie", openWakeWord) is out of scope. The service is push-to-talk only. A wake word would need its own always-on, on-device listener, and its own decision about which guards replace the push-to-talk act.
-* Partial transcripts during `transcribe`. Only the final text is returned. A `{"type":"partial","text"}` frame can be added later without breaking clients that ignore unknown types.
+* The wake-word detector itself. Sofa (or a later Nod.ie listener) detects the wake word; the service only accepts `"source":"wake"` audio and applies the room guards. The audio gate for it arrives with #121.
 * `--say` announcements still need Nod.ie's window. In `--background` they expire unplayed.
 * The avatar does not lip-sync replies spoken through the service.
+
+=== Contract changes (voice service v2)
+
+For Sofa, compared with the first release. Every change is additive: a client that sends none of the new fields and ignores unknown statuses keeps working.
+
+* `ask` header: optional `"source":"push"|"wake"`, default `push`. Any other value, or `source` on `transcribe`, is `invalid`.
+* New status `state` `endpoint`: the server ended listening itself (0.8 s of quiet after speech, or 15 s). `end` is now optional; a late `end` or audio is ignored.
+* `pong.caps`: an array of capability strings. Check it before using `source:"wake"` (`wake`), relying on endpointing (`endpoint`) or expecting partials (`partials`).
+* Timeouts: the 60 s `ask` bound covers listening and thinking only. Speaking is bounded separately (10 s + 1 s per 12 characters, at most 120 s); an overrun gives `"spoken": false`, not `timeout`. The 40 s listening limit is replaced by the 15 s endpoint cap.
+* Optional partial captions (`NODIE_VOICE_PARTIALS=1`, off by default): `listening` statuses may carry a `caption` with `"partial":true`. The final transcript or result always supersedes them. Cost: each partial re-transcribes all audio so far, so a 5 s utterance adds four partial runs over 1.2 + 2.4 + 3.6 + 4.8 = 12 s of audio, about 2.4 times the STT work of the final pass. Only one partial runs at a time and any partial still running is aborted when listening ends, but the STT server may still be finishing it, which can add up to one partial's latency to the final transcript.
+* New error codes: `not-addressed` and `ignored` (wake only). `unavailable` now also covers a speech or model service that is not on this machine or the home network.

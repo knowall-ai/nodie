@@ -215,6 +215,18 @@ function start() {
     }
     const voiceService = new (require('./lib/voice-service').VoiceService)({
         presence: { get: () => presenceGate.value, set: applyPresence },
+        // Audio and transcripts go only to services on this machine or the home network, unless NODIE_ALLOW_REMOTE_AI=1.
+        endpointCheck: async type => {
+            const { endpointRefusal, allowRemoteAi } = require('./lib/ai-endpoints');
+            const tts = config().VOICE_MODE === 'local' ? env.getConfig('LOCAL_TTS_URL') : env.getConfig('KYUTAI_TTS_URL', 'ws://127.0.0.1:8089');
+            for (const url of [voiceConfig('LOCAL_STT_URL'), ...(type === 'ask' ? [voiceConfig('OLLAMA_URL'), tts] : [])]) {
+                const code = await endpointRefusal(url, { allowRemote: allowRemoteAi(env.getConfig) });
+                if (code) return code;
+            }
+            return null;
+        },
+        // Partial captions while listening re-run transcription about every 1.2 s: off unless NODIE_VOICE_PARTIALS=1.
+        partials: ['1', 'true', 'yes'].includes(String(env.getConfig('NODIE_VOICE_PARTIALS') || '').toLowerCase()),
         voice, sofaScreen, logger, debug,
         // Busy while a local voice turn runs, or while she is here with her window on screen and its mic live.
         // Away, hidden or minimised is never a conversation, even if her mic was left on.
