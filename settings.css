@@ -232,3 +232,26 @@ dialog.choice h2 { margin: 0 0 10px; line-height: 1.35; }
 .youtube-channels { list-style: none; margin: 6px 0 10px; padding: 0; }
 .youtube-channels:empty { display: none; }
 .youtube-channel button { margin-left: 10px; }
+/* Memory → Browse and the explorer (modules/memory-explorer.js). Rows are whole buttons. */
+.memory-browse[hidden], .memory-explorer[hidden] { display: none; }
+.memory-overview.memory-exploring > :is(#memory-stats, #memory-breakdown, #memory-browse, div[data-tv-hide], #memory-status, #memory-reason) { display: none; }
+.memory-rows { list-style: none; margin: 6px 0 12px; padding: 0; }
+.memory-rows li { margin: 0 0 6px; }
+.memory-row { position: relative; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; width: 100%; padding: 10px 32px 10px 14px; text-align: left; background: var(--card); border-color: var(--line); font-weight: 600; }
+.memory-row::after { content: '›'; position: absolute; right: 14px; top: 50%; transform: translateY(-50%); font-size: 20px; color: var(--muted); }
+.memory-row-detail { font-size: 12px; font-weight: 400; color: var(--muted); }
+.memory-crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; font-size: 13px; color: var(--muted); }
+.memory-crumbs button { padding: 2px 6px; border: 0; background: none; color: var(--muted); text-decoration: underline; font-weight: 600; }
+.memory-crumb-here { color: var(--ink); font-weight: 650; }
+.memory-explorer-head { display: flex; align-items: center; gap: 12px; margin: 6px 0 4px; }
+.memory-explorer-head h3 { margin: 0; }
+.memory-explorer-meta, .memory-explorer-status { margin: 4px 0 10px; color: var(--muted); }
+.memory-facts { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; margin: 6px 0 14px; }
+.memory-facts dt { font-weight: 650; }
+.memory-facts dd { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.memory-group h4 { margin: 12px 0 6px; }
+.memory-pager { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.memory-pager .memory-page { width: auto; display: inline-flex; padding-right: 14px; }
+.memory-pager .memory-page::after { content: none; }
+.memory-pager-count { color: var(--muted); font-size: 13px; }
+.memory-link { padding: 2px 8px; }

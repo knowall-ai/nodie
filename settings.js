@@ -648,9 +648,8 @@ async function linkMemory(person) {
 /** Desktop only: open Memory and look up the memory this person is linked to. */
 function showMemories(person) {
     el('sec-memory').scrollIntoView({ block: 'start' });
-    el('memory-search').value = person.memory.name;
-    searchMemory();
-    el('memory-search').focus({ preventScroll: true });
+    memoryExplorer.reset();
+    memoryExplorer.openEntity(person.memory.id, person.memory.name);
 }
 
 el('people-split').onclick = () => {
@@ -789,10 +788,10 @@ async function loadMemory(refresh = false) {
         if (connected && data.total && data.relationships) tiles.push(memoryStat(data.relationships, data.relationships === 1 ? 'link' : 'links'));
         el('memory-stats').replaceChildren(...tiles);
         const lines = [];
-        if (data.labels.length > 3) lines.push(['All kinds', data.labels.map(l => l.text).join(' · ')]);
         // Each item already says "link" ("1 link: works at"), so this line has no title.
         if (data.relationshipTypes.length) lines.push([null, data.relationshipTypes.map(r => r.text).join(' · ')]);
         el('memory-breakdown').replaceChildren(...lines.map(([title, text]) => title ? make('p', {}, make('b', { textContent: `${title}: ` }), text) : make('p', { textContent: text })));
+        renderMemoryKinds(connected && data.total ? data.labels : []);
         const recent = namesShown() ? data.recent : [];
         el('memory-recent-title').hidden = !recent.length;
         el('memory-recent').replaceChildren(...recent.map(m => memoryItem(m.name, [m.label, m.ago].filter(Boolean).join(' · '))));
@@ -801,6 +800,7 @@ async function loadMemory(refresh = false) {
         status.dataset.state = 'off'; status.firstChild.textContent = "Nodie can't check her memory right now."; version.hidden = true;
         el('memory-reason').hidden = true; el('memory-search-box').hidden = true;
         el('memory-stats').replaceChildren(); el('memory-breakdown').replaceChildren(); el('memory-recent').replaceChildren(); el('memory-recent-title').hidden = true;
+        renderMemoryKinds([]);
     }
 }
 async function searchMemory() {
@@ -810,9 +810,77 @@ async function searchMemory() {
     try {
         const result = await api.memorySearch(query);
         el('memory-search-status').textContent = result.status !== 'ok' ? result.reason || "Nodie can't search her memory right now." : result.matches.length ? `${copy.capital(copy.plural(result.matches.length, 'match', 'matches'))}.` : 'Nothing found.';
-        el('memory-results').replaceChildren(...result.matches.map(m => memoryItem(m.name, m.label)));
+        // A match opens in the explorer (desktop only: the TV gets no search).
+        el('memory-results').replaceChildren(...result.matches.map(m => {
+            if (!Number.isSafeInteger(m.id)) return memoryItem(m.name, m.label);
+            const open = make('button', { type: 'button', className: 'memory-link', textContent: m.name });
+            open.onclick = () => openMemory(m.id, m.name);
+            return make('li', {}, open, m.label ? make('span', { className: 'memory-detail', textContent: m.label }) : '');
+        }));
     } catch { el('memory-search-status').textContent = "Nodie can't search her memory right now."; el('memory-results').replaceChildren(); }
 }
 el('memory-search-go').onclick = () => searchMemory();
 el('memory-search').addEventListener('keydown', event => { if (event.key === 'Enter') { event.preventDefault(); searchMemory(); } });
 loadMemory().catch(() => {});
+
+/*
+ * Browse memory (modules/memory-explorer.js): each kind opens its memories, a memory opens its page,
+ * and its links open in turn. Read-only. The TV is a shared screen: names appear there only after
+ * the owner chooses to show them, and main.js hides them again when Settings closes.
+ */
+const explorerUi = window.NodieMemoryExplorer;
+let memoryNamesAsked = false;
+function drawExplorer(focus = true) {
+    const exploring = memoryExplorer.depth > 0;
+    el('sec-memory').classList.toggle('memory-exploring', exploring);
+    explorerUi.render(el('memory-explorer'), memoryExplorer, { tv: tvLayout(), focus });
+    // Back at Memory: the kind that was opened takes focus again.
+    if (!exploring && focus) {
+        const kind = memoryExplorer.view.focus;
+        (el('memory-kinds').querySelector(`[data-key="${CSS.escape(kind || '')}"]`) || el('memory-kinds').querySelector('button'))?.focus();
+    }
+}
+const memoryExplorer = explorerUi.createController({ api, onChange: (_view, { focus }) => drawExplorer(focus) });
+/** On the TV, ask once (per Settings window) before memory names go on the shared screen. */
+async function memoryNamesAllowed() {
+    if (!tvLayout() || memoryNamesAsked) return true;
+    if (!await ui.confirm("Show memory names on the TV? Anyone in the room will see them. They're hidden again when you close Settings.", 'Show names', 'Keep hidden')) return false;
+    try { await api.memoryNamesOnTv(); } catch (err) { error(err); return false; }
+    memoryNamesAsked = true;
+    return true;
+}
+async function openKind(kind) {
+    memoryExplorer.view.focus = `k:${kind.label}`;
+    if (!await memoryNamesAllowed()) return;
+    memoryExplorer.openKind(kind.label, copy.capital(kind.text.replace(/^\d+ /, '')));
+}
+async function openMemory(id, name) {
+    if (!await memoryNamesAllowed()) return;
+    memoryExplorer.reset();
+    memoryExplorer.openEntity(id, name);
+}
+/** "22 people", "5 places"…: one row per kind of memory, each opening the explorer. */
+function renderMemoryKinds(labels) {
+    el('memory-browse').hidden = !labels.length;
+    // Redrawn only when the counts change, so a refresh doesn't take focus from the remote.
+    if (!fresh('memory-kinds', labels)) return;
+    el('memory-kinds').replaceChildren(...labels.map(kind => {
+        const button = make('button', { type: 'button', className: 'memory-row' }, make('span', { className: 'memory-row-name', textContent: copy.capital(kind.text) }));
+        button.dataset.key = `k:${kind.label}`;
+        button.onclick = () => openKind(kind);
+        return make('li', {}, button);
+    }));
+}
+// The remote's Back (modules/settings-tv.js) goes up one level in the explorer before leaving Memory.
+ui.paneBack = () => {
+    if (memoryExplorer.depth === 0 || !el('sec-memory').contains(document.activeElement)) return false;
+    return memoryExplorer.back();
+};
+// Desktop: Escape or Alt+Left goes back a level (the TV layout routes its keys before this).
+el('sec-memory').addEventListener('keydown', event => {
+    if (memoryExplorer.depth === 0 || !explorerUi.isBackKey(event) || event.target.matches?.('input, textarea, select')) return;
+    event.preventDefault();
+    memoryExplorer.back();
+});
+// Reopening Memory on the TV starts again at the top.
+document.addEventListener('nodie-section-open', event => { if (event.detail === 'sec-memory' && memoryExplorer.depth) { memoryExplorer.reset(); drawExplorer(false); } });

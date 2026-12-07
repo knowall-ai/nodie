@@ -354,6 +354,13 @@
         <p id="memory-reason" class="memory-reason" hidden></p>
         <div id="memory-stats" class="memory-stats"></div>
         <div id="memory-breakdown" class="memory-breakdown"></div>
+        <!-- Browse: each kind opens its memories (modules/memory-explorer.js). On the TV, names
+             appear only after the owner chooses to show them, until Settings closes. -->
+        <div id="memory-browse" class="memory-browse" hidden>
+            <h3>Browse</h3>
+            <ol id="memory-kinds" class="memory-rows"></ol>
+        </div>
+        <div id="memory-explorer" class="memory-explorer" hidden></div>
         <!-- Names stay off the TV: it is a shared screen. -->
         <div data-tv-hide>
             <h3 id="memory-recent-title" hidden>Recently added</h3>
@@ -444,6 +451,7 @@
     <script src="lib/themes.js"></script>
     <script src="modules/settings-copy.js"></script>
     <script src="modules/microphone.js"></script>
+    <script src="modules/memory-explorer.js"></script>
     <script src="settings.js"></script>
     <script src="modules/google-settings.js"></script>
     <script src="modules/settings-remote.js"></script>

@@ -264,3 +264,24 @@ html.tv .google-channel { gap: 1rem; padding: .45rem 0; font-size: 1.45rem; colo
 html.tv .google-all { border-bottom: 1px solid var(--tv-line); }
 /* The panel scrolls, so the list doesn't need its own scrollbar on the TV. */
 html.tv .google-channel-list { max-height: none; overflow: visible; }
+/* Memory → Browse and the explorer: rows drawn like the section list, large and compact. */
+html.tv .memory-rows { list-style: none; margin: .4rem 0 1rem; padding: 0; }
+html.tv .memory-rows li { margin: 0 0 .5rem; }
+html.tv .memory-row { position: relative; display: flex; flex-direction: column; align-items: flex-start; gap: .15rem; width: 100%; margin: 0; padding: .8rem 3rem .8rem 1.2rem; text-align: left; }
+html.tv .memory-row::after { content: '›'; position: absolute; right: 1.1rem; top: 50%; transform: translateY(-50%); font-size: 1.9rem; line-height: 1; color: var(--tv-muted); }
+html.tv .memory-row-name { font-size: 1.5rem; }
+html.tv .memory-row-detail { font-size: 1.15rem; font-weight: 400; color: var(--tv-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+html.tv .memory-row:focus .memory-row-detail, html.tv .memory-row:focus::after { color: inherit; }
+html.tv .memory-crumbs { display: flex; flex-wrap: wrap; gap: .4rem; font-size: 1.1rem; font-weight: 700; letter-spacing: .04em; color: var(--tv-muted); }
+html.tv .memory-crumb-here { color: var(--tv-ink); }
+html.tv .memory-explorer-head h3 { margin: .3rem 0 .4rem; font-size: 2rem; color: #fff; }
+html.tv .memory-explorer-head h3:focus { outline: none; }
+html.tv .memory-explorer-meta, html.tv .memory-explorer-status { margin: .3rem 0 .8rem; font-size: 1.25rem; color: var(--tv-muted); }
+html.tv .memory-facts { display: grid; grid-template-columns: max-content 1fr; gap: .3rem 1rem; margin: .4rem 0 1rem; font-size: 1.3rem; }
+html.tv .memory-facts dt { color: var(--tv-muted); }
+html.tv .memory-facts dd { margin: 0; overflow-wrap: anywhere; }
+html.tv .memory-group h4 { margin: 1rem 0 .4rem; font-size: 1.25rem; letter-spacing: .04em; color: var(--tv-muted); }
+html.tv .memory-pager { display: flex; align-items: center; gap: .8rem; flex-wrap: wrap; }
+html.tv .memory-pager .memory-page { width: auto; padding-right: 1.2rem; }
+html.tv .memory-pager .memory-page::after { content: none; }
+html.tv .memory-pager-count { font-size: 1.2rem; color: var(--tv-muted); }

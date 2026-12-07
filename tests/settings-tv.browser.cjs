@@ -36,6 +36,13 @@ async function open(browser, { theme = 'standard', date = '2026-12-07T12:00:00',
             listJournal: async () => ({ enabled: false, retentionDays: 30, entries: [] }),
             connectionTypes: async () => types, connectionsStatus: async () => ({ items, checkedAt: Date.now(), mode: 'local' }),
             googleStatus: async () => ({ state: 'signed-in', name: 'Alex' }), googleFollowedChannels: async () => [],
+            // Memory (invented sample data): one kind to browse, a person, and a pet linked to them.
+            memoryOverview: async () => ({ status: 'connected', total: 3, relationships: 1, labels: [{ label: 'Person', count: 2, text: '2 people' }, { label: 'Animal', count: 1, text: '1 animal' }], relationshipTypes: [], recent: [] }),
+            memoryNamesOnTv: async () => { window.namesShown = true; return { shown: true }; },
+            memoryList: async () => ({ status: 'ok', page: 0, pageSize: 20, total: 2, from: 1, to: 2, hasMore: false, items: [{ id: 1, name: 'Maya Fern', kind: 'Person', about: 'Owner of the house' }, { id: 2, name: 'Theo Fern', kind: 'Person' }] }),
+            memoryEntity: async id => id === 1
+                ? { status: 'ok', id: 1, name: 'Maya Fern', kind: 'Person', facts: [], groups: [{ type: 'HAS_PET', outgoing: true, total: 1, heading: 'Has pet', items: [{ id: 3, name: 'Biscuit', kind: 'Animal' }] }] }
+                : { status: 'ok', id, name: 'Biscuit', kind: 'Animal', facts: [], groups: [] },
             getConfig: () => new Promise(done => setTimeout(() => done(config), 100)),
             // As a main process started before a choice existed would answer (lib/config-schema.js).
             saveSettings: async patch => {
@@ -139,7 +146,43 @@ async function reach({ press, focused }, id) {
         await c.press('ArrowLeft');
         assert.equal(await c.focused(), `Connections${await c.tab.evaluate(() => document.querySelector('#tv-sections [aria-current] .tv-section-value').textContent)}`, 'then Left leaves Connections');
         assert.deepEqual(c.errors, []);
-        console.log('TV Settings: Christmas background shown, reachable, saved, refused saves put back; Left goes back; Connections compact with Google account');
+        await c.tab.close();
+
+        // Memory: a kind asks before names go on the TV; then Left and Back each go up one level.
+        const m = await open(browser, {});
+        const rowOf = name => m.tab.evaluate(n => [...document.querySelectorAll('#tv-sections button:not([hidden])')].findIndex(b => b.textContent.startsWith(n)), name);
+        for (let i = await rowOf('Advanced'); i > 0; i--) await m.press('ArrowDown');
+        await m.press('Enter');
+        for (let i = await rowOf('Memory'); i > 0; i--) await m.press('ArrowDown');
+        await m.press('Enter');
+        assert.equal(await m.focused(), '2 people', 'the first kind has focus');
+        await m.press('Enter');
+        assert.equal(await m.tab.evaluate(() => document.querySelector('.tv-overlay h2')?.textContent), 'Show memory names on the TV?');
+        assert.equal(await m.focused(), 'Keep hidden', 'the safe answer is focused');
+        await m.press('ArrowDown', 'Enter');
+        await new Promise(done => setTimeout(done, 200));
+        assert.equal(await m.tab.evaluate(() => window.namesShown), true);
+        assert.match(await m.focused(), /^Maya Fern/, 'the list opens on its first row');
+        await m.press('Enter');
+        await new Promise(done => setTimeout(done, 200));
+        assert.match(await m.focused(), /^Biscuit/);
+        const crumbs = () => m.tab.evaluate(() => document.querySelector('.memory-crumbs').textContent);
+        assert.equal(await crumbs(), 'Memory›People›Maya Fern');
+        await m.press('Enter');
+        await new Promise(done => setTimeout(done, 200));
+        assert.equal(await crumbs(), 'Memory›People›Maya Fern›Biscuit');
+        await m.press('ArrowLeft');
+        assert.equal(await crumbs(), 'Memory›People›Maya Fern', 'Left goes up one level inside Memory');
+        assert.match(await m.focused(), /^Biscuit/, 'on the row that was chosen');
+        await m.press('Escape');
+        assert.equal(await crumbs(), 'Memory›People', 'Back goes up one level too');
+        assert.match(await m.focused(), /^Maya Fern/);
+        await m.press('ArrowLeft');
+        assert.equal(await m.focused(), '2 people', 'back at Memory, on the kind that was opened');
+        await m.press('ArrowLeft');
+        assert.match(await m.focused(), /^Memory/, 'then Left leaves Memory for the list');
+        assert.deepEqual(m.errors, []);
+        console.log('TV Settings: Christmas background shown, reachable, saved, refused saves put back; Left goes back; Connections compact with Google account; Memory browsing with Left/Back up a level');
     } finally {
         await browser.close();
     }

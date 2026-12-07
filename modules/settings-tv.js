@@ -114,7 +114,7 @@
         backLabel = make('span', { textContent: HINTS.list });
         // Out of the remote's focus order: on the remote, Back is the key itself.
         const back = make('button', { type: 'button', className: 'tv-back', tabIndex: -1 }, make('span', { className: 'tv-key' }, backIcon()), backLabel);
-        back.addEventListener('click', () => (overlay ? overlay.cancel() : level === 'pane' ? (closeConnection() || toList()) : list !== 'root' ? listBack() : window.close()));
+        back.addEventListener('click', () => (overlay ? overlay.cancel() : level === 'pane' ? paneBack() : list !== 'root' ? listBack() : window.close()));
         okLabel = make('span', { textContent: 'Open' });
         okHint = make('span', { className: 'tv-ok-hint' }, make('span', { className: 'tv-key', textContent: 'OK' }), okLabel);
         const shell = make('div', { id: 'tv-shell' }, header, crumb, menu, pane, make('p', { id: 'tv-hint' }, back, okHint));
@@ -330,6 +330,9 @@
         focusInPane(controls()[0] || sections[active]);
     }
     function toList() { view('list'); updateStatus(); items[cursor]?.focus(); }
+    // Back (and Left) inside a section: an opened connection closes, or a section with levels of its
+    // own (Memory's explorer, NodieSettingsUi.paneBack) goes up one, before the section is left.
+    function paneBack() { if (!closeConnection() && !ui.paneBack?.()) toList(); }
     function listBack() {
         const group = list;
         showList('root'); cursor = Math.max(0, lists.root.findIndex(entry => entry.group === group)); mark();
@@ -393,8 +396,8 @@
         case 'enter-section': openEntry(); break;
         case 'list-back': listBack(); break;
         case 'close': window.close(); break;
-        // An opened connection closes back to the Connections list before the section is left.
-        case 'to-list': if (!closeConnection()) toList(); break;
+        // An opened connection, or a level inside Memory's explorer, closes before the section is left.
+        case 'to-list': paneBack(); break;
         case 'move':
             if (action.discard) { current.value = current.dataset.tvSaved; ui.toast('Change discarded'); }
             focusInPane(s.next(action.key));

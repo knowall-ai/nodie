@@ -14,6 +14,10 @@ contextBridge.exposeInMainWorld('nodie', {
     memoryPersonCounts:()=>ipcRenderer.invoke('memory-person-counts'),
     memoryOverview:refresh=>ipcRenderer.invoke('memory-overview',refresh===true),
     memorySearch:query=>ipcRenderer.invoke('memory-search',query),
+    memoryNamesOnTv:()=>ipcRenderer.invoke('memory-names-on-tv'),
+    memoryList:(label,page)=>ipcRenderer.invoke('memory-list',label,page),
+    memoryEntity:id=>ipcRenderer.invoke('memory-entity',id),
+    memoryRelated:(id,type,outgoing,page)=>ipcRenderer.invoke('memory-related',id,type,outgoing,page),
     // Guided enrolment: guidance comes back, never pictures, audio or the stored numbers.
     enrolBegin:mode=>ipcRenderer.invoke('enrol-begin',mode),
     enrolConsent:token=>ipcRenderer.invoke('enrol-consent',token),
