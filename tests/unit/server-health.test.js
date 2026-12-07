@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
-const { serverHealth, requiresServerHealth, serverRequest, serverArgs, serverResult, matchComponents, problemsOf } = require('../../lib/server-health');
+const { scrub, serverHealth, requiresServerHealth, serverRequest, serverArgs, serverResult, matchComponents, problemsOf } = require('../../lib/server-health');
 const FIXTURES = path.join(__dirname, '../fixtures/server-health');
 const fixture = async name => JSON.parse(await fs.readFile(path.join(FIXTURES, name), 'utf8'));
 const tempDir = () => fs.mkdtemp(path.join(os.tmpdir(), 'nodie-server-'));
@@ -85,6 +85,15 @@ test('logs view gives one service\'s redacted lines, scrubbed again, as untruste
     assert.equal(missing.logs.state, 'not-found'); assert.ok(!missing.logs.available.includes('lnd'));
     const old = await serverHealth({ ...(await fixtures(t, { logsAt: Date.parse('2026-12-07T11:30:00.000Z') })), detail: 'logs', component: 'frigate' });
     assert.equal(old.logs.state, 'stale'); assert.equal(old.state, 'checked');
+});
+test('the second-pass scrub removes what a host might miss, keeps ordinary text and stays fast on hostile lines', async () => {
+    const cases = await fixture('redaction-cases.json');
+    for (const { line, leaks } of cases.remove) { const clean = scrub(line); for (const leak of leaks) assert.equal(clean.includes(leak), false, `${leak} in ${clean}`); }
+    for (const line of cases.keep) assert.equal(scrub(line), line);
+    for (const line of ['ERROR ' + 'key'.repeat(400), 'ERROR ' + 'a1'.repeat(8000), 'ERROR ' + 'a.'.repeat(6000), 'ERROR ' + 'x'.repeat(50000), 'e ' + 'a@'.repeat(3000), 'e ' + 'http://'.repeat(1000), 'e ' + 'key='.repeat(500)]) {
+        const started = performance.now(); const clean = scrub(line);
+        assert.ok(performance.now() - started < 200, line.slice(0, 30)); assert.ok(clean.length <= 200);
+    }
 });
 test('component names map to the host\'s containers and units', () => {
     const names = ['homeassistant', 'nginx-proxy-manager', 'unmute-stt', 'unmute-tts', 'wyoming-whisper', 'nodie-speaker.service', 'black-panther-backup.service', 'frigate'];

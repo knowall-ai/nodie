@@ -83,4 +83,69 @@ class ServerLogTests(unittest.TestCase):
    messages=ask(q);self.assertIsNot(m.server_messages(messages,messages,'/missing'),messages,q)
   for q in ['Play Frigate highlights from today','Turn the volume down on Jellyfin','What films are on Jellyfin?','Home Assistant, turn on the lights','Is anything wrong with my laptop?']:
    messages=ask(q);self.assertIs(m.server_messages(messages,messages,'/missing'),messages,q)
+class ServerGuardTests(unittest.TestCase):
+ def test_second_pass_scrub_matches_the_shared_cases_and_stays_fast(self):
+  import time
+  cases=json.loads((FIX/'redaction-cases.json').read_text())
+  for c in cases['remove']:
+   clean=m.scrub(c['line'])
+   for leak in c['leaks']:self.assertNotIn(leak,clean,(c['line'],clean))
+  for line in cases['keep']:self.assertEqual(m.scrub(line),line)
+  for line in ['ERROR '+'key'*400,'ERROR '+'a1'*8000,'ERROR '+'a.'*6000,'ERROR '+'x'*50000,'e '+'a@'*3000,'e '+'http://'*1000,'e '+'key='*500]:
+   started=time.monotonic();clean=m.scrub(line);self.assertLess(time.monotonic()-started,0.2,line[:30]);self.assertLessEqual(len(clean),200)
+ def test_log_turns_are_known_before_the_messages_are_built(self):
+  turn=lambda *words:m.server_logs_turn([{'role':'user','content':w} for w in words])
+  for words in [('Why did Frigate restart?',),("What's wrong with Jellyfin?",),('Is anything broken?','Why?'),("What's wrong with Jellyfin?",'And why?')]:self.assertTrue(turn(*words),words)
+  for words in [("How's the server?",),('Is anything broken?',),('How full are the disks?',),('Home Assistant, turn on the lights',),('Hello',),()]:self.assertFalse(turn(*words),words)
+ def test_prepared_handler_offers_no_tools_and_runs_no_calls_on_log_turns(self):
+  # Apply prepare-backend.py's own tool patches to a minimal handler with the same anchors as upstream Unmute.
+  import ast,sys,types
+  source=(Path(__file__).resolve().parents[1]/'unmute-service/prepare-backend.py').read_text()
+  patches=next(ast.literal_eval(n.value) for n in ast.walk(ast.parse(source)) if isinstance(n,ast.Assign) and getattr(n.targets[0],'id',None)=='scene_patches')
+  handler='''class Handler:
+    def __init__(self, history, tools):
+        self._scene_tools_blocked = False
+        self.chatbot = type('C', (), {'chat_history': history})()
+        self.mcp_manager = type('M', (), {'get_tools_for_openai_api': lambda s: tools})()
+    def turn(self, tool_calls):
+        openai_tools = self.mcp_manager.get_tools_for_openai_api() if self.mcp_manager else []
+        executed = None
+        if True:
+            if tool_calls:
+                executed = tool_calls
+        return openai_tools, executed
+'''
+  used=0
+  for old,new in patches:
+   if old in ('        openai_tools = self.mcp_manager.get_tools_for_openai_api() if self.mcp_manager else []','            if tool_calls:'):
+    self.assertEqual(handler.count(old),1);handler=handler.replace(old,new);used+=1
+  self.assertEqual(used,2)
+  sys.modules.setdefault('unmute',types.ModuleType('unmute'));sys.modules['unmute.server_context']=m
+  scope={};exec(handler,scope)
+  tools=[{'type':'function','function':{'name':'home_assistant.call_service'}}]
+  unlock=[{'function':{'name':'home_assistant.call_service','arguments':'{"entity_id":"lock.front_door","service":"unlock"}'}}]
+  offered,executed=scope['Handler']([{'role':'user','content':'Why did Frigate restart?'}],tools).turn(unlock)
+  self.assertEqual((offered,executed),([],None))
+  offered,executed=scope['Handler']([{'role':'user','content':'Turn on the lights'}],tools).turn(unlock)
+  self.assertEqual((offered,executed),(tools,unlock))
+ def test_oversized_logs_are_reported_as_omitted_and_matched_is_kept(self):
+  with tempfile.TemporaryDirectory() as d:
+   d=Path(d);status=d/'s.json';logs=d/'l.json'
+   status.write_text((FIX/'server-status.json').read_text())
+   data=json.loads((FIX/'server-logs.json').read_text());messages=ask('Why did Frigate restart?')
+   logs.write_text(json.dumps(data))
+   out=json.loads(m.server_messages(messages,messages,status,NOW,logs)[-2]['content'].split(': ',1)[1])
+   self.assertEqual(out['logs']['components'][0]['matched'],41)
+   from unittest import mock
+   data['components'][1]['lines']=[{'at':'2026-12-07T11:00:00Z','level':'error','text':f'ERROR frigate watchdog restart number {i}'} for i in range(20)]
+   logs.write_text(json.dumps(data))
+   full=len(json.dumps(json.loads(m.server_messages(messages,messages,status,NOW,logs)[-2]['content'].split(': ',1)[1])))
+   with mock.patch.object(m,'LIMIT',full-200):
+    out=json.loads(m.server_messages(messages,messages,status,NOW,logs)[-2]['content'].split(': ',1)[1])
+   self.assertEqual(len(out['logs']['components'][0]['lines']),5);self.assertEqual(out['logs']['state'],'checked')  # trimmed to the last 5 lines first
+   self.assertEqual(out['logs']['components'][0]['lines'][-1]['text'],'ERROR frigate watchdog restart number 19')
+   with mock.patch.object(m,'LIMIT',900):
+    out=json.loads(m.server_messages(messages,messages,status,NOW,logs)[-2]['content'].split(': ',1)[1])
+   self.assertEqual(out['logs']['state'],'omitted');self.assertIn('too long to include',out['logs']['reason'])
+   self.assertEqual([p['component'] for p in out['problems']],['frigate'])
 if __name__=='__main__':unittest.main()
