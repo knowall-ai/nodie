@@ -208,8 +208,9 @@ function start() {
         try { return { ...result, audio: new Uint8Array(await require('./lib/announcement-tts').synthesize(result.say, 6000, { config: (key, fallback) => config()[key] ?? env.getConfig(key, fallback) })) }; }
         catch { return result; }
     });
-    // Whether Sofa Launcher's control socket is there, so the Unmute prompt can say screen changes are made for her.
-    handle('sofa-screen-available', () => { const file = require('./lib/sofa-screen').controlSocketPath(); try { return Boolean(file) && fs.statSync(file).isSocket(); } catch { return false; } });
+    // Whether Sofa Launcher's control socket is there and trusted (the same owner and permission check as
+    // every request), so the Unmute prompt can say screen changes are made for her. Checked each session.
+    handle('sofa-screen-available', () => sofaScreen.available());
     handle('now-playing', () => require('./lib/now-playing').readNowPlaying());
     // Unmute mode: text-free per-turn metrics from the backend audio gate (outcome, reason, flags, counts).
     handle('turn-metrics', metrics => {

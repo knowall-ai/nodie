@@ -56,6 +56,8 @@ class SpokenControls {
         return true;
     }
     /** Unmute mode: main parses, gates and runs addressed Sofa screen commands from the real transcript. */
+    // Unmute never sends input_audio_transcription.completed, so this runs on response.created: only after
+    // #121's audio gate has accepted the turn. With media playing, a name with no pause after it may be gated first.
     async sofa(text){
         const r=this.renderer;
         if(r.localVoice||typeof window==='undefined'||!window.nodie?.sofaVoiceCommand||typeof text!=='string'||!text.trim())return false;
@@ -74,6 +76,6 @@ class SpokenControls {
     }
 }
 /** Unmute-mode prompt note when Sofa's screen can be controlled: the app, not the model, makes screen changes. */
-const SOFA_SCREEN_NOTE="TV screen in this session: you have no sofa_screen tool, but screen control is available. When someone addresses you by name and asks to change what the TV shows (open an app or camera, search, picture-in-picture, home), the app makes the change for you from their words and speaks the result itself, so do not answer it yourself. Never say you can't control the TV screen. If such a request still reaches you, it was not caught (usually because your name was not heard): say briefly \"Say my name and ask, for example: Nodie, open YouTube.\" Never claim the screen changed.";
+const SOFA_SCREEN_NOTE="TV screen in this session: you have no sofa_screen tool, but screen control is available. When someone addresses you by name and asks to change what the TV shows (open an app or camera, search, picture-in-picture, home), the app makes the change for you from their words and speaks the result itself. If a request to change the screen reaches you, it was not made: say briefly that you couldn't change the screen that time and, only if they did not use your name, suggest \"Nodie, open YouTube\" or Sofa's mic button. Never claim the screen changed.";
 if(typeof window!=='undefined'){window.SpokenControls=SpokenControls;window.SofaScreenNote=SOFA_SCREEN_NOTE;}
 if(typeof module!=='undefined')module.exports={addressedIntent,SpokenControls,SOFA_SCREEN_NOTE};

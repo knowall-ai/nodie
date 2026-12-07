@@ -941,7 +941,7 @@ test('"home" understands Sofa Launcher phrasings and common mishearings', () => 
 });
 
 // ---- Name variants (modules/name-variants.js): how Kyutai/Whisper hear "Nod.ie" ---------------------
-test('name variants: Kyutai spellings address her; real-word soundalikes only at the start with a request word', async () => {
+test('name variants: Kyutai spellings address her; real-word soundalikes never do', async () => {
     const names = require('../../modules/name-variants');
     for (const [text, command] of [
         ['Nodey, open YouTube', { action: 'open', target: 'youtube' }],
@@ -950,29 +950,50 @@ test('name variants: Kyutai spellings address her; real-word soundalikes only at
         ['Hey notie, go home', { action: 'home' }],
         ['Nodia open YouTube', { action: 'open', target: 'youtube' }],
         ['Knowdy open the garden camera', { action: 'open', target: 'garden camera' }],
-        ['Naughty, open YouTube', { action: 'open', target: 'youtube' }],
-        ['nerdy put netflix on', { action: 'open', target: 'netflix', weak: true }],
-        ['Node E, open YouTube', { action: 'open', target: 'youtube' }],
-        ['no d open youtube', { action: 'open', target: 'youtube' }]
+        ['Nordie, open YouTube', { action: 'open', target: 'youtube' }],
+        ['nordy open netflix', { action: 'open', target: 'netflix' }],
+        ['Noddie, go home', { action: 'home' }],
+        ['Nod ie, open YouTube', { action: 'open', target: 'youtube' }],
+        ['Nod-ie open Netflix', { action: 'open', target: 'netflix' }],
+        ['Nodee, open YouTube', { action: 'open', target: 'youtube' }],
+        ['Node E, open YouTube', { action: 'open', target: 'youtube' }]
     ]) assert.deepEqual(parseCommand(text), command, text);
-    for (const text of ['Naughty dog', 'naughty dog open netflix', 'Nerdy stuff on Netflix', 'No doubt, open Netflix', 'I feel naughty open netflix', 'the notey one', 'open Netflix'])
+    // Fable's review of #136: real-word soundalikes from TV dialogue or a telling-off must change nothing.
+    for (const text of ['Naughty dog', 'Naughty, go home', 'Naughty, take me home', 'No D, go home', 'Naughty, open the door', 'No d-, open the door',
+        'Nerdy, show me the garden', 'Naughty, go to the garden', 'Nerdy watch the kids', 'nerdy show on netflix', 'Naughty, play music',
+        'naughty play the game', 'Naughty, start the game', 'Naughty, put the news on', 'naughty watch the news', 'naughty, turn off the camera',
+        'Naughty, open YouTube', 'nerdy put netflix on', 'no d open youtube', 'Nod, open the front door', 'No doubt, open Netflix', 'notice how it opens', 'nobody open netflix', 'the notey one', 'open Netflix'])
         assert.equal(parseCommand(text), null, text);
-    assert.equal(names.isAddressed('Naughty dog'), false);
-    assert.equal(names.isAddressed('Naughty, what is the weather'), true);
-    // The window's spoken controls and enrolment use the same list.
+    assert.equal(names.isAddressed('Naughty, what is the weather'), false);
+    // The window's spoken controls and enrolment use the same list; soundalikes never touch her mic or speaker.
     const { addressedIntent } = require('../../modules/spoken-controls');
     assert.equal(addressedIntent('Notey, stop listening'), 'mic-off');
-    assert.equal(addressedIntent('Nodey, mute yourself'), 'speaker-off');
-    assert.equal(addressedIntent('naughty dog stop listening'), null);
+    assert.equal(addressedIntent('Nordie, mute yourself'), 'speaker-off');
+    for (const text of ['Naughty, stop talking', 'naughty stop listening', 'naughty, hide', 'Nerdy, mute yourself']) assert.equal(addressedIntent(text), null, text);
     const flow = require('../../modules/enrolment-flow');
     assert.equal(flow.nameFromSpeech('Notey'), null, 'her name is never a person\'s name');
-    assert.equal(flow.nameFromSpeech('Nodey, call me Ben'), 'Ben');
+    assert.equal(flow.nameFromSpeech('Nordie, call me Ben'), 'Ben');
     // The renderer loads the shared list before every module that uses it.
     const index = fs.readFileSync('index.html', 'utf8');
     assert.ok(index.indexOf('modules/name-variants.js') < index.indexOf('modules/spoken-controls.js'));
     assert.ok(index.indexOf('modules/name-variants.js') < index.indexOf('modules/enrolment-flow.js'));
     // "Put the kettle on" parses only as a weak open, so with no such tile it falls through to the model.
     assert.equal(parseCommand('Nodie put the kettle on').weak, true);
+});
+
+test('name list parity: the audio gate (JS and Python) uses exactly the shared name list', () => {
+    const names = require('../../modules/name-variants');
+    const gate = require('../../lib/audio-gate');
+    assert.equal(gate.NAME.source, `\\b${names.NAME_SOURCE}\\b`);
+    const py = fs.readFileSync('unmute-service/audio_gate.py', 'utf8').match(/^NAME = re\.compile\(((?:\s*r"[^"]*")+), re\.I\)/m);
+    assert.ok(py, 'audio_gate.py NAME found');
+    const pySource = [...py[1].matchAll(/r"([^"]*)"/g)].map(m => m[1]).join('');
+    assert.equal(pySource, `\\b${names.NAME_SOURCE}\\b`);
+    // Every name the gate accepts as a strong name also addresses a screen command, and the reverse.
+    for (const spoken of ['Nodie', 'Nod.ie', 'Nod ie', 'Nod-ie', 'Nod_ie', 'Nodey', 'Nodee', 'Nody', 'Noddy', 'Noddie', 'Nodi', 'No dee', 'No-dee', 'Nordie', 'Nordy', 'Notey', 'Noty', 'Notie', 'Nodia', 'Knowdy']) {
+        assert.ok(gate.NAME.test(`${spoken}, open YouTube`), spoken);
+        assert.ok(names.isAddressed(`${spoken}, open YouTube`), spoken);
+    }
 });
 
 test('voiceCommand reports why a transcript was not handled, as codes only', async () => {
@@ -997,11 +1018,13 @@ test('voiceCommand reports why a transcript was not handled, as codes only', asy
     assert.match(main, /sofaScreen\.voiceCommand\(text, \{ report: \(status, code\) => logger\.write\('info', 'sofa\.voice', \{ status, \.\.\.\(code \? \{ code: String\(code\) \} : \{\}\) \}\) \}\)/);
 });
 
-test('Unmute prompt: with Sofa available she is told screen changes are made for her, never that she cannot control the TV', () => {
+test('Unmute prompt: with Sofa available she is told screen changes are made for her, and a request that reaches her was not made', () => {
     const { SOFA_SCREEN_NOTE } = require('../../modules/spoken-controls');
-    assert.match(SOFA_SCREEN_NOTE, /Never say you can't control the TV screen/);
-    assert.match(SOFA_SCREEN_NOTE, /Say my name and ask, for example: Nodie, open YouTube\./);
+    assert.match(SOFA_SCREEN_NOTE, /it was not made: say briefly that you couldn't change the screen that time/);
+    assert.match(SOFA_SCREEN_NOTE, /only if they did not use your name, suggest "Nodie, open YouTube"/);
     assert.match(SOFA_SCREEN_NOTE, /Never claim the screen changed/);
+    assert.doesNotMatch(SOFA_SCREEN_NOTE, /usually because your name was not heard/, 'a named request can also fail (no tile, Sofa gone)');
+    assert.match(fs.readFileSync('main.js', 'utf8'), /handle\('sofa-screen-available', \(\) => sofaScreen\.available\(\)\);/, 'same trust check as requests');
     const renderer = fs.readFileSync('renderer.js', 'utf8');
     assert.match(renderer, /if \(window\.nodie\?\.sofaScreenAvailable && await window\.nodie\.sofaScreenAvailable\(\)\.catch\(\(\) => false\)\) config\.SYSTEM_PROMPT \+= `\n\$\{window\.SofaScreenNote\}`;/);
     assert.match(fs.readFileSync('SYSTEM-PROMPT.md', 'utf8'), /no note below says screen changes are made for you/);
