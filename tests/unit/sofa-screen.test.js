@@ -1396,6 +1396,14 @@ test('camera picture-in-picture end to end: ids only, short replies, moving, clo
         pip = { base: 'netflix', inset: 'cot', focused: 'base' };
         assert.equal((await screen.voiceCommand('Nodie, move it to the top left')).say, 'Cot camera on.');
         assert.deepEqual(commands().at(-1), { v: 1, cmd: 'pip', inset: 'cot', base: 'netflix', corner: 'top-left' });
+        // A contextual request reads live state exactly once, with or without a cache: list, then pip.
+        for (const warm of [false, true]) {
+            const fresh = new SofaScreen({ file: sofa.file });
+            if (warm) await fresh.list();
+            const from = sofa.requests.length;
+            assert.equal((await fresh.voiceCommand('Nodie, move it to the top left')).say, 'Cot camera on.');
+            assert.deepEqual(sofa.requests.slice(from).map(r => r.cmd), ['list', 'pip'], warm ? 'warm cache' : 'cold cache');
+        }
         // A named camera never re-sends a cached base: the user may have changed apps in Sofa since.
         await screen.list();
         assert.equal((await screen.voiceCommand('Nodie, put the cot camera in the bottom left corner')).say, 'Cot camera on.');
