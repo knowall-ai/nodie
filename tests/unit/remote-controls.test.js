@@ -47,6 +47,15 @@ function setup({ debugOn = false } = {}) {
     return { document, press, mic, camera, speaker, settings, debug, panel, clear };
 }
 
+test('Up from a row of round controls reaches Debug, not a row neighbour a few pixels higher', () => {
+    // As on the TV: focus on Settings (scaled, slightly lower), Speaker beside it 6px higher, Debug top right.
+    const settings = { x: 1404, y: 1988, width: 88, height: 88 };
+    const speaker = { rect: { x: 1300, y: 1982, width: 88, height: 88 } };
+    const debug = { rect: { x: 3584, y: 48, width: 128, height: 64 } };
+    assert.equal(nav.nearest(settings, [speaker, debug], 'ArrowUp'), debug);
+    assert.equal(nav.nearest(settings, [speaker, debug], 'ArrowLeft'), speaker);
+});
+
 test('nearest-neighbour rule: straight ahead beats closer-but-sideways, nothing behind is chosen', () => {
     const at = (x, y) => ({ rect: { x, y, width: 10, height: 10 } });
     const from = { x: 100, y: 100, width: 10, height: 10 };

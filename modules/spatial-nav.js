@@ -25,7 +25,9 @@
         for (const candidate of candidates) {
             const [cx, cy] = centre(candidate.rect);
             const along = (cx - fx) * direction[0] + (cy - fy) * direction[1];
-            if (along <= 4) continue;
+            // Only controls clearly past the focused one's edge count: a row neighbour a few
+            // pixels higher (focus scaling, mixed button sizes) must not win Up/Down.
+            if (along <= Math.max(4, (direction[0] ? from.width : from.height) / 2)) continue;
             const cross = Math.abs(direction[0] ? cy - fy : cx - fx);
             const score = along + cross * 2;
             if (score < bestScore) { bestScore = score; best = candidate; }
