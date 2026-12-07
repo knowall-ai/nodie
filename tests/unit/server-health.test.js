@@ -9,7 +9,8 @@ const health = now => ({ checkedAt: new Date(now).toISOString(), scope: 'This se
 
 test('server health questions and follow-ups are recognised; unrelated speech is not', () => {
     for (const text of ['Is the server OK?', 'How is Black Panther doing?', 'How much disk space is left?', 'Is the RAID healthy?', 'When was the last backup?', 'How many CrowdSec bans today?', 'Any pending OS updates?', 'How hot is the GPU?', 'Is the server running hot?', "What's the CPU temperature?"]) assert.equal(requiresServerHealth(text), true, text);
-    for (const text of ['Hello', 'Is Lightning running?', 'How many containers are running?', "What's the temperature outside?", 'Do you remember my birthday?', 'Install the update please']) assert.equal(requiresServerHealth(text), false, text);
+    for (const text of ['Hello', 'Is Lightning running?', 'How many containers are running?', "What's the temperature outside?", 'Do you remember my birthday?', 'Install the update please', 'Can we swap seats?', 'I got banned from Twitter', 'Did you see the police raid on the news?', 'How much storage does my phone have?', 'Should I reboot my laptop?', 'Do you have a backup plan?', 'The server at the restaurant was doing great', 'Is Black Panther a fine movie?']) assert.equal(requiresServerHealth(text), false, text);
+    for (const text of ['Is the server fine?', "How's the server?", 'Is the RAID degraded?', 'Are the disks full?', 'Has the server been banned anywhere? Any bans on the server?', 'Is the NAS running out of storage?', 'Does the server need a reboot?', 'Did the server backup run?']) assert.equal(requiresServerHealth(text), true, text);
     assert.equal(requiresServerHealth('And how full is it?', [{ role: 'user', content: 'Is the server healthy?' }]), true);
     assert.equal(requiresServerHealth('And how full is it?', [{ role: 'user', content: 'Hello' }]), false);
 });
@@ -28,6 +29,8 @@ test('server health reads only a fresh, bounded, checked file', async () => {
         await fs.writeFile(file, JSON.stringify({ ...health(now), disks }));
         const trimmed = await serverHealth({ file, now });
         assert.equal(trimmed.disks.length, 6); assert.equal(trimmed.trimmed, true); assert.equal(trimmed.problems.length, 1);
+        await fs.writeFile(file, JSON.stringify({ ...health(now), surprise: 'y'.repeat(9000) }));
+        assert.deepEqual(await serverHealth({ file, now }), { checkedAt: new Date(now).toISOString(), state: 'checked', problems: ['RAID md0 is degraded (1 of 2 disks)'], allOk: false, trimmed: true, detailsOmitted: true });
     } finally { await fs.rm(dir, { recursive: true, force: true }); }
 });
 test('the Unmute injector uses exactly the same topic patterns', async () => {
@@ -35,5 +38,6 @@ test('the Unmute injector uses exactly the same topic patterns', async () => {
     const js = await fs.readFile(path.join(__dirname, '../../lib/server-health.js'), 'utf8');
     const pyTopic = py.match(/^TOPIC=r"(.*)"$/m)[1], pyFollow = py.match(/^FOLLOW_UP=r'(.*)'$/m)[1];
     assert.equal(js.match(/^const TOPIC = \/(.*)\/i;$/m)[1], pyTopic);
+    assert.match(py, /re\.I\|re\.ASCII/);
     assert.equal(js.match(/^const FOLLOW_UP = \/(.*)\/i;$/m)[1], pyFollow);
 });

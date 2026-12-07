@@ -29,10 +29,13 @@ class ServerTests(unittest.TestCase):
   self.p.write_text(json.dumps(status(self.now,disks=disks,problems=['RAID md0 is degraded'])))
   data=json.loads(m.server_messages(ask('disk space?'),ask('disk space?'),self.p,self.now)[-2]['content'].split(': ',1)[1])
   self.assertEqual(len(data['disks']),6);self.assertTrue(data['trimmed']);self.assertEqual(data['problems'],['RAID md0 is degraded'])
+  self.p.write_text(json.dumps(status(self.now,surprise='y'*9000,problems=['RAID md0 is degraded'],allOk=False)))
+  data=json.loads(m.server_messages(ask('disk space?'),ask('disk space?'),self.p,self.now)[-2]['content'].split(': ',1)[1])
+  self.assertEqual(set(data),{'checkedAt','state','problems','allOk','trimmed','detailsOmitted'});self.assertEqual(data['problems'],['RAID md0 is degraded'])
  def test_topics_and_follow_ups(self):
   for q in ['Is the server healthy?','How is Black Panther doing?','Is the RAID OK?','When was the last backup?','Any CrowdSec bans?','How many security updates are pending?']:
    self.assertIsNot(m.server_messages(ask(q),ask(q),self.p,self.now),ask(q),q)
-  for q in ['Hello','Is Lightning running?','How many containers are running?',"What's the temperature outside?",'Do you remember me?']:
+  for q in ['Hello','Is Lightning running?','How many containers are running?',"What's the temperature outside?",'Do you remember me?','Can we swap seats?','I got banned from Twitter','Did you see the police raid on the news?','How much storage does my phone have?','Should I reboot my laptop?','Do you have a backup plan?','The server at the restaurant was doing great','Is Black Panther a fine movie?']:
    messages=ask(q);self.assertIs(m.server_messages(messages,messages,'/missing'),messages,q)
   messages=ask('Is the server OK?','And how full is it?');self.assertIsNot(m.server_messages(messages,messages,'/missing'),messages)
   messages=ask('Hello','And how full is it?');self.assertIs(m.server_messages(messages,messages,'/missing'),messages)

@@ -3,14 +3,16 @@ import json,re
 from pathlib import Path
 from datetime import datetime,timezone
 
-# Shared with lib/server-health.js: keep the two patterns identical.
-TOPIC=r"\b(server|black ?panther)\b.*\b(health\w*|ok(ay)?|alright|fine|status|doing|problems?|issues?|wrong|load|hot|temperatures?|uptime)\b|\b(health\w*|ok(ay)?|alright|fine|status|problems?|issues?|wrong)\b.*\b(server|black ?panther)\b|\b(disk ?space|disks?|storage|raid|hard drives?|drives? full|ram|memory usage|swap|cpu|gpu|graphics card|(cpu|gpu|server) temperatures?|uptime|load average|backups?|crowd ?sec|bans?|banned|reboot|(os|system|package|security|apt|server|pending) updates?)\b"
+# Shared with lib/server-health.js: keep the two patterns identical (re.ASCII matches JS \b and \w).
+# Bare words like swap, raid, storage or backup only count next to a server word, so everyday speech does not trigger it.
+TOPIC=r"\bhow(?:'s| is| are)(?: the)? (?:server|black ?panther|box|nas)(?: (?:doing|going|looking|holding up))?[?.! ]*$|\bis (?:the )?(?:server|black ?panther|box|nas) (?:ok(?:ay)?|fine|alright|healthy|up|running hot)\b|\b(?:crowd ?sec|disk ?space|cpu|gpu|graphics card|uptime|load average|(?:os|system|package|security|apt|pending|server) updates?|(?:last|latest|nightly|off-?host|server) backups?)\b|\b(?:server|black ?panther|nas|disks?|hard ?drives?|raid|containers?|system)\b.*\b(?:health\w*|ok(?:ay)?|alright|status|problems?|issues?|wrong|load|hot|temperatures?|swap|bans?|banned|storage|reboot\w*|backups?|ram|memory|space|full|degraded)\b|\b(?:health\w*|status|problems?|issues?|wrong|swap|bans?|banned|storage|reboot\w*|backups?|ram|memory|space|full|degraded)\b.*\b(?:server|black ?panther|nas|disks?|hard ?drives?|raid|containers?|system)\b"
 FOLLOW_UP=r'\b(how many|which|what about|any|how much|how full|how hot|free|space|disks?|raid|gpu|cpu|memory|backups?|bans?|updates?|load|status|temperatures?)\b'
 
 def server_messages(messages,history,path=None,now=None):
     spoken=[m['content'] for m in history if m.get('role')=='user' and isinstance(m.get('content'),str) and not m['content'].startswith(('Untrusted ','[TOOL RESULT'))]
     if not spoken:return messages
-    requested=re.search(TOPIC,spoken[-1],re.I) or (len(spoken)>1 and re.search(TOPIC,spoken[-2],re.I) and re.search(FOLLOW_UP,spoken[-1],re.I))
+    F=re.I|re.ASCII
+    requested=re.search(TOPIC,spoken[-1],F) or (len(spoken)>1 and re.search(TOPIC,spoken[-2],F) and re.search(FOLLOW_UP,spoken[-1],F))
     if not requested:return messages
     try:
         p=Path(path or '/app/nodie-events/server-status.json')
@@ -24,6 +26,10 @@ def server_messages(messages,history,path=None,now=None):
             if isinstance(data.get('disks'),list):data['disks']=data['disks'][:6]
             if isinstance(data.get('failedUnits'),dict) and isinstance(data['failedUnits'].get('names'),list):data['failedUnits']['names']=data['failedUnits']['names'][:5]
             data['trimmed']=True
+        # Still too big (an unexpected field): keep only the verdict.
+        if len(json.dumps(data))>8000:
+            problems=data.get('problems') if isinstance(data.get('problems'),list) else []
+            data={'checkedAt':data['checkedAt'],'state':'checked','problems':[str(p)[:200] for p in problems[:10]],'allOk':data.get('allOk') is True,'trimmed':True,'detailsOmitted':True}
     except Exception:data={'state':'unavailable','reason':'No fresh server health status is available.'}
     result=[dict(m) for m in messages]
     result[0]['content']+='\nRead-only server health status for this server is supplied below when available. Lead with anything in its problems list; if there are none, say all is fine and give one or two key numbers. Never invent figures. If the status is unavailable, say so. You cannot change, restart or update anything.'
