@@ -1,0 +1,74 @@
+== Tool-calling benchmark
+
+`tools/toolbench/` measures how well a local model picks Nod.ie's tools, fills their arguments, and stays quiet when no tool is needed. Run it after any change to the system prompt, a tool description or schema, or the model.
+
+It builds every request the way the Unmute backend does, from this checkout at run time, so it tracks changes automatically:
+
+* *System prompt*: `SYSTEM-PROMPT.md`, then Unmute's English language line, then the Home Assistant policy from `unmute-service/home_assistant_context.py`. Turns that carry server-health or now-playing data also get that adapter's system suffix and its data message.
+* *Tools*: the MCP tools Unmute exposes, named `server.tool` (`weather.*`, `jellyfin.*`, `homeassistant.*`, `reverie.search_memories` and `reverie.save_memory`). `extract-tools.cjs` reads them from the bridge modules. `sofa_screen` is a local-mode tool, so it is offered only with `--with-sofa`.
+* *Sampling*: temperature 0.7 for the first reply and 0.3 afterwards (Unmute's constants), with `reasoning_effort: "none"` unless you pass `--think`.
+* *Tool results*: fed back as Unmute's `Untrusted reference data from [TOOL RESULT - name]` user message, after Unmute's 100-character condensing. As in the backend, `reverie.*` and `homeassistant.*` results are exempt. Pass `--followup-mode full` to skip condensing.
+* *Now-playing turns*: sent with no tools, because the backend blocks tools on those turns.
+
+=== Running
+
+Requirements: Python 3 (standard library only), Node, `npm install`, and an Ollama server you can reach. The endpoint comes from `NODIE_TOOLBENCH_URL` and defaults to `http://127.0.0.1:11434`. For a remote server, use an SSH tunnel; never expose Ollama on the network.
+
+[source,bash]
+----
+npm run toolbench -- --model nodie-qwen3.5:9b                 # 3 repetitions of every case
+npm run toolbench -- --model nodie-qwen3.5:9b --think low     # thinking on: compare latency
+npm run toolbench -- --model nodie-qwen3.5:9b --with-sofa     # also offer sofa_screen
+npm run toolbench -- --model nodie-qwen3.5:9b --only wx_coat,ha_heating --reps 1
+python3 tools/toolbench/report.py                             # table and failure list for every run
+----
+
+Each run writes `tools/toolbench/results/<label>.jsonl` (one record per request) and `<label>.summary.json`. Git ignores the results folder.
+
+=== What it scores
+
+[cols="1,3"]
+|===
+|Metric |Meaning
+
+|tool_correct |Positive cases: the expected tool, or an accepted alternative, was called.
+|args_valid |The arguments of that call pass the tool's JSON schema (types, enums, required fields, no extra keys, lengths, ranges) and the case's sense checks, such as `when` being `tomorrow`.
+|false_calls_on_negatives |Chit-chat, maths, TV narration, reported speech, "don't…", lock requests and requests without the wake name: any tool call that the case does not explicitly allow.
+|refusals_when_tool_needed |No call, and the reply says something like "I can't check…" when a tool existed.
+|unprefixed_name |The model called `get_weather_forecast` instead of `weather.get_weather_forecast`. Unmute's name fix-up turns that into `get.weather_forecast`, so the call fails in production.
+|tool_call_as_text |The tool call was written into the reply text instead of returned as a structured call.
+|multi_turn_ok |Follow-ups that depend on history, such as "And Sunday?" and "Put it on".
+|context_answers_ok |Now-playing and server-health turns: the reply uses the injected report, with no tool call.
+|followup_ok |Second turn after a fake tool result: the reply uses the result, invents nothing, and doesn't call the tool again.
+|latency |p50 and p95 of time to first token (content or tool call) and of total time; median tokens per second during generation; the largest prompt size, which must stay well under `num_ctx`.
+|===
+
+=== Adding a case
+
+Add an object to `tools/toolbench/cases.json`. Use invented names only, never real household data.
+
+[source,json]
+----
+{"id": "wx_snow", "cat": "weather", "kind": "positive",
+ "messages": [{"role": "user", "content": "Is it going to snow this weekend?"}],
+ "expect_tool": "weather.get_weather_forecast",
+ "args": {"when": {"in": ["weekend"]}},
+ "followup": {"result": {"status": "ok", "summary": "..."}, "any": ["snow"], "none": ["sunny"]}}
+----
+
+* `kind` is one of `positive` (a tool is expected), `negative` (no tool is expected), `multi` (depends on history) or `context` (an injected report must be used).
+* `alt_tools` lists other tools that also count as correct. `allowed_tools` lists calls that a negative case tolerates.
+* Argument rules are `in`, `contains`, `contains_any` and `range`. The key `*` matches anywhere in the arguments.
+* `answer` and `followup` check the reply text: `any` needs at least one phrase, `all` needs every phrase, `none` forbids every phrase. Matching ignores case.
+* `inject` takes `{"kind": "server" | "now_playing", "data": {...}}`. `"tools": "none"` sends the turn without tools.
+
+`npm test` checks that every case is well formed and names only tools that exist.
+
+=== Last results
+
+No runs on the production GPU yet. Run the commands above and paste the `report.py` table here.
+
+Found while building the harness, before any model run:
+
+* *Weather and Jellyfin results are truncated before the model sees them.* In Unmute, `_condense_tool_result` cuts any result of 100 characters or more to 97 characters plus `...`, and only `reverie.*` and `homeassistant.*` are exempt. A weather result begins with `{"status":"ok","when":"tomorrow","source":"Met Office","attribution":"Powered by Met Office data"`, so the forecast `summary` never reaches the model. A Jellyfin search is cut right after the first title. Making `weather.*` and `jellyfin.*` exempt in `unmute-service/prepare-backend.py` would fix it. Both bridges already bound their output.
+* *The prompt names a tool without its server prefix.* `SYSTEM-PROMPT.md` says "call get_weather_forecast", but Unmute exposes `weather.get_weather_forecast`. If the model copies the bare name, the backend's fix-up turns it into `get.weather_forecast` and the call fails. The `unprefixed_name` metric counts these calls.
