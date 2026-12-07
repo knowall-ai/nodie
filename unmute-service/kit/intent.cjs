@@ -56,8 +56,9 @@ async function checkTurnIntent({ fetchImpl, url, model, instruction, turn, propo
 /** The intent model settings a bridge receives (one set for every write tool; legacy names accepted). */
 function intentSettings(env = process.env, prefixes = ['NODIE_INTENT', 'HA_INTENT', 'MEMORY_INTENT']) {
     const pick = suffix => prefixes.map(p => env[`${p}_${suffix}`]).find(v => typeof v === 'string' && v && !v.startsWith('${'));
-    // The model server is an AI endpoint: remote only with the owner's AI switch (HA_ALLOW_REMOTE is how a bridge receives it).
-    const allowRemote = ['NODIE_ALLOW_REMOTE_AI', 'HA_ALLOW_REMOTE'].some(name => ['1', 'true', 'yes'].includes(String(env[name] || '').toLowerCase()));
+    // The model server is an AI endpoint: remote only with the owner's AI switch (HA_INTENT_ALLOW_REMOTE is how a bridge
+    // receives it). The connections switch (HA_ALLOW_REMOTE) does not count, so the bridge and local voice agree.
+    const allowRemote = ['NODIE_ALLOW_REMOTE_AI', 'HA_INTENT_ALLOW_REMOTE'].some(name => ['1', 'true', 'yes'].includes(String(env[name] || '').toLowerCase()));
     return { url: pick('LLM_URL'), model: pick('LLM_MODEL'), numCtx: Number.parseInt(pick('NUM_CTX'), 10) || 8192, allowRemote };
 }
 

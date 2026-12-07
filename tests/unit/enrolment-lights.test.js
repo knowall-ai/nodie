@@ -1,3 +1,5 @@
+// Unit-test fakes for the kit's transport are honoured only once this test module is loaded.
+require('../../unmute-service/kit/testing.cjs');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');

@@ -15,12 +15,13 @@
  *    unexpected-type.
  *
  * There is no option that skips the policy: `checked` must be a result the kit itself produced
- * (checkHost / checkedEndpoint) for the same host. Test fakes go through kit/testing.cjs.
+ * (checkHost / checkedEndpoint) for the same host. Test fakes go through kit/testing.cjs, and are
+ * honoured only in a process that loaded it (tests): see kit/seams.cjs.
  */
 const http = require('node:http');
 const https = require('node:https');
 const { checkHost, approvalOf } = require('./hosts.cjs');
-const { SEAMS } = require('./testing.cjs');
+const { SEAMS, state: seamState, fakesIn } = require('./seams.cjs');
 
 const DEFAULT_TIMEOUT_MS = 8000;
 const DEFAULT_MAX_BYTES = 1_000_000;
@@ -167,7 +168,7 @@ async function fetchRequest(url, { method, headers, body, maxBytes, acceptStatus
  */
 async function safeFetch(input, options = {}) {
     const { method = 'GET', body, deadline: dl, signal, timeoutMs, maxBytes = DEFAULT_MAX_BYTES, allowRemote = false, allowHosts = [], httpsForRemote = false, checked, accept, acceptStatus = [], tls } = options;
-    const { fetchImpl, requestImpl, lookup } = options[SEAMS] || {};
+    const { fetchImpl, requestImpl, lookup } = fakesIn(options);
     const budget = Math.min(Number.isFinite(timeoutMs) ? timeoutMs : DEFAULT_TIMEOUT_MS, dl ? dl.left() : Infinity);
     if (!(budget > 0) || dl?.expired()) throw new KitError('timeout');
     if (signal?.aborted) throw new KitError('aborted');
@@ -228,7 +229,7 @@ function fetchLike(defaults = {}) {
  */
 function pinnedFetch(checked, { timeoutMs = 5000, maxBytes = 1024 * 1024, ...rest } = {}) {
     if (!approvalOf(checked)) throw new KitError('bad-check');
-    return fetchLike({ timeoutMs, maxBytes, checked, ...(rest[SEAMS] ? { [SEAMS]: rest[SEAMS] } : {}) });
+    return fetchLike({ timeoutMs, maxBytes, checked, ...transportFor(fakesIn(rest)) });
 }
 
 const MAGIC = {
@@ -250,4 +251,15 @@ async function safeBinary(input, { types = ['image/jpeg', 'image/png'], ...optio
     return { type: declared, bytes: res.bytes };
 }
 
-module.exports = { KitError, deadline, safeFetch, safeJson, safeBinary, fetchLike, pinnedFetch, DEFAULT_TIMEOUT_MS, DEFAULT_MAX_BYTES };
+/**
+ * What an integration forwards to safeFetch from its own fetchImpl / lookup / requestImpl options:
+ * the fakes a unit test gave it, or {} in any process that never loaded kit/testing.cjs (Nodie and
+ * every bridge). `...kit.transportFor({ fetchImpl, lookup })` is therefore safe to leave in production code.
+ */
+function transportFor({ fetchImpl, requestImpl, lookup } = {}) {
+    if (!seamState.enabled) return {};
+    const given = Object.fromEntries(Object.entries({ fetchImpl, requestImpl, lookup }).filter(([, value]) => value));
+    return Object.keys(given).length ? { [SEAMS]: given } : {};
+}
+
+module.exports = { transportFor, KitError, deadline, safeFetch, safeJson, safeBinary, fetchLike, pinnedFetch, DEFAULT_TIMEOUT_MS, DEFAULT_MAX_BYTES };

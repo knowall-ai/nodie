@@ -78,18 +78,43 @@ function memoryRateStore() {
     } };
 }
 /**
- * Call times per tool in a small private file (a bridge is a new process for every call). Fails
- * closed: an unreadable or unwritable file refuses the call.
+ * Call times per tool in a small private file (a bridge is a new process for every call). The
+ * read → check → write is done under an exclusive lock file (O_EXCL), so two bridges started at
+ * the same moment cannot both pass; the new state is written to a temporary file and renamed into
+ * place. A lock older than LOCK_STALE_MS (a crashed bridge) is taken over. Fails closed: an
+ * unreadable or unwritable file, or a lock not won within LOCK_WAIT_MS, refuses the call.
  */
+const LOCK_WAIT_MS = 300, LOCK_STALE_MS = 5000;
+const pause = ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+function withFileLock(file, action) {
+    const lock = `${file}.lock`, until = Date.now() + LOCK_WAIT_MS;
+    let fd = null;
+    while (fd === null) {
+        try { fd = fs.openSync(lock, 'wx', 0o600); }
+        catch (error) {
+            if (error.code !== 'EEXIST') return false;
+            try { if (Date.now() - fs.statSync(lock).mtimeMs > LOCK_STALE_MS) { fs.unlinkSync(lock); continue; } } catch { continue; }
+            if (Date.now() >= until) return false;
+            pause(5);
+        }
+    }
+    try { return action(); }
+    finally { try { fs.closeSync(fd); } catch { /* closed */ } try { fs.unlinkSync(lock); } catch { /* gone */ } }
+}
 function fileRateStore(file) {
     return { take(name, { max, perMs }, now = Date.now()) {
-        let data = {};
-        try { data = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (error) { if (error.code !== 'ENOENT') return false; }
-        const recent = (Array.isArray(data[name]) ? data[name] : []).filter(at => Number.isFinite(at) && now - at < perMs);
-        if (recent.length >= max) return false;
-        data[name] = [...recent, now];
-        try { fs.writeFileSync(file, JSON.stringify(data), { mode: 0o600 }); } catch { return false; }
-        return true;
+        return withFileLock(file, () => {
+            let data = {};
+            try { data = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (error) { if (error.code !== 'ENOENT') return false; }
+            if (!data || typeof data !== 'object' || Array.isArray(data)) return false;
+            const recent = (Array.isArray(data[name]) ? data[name] : []).filter(at => Number.isFinite(at) && now - at < perMs);
+            if (recent.length >= max) return false;
+            data[name] = [...recent, now];
+            const temp = `${file}.${process.pid}.tmp`;
+            try { fs.writeFileSync(temp, JSON.stringify(data), { mode: 0o600 }); fs.renameSync(temp, file); }
+            catch { try { fs.unlinkSync(temp); } catch { /* none */ } return false; }
+            return true;
+        }) === true;
     } };
 }
 

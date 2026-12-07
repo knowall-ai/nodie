@@ -8,8 +8,8 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const kit = require('./kit/index.cjs');
-// Unit-test fakes reach the transport only through the kit's test seams.
-const { seams } = require('./kit/testing.cjs');
+// Unit-test fakes reach the transport only through kit.transportFor ({} outside tests).
+const seams = kit.transportFor;
 
 const API_BASE = 'https://data.hub.api.metoffice.gov.uk/sitespecific/v0/point/';
 const ATTRIBUTION = 'Powered by Met Office data';

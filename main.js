@@ -26,7 +26,7 @@ function start() {
     // Local-network addresses only (LAN names that resolve privately included) unless NODIE_ALLOW_REMOTE_CONNECTIONS=1 (or NODIE_ALLOW_REMOTE_AI=1).
     const remoteConnections=()=>require('./unmute-service/kit/hosts.cjs').allowRemoteConnections(env.getConfig);
     const connectionStore=new(require('./lib/connection-store').ConnectionStore)({store,safeStorage,mcpFile:unmuteMcpFile,
-        allowRemote:remoteConnections,
+        allowRemote:remoteConnections,allowRemoteAi:()=>require('./lib/ai-endpoints').allowRemoteAi(env.getConfig),
         voiceMode:()=>config().VOICE_MODE==='local'?'local':'unmute',
         // Local voice builds a connection's skill at start-up: one that had no setup then needs a restart.
         restartNeeded:id=>Boolean(voice?.skills.some(entry=>entry.id===id&&!entry.skill)),

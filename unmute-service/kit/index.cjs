@@ -15,4 +15,5 @@ module.exports = {
     ...require('./poller.cjs'),
     ...require('./worker.cjs')
 };
-// Test seams (kit/testing.cjs) are deliberately not re-exported here.
+// Test seams (kit/testing.cjs, kit/seams.cjs) are deliberately not re-exported here; transportFor forwards
+// a unit test's fakes and is {} in any process that did not load kit/testing.cjs.

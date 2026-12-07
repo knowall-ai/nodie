@@ -6,8 +6,8 @@
 const os = require('node:os');
 const path = require('node:path');
 const kit = require('./kit/index.cjs');
-// Unit-test fakes reach the transport only through the kit's test seams.
-const { seams } = require('./kit/testing.cjs');
+// Unit-test fakes reach the transport only through kit.transportFor ({} outside tests).
+const seams = kit.transportFor;
 
 const DEFAULT_CONFIG_PATH = path.join(os.homedir(), '.config/nodie/jellyfin.json');
 const ID = /^[0-9a-f]{32}$/i;

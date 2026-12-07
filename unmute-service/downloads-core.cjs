@@ -9,8 +9,8 @@
 const os = require('node:os');
 const path = require('node:path');
 const kit = require('./kit/index.cjs');
-// Unit-test fakes reach the transport only through the kit's test seams.
-const { seams } = require('./kit/testing.cjs');
+// Unit-test fakes reach the transport only through kit.transportFor ({} outside tests).
+const seams = kit.transportFor;
 
 const DEFAULT_CONFIG_PATH = path.join(os.homedir(), '.config/nodie/downloads.json');
 const API_KEY = /^[A-Za-z0-9]{16,128}$/;

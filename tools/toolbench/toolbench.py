@@ -74,8 +74,14 @@ def condense_rules(repo):
     names = set(re.findall(r'"([\w.]+)"', line.split("{", 1)[1].split("}", 1)[0])) if "{" in line else set()
     # The bridge prefixes come from the connection manifests, listed by build.cjs.
     build = Path(repo) / "unmute-service" / "connections" / "build.cjs"
-    listing = json.loads(subprocess.run(["node", str(build)], check=True, capture_output=True, text=True).stdout) if "startswith" in line else {"connections": []}
+    # The patch must still exempt the bridges by prefix: if its wording changed, stop rather than
+    # silently benchmark with every bridge result condensed.
+    if "tool_name.startswith((" not in line:
+        raise SystemExit("prepare-backend.py's condensing patch no longer exempts bridge prefixes (tool_name.startswith): update toolbench.condense_rules")
+    listing = json.loads(subprocess.run(["node", str(build)], check=True, capture_output=True, text=True).stdout)
     prefixes = tuple(c["bridge"]["prefix"] for c in listing["connections"] if c.get("bridge"))
+    if not prefixes:
+        raise SystemExit("The connection manifests list no bridge prefixes")
     return names, prefixes
 
 
