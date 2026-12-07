@@ -1069,3 +1069,23 @@ test('a short request over a steady hum is transcribed at the 8 s stop, not disc
         } finally { await s.svc.close(); }
     }
 });
+
+test('at the 8 s stop, a talker with recent sound keeps listening: far-field speech and talking over a crowd-type TV', async () => {
+    const build = (secs, sample) => { const n = Math.round(16000 * secs), buf = Buffer.alloc(n * 2); for (let i = 0; i < n; i++) buf.writeInt16LE(Math.max(-32768, Math.min(32767, Math.round(sample(i)))), i * 2); return buf; };
+    const frames = buf => { const out = []; for (let at = 0; at < buf.length; at += 32000) out.push(encodeFrame(KIND.audio, buf.subarray(at, at + 32000))); return out; };
+    const syllable = i => (i / 16) % 260 < 200;
+    // Far-field: soft syllables (RMS about 0.011, never clear speech) for 12 s, then quiet.
+    const far = Buffer.concat([build(12, i => syllable(i) ? Math.sin(i / 8) * 500 : 0), build(1.5, () => 0)]);
+    // Crowd-type TV: a varying murmur around RMS 0.02 throughout, with speech at about 0.05 for 12 s, then TV only.
+    let seed = 7; const rand = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
+    let murmur = 1; const tv = i => { if (i % 320 === 0) murmur = 0.7 + rand() * 0.6; return Math.sin(i / 5) * 926 * murmur; };
+    const crowd = Buffer.concat([build(12, i => tv(i) + (syllable(i) ? Math.sin(i / 8) * 2317 : 0)), build(2, i => tv(i))]);
+    for (const [name, audio] of [['far-field', far], ['over the TV', crowd]]) {
+        const s = await service();
+        try {
+            const r = await client(s.file, [header('transcribe'), ...frames(audio)]);
+            assert.equal(r.final.type, 'result', `${name}: ${JSON.stringify(r.final)}`);
+            assert.ok(seconds(s.calls.transcribe[0].wav) >= 12, `${name}: not cut at 8 s (${seconds(s.calls.transcribe[0].wav)} s)`);
+        } finally { await s.svc.close(); }
+    }
+});
