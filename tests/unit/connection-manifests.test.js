@@ -45,7 +45,7 @@ test('each bridge exists, is mounted, lists the tools its server serves, and kee
         const names = c.bridge.tools();
         assert.ok(names.length && names.every(name => /^[a-z_]+$/.test(name)), c.id);
     }
-    assert.deepEqual(registry.condensePrefixes(), ['jellyfin.', 'downloads.', 'homeassistant.', 'weather.']);
+    assert.deepEqual(registry.condensePrefixes(), ['jellyfin.', 'downloads.', 'homeassistant.', 'weather.', 'payments.']);
 });
 
 test('local voice offers the skills of manifests with a local section, and an option replaces or turns one off', () => {

@@ -177,6 +177,14 @@ module.exports = defineConnection({
 
 Nothing generated is committed. `prepare-backend.py` and the tool benchmark run `node unmute-service/connections/build.cjs` for the data-only list they need. `tests/unit/connection-manifests.test.js` fails if a bridge file is missing or not mounted, or if a manifest file is not in the registry.
 
+[[who-asked]]
+*Who asked.* In local voice, a skill's `call(name, args, ctx)` also receives two flags about the speaker. Both are derived from the audio, never from the model or tool arguments:
+
+* `ctx.addressed`: the turn used her name, or came from push-to-talk (the audio gate's own reason). This is a direct request to her.
+* `ctx.recognised`: every voice in the recording matched an enrolled person confidently. A sole recognised speaker counts; one unknown or uncertain voice alongside makes it false. Recognition is not authentication, and a recognised voice is not an address: someone may be talking to somebody else.
+
+Use them to hold back private answers (payments in `named` mode accepts either). Never treat `recognised` as a request to change something; writes go through the intent check below. The Unmute bridge receives neither flag, only `{ turn }`, so a bridge that needs them can check the turn's words for her name (`lib/audio-gate.js` `addressed`).
+
 Every section but `id` is optional. A connection can start as a status row only, and gain a bridge, a local skill or a Settings form later. A Settings form is a `settings` section: a read-only `test`, and optionally `normalise`, `setupFile`, `extras`, `remote`, `allowHosts` and `testBeforeSave`. Add `bridge.serverEntry(config, host, { allowRemote })` if Settings should write the bridge entry itself.
 
 *Fields* use the kit's one vocabulary (`kit/config.cjs`), shared with `validateFields`:
