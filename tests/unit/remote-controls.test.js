@@ -47,6 +47,15 @@ function setup({ debugOn = false } = {}) {
     return { document, press, mic, camera, speaker, settings, debug, panel, clear };
 }
 
+test('Up from a row of round controls reaches Debug, not a row neighbour a few pixels higher', () => {
+    // As on the TV: focus on Settings (scaled, slightly lower), Speaker beside it 6px higher, Debug top right.
+    const settings = { x: 1404, y: 1988, width: 88, height: 88 };
+    const speaker = { rect: { x: 1300, y: 1982, width: 88, height: 88 } };
+    const debug = { rect: { x: 3584, y: 48, width: 128, height: 64 } };
+    assert.equal(nav.nearest(settings, [speaker, debug], 'ArrowUp'), debug);
+    assert.equal(nav.nearest(settings, [speaker, debug], 'ArrowLeft'), speaker);
+});
+
 test('nearest-neighbour rule: straight ahead beats closer-but-sideways, nothing behind is chosen', () => {
     const at = (x, y) => ({ rect: { x, y, width: 10, height: 10 } });
     const from = { x: 100, y: 100, width: 10, height: 10 };
@@ -80,10 +89,32 @@ test('Up from the controls row reaches Debug, Down returns to the control it cam
     debug.focus(); press('ArrowDown'); assert.equal(document.activeElement, mic);
 });
 
+test('entering the debug log from the bottom row, Up at its top still reaches Clear', () => {
+    const { document, press, panel, clear, mic } = setup({ debugOn: true });
+    mic.focus();
+    for (let i = 0; i < 5 && document.activeElement !== panel; i++) press('ArrowUp');
+    assert.equal(document.activeElement, panel, 'Up from the bottom row reaches the log');
+    panel.scrollTop = 0; press('ArrowUp');
+    assert.equal(document.activeElement, clear, 'Clear inside the tall log stays reachable');
+});
+
+test('Up from the bottom row lands on the debug log even when Clear (top right of it) scores nearer', () => {
+    const { document, press, panel, clear, settings } = setup({ debugOn: true });
+    // Header layout: Clear sits at the panel's top-right corner, closer to the controls' column.
+    clear.rect = { x: 310, y: 36, width: 90, height: 32 };
+    assert.equal(nav.nearest(settings.rect, [{ el: panel, rect: panel.rect }, { el: clear, rect: clear.rect }], 'ArrowUp').el, clear, 'geometry alone would pick Clear');
+    settings.focus(); press('ArrowUp'); assert.equal(document.activeElement, panel);
+    press('ArrowUp'); assert.equal(document.activeElement, clear, 'Up at the top of the log still reaches Clear');
+    panel.focus(); press('ArrowRight');
+    assert.notEqual(document.activeElement, clear, 'Right from the log leaves it, not to Clear inside it');
+    assert.equal(document.activeElement.parent?.id, 'avatar-controls');
+});
+
 test('the debug log scrolls with Up/Down, then focus moves on; Back switches Debug off', () => {
     const { document, press, debug, panel, clear, mic } = setup({ debugOn: true });
     debug.focus();
-    press('ArrowLeft'); assert.equal(document.activeElement, clear, 'nearest control to the left is in the log');
+    press('ArrowLeft'); assert.equal(document.activeElement, panel, 'entering the log from outside lands on the log, not on Clear inside it');
+    press('ArrowUp'); assert.equal(document.activeElement, clear);
     press('ArrowDown'); assert.equal(document.activeElement, panel);
     press('ArrowDown'); assert.ok(panel.scrollTop > 0, 'Down scrolls the log');
     while (panel.scrollTop < panel.scrollHeight - panel.clientHeight) press('ArrowDown');

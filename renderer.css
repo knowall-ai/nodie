@@ -292,17 +292,17 @@ body[data-platform="electron"] #circle { touch-action: none; user-select: none; 
 .orbit-control[data-on="false"] { background: #f7931a; }
 .orbit-control:hover { background: #ff9f2e; }
 .orbit-control:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+/* One bold white border marks the remote's focus: no halo or glow rings around it. */
 .orbit-control:focus, #control-camera:focus {
-    outline: 5px solid #fff; outline-offset: 5px;
+    outline: 5px solid #fff; outline-offset: 4px;
     background: #ff8c00; transform: scale(1.15); z-index: 2;
-    box-shadow: 0 0 0 11px var(--focus-halo), 0 0 32px 12px var(--focus-glow);
+    box-shadow: 0 2px 7px #0008;
 }
-.orbit-control:focus .camera-preview { display: none; }
-.orbit-control:focus img { display: block !important; }
+/* The live camera preview stays visible while the remote's focus is on its button. */
 /* Compact windows cannot paint an outer focus halo beyond their X11 bounds. */
 body:not(.fullscreen) .orbit-control:focus {
     transform: none; outline: 3px solid #fff; outline-offset: -4px;
-    box-shadow: inset 0 0 0 5px var(--focus-halo);
+    box-shadow: 0 2px 7px #0008;
 }
 body.fullscreen .orbit-control:focus::after {
     content: attr(aria-label); position: absolute; bottom: calc(100% + 22px);
@@ -369,42 +369,105 @@ body.fullscreen #avatar-controls #control-fullscreen, body.fullscreen #avatar-co
     body.fullscreen #control-debug { display:none; }
 }
 /* Fullscreen diagnostics use existing signals, with no extra inference. */
-#control-debug,#debug-stream { display:none; }
-body.fullscreen #control-debug { display:block;position:fixed;right:24px;top:20px;z-index:120;padding:7px 12px;border:1px solid #8994a2;border-radius:8px;background:#202a35;color:#fff;cursor:pointer; }
-body.fullscreen #debug-stream:not([hidden]) { display:block;position:fixed;left:20px;top:20px;bottom:92px;width:min(30vw,380px);min-width:180px;overflow:auto;text-align:left;color:#d6e0eb;background:#10151b99;border-radius:8px;padding:12px;box-sizing:border-box;font:12px/1.5 ui-monospace,monospace;z-index:1; }
-#debug-lines { padding:0;list-style:none;overflow-wrap:anywhere; }
-#debug-lines li { padding:5px 0;border-bottom:1px solid #ffffff14; }
+#debug-stream { display:none; }
+/* Debug is a round control in the bottom row, only on the full-screen (TV) layout. */
+body:not(.fullscreen) #control-debug { display:none; }
 body.fullscreen #app { z-index:2;pointer-events:none; }
 body.fullscreen #circle,body.fullscreen #avatar-controls { pointer-events:auto; }
 
 #recognition-confirm { position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:min(240px,calc(100vw - 32px));box-sizing:border-box;z-index:130;padding:12px;border:1px solid #f5a623;border-radius:8px;background:#202a35;color:#fff;font:12px/1.5 system-ui,sans-serif;text-align:center; }
 #recognition-confirm[hidden] { display:none; }
 #recognition-confirm span { display:block;overflow-wrap:anywhere;margin:0 0 8px;max-height:72px;overflow:auto; }
-#recognition-confirm button,#debug-clear,#control-debug { box-sizing:border-box;min-height:32px;padding:4px 12px;border:1px solid #a97630;border-radius:8px;background:#202a35;color:#f5c77e;font:12px/1.5 system-ui,sans-serif;cursor:pointer; }
+#recognition-confirm button { box-sizing:border-box;min-height:32px;padding:4px 12px;border:1px solid #a97630;border-radius:8px;background:#202a35;color:#f5c77e;font:12px/1.5 system-ui,sans-serif;cursor:pointer; }
 #recognition-confirm button { min-width:80px;margin:0; }
 #recognition-confirm button+button { margin-left:8px; }
-#recognition-confirm button:hover,#debug-clear:hover { background:#36414d; }
-#recognition-confirm button:focus-visible,#debug-clear:focus-visible,#control-debug:focus-visible { outline:2px solid #f5a623;outline-offset:2px; }
+#recognition-confirm button:hover { background:#36414d; }
+#recognition-confirm button:focus-visible { outline:2px solid #f5a623;outline-offset:2px; }
 body.fullscreen #recognition-confirm { top:auto;bottom:88px;transform:translateX(-50%);width:min(360px,calc(100vw - 48px)); }
-body.fullscreen #control-debug { top:24px;right:24px;min-height:32px;padding:4px 12px;border-color:#a97630;color:#f5c77e;background:#202a35; }
-body.fullscreen #debug-stream:not([hidden]) { left:24px;top:24px;bottom:88px; }
-#debug-lines { margin:8px 0 0;padding:0; }
-#debug-lines li { padding:8px 0; }
+/* Debug log (TV layout): a left-hand column read from the sofa. Everything inside is sized in em
+   off one vw-based font size, so it is the same physical size at 1080p, scaled 4K and native 4K.
+   The width stops short of the centred orb and its 300px waveform ring; the bottom edge clears the controls row. */
+body.fullscreen #debug-stream:not([hidden]) {
+    --debug-gap: max(24px, 1.25vw);
+    display:flex; flex-direction:column; position:fixed; z-index:1; box-sizing:border-box;
+    left:var(--debug-gap); top:var(--debug-gap); bottom:max(88px, var(--debug-gap));
+    width:clamp(260px, calc(50vw - var(--avatar-scale, 1) * 150px - 2 * var(--debug-gap)), 32vw);
+    overflow:hidden auto; overscroll-behavior:contain; text-align:left;
+    font:400 clamp(14px, 1.05vw, 48px)/1.4 system-ui, sans-serif; color:#e6edf5;
+    background:#0d1117eb; border:1px solid #ffffff24; border-radius:.6em;
+}
+#debug-header, #debug-hints { position:sticky; z-index:1; flex:none; display:flex; align-items:center; background:#161c27; }
+#debug-header { top:0; gap:.7em; padding:.6em 1em; border-bottom:1px solid #ffffff24; }
+#debug-title { font-weight:700; font-size:1.1em; letter-spacing:.01em; color:#fff; }
+/* Live while new events keep the newest in view; paused while the log itself is being scrolled. */
+#debug-state { display:inline-flex; align-items:center; gap:.4em; font-size:.78em; font-weight:600; color:#7ee2a8; }
+#debug-state::before { content:''; width:.6em; height:.6em; border-radius:50%; background:currentColor; }
+#debug-state::after { content:'Live'; }
+#debug-stream:focus #debug-state { color:#ffc857; }
+#debug-stream:focus #debug-state::after { content:'Paused'; }
+#debug-count { margin-left:auto; font-variant-numeric:tabular-nums; white-space:nowrap; }
+#debug-clear {
+    flex:none; margin-left:auto; box-sizing:border-box; padding:.3em 1em; border:1px solid #ffffff33; border-radius:.45em;
+    background:#222a38; color:#fff; font:600 .85em/1.4 system-ui, sans-serif; cursor:pointer;
+}
+#debug-clear:hover { background:#2f3a4d; }
+#debug-clear:focus-visible { outline:2px solid #f7931a; outline-offset:2px; }
+#debug-lines { flex:1 0 auto; margin:0; padding:0; list-style:none; }
+#debug-lines li { padding:.5em 1em .6em .78em; border-left:.22em solid transparent; border-bottom:1px solid #ffffff14; }
+.debug-meta { display:flex; align-items:center; gap:.5em; margin-bottom:.25em; }
+.debug-source, .debug-level, #debug-hints kbd { border-radius:.35em; font-weight:700; white-space:nowrap; }
+.debug-source { min-width:0; overflow:hidden; text-overflow:ellipsis; padding:.1em .55em; background:#222a38; color:#dfe7f1; font-size:.76em; letter-spacing:.02em; }
+#debug-lines li[data-kind="heard"] .debug-source { color:#8fd3ff; }
+#debug-lines li[data-kind="said"] .debug-source { color:#f7931a; }
+.debug-level { padding:.14em .5em; font-size:.68em; letter-spacing:.06em; text-transform:uppercase; }
+.debug-time { margin-left:auto; font:.76em/1 ui-monospace, monospace; font-variant-numeric:tabular-nums; color:#9aa7b8; white-space:nowrap; }
+.debug-text { overflow-wrap:anywhere; }
+/* Problems stand out by a coloured edge, a tint and a worded tag, not colour alone. */
+#debug-lines li[data-level="error"] { border-left-color:#ff6b6b; background:#ff6b6b1a; }
+#debug-lines li[data-level="error"] .debug-source { color:#ffb4ab; }
+#debug-lines li[data-level="error"] .debug-level { background:#ff6b6b; color:#1d0707; }
+#debug-lines li[data-level="warn"] { border-left-color:#ffc857; background:#ffc85714; }
+#debug-lines li[data-level="warn"] .debug-source { color:#ffdd94; }
+#debug-lines li[data-level="warn"] .debug-level { background:#ffc857; color:#211600; }
+#debug-lines:empty { display:flex; flex-direction:column; align-items:center; justify-content:center; gap:.4em; padding:1em 1.6em; text-align:center; }
+#debug-lines:empty::before { content:'No events yet'; font-weight:700; font-size:1.1em; color:#fff; }
+#debug-lines:empty::after { content:'What Nodie hears, says and notices will appear here.'; color:#9aa7b8; }
+#debug-hints { bottom:0; gap:1.4em; padding:.5em 1em; border-top:1px solid #ffffff24; font-size:.76em; color:#9aa7b8; }
+#debug-hints span { display:inline-flex; align-items:center; white-space:nowrap; }
+#debug-hints kbd { margin-right:.4em; padding:.12em .5em; background:#222a38; color:#fff; font:inherit; font-weight:700; }
+#debug-hints kbd + kbd { margin-left:-.15em; }
+/* Hints show only while they are true: Scroll while the log has focus and can scroll (the arrow
+   chips light up when there is more to read that way), Back while Back closes Debug (focus in the
+   log or on the Debug button). The event count keeps the bar from ever being empty. */
+#debug-hints span:first-child kbd { color:#ffffff59; }
+#debug-stream:not(:focus) #debug-hints span:first-child { display:none; }
+#debug-hints span:nth-child(2) { display:none; }
+#debug-stream:focus-within #debug-hints span:nth-child(2), body:has(#control-debug:focus) #debug-hints span:nth-child(2) { display:inline-flex; }
+#debug-stream[data-above="true"] #debug-hints span:first-child kbd:first-child, #debug-stream[data-below="true"] #debug-hints span:first-child kbd + kbd { color:#17120a; background:#f7931a; }
+#debug-stream:not([data-above="true"]):not([data-below="true"]) #debug-hints span:first-child { display:none; }
+#debug-stream[data-above="true"] #debug-header { box-shadow:0 .5em .7em -.35em #000d; }
+#debug-stream[data-below="true"] #debug-hints { box-shadow:0 -.5em .7em -.35em #000d; }
 /* Quiet amber scroll affordance, with no opaque native scrollbar gutter. */
-#debug-stream { scrollbar-width:thin;scrollbar-color:#b67d2999 transparent;scrollbar-gutter:stable; }
-#debug-stream:hover,#debug-stream:focus-within { scrollbar-color:#f5a623 transparent; }
-#debug-stream::-webkit-scrollbar { width:6px;height:6px; }
-#debug-stream::-webkit-scrollbar-track { background:transparent; }
-#debug-stream::-webkit-scrollbar-thumb { background:#b67d2999;border-radius:999px; }
-#debug-stream:hover::-webkit-scrollbar-thumb { background:#f5a623; }
-#debug-stream::-webkit-scrollbar-corner { background:transparent; }
+#debug-stream { scrollbar-width:thin; scrollbar-color:#b67d29cc transparent; }
+#debug-stream:hover, #debug-stream:focus-within { scrollbar-color:#f7931a transparent; }
+#debug-stream::-webkit-scrollbar { width:max(6px, .36em); }
+#debug-stream::-webkit-scrollbar-track, #debug-stream::-webkit-scrollbar-corner { background:transparent; }
+#debug-stream::-webkit-scrollbar-thumb { background:#b67d29cc; border-radius:999px; }
+#debug-stream:hover::-webkit-scrollbar-thumb, #debug-stream:focus-within::-webkit-scrollbar-thumb { background:#f7931a; }
 @media (forced-colors:active) { #debug-stream { scrollbar-color:auto; } }
 
-/* Remote focus for the Debug toggle and the debug log, readable across a room. The state is
-   in the label ("Debug on"/"Debug off") and aria-pressed, not colour alone. */
-body.fullscreen #control-debug[aria-pressed="true"] { background:#f5c77e; color:#17120a; border:2px solid #fff; font-weight:700; }
-body.fullscreen #control-debug:focus, body.fullscreen #debug-clear:focus {
-    outline:5px solid #fff; outline-offset:5px; font-size:18px; padding:8px 18px; font-weight:700;
-    box-shadow:0 0 0 11px var(--focus-halo), 0 0 32px 12px var(--focus-glow);
+/* The round Debug control shows "on" by inverting (dark fill, light bug); its label ("Debug on"/
+   "Debug off", shown on focus) and aria-pressed carry the state too, not colour alone. */
+body.fullscreen #control-debug[aria-pressed="true"] { background:#291507; border-color:#fff; }
+body.fullscreen #control-debug[aria-pressed="true"] img { filter:invert(1); }
+/* Remote focus, as on the round controls: one bold white border, no halo or glow rings. Nothing
+   changes size, so the log does not reflow when focus arrives. */
+body.fullscreen #debug-clear:focus { background:#f7931a; border-color:#f7931a; color:#17120a; outline:.2em solid #fff; outline-offset:.14em; }
+body.fullscreen #debug-stream:focus { outline:.2em solid #fff; outline-offset:0; }
+
+/* Subtle version number, bottom right, full-screen (TV) layout only, like Sofa's footer. */
+#app-version { display: none; }
+body.fullscreen #app-version:not([hidden]) {
+    display: block; position: fixed; right: 1.6vw; bottom: 1.4vw; z-index: 5; pointer-events: none;
+    font: 500 max(11px, .62vw)/1 system-ui, sans-serif; color: #fff; opacity: .35; letter-spacing: .02em;
 }
-body.fullscreen #debug-stream:focus { outline:4px solid #fff; outline-offset:-4px; box-shadow:inset 0 0 0 10px var(--focus-halo); font-size:15px; }

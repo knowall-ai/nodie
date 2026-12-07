@@ -145,3 +145,34 @@ test('search returns names only, bounded, and validates input', async () => {
     const off = await createMemoryOverview(async () => null).search('x');
     assert.equal(off.status, 'unavailable');
 });
+
+test('TV (shared screen): counts only, no memory names, no version, no name search', () => {
+    const { forSharedScreen, SHARED_SCREEN_SEARCH } = require('../../lib/memory-overview');
+    const full = summarise({ stats: { nodes: 3, relationships: 1, labels: { Person: 3 } }, recent: [{ memory: { name: 'Grandma Rose', _labels: ['Person'], created_at: '2026-01-01T00:00:00Z' } }], version: '0.5.2' });
+    const shared = forSharedScreen(full);
+    assert.equal(shared.total, 3); assert.deepEqual(shared.recent, []); assert.equal(shared.version, null);
+    assert.doesNotMatch(JSON.stringify(shared), /Rose|0\.5\.2/);
+    assert.deepEqual(SHARED_SCREEN_SEARCH.matches, []);
+    const main = require('node:fs').readFileSync('main.js', 'utf8');
+    assert.match(main, /sharedScreen\(\)\?memoryOverviewLib\.forSharedScreen\(value\):value/);
+    assert.match(main, /sharedScreen\(\)\?memoryOverviewLib\.SHARED_SCREEN_SEARCH:memoryOverview\.search\(query\)/);
+});
+
+test('Memory fits the settings structure: declared in markup, under Advanced, reloads when opened, names desktop only', () => {
+    const fs = require('node:fs');
+    const html = fs.readFileSync('settings.html', 'utf8');
+    const section = html.match(/<div class="section memory-overview"[^>]*>[^]*?\n    <\/div>\n/)[0];
+    assert.match(section, /id="sec-memory" data-tv-name="Memory" data-tv-group="advanced"/);
+    assert.match(section, /<h2>Memory<\/h2>/);
+    assert.doesNotMatch(section, /Refresh|Reverie|v\d/);
+    // Recent names and the name search sit inside one desktop-only block.
+    const hidden = section.slice(section.indexOf('<div data-tv-hide>'));
+    for (const id of ['memory-recent', 'memory-search', 'memory-results']) assert.ok(hidden.includes(`id="${id}"`), `${id} is desktop only`);
+    assert.match(section, /id="memory-version"[^>]*data-tv-hide/);
+    assert.doesNotMatch(fs.readFileSync('modules/settings-tv.js', 'utf8'), /'Memory'/, 'no NAMES map entry');
+    assert.match(fs.readFileSync('settings.js', 'utf8'), /'sec-memory': \[\(\) => loadMemory\(true\)\]/);
+});
+
+test('plain reasons: no internal names', () => {
+    for (const text of Object.values(REASONS)) assert.doesNotMatch(text, /Reverie|MCP|Neo4j|config/i);
+});

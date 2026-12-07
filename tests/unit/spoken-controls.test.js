@@ -29,6 +29,9 @@ test('spoken settings commands open Settings, at People for voice or face profil
     assert.equal(addressedIntent('Nodie, add my face'), 'settings-faces');
     assert.equal(addressedIntent('Nodie, learn what I look like'), 'settings-faces');
     assert.equal(addressedIntent('open settings'), null, 'needs direct address');
+    for (const text of ['Nodie, remember my', 'Nodie, learn my', 'Nodie, add me', 'Nodie, add a speaker', 'Nodie, set up my speaker', "Nodie, remember my wife's birthday"])
+        assert.equal(addressedIntent(text), null, text);
+    assert.equal(addressedIntent('Nodie, add a speaker profile'), 'settings-voices');
     assert.equal(addressedIntent('Nodie, what if I said add my voice'), null);
     const opened = [];
     global.window = { nodie: { openSettings: async section => opened.push(section) } };

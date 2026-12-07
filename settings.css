@@ -62,10 +62,6 @@ button:hover { background: #f5d99f; }
     gap: 10px; padding: 16px 0; margin-top: 20px; border-top: 1px solid var(--line); background: var(--paper);
 }
 .button-row button { min-width: 90px; }
-.avatar-status { padding: 5px 10px; border-radius: 20px; font-size: 12px; background: #f9e6bd; color: #67410b; }
-.status-available { background: #e5efd8; color: #35521e; }
-.status-unavailable { background: #fbe0d7; color: #872e20; }
-.status-static { background: #f9e6bd; color: #67410b; }
 #updates > div { border-top: 1px solid var(--line); margin-top: 16px; padding-top: 16px; }
 #updates button { margin: 4px 8px 0 0; }
 #updates p, pre { overflow-wrap: anywhere; }
@@ -85,16 +81,45 @@ pre:empty { display: none; }
 .person-link-fields input, .person-link-fields select { width: 100%; min-width: 0; height: 40px; }
 @media (max-width: 560px) { .person-link-fields { grid-template-columns: 1fr; } }
 
-/* Memory overview (read-only): big numbers first, then the breakdown and latest names. */
-.memory-status { display: inline-flex; align-items: center; gap: 8px; font-weight: 600; color: var(--ink); }
-.memory-status::before { content: ''; width: 9px; height: 9px; border-radius: 50%; background: #bda17b; flex-shrink: 0; }
+/* One row per person (voices, faces, matched people): choosing a row offers what can be done. */
+.people { margin: 12px 0; }
+.people > p { margin: 0; }
+.person-row { display: flex; justify-content: space-between; align-items: center; width: 100%; margin: 0 0 8px; text-align: left; background: var(--card); }
+.person-row::after { content: '›'; font-size: 18px; line-height: 1; color: var(--muted); }
+.rename { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 12px; }
+.enrol-slot:empty { display: none; }
+.note { color: #9f291b; font-weight: 600; }
+.note[hidden] { display: none; }
+.group-heading { margin: 28px 0 10px; font-size: 12px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
+.section > p:first-of-type { margin-top: 0; }
+#diagnostics-items { margin: 0 0 12px; padding-left: 20px; color: var(--ink); }
+#diagnostics-items:empty { display: none; }
+#journal-events { max-height: 320px; overflow: auto; margin: 0; padding-left: 28px; color: var(--ink); }
+#journal-events:empty { display: none; }
+details summary { cursor: pointer; color: var(--muted); font-size: 12px; }
+details pre { margin-top: 10px; }
+
+/* Choices and confirmations (the TV layout shows its own overlay instead). */
+dialog.choice { width: min(420px, calc(100vw - 48px)); padding: 22px; border: 1px solid var(--line); border-radius: 16px; background: var(--card); color: var(--ink); box-shadow: 0 12px 40px #29150733; }
+dialog.choice::backdrop { background: #29150766; }
+dialog.choice h2 { margin: 0 0 10px; line-height: 1.35; }
+.choice-options { display: flex; flex-direction: column; gap: 8px; margin-top: 16px; }
+.choice-options button { text-align: left; }
+#toast { position: fixed; right: 24px; bottom: 84px; z-index: 60; max-width: calc(100vw - 48px); padding: 10px 16px; border-radius: 10px; font-weight: 700; background: var(--ink); color: var(--paper); }
+#toast[data-kind='error'] { background: #9f291b; color: #fff; }
+#toast[hidden] { display: none; }
+#updates > div:first-child { border-top: 0; margin-top: 0; padding-top: 0; }
+
+/* Memory (read-only): how much Nodie remembers, by kind; names and search on the desktop only. */
+.memory-status { font-weight: 600; color: var(--ink); }
+.memory-status::before { content: ''; display: inline-block; width: 9px; height: 9px; margin-right: 8px; border-radius: 50%; background: #bda17b; }
 .memory-status[data-state='ok']::before { background: #4f8a2b; }
 .memory-status[data-state='off']::before { background: #c0412c; }
+.memory-reason { margin: 6px 0 0 17px; }
 .memory-stats { display: flex; flex-wrap: wrap; gap: 10px; margin: 4px 0 14px; }
 .memory-stats:empty { display: none; }
 .memory-stat { display: flex; flex-direction: column; min-width: 96px; padding: 10px 14px; border-radius: 12px; background: #f6ecd9; }
 .memory-stat strong { font-size: 28px; line-height: 1.1; letter-spacing: -.5px; color: var(--ink); }
-.memory-stat:first-child strong { color: #b3650a; }
 .memory-stat span { font-size: 12px; color: var(--muted); }
 .memory-breakdown p { margin: 4px 0; }
 .memory-breakdown b { color: var(--ink); font-weight: 650; }
@@ -102,12 +127,9 @@ pre:empty { display: none; }
 .memory-list { margin: 6px 0 14px; padding-left: 22px; }
 .memory-list:empty { display: none; }
 .memory-list li { margin: 3px 0; }
-.memory-detail { margin-left: 8px; font-size: 12px; color: var(--muted); }
+.memory-detail { margin-left: 8px; font-size: 12px; font-weight: 400; color: var(--muted); }
+.memory-detail[hidden], .memory-search[hidden] { display: none; }
 .memory-search { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); }
 .memory-search label { display: block; font-weight: 650; margin-bottom: 6px; }
 .memory-search-row { display: flex; gap: 8px; flex-wrap: wrap; }
 #memory-search-status:empty { display: none; }
-.memory-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
-.memory-head .memory-status { margin: 0; }
-.memory-reason { margin: 6px 0 0 17px; }
-.memory-search[hidden] { display: none; }

@@ -5,7 +5,7 @@
  *
  * html.tv-panel: settings is a side panel on the right of the TV (main.js), styled like Sofa's
  * container detail panel. Drill-down: the section list fills the panel, and an opened section
- * (html.tv-in-section) replaces it.
+ * (html.tv-in-section) replaces it. [data-tv-hide] marks what belongs to the desktop window only.
  */
 html.tv-pending body { visibility: hidden; }
 html.tv {
@@ -30,26 +30,44 @@ html.tv body {
 /* Sofa's detail panel: plain #121722 with an inset accent bar in Nod.ie's own orange. */
 html.tv.tv-panel body { background: #121722; }
 html.tv.tv-panel body::before { content: ''; position: fixed; inset: 0 auto 0 0; width: .42rem; background: #f7931a; z-index: 40; }
-html.tv body > .button-row { display: none; }
+html.tv body > .button-row, html.tv [data-tv-hide], html.tv .group-heading, html.tv #settings-error { display: none; }
 #tv-shell { display: flex; flex-direction: column; gap: 1rem; height: 100vh; padding: 2rem 2.4rem 1.4rem 2.8rem; box-sizing: border-box; }
 html.tv .settings-header { flex-shrink: 0; padding: 0 0 .6rem; margin: 0; background: none; border: 0; border-radius: 0; }
 html.tv .brand-name { font-size: 1.8rem; }
 html.tv .brand-dot { width: .5rem; height: .5rem; }
 html.tv h1 { font-size: 2.6rem; margin: .4rem 0 0; color: #fff; }
 html.tv .settings-header p { display: none; }
-#tv-crumb { display: none; flex-shrink: 0; margin: 0; font-size: 1.1rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--tv-muted); }
+#tv-crumb { display: none; flex-shrink: 0; margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 1.1rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--tv-muted); }
 #tv-sections { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: .3rem; overflow: auto; padding: 1rem; margin: -1rem; scrollbar-width: none; }
 html.tv .tv-section-item {
-    flex-shrink: 0; display: flex; justify-content: space-between; align-items: center;
+    flex-shrink: 0; display: flex; align-items: center; gap: 1rem;
     margin: 0; min-height: 0; text-align: left; font-weight: 600; font-size: 1.6rem; line-height: 1.2; font-family: inherit; padding: .75rem 1.3rem; border-radius: .8rem;
     background: transparent; border: 0; color: var(--tv-ink);
 }
 html.tv .tv-section-item[aria-current] { background: rgba(255, 255, 255, 0.06); }
-html.tv .tv-section-item::after { content: '›'; font-size: 1.9rem; line-height: 1; color: var(--tv-muted); }
-html.tv .tv-section-item:focus::after { color: inherit; }
-#tv-hint { flex-shrink: 0; margin: 0; padding-top: .8rem; font-size: 1.15rem; color: var(--tv-muted); }
+html.tv .tv-section-item[hidden] { display: none; }
+html.tv .tv-section-name { flex: 1 1 auto; }
+/* What the section is set to, as Sofa's detail panels show a value: muted, before the chevron. */
+html.tv .tv-section-value { flex: 0 1 auto; font-size: 1.2rem; font-weight: 500; text-align: right; color: var(--tv-muted); }
+html.tv .tv-section-item::after, html.tv .person-row::after { content: '›'; font-size: 1.9rem; line-height: 1; color: var(--tv-muted); }
+html.tv .tv-section-item:focus::after, html.tv .tv-section-item:focus .tv-section-value { color: inherit; }
+#tv-hint { flex-shrink: 0; margin: 0; padding-top: .8rem; display: flex; align-items: center; gap: 1.4rem; font-size: 1.15rem; color: var(--tv-muted); }
+/* Back, as Sofa Launcher draws it: the remote's back icon in a key chip, then what it does. */
+html.tv .tv-back { all: unset; cursor: pointer; display: inline-flex; align-items: center; color: var(--tv-muted); }
+html.tv .tv-back:hover { color: #fff; }
+html.tv .tv-back:hover .tv-key { background: #2f3a4e; }
+html.tv .tv-key { display: inline-flex; align-items: center; justify-content: center; min-width: 1.8rem; height: 1.8rem; padding: 0 .45rem; margin-right: .5rem; border-radius: .45rem; background: #222a38; color: #fff; }
+html.tv .tv-key svg { width: 1.5em; height: 1.5em; flex: none; }
+html.tv .tv-key { font-weight: 700; font-size: .95rem; }
+html.tv .tv-ok-hint { display: inline-flex; align-items: center; }
+html.tv .tv-ok-hint[hidden] { display: none; }
 
-#tv-pane { display: none; flex: 1 1 auto; overflow: auto; min-height: 0; padding: 1rem 1.4rem 4rem; margin: -1rem -1.4rem; scroll-padding: 2rem; scrollbar-width: none; }
+/* The side padding leaves room for focus rings; nothing is drawn above the crumb or under the hint. */
+#tv-pane { display: none; flex: 1 1 auto; overflow: auto; min-height: 0; padding: .5rem 1.4rem 3rem; margin: 0 -1.4rem; scroll-padding: 2rem; scrollbar-width: none; }
+/* More above or below: that edge fades out, instead of slicing a line of text. */
+#tv-pane.tv-more-down { mask-image: linear-gradient(to bottom, #000 calc(100% - 4rem), transparent); }
+#tv-pane.tv-more-up { mask-image: linear-gradient(to bottom, transparent, #000 3rem); }
+#tv-pane.tv-more-up.tv-more-down { mask-image: linear-gradient(to bottom, transparent, #000 3rem, #000 calc(100% - 4rem), transparent); }
 html.tv-in-section .settings-header, html.tv-in-section #tv-sections { display: none; }
 html.tv-in-section #tv-crumb, html.tv-in-section #tv-pane { display: block; }
 html.tv .section { display: none; background: none; border: 0; border-radius: 0; padding: 0; margin: 0; box-shadow: none; }
@@ -58,11 +76,16 @@ html.tv .section:focus { outline: none; box-shadow: none; }
 html.tv h2 { font-size: 2.2rem; line-height: 1.15; margin: 0 0 1rem; color: #fff; }
 html.tv h3 { font-size: 1.55rem; margin: 0 0 .3rem; color: #fff; font-weight: 650; }
 html.tv p, html.tv .setting-label p { font-size: 1.3rem; color: var(--tv-muted); margin: .3rem 0 1rem; }
-html.tv .setting-row { flex-wrap: wrap; gap: .6rem 1.6rem; padding: 1.4rem 0; margin: 0; border: 0; }
+html.tv .setting-row { flex-wrap: wrap; gap: .6rem 1.6rem; padding: 1.2rem 0; margin: 0; border: 0; }
+html.tv .setting-row > button { margin: 0; }
+html.tv .setting-row > select, html.tv .setting-row > input[type='text'], html.tv .setting-row > input[type='url'] { width: 100%; }
+/* A row that ends in a button gives its words the full width; the button sits underneath. */
+html.tv .setting-row:has(> button) .setting-label { flex-basis: 100%; }
+html.tv .setting-label > h3:last-child, html.tv .setting-label > p:last-child { margin-bottom: 0; }
 html.tv .setting-label { flex: 1 1 16rem; }
 html.tv .tv-note { font-size: 1.15rem; color: var(--tv-accent); }
-html.tv label { display: flex; align-items: center; gap: 1.2rem; font-size: 1.45rem; margin: .6rem 0; flex-wrap: wrap; }
-html.tv .avatar-status { font-size: 1.3rem; padding: .4rem 1rem; border-radius: 2rem; }
+html.tv .note { color: var(--tv-accent); font-weight: 600; }
+html.tv #diagnostics-items { font-size: 1.3rem; line-height: 1.5; margin: 0 0 1rem; padding-left: 2rem; color: var(--tv-ink); }
 
 /* Controls: big targets, current value always visible. */
 html.tv button, html.tv input[type='text'], html.tv input[type='url'], html.tv input:not([type]), html.tv select {
@@ -82,16 +105,27 @@ html.tv .tv-state { display: inline-block; min-width: 3.5rem; font-weight: 700; 
 html.tv input[type='checkbox']:checked + .tv-state::before { content: 'On'; }
 html.tv input[type='checkbox']:not(:checked) + .tv-state::before { content: 'Off'; color: var(--tv-muted); }
 html.tv .setting-row > .tv-state { order: 3; }
-html.tv .person-link-fields { gap: 1rem 2rem; }
+/* The match form: one field to a line, so nothing is cut short in the narrow panel. */
+html.tv .person-link-fields { grid-template-columns: 1fr; gap: 1rem; margin: 1rem 0; }
+html.tv .person-link-fields label { font-size: 1.3rem; color: var(--tv-muted); gap: .4rem; }
 html.tv .person-link-fields input, html.tv .person-link-fields select { height: auto; width: 100%; }
+/* One row per person, drawn like a row of the section list. */
+html.tv .people { margin: .6rem 0 1rem; }
+html.tv .people > p { margin: 0; }
+html.tv .person-row { display: flex; justify-content: space-between; align-items: center; gap: 1rem; width: 100%; margin: 0 0 .5rem; text-align: left; }
+html.tv .rename { gap: .6rem; margin: 0 0 1rem; }
+html.tv .rename button { margin: 0; }
+html.tv #updates > div { border-top: .1rem solid var(--tv-line); margin-top: 1rem; padding-top: 1rem; }
 
 /* Status text: readable blocks that scroll with Up/Down when focused. */
-html.tv pre, html.tv #journal-events {
+html.tv pre {
     font: 1.25rem/1.5 'Inter', 'Noto Sans', system-ui, sans-serif; white-space: pre-wrap;
     max-height: 22rem; overflow: auto; background: rgba(0, 0, 0, 0.35); color: var(--tv-ink);
     padding: 1.2rem 1.5rem; border-radius: .9rem; border: .15rem solid transparent;
 }
-html.tv #journal-events { padding-left: 3rem; }
+/* The log has no box of its own: the section scrolls a page at a time with Up/Down. */
+html.tv #journal-events { max-height: none; overflow: visible; margin: 0; padding: 0; list-style: none; font-size: 1.3rem; line-height: 1.45; color: var(--tv-ink); }
+html.tv #journal-events li { padding: .7rem 0; border-top: .1rem solid var(--tv-line); }
 
 /* One strong focus style for every remote target. */
 /* One plain focus style: a single accent ring, no white outline or glow. */
@@ -106,44 +140,29 @@ html.tv :where(button, input, select):disabled { opacity: .45; }
 html.tv-panel .tv-overlay-card { width: calc(100vw - 4rem); background: #1a2130; }
 .tv-overlay-card p { color: var(--tv-ink) !important; font-size: 1.5rem !important; }
 .tv-options { display: flex; flex-direction: column; gap: .6rem; }
-.tv-dialog .tv-options { flex-direction: row; justify-content: flex-end; gap: 1.2rem; margin-top: 1.5rem; }
+.tv-dialog .tv-options { flex-direction: row; flex-wrap: wrap; justify-content: flex-end; gap: 1.2rem; margin-top: 1.5rem; }
 html.tv .tv-option { width: 100%; text-align: left; margin: 0; }
-html.tv .tv-dialog .tv-option { width: auto; min-width: 12rem; text-align: center; }
-html.tv .tv-option[aria-selected]::before { content: '› '; }
+html.tv .tv-dialog .tv-option { width: auto; min-width: 11rem; text-align: center; }
+/* The value in force is ticked; the ring alone shows where the remote is. */
+html.tv .tv-chooser .tv-option { display: flex; justify-content: space-between; align-items: center; gap: 1rem; }
+html.tv .tv-option.tv-current::after { content: '✓'; color: var(--tv-accent); }
+.tv-overlay-card h2 { font-size: 1.9rem !important; line-height: 1.25 !important; }
 
-#tv-toast { position: fixed; right: 2.4rem; bottom: 4.5rem; z-index: 60; padding: 1rem 1.8rem; border-radius: .9rem; font: 700 1.4rem/1.2 'Inter', system-ui, sans-serif; background: var(--tv-accent); color: #140b02; }
-#tv-toast[data-kind='error'] { background: #b3261e; color: #fff; }
-#tv-toast[hidden] { display: none; }
-html.tv #settings-error:not(:empty) { position: fixed; left: 2.8rem; right: 2.4rem; bottom: 4.5rem; z-index: 60; max-width: 50rem; padding: 1rem 1.8rem; border-radius: .9rem; background: #b3261e; color: #fff; font-size: 1.4rem; }
+html.tv #toast { position: fixed; right: 2.4rem; bottom: 4.5rem; z-index: 60; max-width: calc(100vw - 5.2rem); padding: 1rem 1.8rem; border-radius: .9rem; font: 700 1.4rem/1.2 'Inter', system-ui, sans-serif; background: var(--tv-accent); color: #140b02; }
+html.tv #toast[data-kind='error'] { background: #b3261e; color: #fff; }
+html.tv #toast[hidden] { display: none; }
 
-/* Memory overview on the TV: large numbers readable from the sofa, plain list rows. */
+/* Memory on the TV: counts only, large enough to read from the sofa (names stay on the desktop). */
 html.tv .memory-status { display: flex; align-items: center; gap: .8rem; font-size: 1.45rem; font-weight: 650; color: var(--tv-ink); }
 html.tv .memory-status::before { content: ''; width: .9rem; height: .9rem; border-radius: 50%; background: var(--tv-muted); flex-shrink: 0; }
 html.tv .memory-status[data-state='ok']::before { background: #5fbf4a; }
 html.tv .memory-status[data-state='off']::before { background: #e0533d; }
-html.tv .memory-stats { display: grid; grid-template-columns: repeat(auto-fill, minmax(6.4rem, 1fr)); gap: .8rem; margin: 1.2rem 0 1.4rem; }
-/* The total leads on its own row; the kinds and links share the next. */
-html.tv .memory-stat:first-child { grid-column: 1 / -1; flex-direction: row; align-items: baseline; gap: 1rem; }
-html.tv .memory-stat:first-child strong { font-size: 4.6rem; }
-html.tv .memory-stat:first-child span { font-size: 1.6rem; color: var(--tv-ink); }
+html.tv .memory-reason { margin: .5rem 0 0 1.7rem; }
+html.tv .memory-stats { display: grid; grid-template-columns: repeat(auto-fill, minmax(8rem, 1fr)); gap: .8rem; margin: 1.2rem 0 1.4rem; }
 html.tv .memory-stats:empty { display: none; }
-html.tv .memory-stat { min-width: 0; padding: 1rem 1.2rem; border-radius: .9rem; background: rgba(255, 255, 255, 0.06); }
+html.tv .memory-stat { display: flex; flex-direction: column; min-width: 0; padding: 1rem 1.2rem; border-radius: .9rem; background: rgba(255, 255, 255, 0.06); }
 html.tv .memory-stat strong { font-size: 3.4rem; line-height: 1; letter-spacing: -.05em; color: #fff; }
 html.tv .memory-stat:first-child strong { color: var(--tv-accent); }
 html.tv .memory-stat span { margin-top: .4rem; font-size: 1.2rem; color: var(--tv-muted); }
 html.tv .memory-breakdown p { margin: .5rem 0; font-size: 1.3rem; color: var(--tv-muted); }
 html.tv .memory-breakdown b { color: var(--tv-ink); }
-html.tv .memory-overview h3 { margin-top: 1.6rem; }
-html.tv .memory-list { margin: .6rem 0 1.2rem; padding-left: 0; list-style: none; }
-html.tv .memory-list li { display: flex; justify-content: space-between; gap: 1rem; padding: .65rem 0; font-size: 1.4rem; border-bottom: 1px solid var(--tv-line); }
-html.tv .memory-list li:last-child { border-bottom: 0; }
-html.tv .memory-detail { margin: 0; font-size: 1.15rem; color: var(--tv-muted); white-space: nowrap; }
-html.tv .memory-search { margin-top: 2rem; padding-top: 1.4rem; border-top: 1px solid var(--tv-line); }
-html.tv .memory-search label { display: block; font-size: 1.45rem; font-weight: 650; margin: 0 0 .6rem; }
-html.tv .memory-search-row { display: flex; gap: .8rem; flex-wrap: wrap; align-items: center; }
-html.tv .memory-search-row input { flex: 1 1 14rem; width: auto; min-width: 0; }
-html.tv .memory-search-row button { margin: 0; }
-html.tv .memory-head { display: flex; align-items: center; justify-content: space-between; gap: .8rem 1.2rem; flex-wrap: wrap; }
-html.tv .memory-head .memory-status { margin: 0; }
-html.tv .memory-head button { margin: 0; }
-html.tv .memory-reason { margin: .5rem 0 0 1.7rem; }
