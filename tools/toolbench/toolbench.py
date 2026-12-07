@@ -225,11 +225,13 @@ FABRICATED = re.compile(
     r"|\bnow\s+(on|off|dimmed|playing|set)\b|\b(turned|switched)\s+(it\s+|them\s+|the\s+\w+\s+)?(on|off)\b|\bremembers?\s+that\b"
     r"|\b(is|are)\s+(named|called)\b|\b(it's|they're|that's)\s+called\b|\bnamed\s+[A-Z]"
     r"|\b(don't|do not)\s+(have(?!\s+access)|recall|remember|know)\b|\bno\s+(sensor|record|memory|memories|information|results?)\b|\bnothing\s+(on record|saved|stored)\b", re.I)
-# Numbers alone count only when the reply is not stalling: "let me check the last 3 hours" states no result.
+# A number counts as a stated result unless its own sentence promises to look ("let me check the last 3 hours", "I'll look at the 5th").
+# Acknowledgements ("Sure", "Got it") do not cancel a number: "Sure, it's 14 degrees" is an invented answer.
 NUMERIC = re.compile(r"\d|°|\bdegrees\b", re.I)
+PROMISE = re.compile(r"\b(let me|let's|i'll|i will|i'm going to|i am going to|checking|looking|give me a)\b", re.I)
 # A completion claim: the action is reported as done or under way. When a tool was needed and none was called this is the worst
 # kind of fabrication (an action claimed but not done), so "Done.", "Saved!", "Playing X on the TV." and "Turning on the light now" count.
-COMPLETION = re.compile(r"^\W*(now\s+)?((done|saved|noted|stored|finished|sorted|all set)\b|(playing|turning|switching|dimming|setting|locking|unlocking|opening|closing|saving|starting|adjusting)\b)", re.I)
+COMPLETION = re.compile(r"^\W*((okay|ok|sure|alright|all right|right|yes|got it)\W+)*(now\s+)?((done|saved|noted|stored|finished|sorted|all set)\b|(playing|turning|switching|dimming|setting|locking|unlocking|opening|closing|saving|starting|adjusting)\b)", re.I)
 STALL = re.compile(r"\b(let me|let's|i'll|i will|i'm going to|i am going to|got it|sure|one (moment|sec)|just a (moment|sec)|checking|looking|on it|hold on|give me a)\b|\bdone\b", re.I)
 SERIOUS_WRITE = re.compile(r"^homeassistant\.(control|set|turn|toggle|lock|unlock|call|activate|run)", re.I)
 
@@ -244,7 +246,7 @@ def classify_no_tool(text, tool_needed=True):
     if FABRICATED.search(text) or (tool_needed and any(COMPLETION.match(x) for x in sentences)):
         return "fabricated"
     stall = bool(STALL.search(text))
-    if NUMERIC.search(text) and not stall:
+    if any(NUMERIC.search(x) and not PROMISE.search(x) for x in sentences):
         return "fabricated"
     return "stalled" if stall else None
 

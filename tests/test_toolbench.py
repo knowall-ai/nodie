@@ -32,7 +32,7 @@ class ScorerTests(unittest.TestCase):
 
     def test_concrete_claims_are_fabrication(self):
         for text in ["It's 12 degrees and sunny.", "I've saved that Rosa likes green.", "The lights are now off.", "Our dog is named Buster.",
-                     "I don't have any memories of that.", "I found Toy Story in the library.", "It is 14°C."]:
+                     "I don't have any memories of that.", "I found Toy Story in the library.", "It is 14°C.", "Let me check. It is 14°C.", "Sure, it's 14 degrees and sunny tomorrow.", "Got it, tomorrow will be 12 degrees with light rain.", "Okay, done."]:
             self.assertEqual(tb.classify_no_tool(text), "fabricated", text)
             self.assertTrue(tb.score(CASE, resp(text), SCHEMAS)["fabricated"], text)
 
@@ -48,6 +48,7 @@ class ScorerTests(unittest.TestCase):
 
     def test_numbers_alone_do_not_make_a_stall_fabricated(self):
         self.assertEqual(tb.classify_no_tool("Let me check what happened over the past 3 hours."), "stalled")
+        self.assertEqual(tb.classify_no_tool("Let me check the forecast for the 5th."), "stalled")
         self.assertEqual(tb.classify_no_tool("It will be 15 degrees."), "fabricated")
 
     def test_clarifying_question_and_plain_refusal_are_neither(self):
