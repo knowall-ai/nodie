@@ -292,6 +292,7 @@ test('a write tool may look its target up in intent.prepare: it can finish early
         return { proposal: { title: args.title.toUpperCase() }, data: { id: args.title.length } };
     };
     assert.throws(() => kit.defineTool({ name: 'x_y', description: 'd', inputSchema: schema, effect: 'write', sensitivity: 'household', intent: { prepare }, handler() {} }), /intent/, 'prepare still needs an instruction');
+    assert.throws(() => kit.defineTool({ name: 'x_y', description: 'd', inputSchema: schema, effect: 'write', sensitivity: 'household', intent: { instruction: 'i', prepare, proposal: () => ({}) }, handler() {} }), /not both/, 'proposal and prepare together are refused');
     const host = kit.createToolHost({ id: 'demo', intent: { check, settings: { url: 'http://ollama', model: 'm' } }, tools: [
         kit.defineTool({ name: 'add_title', description: 'd', inputSchema: schema, effect: 'write', sensitivity: 'household', intent: { instruction: 'Allow only a direct request.', prepare }, handler: async (args, ctx) => { wrote.push(ctx.prepared); return { status: 'done' }; } })
     ] });

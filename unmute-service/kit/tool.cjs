@@ -68,6 +68,8 @@ function defineTool(spec) {
         const gated = intent && typeof intent.instruction === 'string' && intent.instruction.trim() && (typeof intent.proposal === 'function' || typeof intent.prepare === 'function');
         const custom = intent && typeof intent.custom === 'string' && intent.custom.trim();
         if (!gated && !custom) throw new TypeError(`${name}: a write tool declares intent { instruction, proposal | prepare } or { custom: 'why' }`);
+        // One source for what the gate is asked about: with both, prepare would silently win.
+        if (intent && intent.proposal !== undefined && intent.prepare !== undefined) throw new TypeError(`${name}: intent declares proposal or prepare, not both`);
     } else if (intent) throw new TypeError(`${name}: only write tools declare intent`);
     if (rateLimit !== undefined && !(Number.isInteger(rateLimit?.max) && rateLimit.max > 0 && Number.isInteger(rateLimit?.perMs) && rateLimit.perMs > 0)) throw new TypeError(`${name}: rateLimit is { max, perMs }`);
     return Object.freeze({ name, description, inputSchema, effect, sensitivity, ...(handler ? { handler } : {}), ...(normalise ? { normalise } : {}), ...(maxChars ? { maxChars } : {}), ...(intent ? { intent } : {}), ...(rateLimit ? { rateLimit } : {}) });
