@@ -196,6 +196,7 @@ function start() {
     handle('presence-get', () => presenceGate.value);
     handle('announcement-pending', () => announcements.hasPending());
     handle('announcement-take', busy => announcements.take(busy));
+    handle('announcement-give-back', (id, reason) => announcements.giveBack(id, reason));
     handle('announcement-waiting', () => announcements.waiting(), true);
     handle('voice-health', () => voice.health());
     // Unmute mode: the renderer forwards each real speech transcript; main parses, gates on direct
@@ -231,6 +232,8 @@ function start() {
     // Every change of the result (launcher or window) is logged and told to her page.
     presenceGate.onChange = (value, reason) => {
         logger.write('info', `presence.${value}`, { code: reason });
+        // Times the absence exactly, so a flap is not "While you were away:" (lib/announcements.js).
+        announcements.presenceChanged(value);
         if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('presence', value);
     };
     const voiceService = new (require('./lib/voice-service').VoiceService)({

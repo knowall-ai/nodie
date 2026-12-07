@@ -574,7 +574,7 @@ test('second launches: presence-only (with or without --background) never shows 
     const presenceGate = new PresenceGate(); presenceGate.set('away');
     const sent = [], created = [];
     const mainWindow = { isDestroyed: () => false, shown: 0, visible: false, show() { this.shown++; this.visible = true; }, isMinimized: () => false, focus() {}, webContents: { send: (...args) => sent.push(args) } };
-    const context = { app, parsePresence, parseSay, presenceGate, mainWindow, launchMode: 'tv', keepAwake: () => {}, launchFlags, logger: { write() {} }, announcements: { offer() {} }, Notification: { isSupported: () => false }, console, createMainWindow: () => created.push(1), syncWindowPresence: () => presenceGate.setWindow(mainWindow.visible) };
+    const context = { app, parsePresence, parseSay, presenceGate, mainWindow, launchMode: 'tv', keepAwake: () => {}, launchFlags, logger: { write() {} }, announcements: { offer() {}, presenceChanged() {} }, Notification: { isSupported: () => false }, console, createMainWindow: () => created.push(1), syncWindowPresence: () => presenceGate.setWindow(mainWindow.visible) };
     vm.runInNewContext(show + source.slice(source.indexOf('    /**\n     * The TV launcher says whether Nod.ie is on screen'), source.indexOf("    const voiceService = new")) + handler, context);
     app.emit('second-instance', {}, ['nodie', '--presence=here'], '.', { presence: 'here' });
     app.emit('second-instance', {}, ['nodie', '--tv', '--background', '--presence=away'], '.', { presence: 'away' });
@@ -659,7 +659,7 @@ function mainPresence({ hiddenWindow = false } = {}) {
     const sent = [], logs = [];
     const mainWindow = { isDestroyed: () => false, webContents: { send: (...args) => sent.push(args) }, show: () => assert.fail('presence showed the window'), focus: () => assert.fail('presence focused the window') };
     // Her window is on screen (lib/presence.js followWindow); hiddenWindow: it is not.
-    const context = { presenceGate: new PresenceGate({ visible: !hiddenWindow }), mainWindow, logger: { write: (...args) => logs.push(args) } };
+    const context = { presenceGate: new PresenceGate({ visible: !hiddenWindow }), mainWindow, announcements: { presenceChanged() {} }, logger: { write: (...args) => logs.push(args) } };
     vm.runInNewContext(apply + '\nthis.applyPresence = applyPresence;', context);
     return { gate: context.presenceGate, sent, logs, presence: { get: () => context.presenceGate.value, set: context.applyPresence } };
 }

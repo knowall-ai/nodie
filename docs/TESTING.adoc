@@ -75,7 +75,10 @@ forwarded commands, five-second admission, the persisted settings gate, bounded
 conversation deferral, expiry/disable during synthesis, and concurrent pulls. Presence:
 away holds (main never hands one over, nothing synthesized), here plays held ones in
 order with the lead-in, `expired-away` after the hold, duplicate text, the five-item cap,
-going away during synthesis, and the renderer poll idling (no IPC) while away.
+going away during synthesis, and the renderer poll idling (no IPC) while away. Follow-ups:
+a 1 ms presence flap gives no lead-in while a 3 s absence does, an interrupted announcement
+is given back once then dropped, an unplayed one handed to the page is held again on away,
+blank `ANNOUNCEMENTS_HOLD_MINUTES` means 15, and the cap of five includes put-back items.
 Mock HTTP/WebSocket TTS checks assert verbatim text, Kyutai Ready/Text/Eos/PCM framing,
 WAV conversion, unavailable/malformed/timeout recovery, and no conversation request.
 The output-only renderer harness mocks media paths and verifies speaker mute,
