@@ -4,12 +4,13 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { privateTempDir } = require('../helpers/private-file.cjs');
+// Lets the kit honour this file's fake fetch and DNS (production processes never load it).
+require('../../unmute-service/kit/testing.cjs');
 const core = require('../../unmute-service/calendar-core.cjs');
-const { createCalendar, loadConfig, configFromEnv, validConfig, validArgs, normaliseArgs, TOOLS, MAX_OUTPUT, TRUST, morningLine, wallToEpoch, CONNECTION } = core;
-const { createCalendarServer, containerRefusal } = require('../../unmute-service/calendar-mcp.cjs');
+const { createCalendar, loadConfig, configFromEnv, validConfig, validArgs, normaliseArgs, TOOLS, MAX_OUTPUT, TRUST, morningLine, wallToEpoch } = core;
+const { createCalendarServer } = require('../../unmute-service/calendar-mcp.cjs');
 const { calendarMcpServers } = require('../../unmute-service/prepare-calendar.cjs');
 const { createCalendarSkill, requiresCalendar, MorningSummary } = require('../../lib/calendar');
-const { endpointRefusal } = require('../../lib/ai-endpoints');
 const { LocalVoice } = require('../../lib/local-voice');
 
 // Synthetic fixtures only: invented hosts, secrets and events.
@@ -18,14 +19,15 @@ const FEED = `http://calendar.lan:8080/${SECRET}/basic.ics`;
 const NOW = Date.parse('2026-12-07T10:00:00Z'); // Monday 7 December 2026, 10am in London
 const ics = (...events) => ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Test//EN', ...events, 'END:VCALENDAR'].join('\r\n') + '\r\n';
 const vevent = fields => ['BEGIN:VEVENT', ...Object.entries({ UID: Math.random().toString(36).slice(2), DTSTAMP: '20261201T000000Z', ...fields }).flatMap(([k, v]) => Array.isArray(v) ? v.map(x => `${k}${x}`) : [`${k}${v.startsWith(';') ? '' : ':'}${v}`]), 'END:VEVENT'].join('\r\n');
-const lan = async () => null; // the private-host guard, passing; real guard tests use endpointRefusal
+// The kit checks every feed's host: these invented names resolve to a home-network address.
+const lan = async () => [{ address: '192.168.1.20', family: 4 }];
 const settings = (extra = {}, calendar = {}) => validConfig({ calendars: [{ name: 'Family', url: FEED, ...calendar }], ...extra });
 function feedFetch(body, { status = 200, headers = {} } = {}) {
     const calls = [];
     const impl = async (url, options) => { calls.push({ url, options }); return typeof body === 'function' ? body(url, options) : new Response(body, { status, headers }); };
     return { impl, calls };
 }
-const calendar = (body, opts = {}) => { const f = feedFetch(body, opts); return { f, cal: createCalendar({ config: opts.config || settings(), fetchImpl: f.impl, refusal: opts.refusal || lan, now: () => opts.now ?? NOW, ...(opts.timeoutMs ? { timeoutMs: opts.timeoutMs } : {}) }) }; };
+const calendar = (body, opts = {}) => { const f = feedFetch(body, opts); return { f, cal: createCalendar({ config: opts.config || settings(), fetchImpl: f.impl, lookup: opts.lookup || lan, now: () => opts.now ?? NOW, ...(opts.timeoutMs ? { timeoutMs: opts.timeoutMs } : {}) }) }; };
 function privateConfig(t, content, mode = 0o600) {
     const dir = privateTempDir(path.join(os.tmpdir(), 'nodie-calendar-'));
     t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -156,7 +158,7 @@ test('an occurrence moved from weeks away appears on its new day only; same-titl
     const twin2 = ics(vevent({ UID: 'two', SUMMARY: 'Dentist', CLASS: 'PRIVATE', DTSTART: '20261208T100000Z', DTEND: '20261208T110000Z' }), vevent({ UID: 'shared', SUMMARY: 'Party', DTSTART: '20261208T150000Z', DTEND: '20261208T160000Z' }));
     const shared = ics(vevent({ UID: 'shared', SUMMARY: 'Party', DTSTART: '20261208T150000Z', DTEND: '20261208T160000Z' }));
     const config = validConfig({ calendars: [{ name: 'Sam', url: 'http://calendar.lan/sam.ics' }, { name: 'Alex', url: 'http://calendar.lan/alex.ics' }, { name: 'Family', url: 'http://calendar.lan/family.ics' }] });
-    const both = createCalendar({ config, fetchImpl: async url => new Response(url.includes('sam') ? twin : url.includes('alex') ? twin2 : shared), refusal: lan, now: () => NOW });
+    const both = createCalendar({ config, fetchImpl: async url => new Response(url.includes('sam') ? twin : url.includes('alex') ? twin2 : shared), lookup: lan, now: () => NOW });
     const events = (await both.call('calendar_events', { when: 'tomorrow' })).events;
     assert.deepEqual(events.map(e => `${e.title} ${e.calendar}`), ['Private appointment Sam', 'Private appointment Alex', 'Party Alex']);
 });
@@ -208,7 +210,7 @@ test('one broken calendar does not hide the others, and a stale copy is reused b
     let fail = false, now = NOW;
     const fetchImpl = async url => url.includes('broken') || fail ? new Response('', { status: 503 }) : new Response(FAMILY);
     const config = validConfig({ calendars: [{ name: 'Family', url: FEED }, { name: 'Work', url: 'http://calendar.lan/broken.ics' }] });
-    const cal = createCalendar({ config, fetchImpl, refusal: lan, now: () => now });
+    const cal = createCalendar({ config, fetchImpl, lookup: lan, now: () => now });
     const result = await cal.call('calendar_events', { when: 'tomorrow' });
     assert.equal(result.status, 'ok');
     assert.equal(result.events.length, 4);
@@ -254,33 +256,33 @@ test('prompt-injection text in titles stays labelled data, cleaned and capped', 
 
 test('feeds off the home network are refused unless the owner opts in, and then only over https', async () => {
     const remote = 'https://calendar.example.com/ical/' + SECRET + '/basic.ics';
-    const lookup = async () => [{ address: '203.0.113.5' }];
-    const guard = (url, options) => endpointRefusal(url, { ...options, lookup });
+    const publicLookup = async () => [{ address: '203.0.113.5', family: 4 }];
     const run = async (calendarEntry, extra = {}) => {
         const calls = [];
-        const cal = createCalendar({ config: validConfig({ calendars: [calendarEntry] }), fetchImpl: async url => { calls.push(url); return new Response(FAMILY); }, refusal: guard, now: () => NOW, ...extra });
+        const cal = createCalendar({ config: validConfig({ calendars: [calendarEntry] }), fetchImpl: async url => { calls.push(url); return new Response(FAMILY); }, lookup: publicLookup, now: () => NOW, ...extra });
         return { result: await cal.call('calendar_events', { when: 'tomorrow' }), calls };
     };
     let { result, calls } = await run({ name: 'Google', url: remote });
     assert.deepEqual(result.problems, [{ calendar: 'Google', code: 'remote-refused' }]);
     assert.equal(calls.length, 0, 'nothing is sent to a remote host');
     noLeak(result);
+    // Per calendar, or the owner's remote switch (NODIE_ALLOW_REMOTE_CONNECTIONS).
     ({ result, calls } = await run({ name: 'Google', url: remote, allowRemote: true }));
     assert.equal(result.status, 'ok'); assert.equal(calls.length, 1);
-    ({ result, calls } = await run({ name: 'Google', url: remote }, { allowRemoteAll: true }));
+    ({ result, calls } = await run({ name: 'Google', url: remote }, { allowRemote: () => true }));
     assert.equal(result.status, 'ok');
     ({ result, calls } = await run({ name: 'Plain', url: 'http://calendar.example.com/' + SECRET, allowRemote: true }));
     assert.deepEqual(result.problems, [{ calendar: 'Plain', code: 'insecure-remote' }]);
     assert.equal(calls.length, 0);
-    // A single-label home-network host resolving privately is fine over http.
-    const home = createCalendar({ config: validConfig({ calendars: [{ name: 'Home', url: 'http://nextcloud/' + SECRET }] }), fetchImpl: async () => new Response(FAMILY), refusal: (url, o) => endpointRefusal(url, { ...o, lookup: async () => [{ address: '192.168.1.20' }] }), now: () => NOW });
+    // A home-network name resolving privately is fine over http.
+    const home = createCalendar({ config: validConfig({ calendars: [{ name: 'Home', url: 'http://nextcloud/' + SECRET }] }), fetchImpl: async () => new Response(FAMILY), lookup: lan, now: () => NOW });
     assert.equal((await home.call('calendar_events', { when: 'tomorrow' })).status, 'ok');
 });
 
-test('container guard accepts the Docker host gateway only when it is private', async () => {
-    assert.equal(await containerRefusal({ lookup: async () => [{ address: '172.17.0.1' }] })('http://host.docker.internal:8080/x.ics', {}), null);
-    assert.equal(await containerRefusal({ lookup: async () => [{ address: '8.8.8.8' }] })('http://host.docker.internal:8080/x.ics', {}), 'remote-host');
-    assert.equal(await containerRefusal({ lookup: async () => [{ address: '10.0.0.2' }] })('https://calendar.example.com/x.ics', {}), 'remote-host');
+test('in the container, the Docker host gateway is accepted only when it resolves privately', async () => {
+    const at = address => createCalendar({ config: validConfig({ calendars: [{ name: 'Host', url: 'http://host.docker.internal:8080/' + SECRET + '.ics' }] }), fetchImpl: async () => new Response(FAMILY), lookup: async () => [{ address, family: 4 }], now: () => NOW });
+    assert.equal((await at('172.17.0.1').call('calendar_events', { when: 'tomorrow' })).status, 'ok');
+    assert.deepEqual((await at('8.8.8.8').call('calendar_events', { when: 'tomorrow' })).problems, [{ calendar: 'Host', code: 'remote-refused' }]);
 });
 
 test('MCP bridge lists both read-only tools and returns bounded results', async () => {
@@ -346,20 +348,20 @@ test('local voice offers the calendar tools on calendar turns and returns the da
         return new Response(wav);
     };
     const logs = [];
-    // The real guard would look up calendar.lan in DNS; a passing stub stands in for the home network.
-    const skill = createCalendarSkill({ config, fetchImpl, now: () => NOW, refusal: lan, logger: { write: (...entry) => logs.push(entry) } });
+    // The kit looks calendar.lan up; the fake answers with a home-network address.
+    const skill = createCalendarSkill({ config, fetchImpl, now: () => NOW, lookup: lan, logger: { write: (...entry) => logs.push(entry) } });
     const voice = new LocalVoice({ config, calendar: skill, nodeSnapshot: async () => ({}), dockerStatus: async () => ({}), nowPlaying: async () => ({ state: 'idle' }), serverHealth: async () => ({}), fetchImpl });
     const result = await voice.converse(new Uint8Array(200));
     assert.equal(result.reply, 'Bin day, then the dentist at half nine.');
     assert.equal(chats, 2);
-    assert.deepEqual(logs, [['info', 'calendar.tool', { tool: 'calendar_events', status: 'ok' }]], 'codes only in the log');
+    assert.deepEqual(logs.filter(([, event]) => event.startsWith('calendar.')), [['info', 'calendar.tool', { tool: 'calendar_events', status: 'ok', count: 4 }]], 'codes and counts only in the log');
     assert.equal(createCalendarSkill({ config: () => undefined }), null, 'off unless configured');
 });
 
 test('morning summary: off by default, once a day, titles and times only, within 200 characters', async t => {
     const offered = [];
     let now = Date.parse('2026-12-08T07:29:00Z');
-    const skillFor = morningSummary => ({ settings: () => validConfig({ calendars: [{ url: FEED }], ...(morningSummary ? { morningSummary } : {}) }), today: createCalendar({ config: settings({}, { shareDetails: true }), fetchImpl: async () => new Response(FAMILY), refusal: lan, now: () => now }).today });
+    const skillFor = morningSummary => ({ settings: () => validConfig({ calendars: [{ url: FEED }], ...(morningSummary ? { morningSummary } : {}) }), today: createCalendar({ config: settings({}, { shareDetails: true }), fetchImpl: async () => new Response(FAMILY), lookup: lan, now: () => now }).today });
     const off = new MorningSummary({ skill: skillFor(null), offer: text => offered.push(text), now: () => now });
     now = Date.parse('2026-12-08T07:30:00Z');
     assert.equal(await off.tick(), false);
@@ -376,11 +378,24 @@ test('morning summary: off by default, once a day, titles and times only, within
     assert.equal(morningLine({ timeZone: 'Europe/London', events: [] }), 'Good morning. There is nothing on the calendar today.');
 });
 
-test('connection descriptor marks the address secret and details off by default', () => {
-    assert.equal(CONNECTION.id, 'calendar');
-    assert.equal(CONNECTION.fields.find(f => f.key === 'url').secret, true);
-    assert.equal(CONNECTION.fields.find(f => f.key === 'shareDetails').default, false);
-    assert.equal(CONNECTION.docs, 'docs/CALENDAR.adoc');
+test('connection manifest: a bridge, a local skill, the address as a url with a query, details off by default', t => {
+    const manifest = require('../../unmute-service/connections/calendar.cjs');
+    const registry = require('../../unmute-service/connections/index.cjs');
+    assert.equal(registry.byId('calendar'), manifest);
+    assert.equal(manifest.doc, 'docs/CALENDAR.adoc');
+    const calendars = manifest.fields.find(f => f.key === 'calendars');
+    assert.equal(calendars.kind, 'objects');
+    assert.deepEqual(calendars.fields.find(f => f.key === 'url'), { key: 'url', kind: 'url', query: true, label: 'Private iCal (ICS) address', help: 'Treat it like a password: anyone with it can read the calendar.', required: true });
+    assert.equal(calendars.fields.find(f => f.key === 'shareDetails').default, false);
+    assert.equal(calendars.fields.find(f => f.key === 'allowRemote').default, false);
+    assert.deepEqual(manifest.bridge.tools(), ['calendar_events', 'find_calendar_event']);
+    assert.equal(manifest.bridge.prepare(() => undefined), null, 'no bridge unless configured');
+    const file = privateConfig(t, { calendars: [{ name: 'Family', url: FEED }] });
+    const entry = registry.mcpServers(key => ({ CALENDAR_CONFIG_PATH: file })[key]).calendar;
+    assert.deepEqual(entry.args, ['/app/nodie/calendar-mcp.cjs']);
+    assert.equal(manifest.status.validate({ calendars: [{ url: FEED }] }).calendars.length, 1);
+    assert.ok(manifest.local.topic("What's on tomorrow?", []));
+    assert.equal(manifest.local.create({ config: () => undefined }), null);
 });
 
 // ---------- review follow-ups: hangs, cost, budgets, pinning ----------
@@ -394,7 +409,7 @@ test('feeds that make ical.js loop forever are killed at the deadline and the ne
     };
     for (const [name, body] of Object.entries(feeds)) {
         let current = body;
-        const cal = createCalendar({ config: settings(), fetchImpl: async () => new Response(current), refusal: lan, now: () => NOW, workerDeadlineMs: 800, cacheMs: 0 });
+        const cal = createCalendar({ config: settings(), fetchImpl: async () => new Response(current), lookup: lan, now: () => NOW, workerDeadlineMs: 800, cacheMs: 0 });
         const started = Date.now();
         const result = await cal.call('calendar_events', { when: 'tomorrow' });
         assert.ok(Date.now() - started < 3000, `${name} returned in time`);
@@ -402,11 +417,10 @@ test('feeds that make ical.js loop forever are killed at the deadline and the ne
         assert.deepEqual(result.problems, [{ calendar: 'Family', code: 'timeout' }], name);
         current = FAMILY; // a fresh worker answers the next question
         assert.equal((await cal.call('calendar_events', { when: 'tomorrow' })).events.length, 4, name);
-        cal.close();
     }
 });
 
-test('large ordinary feeds stay fast: exceptions are indexed once and parsed feeds are reused', async () => {
+test('large ordinary feeds stay fast: exceptions are indexed once, in a fresh worker each question', async () => {
     const events = [];
     for (let i = 0; i < 3000; i++) events.push(vevent({ UID: `one-${i}`, SUMMARY: `Thing ${i}`, DTSTART: `2018${String(1 + (i % 12)).padStart(2, '0')}${String(1 + (i % 28)).padStart(2, '0')}T100000Z`, DURATION: 'PT1H' }));
     for (let i = 0; i < 1500; i++) {
@@ -414,7 +428,7 @@ test('large ordinary feeds stay fast: exceptions are indexed once and parsed fee
         events.push(vevent({ UID: `series-${i}`, SUMMARY: `Weekly ${i} moved`, 'RECURRENCE-ID': ';TZID=Europe/London:20261214T090000', DTSTART: ';TZID=Europe/London:20261215T090000', DURATION: 'PT30M' }));
     }
     // The old per-question cost was quadratic (over 40 s for this feed); generous limits keep CI stable.
-    const cal = createCalendar({ config: settings(), fetchImpl: async () => new Response(ics(...events)), refusal: lan, now: () => NOW, workerDeadlineMs: 10000 });
+    const cal = createCalendar({ config: settings(), fetchImpl: async () => new Response(ics(...events)), lookup: lan, now: () => NOW, workerDeadlineMs: 10000 });
     let started = Date.now();
     const first = await cal.call('calendar_events', { when: 'today' });
     const firstMs = Date.now() - started;
@@ -423,9 +437,8 @@ test('large ordinary feeds stay fast: exceptions are indexed once and parsed fee
     assert.ok(firstMs < 6000, `first question took ${firstMs} ms`);
     started = Date.now();
     const again = await cal.call('calendar_events', { date: '2026-12-15' });
-    assert.ok(Date.now() - started < firstMs, 'the parsed feed is reused');
+    assert.ok(Date.now() - started < 6000, 'a fresh worker parses it again just as fast');
     assert.equal(again.truncated, true);
-    cal.close();
 });
 
 test('a cut-short expansion is flagged, never spoken as "nothing on"; one malformed event is skipped', async () => {
@@ -449,7 +462,8 @@ test('home-network feeds are fetched from the addresses the check resolved (pinn
     const { port } = server.address();
     let lookups = 0;
     const lookup = async () => (++lookups === 1 ? [{ address: '127.0.0.1', family: 4 }] : [{ address: '203.0.113.9', family: 4 }]);
-    const cal = createCalendar({ config: validConfig({ calendars: [{ name: 'Home', url: `http://nas:${port}/${SECRET}.ics` }] }), fetchImpl: async () => { throw new Error('fetch must not be used for a pinned feed'); }, refusal: endpointRefusal, lookup, now: () => NOW });
+    // No fetchImpl: the kit's real transport, connecting to the address the check resolved.
+    const cal = createCalendar({ config: validConfig({ calendars: [{ name: 'Home', url: `http://nas:${port}/${SECRET}.ics` }] }), lookup, now: () => NOW });
     const result = await cal.call('calendar_events', { when: 'tomorrow' });
     assert.equal(result.status, 'ok');
     assert.equal(result.events.length, 4);
@@ -458,9 +472,8 @@ test('home-network feeds are fetched from the addresses the check resolved (pinn
     const redirect = http.createServer((req, res) => { res.writeHead(302, { location: 'http://203.0.113.9/' }); res.end(); });
     await new Promise(r => redirect.listen(0, '127.0.0.1', r));
     t.after(() => redirect.close());
-    const moved = createCalendar({ config: validConfig({ calendars: [{ name: 'Home', url: `http://nas:${redirect.address().port}/x.ics` }] }), refusal: endpointRefusal, lookup: async () => [{ address: '127.0.0.1', family: 4 }], now: () => NOW });
-    assert.deepEqual((await moved.call('calendar_events', { when: 'tomorrow' })).problems, [{ calendar: 'Home', code: 'unreachable' }]);
-    cal.close(); moved.close();
+    const moved = createCalendar({ config: validConfig({ calendars: [{ name: 'Home', url: `http://nas:${redirect.address().port}/x.ics` }] }), lookup: async () => [{ address: '127.0.0.1', family: 4 }], now: () => NOW });
+    assert.deepEqual((await moved.call('calendar_events', { when: 'tomorrow' })).problems, [{ calendar: 'Home', code: 'redirect' }]);
 });
 
 test('overnight events say when they started; duplicate-UID series, leap days and UTC RECURRENCE-IDs are right', async () => {
@@ -476,9 +489,8 @@ test('overnight events say when they started; duplicate-UID series, leap days an
     const tue = (await cal.call('calendar_events', { when: 'tomorrow' })).events;
     assert.deepEqual(tue.map(e => `${e.startDay || ''}|${e.start} ${e.title}`), ['Monday 7 December|10pm Sleepover', '|7am Bins', '|7:15am Recycling', '|11am Yoga (late)']);
     assert.deepEqual((await cal.call('calendar_events', { date: '2027-03-01' })).events, [], 'no leap birthday on 1 March');
-    const later = createCalendar({ config: settings(), fetchImpl: async () => new Response(feed), refusal: lan, now: () => Date.parse('2027-12-01T12:00:00Z') });
+    const later = createCalendar({ config: settings(), fetchImpl: async () => new Response(feed), lookup: lan, now: () => Date.parse('2027-12-01T12:00:00Z') });
     assert.deepEqual((await later.call('calendar_events', { date: '2028-02-29' })).events.map(e => e.title), ['Leap birthday']);
-    later.close();
 });
 
 test('fast-forward never invents an occurrence for long events whose DTSTART does not match the rule', async () => {

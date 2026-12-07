@@ -1,8 +1,8 @@
 /**
- * ICS parsing and recurrence expansion for the calendar skill. This module runs inside the
- * calendar worker thread (calendar-worker.cjs): some feed content makes ical.js loop forever
- * (for example RRULE:FREQ=DAILY;BYMONTH=2;BYMONTHDAY=30), so the caller kills the worker at a hard
- * deadline. expand() also has its own wall-clock deadline and step budgets and reports
+ * ICS parsing and recurrence expansion for the calendar skill. This module runs inside a kit
+ * worker (calendar-worker.cjs via kit runWorker): some feed content makes ical.js loop forever
+ * (for example RRULE:FREQ=DAILY;BYMONTH=2;BYMONTHDAY=30), so the worker is killed at a hard
+ * deadline, with a capped heap. expand() also has its own wall-clock deadline and step budgets and reports
  * `incomplete` instead of silently returning fewer events.
  *
  * The time helpers (Intl only, no ical.js) are shared with the main thread for formatting.
@@ -22,16 +22,13 @@ class CalendarError extends Error { constructor(code) { super(code); this.code =
 
 // ---------- text ----------
 
-// Controls, C1, markup and backticks become spaces. Invisible and direction-changing characters
-// are removed: soft hyphen, Arabic letter mark, Mongolian vowel separator, zero-width and bidi
-// marks, word joiner and invisible operators, bidi isolates, BOM, and the Unicode tag block.
-const CONTROLS = /[\u0000-\u001f\u007f-\u009f<>`]/g;
-const INVISIBLE = /[­؜᠎​-‏‪-‮⁠-⁤⁦-⁩﻿\u{e0000}-\u{e007f}]/gu;
+// The kit's cleaner (NFKC; controls, markup and backticks to spaces; format, default-ignorable,
+// private-use and surrogate code points removed; capped), after ICS's literal \n escapes.
+// The kit sits next to this file in the repo and at /app/nodie/kit in the container.
+const { cleanText } = require('./kit/untrusted.cjs');
 function clean(value, max) {
     if (value == null || typeof value === 'object') return undefined;
-    const text = String(value).replace(/\\[nN]/g, ' ').replace(CONTROLS, ' ').replace(INVISIBLE, '').replace(/\s+/g, ' ').trim();
-    if (!text) return undefined;
-    return text.length > max ? text.slice(0, max - 1).trimEnd() + '…' : text;
+    return cleanText(String(value).replace(/\\[nN]/g, ' '), { max }) || undefined;
 }
 
 // ---------- time zones ----------
