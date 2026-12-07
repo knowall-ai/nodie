@@ -184,7 +184,7 @@ test('Unmute-mode transcripts drive Sofa end to end, ambiguity asks and a short 
         assert.deepEqual(commands(), [
             { v: 1, cmd: 'open', appId: 'netflix' },
             { v: 1, cmd: 'open', appId: 'front-door' },
-            { v: 1, cmd: 'pip', inset: 'garden', base: 'current', corner: 'top-left' },
+            { v: 1, cmd: 'pip', inset: 'garden', corner: 'top-left' },
             { v: 1, cmd: 'pip-close', keep: 'base' },
             { v: 1, cmd: 'home' }
         ]);
@@ -1330,5 +1330,134 @@ test('background: a set is never skipped on cached state (the Sofa menu may have
         assert.deepEqual(sets(), ['nebula', 'nebula']);
         assert.equal(state.value, 'nebula');
         assert.equal(sofa.requests.filter(r => r.cmd === 'background' && r.value === undefined).length, 1, 'the option list is still cached');
+    } finally { await sofa.close(); }
+});
+
+// ---- Camera picture-in-picture by voice ------------------------------------------------------
+test('camera picture-in-picture: phrasings, corners, curly apostrophes and the full-screen distinction', () => {
+    const cases = [
+        ['Nodie, show the cot camera in the corner', { action: 'pip', inset: 'cot camera' }],
+        ['Nodie, picture in picture the front door', { action: 'pip', inset: 'front door' }],
+        ['Nodie, PiP the front door top left', { action: 'pip', inset: 'front door', corner: 'top-left' }],
+        ['Nodie, put the cot camera top left', { action: 'pip', inset: 'cot camera', corner: 'top-left' }],
+        ['Nodie, put the cot camera in the top corner', { action: 'pip', inset: 'cot camera', corner: 'top-right' }],
+        ['Nodie, move the cot camera to the bottom left', { action: 'pip', inset: 'cot camera', corner: 'bottom-left' }],
+        ['Nodie, put the cot camera in the upper right hand corner of the screen', { action: 'pip', inset: 'cot camera', corner: 'top-right' }],
+        ['Nodie, show the cot camera while I watch', { action: 'pip', inset: 'cot camera' }],
+        ["Nodie, show the cot camera while we're watching the film", { action: 'pip', inset: 'cot camera' }],
+        ['Nodie, show the cot camera small in the top left', { action: 'pip', inset: 'cot camera', corner: 'top-left' }],
+        ['Nodie, show the front door camera over this', { action: 'pip', inset: 'front door camera', base: 'this' }],
+        ['Nodie, show all cameras in the corner', { action: 'pip', inset: 'all cameras' }],
+        ['Nodie, show the Baby’s Cot in the corner', { action: 'pip', inset: "baby's cot", weak: true }],
+        ['Nodie, move it to the top left', { action: 'pip', inset: 'it', corner: 'top-left', weak: true }],
+        ['Nodie, put the kettle in the corner', { action: 'pip', inset: 'kettle', weak: true }],
+        ['Nodie, close the camera', { action: 'pip_close', weak: true }],
+        ['Nodie, hide picture in picture', { action: 'pip_close' }],
+        ['Nodie, picture in picture off', { action: 'pip_close' }],
+        // Full screen stays the existing open path.
+        ['Nodie, open the cot camera', { action: 'open', target: 'cot camera' }],
+        ['Nodie, show the cot camera', { action: 'open', target: 'cot camera' }]
+    ];
+    for (const [text, expected] of cases) assert.deepEqual(parseCommand(text), expected, text);
+    // Push-to-talk (Sofa's mic) needs no name; every other guard still applies.
+    assert.deepEqual(parseCommand('show the cot camera in the corner', { addressed: true }), { action: 'pip', inset: 'cot camera' });
+    for (const text of [
+        'show the cot camera in the corner', 'Nodie, don’t show the cot camera in the corner', "Nodie, don't put the cot camera top left",
+        'Nodie, never picture in picture the front door', 'She said Nodie, show the cot camera in the corner', 'Nodie, "show the cot camera in the corner"',
+        'Nodie, what if I put the cot camera in the corner', 'Nodie, how do I show the cot camera in the corner', 'Nodie, show the cot camera in the corner tomorrow',
+        'Nodie, picture in picture'
+    ]) assert.equal(parseCommand(text), null, text);
+});
+
+test('camera name matching: curly possessives, "cot" for a possessive name, ambiguity and the camera grid', () => {
+    const tiles = [...TILES.filter(t => t.appId !== 'cot'), { appId: 'nursery-1', name: 'Baby’s Cot', type: 'camera', running: false }, { appId: 'cot-two', name: 'Spare cot camera', type: 'camera', running: false }];
+    assert.equal(resolveTile('baby\'s cot', tiles).tile.appId, 'nursery-1');
+    assert.equal(resolveTile('the Baby’s cot camera', tiles).tile.appId, 'nursery-1');
+    assert.deepEqual(resolveTile('cot camera', tiles).ambiguous.map(t => t.appId).sort(), ['cot-two', 'nursery-1']);
+    assert.equal(resolveTile('front door', tiles).tile.appId, 'front-door');
+    assert.equal(resolveTile('all cameras', tiles).tile.appId, 'all-cameras');
+});
+
+test('camera picture-in-picture end to end: ids only, short replies, moving, closing and honest refusals', async () => {
+    let pip = null, pipReply = { ok: true };
+    const sofa = await fakeSofa(sofaWith({ list: () => listReply(pip), pip: () => pipReply }));
+    try {
+        const screen = new SofaScreen({ file: sofa.file });
+        const commands = () => sofa.requests.filter(r => r.cmd !== 'list');
+        assert.deepEqual(await screen.voiceCommand('Nodie, show the cot camera in the corner'), { handled: true, action: 'pip', status: 'done', say: 'Cot camera on.' });
+        assert.equal((await screen.voiceCommand('Nodie, picture in picture the front door camera top left')).say, 'Front door camera on.');
+        assert.equal((await screen.voiceCommand('Nodie, show all cameras in the corner')).say, 'All cameras on.');
+        assert.deepEqual(commands(), [
+            { v: 1, cmd: 'pip', inset: 'cot' },
+            { v: 1, cmd: 'pip', inset: 'front-door', corner: 'top-left' },
+            { v: 1, cmd: 'pip', inset: 'all-cameras' }
+        ], 'only Sofa ids are sent, never a stream or token; no base means the app in front');
+        // "Move it" re-sends the pair that is showing, in the new corner.
+        pip = { base: 'netflix', inset: 'cot', focused: 'base' };
+        assert.equal((await screen.voiceCommand('Nodie, move it to the top left')).say, 'Cot camera on.');
+        assert.deepEqual(commands().at(-1), { v: 1, cmd: 'pip', inset: 'cot', base: 'netflix', corner: 'top-left' });
+        assert.deepEqual(await screen.voiceCommand('Nodie, close the camera'), { handled: true, action: 'pip_close', status: 'done', say: 'Camera closed.' });
+        assert.deepEqual(commands().at(-1), { v: 1, cmd: 'pip-close', keep: 'base' });
+        // Unknown camera: say which cameras there are. Several fit: ask which, and a short answer picks one.
+        pip = null;
+        assert.deepEqual(await screen.voiceCommand('Nodie, show the kitchen camera in the corner'), { handled: true, action: 'pip', status: 'not-found', say: "I can't find a camera called kitchen. There's Front door, Garden and Cot." });
+        const asked = await screen.voiceCommand('Nodie, put the camera in the corner');
+        assert.equal(asked.status, 'ambiguous'); assert.equal(asked.say, 'Which one: Front door, Garden or Cot?');
+        assert.equal((await screen.voiceCommand('the cot')).say, 'Cot camera on.');
+        // Not a tile and no camera word: ordinary conversation for the model; nothing sent.
+        const before = commands().length;
+        assert.deepEqual(await screen.voiceCommand('Nodie, put the kettle in the corner'), { handled: false });
+        assert.deepEqual(await screen.voiceCommand('Nodie, don’t show the cot camera in the corner'), { handled: false });
+        assert.equal(commands().length, before);
+        // Locked and rate-limited are said as they are; nothing claims success without ok.
+        for (const [error, say] of [['locked', LINES.locked], ['rate_limited', LINES.rate_limited]]) {
+            pipReply = { ok: false, error };
+            const result = await screen.voiceCommand('Nodie, show the cot camera in the corner');
+            assert.equal(result.status, 'error'); assert.equal(result.say, say);
+        }
+    } finally { await sofa.close(); }
+});
+
+test('camera picture-in-picture over Nod.ie: no base first, one retry with base "nodie", then an honest refusal', async () => {
+    const tiles = TILES.map(t => ({ ...t, running: t.appId === 'nodie' }));
+    let accept = () => false;
+    const sofa = await fakeSofa(message => message.cmd === 'list' ? { ok: true, tiles, screen: 'app', pip: null } : accept(message) ? { ok: true } : { ok: false, error: 'invalid' });
+    const logs = [];
+    try {
+        const screen = new SofaScreen({ file: sofa.file, logger: { write: (level, event, data) => logs.push({ event, ...data }) } });
+        const pips = () => sofa.requests.filter(r => r.cmd === 'pip');
+        accept = m => m.base === 'nodie';
+        assert.equal((await screen.voiceCommand('Nodie, show the cot camera in the corner')).say, 'Cot camera on.');
+        assert.deepEqual(pips(), [{ v: 1, cmd: 'pip', inset: 'cot' }, { v: 1, cmd: 'pip', inset: 'cot', base: 'nodie' }]);
+        accept = () => false;
+        const refused = await screen.voiceCommand('Nodie, show the cot camera in the corner');
+        assert.deepEqual(refused, { handled: true, action: 'pip', status: 'error', say: "Sofa can't put a camera over me yet." });
+        assert.equal(pips().length, 4, 'exactly one retry');
+        assert.ok(logs.some(l => l.event === 'sofa.screen-failed' && l.code === 'pip-over-nodie-refused'));
+        // Her window says she is not in front: no retry over her, the usual full-screen offer instead.
+        screen.own = { here: async () => false };
+        assert.match((await screen.voiceCommand('Nodie, show the cot camera in the corner')).say, /full screen instead/);
+        assert.equal(pips().length, 5);
+    } finally { await sofa.close(); }
+});
+
+test('local mode: camera picture-in-picture is a fast path with no model call; other phrasings still use the tool', async () => {
+    let pip = null;
+    const sofa = await fakeSofa(sofaWith({ list: () => listReply(pip) }));
+    try {
+        const screen = new SofaScreen({ file: sofa.file });
+        const shown = localTurn({ transcript: 'Nodie, show the cot camera in the top left corner', call: { action: 'home' }, sofaScreen: screen });
+        const result = await shown.voice.converse(new Uint8Array(200));
+        assert.equal(result.reply, 'Cot camera on.');
+        assert.equal(shown.chats.length, 0, 'no model call');
+        assert.deepEqual(sofa.requests.filter(r => r.cmd !== 'list'), [{ v: 1, cmd: 'pip', inset: 'cot', corner: 'top-left' }]);
+        pip = { base: 'youtube', inset: 'cot', focused: 'base' };
+        const closed = localTurn({ transcript: 'Nodie, close the camera', call: { action: 'home' }, sofaScreen: screen });
+        assert.equal((await closed.voice.converse(new Uint8Array(200))).reply, 'Camera closed.');
+        assert.equal(closed.chats.length, 0);
+        // Not a picture-in-picture request: left to the model and its sofa_screen tool.
+        assert.equal(await screen.cameraCommand('Nodie, open Netflix'), null);
+        assert.equal(await screen.cameraCommand('can I see the baby?'), null);
+        assert.match(sofaTool.function.description, /can I see the baby/);
     } finally { await sofa.close(); }
 });

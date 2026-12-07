@@ -10,7 +10,7 @@ The code is `lib/sofa-screen.js` (commands, guards and spoken lines) and `lib/wa
 |===
 |Request |Example
 |Open an app or camera full screen |"Nodie, open Netflix", "Nodie, show the front door camera"
-|Picture-in-picture |"Nodie, put the garden camera in the corner", "Nodie, close the picture-in-picture"
+|Picture-in-picture (a camera or app small in a corner) |"Nodie, show the cot camera in the corner", "Nodie, picture in picture the front door", "Nodie, put the cot camera top left", "Nodie, move it to the bottom left", "Nodie, close the camera", "Nodie, hide picture in picture"
 |Home screen |"Nodie, go home", "Nodie, take me to the Sofa Launcher home screen", "Nodie, back to the launcher"
 |Search (YouTube, Netflix, Prime) |"Nodie, search YouTube for bluey", "Nodie, find bluey on Netflix", "Nodie, look up how to draw a cat on YouTube"
 |Watch history (read only) |"Nodie, what was I watching on YouTube?", "Nodie, what did we watch on Netflix last night?"
@@ -27,6 +27,20 @@ The code is `lib/sofa-screen.js` (commands, guards and spoken lines) and `lib/wa
 * *Unmute mode.* The desktop parses the real microphone transcript in the main process and runs the command there; the model is not involved.
 * *Local voice mode.* The model calls the `sofa_screen` tool, and a separate fail-closed model check confirms direct address against the real transcript before anything is sent. A search query must use only words the user actually said.
 * Sofa allows at most ten requests a minute and validates every app id.
+
+=== Camera picture-in-picture
+
+"Nodie, show the cot camera in the corner" puts that camera small over whatever is full screen, including Nod.ie herself. It works from her own microphone in both voice modes and from Sofa's mic button or wake word. In local voice mode it is a fast path in the main process, like the launcher background, with no model call. An indirect request ("can I see the baby?") goes to the model, which can list the cameras and call `sofa_screen` with `pip`; the usual direct-address check applies.
+
+* *Picture-in-picture or full screen.* "Open the cot camera" and "show the cot camera" open it full screen, as before. The request is picture-in-picture when it also says where or how: "in the corner", "picture in picture" or "PiP" (also as a verb: "picture in picture the front door"), "over this", "while I watch", "small", or a corner.
+* *Corners.* "top left", "top right", "bottom left" and "bottom right", with or without "corner" ("put the cot camera top left"). "Top corner" means top right; "left corner" means bottom left; no corner is Sofa's default, bottom right. "Move it to the top left" moves what is already in the corner.
+* *Names.* Camera names come only from Sofa's `list` reply (tiles with `"type":"camera"`), cached for 10 seconds. Case, punctuation and curly apostrophes are ignored, and a possessive name ("Sam's Cot") answers to "the cot" or "the cot camera". "All cameras" is Sofa's camera grid. Without a camera word or "picture in picture", the name must be a real tile ("put the kettle in the corner" is ordinary conversation).
+* *Replies.* Only Sofa's `ok` counts as done: "Cot camera on.", "Camera closed.". An unknown camera names a few real ones ("I can't find a camera called kitchen. There's Front door, Garden and Cot."). Several matches ask "Which one: …?" and a short answer within 20 seconds picks one. `locked` and `rate_limited` are said as they are.
+* *Privacy.* Nod.ie sends Sofa's app ids only. She never fetches the camera stream and needs no Home Assistant or camera credentials; Sofa shows the feed itself.
+
+Requests sent: `{"v":1,"cmd":"pip","inset":"<camera appId>","corner"?:"top-left"|"top-right"|"bottom-left"|"bottom-right"}`. With no `base`, Sofa puts it over the app in front; re-sending the pair that is showing moves it. Close is `{"v":1,"cmd":"pip-close","keep":"base"}` (`"keep":"inset"` when the user names the full-screen app to close).
+
+*Over Nod.ie.* It is not yet known whether Sofa accepts Nod.ie herself as the base. When she is in front (her window is on screen and her tile is running) and Sofa replies `invalid` to a request with no base, she retries once with `"base":"nodie"`. If that is also refused she says "Sofa can't put a camera over me yet." and logs `sofa.screen-failed` with code `pip-over-nodie-refused`, which is the signal to ask the Sofa maintainer to allow it.
 
 === Search
 

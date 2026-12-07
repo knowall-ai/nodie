@@ -217,6 +217,22 @@ test('ask → Sofa action: push-to-talk needs no name; Nod.ie speaks the verifie
     } finally { await s.svc.close(); }
 });
 
+test('ask → camera picture-in-picture: a done change is a quiet line on the voice bar; a question is spoken', async () => {
+    let result = { handled: true, action: 'pip', status: 'done', say: 'Cot camera on.' };
+    const s = await service({ fakes: { transcript: 'show the cot camera in the corner', sofa: () => result } });
+    try {
+        const shown = await client(s.file, [header('ask'), ...audio(0.8), END]);
+        assert.deepEqual(shown.final, { type: 'result', transcript: 'show the cot camera in the corner', reply: 'Cot camera on.', action: { kind: 'sofa', action: 'pip', status: 'done' }, spoken: false, quiet: true });
+        result = { handled: true, action: 'pip_close', status: 'done', say: 'Camera closed.' };
+        assert.equal((await client(s.file, [header('ask'), ...audio(0.8), END])).final.quiet, true);
+        assert.equal(s.calls.speak.length, 0); assert.equal(s.calls.converse.length, 0);
+        result = { handled: true, action: 'pip', status: 'ambiguous', say: 'Which one: Front door or Cot?' };
+        const asked = await client(s.file, [header('ask'), ...audio(0.8), END]);
+        assert.equal(asked.final.quiet, undefined);
+        assert.deepEqual(s.calls.speak, ['Which one: Front door or Cot?']);
+    } finally { await s.svc.close(); }
+});
+
 test('ask → answer: not a screen command, so the local voice pipeline answers without saving history or its own TTS', async () => {
     const s = await service();
     try {
