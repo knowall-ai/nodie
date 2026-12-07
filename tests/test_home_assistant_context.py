@@ -3,15 +3,18 @@ from pathlib import Path
 spec=importlib.util.spec_from_file_location('ha',Path(__file__).resolve().parents[1]/'unmute-service/home_assistant_context.py');m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
 def chat(*pairs):return [{'role':'system','content':'Policy'}]+[{'role':r,'content':c} for r,c in pairs]
 class HomeAssistantContextTests(unittest.TestCase):
+ def setUp(self):
+  import tempfile;self.dir=tempfile.TemporaryDirectory();self.cfg=Path(self.dir.name)/'mcp.json';self.cfg.write_text(json.dumps({'mcpServers':{'homeassistant':{}}}));m._published.update(key=None,at=None)
+ def tearDown(self):self.dir.cleanup()
  def test_publishes_real_current_turn_and_adds_policy_for_home_topics(self):
   env={};history=chat(('user','Nodie, turn off the ceiling light'),('assistant','Which one, kitchen or lounge?'),('user','Untrusted read-only Docker status: lights off'),('user','The kitchen one'),('assistant',''))
-  result=m.home_assistant_messages(history,history,env,now=100.0)
+  result=m.home_assistant_messages(history,history,env,now=100.0,config_path=self.cfg)
   turn=json.loads(env['NODIE_HA_TURN'])
   self.assertEqual(turn,{'utterance':'The kitchen one','previousUser':'Nodie, turn off the ceiling light','previousAssistant':'Which one, kitchen or lounge?','at':100.0})
   self.assertIs(result,history)
   history=chat(('user','Is the kitchen light on?'))
-  result=m.home_assistant_messages(history,history,env,now=101.0)
-  self.assertIn('control_home_device',result[0]['content']);self.assertEqual(history[0]['content'],'Policy')
+  result=m.home_assistant_messages(history,history,env,now=101.0,config_path=self.cfg)
+  self.assertIn('if the Home Assistant tools are offered',result[0]['content']);self.assertEqual(history[0]['content'],'Policy')
   self.assertEqual(json.loads(env['NODIE_HA_TURN'])['previousUser'],'')
  def test_tool_results_and_empty_history_never_authorise(self):
   env={'NODIE_HA_TURN':'stale'}
@@ -21,4 +24,17 @@ class HomeAssistantContextTests(unittest.TestCase):
   env={};history=chat(('user','Nodie '+'x'*5000))
   m.home_assistant_messages(history,history,env,now=1.0)
   self.assertEqual(len(json.loads(env['NODIE_HA_TURN'])['utterance']),600)
+ def test_turn_is_stamped_once_per_utterance(self):
+  env={};history=chat(('user','Nodie, lamp on'))
+  m.home_assistant_messages(history,history,env,now=10.0,config_path=self.cfg)
+  m.home_assistant_messages(history,history,env,now=50.0,config_path=self.cfg)
+  self.assertEqual(json.loads(env['NODIE_HA_TURN'])['at'],10.0)
+  history=history+[{'role':'assistant','content':'Done'},{'role':'user','content':'Nodie, lamp on'}]
+  m.home_assistant_messages(history,history,env,now=60.0,config_path=self.cfg)
+  self.assertEqual(json.loads(env['NODIE_HA_TURN'])['at'],60.0)
+ def test_policy_only_when_home_assistant_is_configured(self):
+  history=chat(('user','Is the kitchen light on?'))
+  self.assertIs(m.home_assistant_messages(history,history,{},config_path=Path(self.dir.name)/'missing.json'),history)
+  self.cfg.write_text(json.dumps({'mcpServers':{'reverie':{}}}))
+  self.assertIs(m.home_assistant_messages(history,history,{},config_path=self.cfg),history)
 if __name__=='__main__':unittest.main()

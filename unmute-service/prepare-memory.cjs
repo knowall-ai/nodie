@@ -17,6 +17,8 @@ fs.mkdirSync(path.dirname(output), { recursive: true, mode: 0o700 });
 // Keep other skills' servers (e.g. prepare-home-assistant.cjs) when regenerating.
 let others = {};
 try { others = JSON.parse(fs.readFileSync(output, 'utf8')).mcpServers || {}; } catch { /* first server */ }
+// Never keep a Home Assistant token once its private config has been removed.
+if (!fs.existsSync(path.join(require('node:os').homedir(), '.config/nodie/home-assistant.json'))) delete others.homeassistant;
 fs.writeFileSync(output, JSON.stringify({ mcpServers: { ...others, reverie: { command: 'node', args: ['/app/nodie/reverie-readonly.cjs'], env } } }), { mode: 0o600 });
 fs.chmodSync(output, 0o600);
 console.log('Private Reverie configuration prepared.');

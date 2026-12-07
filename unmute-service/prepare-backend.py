@@ -92,6 +92,10 @@ for old, new in scene_patches:
 old = '        messages = await asyncio.to_thread(docker_messages, messages, self.chatbot.chat_history)'
 assert handler.count(old) == 1
 handler = handler.replace(old, old + '\n        from unmute.home_assistant_context import home_assistant_messages\n        messages = await asyncio.to_thread(home_assistant_messages, messages, self.chatbot.chat_history)')
+# Home Assistant results are already bounded JSON; keep them intact like Reverie results.
+old = 'condensed_result = tool_result if tool_name in {"reverie.search_memories", "reverie.save_memory"} else'
+assert handler.count(old) == 1
+handler = handler.replace(old, 'condensed_result = tool_result if tool_name in {"reverie.search_memories", "reverie.save_memory"} or tool_name.startswith("homeassistant.") else')
 
 # This old fork logs transcripts, tool arguments, results and process environments.
 # Retain event locations without logging variable data from those modules.

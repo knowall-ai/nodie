@@ -9,7 +9,7 @@ const { StdioServerTransport } = require('@modelcontextprotocol/sdk/server/stdio
 const { ListToolsRequestSchema, CallToolRequestSchema } = require('@modelcontextprotocol/sdk/types.js');
 const core = require('./home-assistant.cjs');
 
-const MAX_TURN_AGE_MS = 120000;
+const MAX_TURN_AGE_MS = 30000; // measured from when the utterance was first published
 /** The authorising turn comes from the backend's own chat history, never from tool arguments. */
 function currentTurn(env = process.env, now = Date.now()) {
     try {
@@ -25,8 +25,8 @@ function createHomeAssistantServer({ env = process.env, fetchImpl = fetch, now =
     server.setRequestHandler(CallToolRequestSchema, async request => {
         let result;
         try {
-            const ha = new core.HomeAssistant({ url: env.HA_URL, token: env.HA_TOKEN, exclude: JSON.parse(env.HA_EXCLUDE || '[]'), fetchImpl, now, ...(sleep ? { sleep } : {}), verifyMs: 2000, requestTimeoutMs: 2500 });
-            const authorize = proposal => core.checkControlIntent({ fetchImpl, url: env.HA_INTENT_LLM_URL, model: env.HA_INTENT_LLM_MODEL, turn: currentTurn(env, now()), proposal, timeoutMs: 3500 });
+            const ha = new core.HomeAssistant({ url: env.HA_URL, token: env.HA_TOKEN, exclude: JSON.parse(env.HA_EXCLUDE || '[]'), fetchImpl, now, ...(sleep ? { sleep } : {}), budgetMs: 7500, requestTimeoutMs: 2500 });
+            const authorize = proposal => core.checkControlIntent({ fetchImpl, url: env.HA_INTENT_LLM_URL, model: env.HA_INTENT_LLM_MODEL, turn: currentTurn(env, now()), proposal, timeoutMs: 3500, numCtx: Number.parseInt(env.HA_INTENT_NUM_CTX, 10) || 8192 });
             result = await core.runTool(ha, request.params.name, request.params.arguments ?? {}, { authorize });
         } catch { result = { status: 'unavailable', reason: 'Home Assistant is not configured.' }; }
         return { content: [{ type: 'text', text: JSON.stringify(result) }] };
