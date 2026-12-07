@@ -106,6 +106,8 @@ A reply must not say something is happening or done ("Sure, opening YouTube on t
 
 A claim also needs something to act on: the action's object, in its own clause, must be a TV, app, media, device or system word (TV, YouTube, film, song, lights, volume, camera, timer, list, message, booking and so on, from one shared `TARGET_WORDS` list), a known Sofa tile or app name, or just "it/that/this" when the verb only ever acts on a device (pause, mute, skip, turn up...) or the request named such a target. So "Sure, let me show you an example: 'Time is a thief.'", "I'll start with the weather" and "sending you a hug" are never claims. A `conversational` corpus section holds replies like these that must never be flagged.
 
+The check itself engages only when the request is actionable: an action verb whose object is a target word or known name ("open YouTube", "record the match"), a pronoun after a device-only verb ("pause it"), or a bare target ("YouTube please"). "Tell me a story", "give me an example" and "can you explain" never are, so no reply to them is replaced, even one ending "There you go.". Generic completions ("Done", "There you go", "All set") therefore count only under an actionable request. The `conversationalPairs` corpus section holds such request and reply pairs.
+
 == Testing and rollback
 
 First test with synthetic audio and `allow_recording: false`, leaving the physical microphone untouched.

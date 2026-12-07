@@ -120,6 +120,13 @@ class CorpusTests(unittest.TestCase):
                         self.assertEqual(await spoken(chunks, tools), whole, f'{name}: {reply!r}')
         asyncio.run(check_all())
 
+    def test_a_request_that_acts_on_nothing_never_has_its_reply_replaced(self):
+        for request, reply in CORPUS['conversationalPairs']:
+            self.assertFalse(claims.looks_like_request(request), request)
+            self.assertEqual(said([reply], tools=TOOLS, requested=claims.looks_like_request(request), request=request), reply)
+        self.assertEqual(said(['There you go.'], tools=TOOLS, requested=claims.looks_like_request('Nodie, open YouTube'),
+                              request='Nodie, open YouTube'), claims.NOT_DONE)
+
     def test_a_claim_needs_an_actionable_target(self):
         for text in CORPUS['conversational']:
             for request in ('', 'Can you show me an example of a metaphor?', 'Nodie, open YouTube'):
@@ -134,7 +141,7 @@ class CorpusTests(unittest.TestCase):
 
     def test_every_claim_verb_is_a_request_verb_and_pairs_are_caught(self):
         for verb in claims.VERBS + claims.PARTICLE_VERBS + claims.SETTING_VERBS:
-            self.assertTrue(claims.looks_like_request('Nodie, ' + verb[0] + ' it'), verb[0])
+            self.assertTrue(claims.looks_like_request('Nodie, ' + verb[0] + ' the TV'), verb[0])
         for request, reply in CORPUS['pairs']:
             self.assertTrue(claims.looks_like_request(request), request)
             self.assertTrue(claims.claims_action(reply), reply)

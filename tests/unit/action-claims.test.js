@@ -36,7 +36,7 @@ test('the corpus: action claims are found, questions, refusals, reports and chat
 });
 
 test('every claim verb is also a request verb (one table), and paired requests and replies are both caught', () => {
-    for (const [base] of [...VERBS, ...PARTICLE_VERBS, ...SETTING_VERBS]) assert.equal(looksLikeRequest(`Nodie, ${base} it`), true, base);
+    for (const [base] of [...VERBS, ...PARTICLE_VERBS, ...SETTING_VERBS]) assert.equal(looksLikeRequest(`Nodie, ${base} the TV`), true, base);
     for (const [request, reply] of corpus.pairs) {
         assert.equal(looksLikeRequest(request), true, request);
         assert.equal(claimsAction(reply), true, reply);
@@ -186,6 +186,18 @@ test('"Can you show me an example of a metaphor?" keeps the whole answer; a know
     const warm = voiceWith([said("I'll open Cot Watch for you.")]);
     warm.voice.sofaScreen.cache = { at: Date.now(), state: { tiles: [{ name: 'Cot Watch' }] } };
     assert.equal((await turn(warm.voice, 'Nodie, open Cot Watch')).reply, NOT_DONE);
+});
+
+test('a request that acts on nothing (a story, an example, an explanation) never has its reply replaced', async () => {
+    for (const [request, reply] of corpus.conversationalPairs) {
+        assert.equal(looksLikeRequest(request), false, request);
+        const { voice, runs } = voiceWith([said(reply)]);
+        assert.equal((await turn(voice, request)).reply, reply, request);
+        assert.deepEqual(runs, [], request);
+    }
+    // A generic completion still counts under an actionable request.
+    const { voice } = voiceWith([said('There you go.')]);
+    assert.equal((await turn(voice, 'Nodie, open YouTube')).reply, NOT_DONE);
 });
 
 test('a claim-like reply to a question that asked for nothing is left alone (general advice, descriptions)', async () => {

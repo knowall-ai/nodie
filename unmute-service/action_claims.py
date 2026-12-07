@@ -83,7 +83,7 @@ TARGET_WORDS = [
 ]
 TARGET = r"\b(?:" + '|'.join(TARGET_WORDS) + r")s?\b"
 INHERENT = ['pause', 'resume', 'mute', 'unmute', 'skip', 'turn', 'switch', 'switch to']
-PRONOUN_ONLY = r"^(?:\W*(?:it|that|this|them|now|just|right away|for you|again|back|please|then|up|down|on|off)\b)*\W*$"
+PRONOUN_ONLY = r"^(?:\W*(?:it|that|this|them|yourself|myself|the|now|just|right away|for you|again|back|please|then|up|down|on|off)\b)*\W*$"
 
 
 def _forms(table):
@@ -94,12 +94,13 @@ def _forms(table):
 _ALL_VERBS = VERBS + PARTICLE_VERBS + SETTING_VERBS
 VERB_WORD = r"\b(?:" + '|'.join(_forms(_ALL_VERBS)) + r")\b"
 INHERENT_WORD = r"^(?:" + '|'.join(_forms([v for v in _ALL_VERBS if v[0] in INHERENT])) + r")$"
-PATTERNS = {'LEAD': LEAD, 'DOING_I': DOING_I, 'DOING': DOING, 'DONE': DONE, 'WILL': WILL, 'FINISHED': FINISHED,
+REQUEST_VERB_WORD = r"\b(?:" + '|'.join(_forms(_ALL_VERBS) + REQUEST_EXTRA) + r")\b"
+PATTERNS = {'REQUEST_VERB_WORD': REQUEST_VERB_WORD, 'LEAD': LEAD, 'DOING_I': DOING_I, 'DOING': DOING, 'DONE': DONE, 'WILL': WILL, 'FINISHED': FINISHED,
             'FINITE': FINITE, 'HERE': HERE, 'NEGATED': NEGATED, 'REQUEST': REQUEST, 'CLAUSE': CLAUSE,
             'TARGET': TARGET, 'PRONOUN_ONLY': PRONOUN_ONLY, 'VERB_WORD': VERB_WORD, 'INHERENT_WORD': INHERENT_WORD}
 _F = re.I | re.ASCII  # JavaScript's \w and \b without the u flag are ASCII
 _CLAIMS = [re.compile(p, _F) for p in (DOING_I, DONE, WILL)]
-_FINISHED, _TARGET, _PRONOUN_ONLY, _VERB_WORD, _INHERENT_WORD = (re.compile(p, _F) for p in (FINISHED, TARGET, PRONOUN_ONLY, VERB_WORD, INHERENT_WORD))
+_FINISHED, _TARGET, _PRONOUN_ONLY, _VERB_WORD, _INHERENT_WORD, _REQUEST_VERB_WORD = (re.compile(p, _F) for p in (FINISHED, TARGET, PRONOUN_ONLY, VERB_WORD, INHERENT_WORD, REQUEST_VERB_WORD))
 _DOING, _FINITE, _HERE, _LEAD, _NEGATED, _REQUEST, _CLAUSE = (re.compile(p, _F) for p in (DOING, FINITE, HERE, LEAD, NEGATED, REQUEST, CLAUSE))
 _SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
 
@@ -176,10 +177,32 @@ def claims_action(text, request='', names=()):
     return any(sentence_claims(s, request, names) for s in _SENTENCE_END.split(straight(text)))
 
 
-def looks_like_request(text):
-    """The user's words looked like a request (only then is a claim in the reply checked). A leading greeting and
-    her name ("Hey Nod.ie, ...") come off first (audio_gate.NAME_LEAD, the copy of modules/name-variants.js)."""
-    return bool(_REQUEST.search(NAME_LEAD.sub('', straight(text), count=1)))
+def _actionable_request(said, names=()):
+    """An action verb in the request acts on a target: a target word or known name, or a pronoun (or nothing) after a
+    device-only verb ("pause it", "mute yourself"). "Tell me a story", "give me an example" never do."""
+    # A bare target is an elliptical command: "YouTube please", "The lights, please".
+    bare = _TARGET.sub(' ', said)
+    for name in names or ():
+        if isinstance(name, str) and len(name.strip()) > 1:
+            bare = re.sub(r"(?:^|\W)" + re.escape(name.strip()) + r"(?=\W|$)", ' ', bare, flags=re.I)
+    # Up to two words before it, as the request pattern allows (a misheard name: "Hey nerdy, YouTube please").
+    if bare != said and any(_PRONOUN_ONLY.search(re.sub(r"^\W*(?:[\w']+\W+){%d}" % n, '', bare)) for n in (0, 1, 2)):
+        return True
+    for verb in _REQUEST_VERB_WORD.finditer(said):
+        rest = said[verb.end():]
+        boundary = next((m for m in _CLAUSE.finditer(rest) if m.start() > 0), None)
+        obj = rest[:boundary.start()] if boundary else rest
+        if names_target(obj, names) or (_PRONOUN_ONLY.search(obj) and _INHERENT_WORD.search(verb.group(0))):
+            return True
+    return False
+
+
+def looks_like_request(text, names=()):
+    """The user's words were an actionable request: only then is a claim in the reply checked, so no reply to a
+    story, an example or an explanation is ever replaced. A leading greeting and her name ("Hey Nod.ie, ...") come
+    off first (audio_gate.NAME_LEAD, the copy of modules/name-variants.js)."""
+    rest = NAME_LEAD.sub('', straight(text), count=1)
+    return bool(_REQUEST.search(rest)) and _actionable_request(rest, names)
 
 
 def request_of(messages):

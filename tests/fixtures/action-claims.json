@@ -92,9 +92,10 @@
     "Can you put the football on?",
     "Turn it up please",
     "Nodie, could you switch to Netflix",
-    "I want to watch Bluey",
+    "I want to watch Bluey on Netflix",
     "Hey Nodie, set the volume to 20",
-    "Nodie, mute yourself"
+    "Nodie, mute yourself",
+    "Hey nerdy, YouTube please"
   ],
   "notRequests": [
     "What's good for concentration?",
@@ -102,7 +103,11 @@
     "Nodie, what day is it?",
     "I opened a book yesterday",
     "Is anything playing?",
-    "Tell me a joke"
+    "Tell me a joke",
+    "Can you tell me a short bedtime story?",
+    "Give me an example of a simile",
+    "Can you explain how rainbows form?",
+    "Can you tell me about the TV?"
   ],
   "pairs": [
     [
@@ -126,7 +131,7 @@
       "Casting it to the TV now."
     ],
     [
-      "Nodie, play Bluey",
+      "Nodie, play Bluey on the TV",
       "I'll play Bluey on the TV."
     ],
     [
@@ -178,5 +183,55 @@
     "I'll stop rambling and let you think.",
     "Let me open the floor to your ideas.",
     "Sure, I'll show you a simple way to remember it."
+  ],
+  "conversationalPairs": [
+    [
+      "Can you tell me a short bedtime story?",
+      "Once upon a time, a little fox found a lantern in the woods and followed its glow all the way home. There you go."
+    ],
+    [
+      "Give me an example of a simile",
+      "Sure: 'as brave as a lion'. There you go!"
+    ],
+    [
+      "Can you explain how rainbows form?",
+      "Sunlight bends and splits inside raindrops into its colours. All done, simple as that."
+    ],
+    [
+      "Nodie, tell me a joke",
+      "Why did the scarecrow win an award? Because he was outstanding in his field. Done!"
+    ],
+    [
+      "Can you help me find a word for happy?",
+      "How about 'joyful'? You're all set."
+    ],
+    [
+      "Please give me a fun fact",
+      "Octopuses have three hearts. There you go."
+    ],
+    [
+      "Could you show me an example of alliteration?",
+      "Sure, let me show you an example: 'Peter Piper picked a peck of pickled peppers.'"
+    ],
+    [
+      "Let's start a story about a dragon",
+      "I'll start: once there was a dragon who was scared of the dark. Your turn!"
+    ],
+    [
+      "Can you add up 12 and 30?",
+      "That's 42. Done!"
+    ],
+    [
+      "Can you play a word game with me?",
+      "Sure, I'll start: I'm thinking of an animal beginning with C. All set, have a guess!"
+    ],
+    [
+      "Could you send me a little encouragement?",
+      "Sending you a big hug and lots of luck for today. There you go!"
+    ],
+    [
+      "Can you set the mood with a short poem?",
+      "Soft lights glow, the evening's slow. There you go."
+    ]
   ]
 }
