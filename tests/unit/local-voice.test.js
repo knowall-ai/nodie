@@ -333,3 +333,19 @@ test('real speaker result states do not break local playback and ready results r
   else {assert.equal(result.speakers,undefined);assert.ok(!messages.some(m=>m.content.includes('Optional voice observation')));}
  }
 });
+
+test('transcribeWords: asks for word timestamps, reads OpenAI and faster-whisper shapes, and falls back to plain text when refused', async () => {
+    const forms = [];
+    const make = respond => new LocalVoice({ config, fetchImpl: async (url, options) => { forms.push(Object.fromEntries([...options.body.entries()].filter(([k]) => k !== 'file'))); return respond(url, options); } });
+    const openai = await make(() => Response.json({ text: ' No, go home. ', words: [{ word: 'No,', start: 0.4, end: 0.8 }, { word: 'go', start: 1, end: 1.2 }] })).transcribeWords(Buffer.alloc(10), { filename: 'speech.wav' });
+    assert.deepEqual(openai, { text: 'No, go home.', words: [{ word: 'No,', start: 0.4, end: 0.8 }, { word: 'go', start: 1, end: 1.2 }] });
+    assert.equal(forms[0].response_format, 'verbose_json'); assert.equal(forms[0]['timestamp_granularities[]'], 'word');
+    const segments = await make(() => Response.json({ text: 'go home', segments: [{ words: [{ word: ' go', start: 0, end: 0.2 }] }, { words: [{ word: ' home', start: 0.2, end: 0.5 }] }] })).transcribeWords(Buffer.alloc(10));
+    assert.deepEqual(segments.words.map(w => w.word), ['go', 'home']);
+    assert.equal((await make(() => Response.json({ text: 'go home' })).transcribeWords(Buffer.alloc(10))).words, null);
+    forms.length = 0;
+    const refused = await make((url, options) => options.body.get('response_format') ? new Response('no', { status: 422 }) : Response.json({ text: 'go home' })).transcribeWords(Buffer.alloc(10));
+    assert.deepEqual(refused, { text: 'go home', words: null });
+    assert.equal(forms.length, 2, 'asked once with timings, once plain');
+    await assert.rejects(make(() => new Response('down', { status: 503 })).transcribeWords(Buffer.alloc(10)), /HTTP 503/);
+});

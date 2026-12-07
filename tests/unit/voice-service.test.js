@@ -1916,3 +1916,74 @@ test('live words: talking straight away (a first second of solid speech) still g
         assert.ok(late.length >= 2, `partials after the first second: ${late.length}`);
     } finally { await s.svc.close(); }
 });
+
+// ---- A woken turn's wake lead as speech-to-text misheard it ("no dear, go home") ----
+test('stripWoken: a misheard wake lead is removed on a woken turn; a real "no" and other commands are left alone', () => {
+    const { stripWoken } = require('../../lib/voice-service');
+    const cases = {
+        'no dear, go home!': 'go home!', 'Hey noted, go home.': 'go home.', 'nadia open YouTube': 'open YouTube', 'Hey nerdy, pause': 'pause',
+        'Hey naughty, open Netflix': 'open Netflix', 'Hey, go home': 'go home', 'no dear': '', 'Okay, no D': '',
+        // Not the wake phrase: kept for the parsers (and their negation guards).
+        "no, don't go home": "no, don't go home", 'night mode on': 'night mode on', 'notice the time': 'notice the time', 'nobody is home': 'nobody is home', 'go home': 'go home'
+    };
+    for (const [heard, command] of Object.entries(cases)) assert.equal(stripWoken(heard), command, heard);
+    // Her real name stays for the address parsers.
+    assert.equal(stripWoken('Hey Nodie, open YouTube'), 'Hey Nodie, open YouTube');
+    // Word timings: a lead inside the wake phrase (to 0.9 s) is removed even when it sounds further off ("no"), and a
+    // lead the timings put after the wake phrase never is.
+    const at = (...spans) => spans.map(([word, start, end]) => ({ word, start, end }));
+    assert.equal(stripWoken('No, go home.', { words: at(['No,', 0.4, 0.8], ['go', 1.1, 1.3], ['home.', 1.3, 1.6]), spanEnd: 0.9 }), 'go home.');
+    assert.equal(stripWoken("no, don't go home", { words: at(['no,', 1.2, 1.4], ["don't", 1.5, 1.7], ['go', 1.7, 1.9], ['home', 1.9, 2.2]), spanEnd: 0.9 }), "no, don't go home");
+    assert.equal(stripWoken('noted go home', { words: at(['noted', 1.5, 1.8], ['go', 1.9, 2.0], ['home', 2.0, 2.3]), spanEnd: 0.9 }), 'noted go home');
+});
+
+test('wake: "no dear, go home" / "Hey noted, go home." / "nadia open YouTube" reach the fast Sofa path as the command; the model is never asked', async () => {
+    const { parseCommand } = require('../../lib/sofa-screen');
+    const wake = fakeWake({ wakeAt: { start: 16000, end: 25600, after: 32000 } });
+    const sofa = (text, options) => { const command = parseCommand(text, options); return command ? { handled: true, action: command.action, status: 'done', say: 'Done.' } : { handled: false }; };
+    const s = await service({ service: { wake }, fakes: { sofa } });
+    try {
+        for (const [heard, command, action] of [['no dear, go home!', 'go home!', 'home'], ['Hey noted, go home.', 'go home.', 'home'], ['nadia open YouTube', 'open YouTube', 'open']]) {
+            s.svc.voice.transcribe = async () => heard;
+            const c = armedClient(s.file, audioFrames(Buffer.concat([tone(1, 0), tone(0.6), tone(1.0), tone(1.5, 0)])));
+            await c.closed;
+            assert.deepEqual(c.messages.at(-1), { type: 'result', transcript: command, reply: 'Done.', action: { kind: 'sofa', action, status: 'done' }, spoken: true, source: 'wake' }, heard);
+            assert.deepEqual(s.calls.sofa.at(-1), { text: command, options: { addressed: true } }, heard);
+        }
+        assert.equal(s.calls.converse.length, 0);
+    } finally { await s.svc.close(); }
+});
+
+test('wake: the voice\'s word timings are used for the wake lead when it offers them', async () => {
+    const wake = fakeWake({ wakeAt: { start: 16000, end: 25600, after: 32000 } });
+    const s = await service({ service: { wake }, fakes: { sofa: (text, options) => options.addressed && text === 'go home.' ? { handled: true, action: 'home', status: 'done', say: 'Home.' } : { handled: false } } });
+    const asked = [];
+    // The phrase ends 0.9 s into the transcribed audio (0.3 s pre-roll + 0.6 s); "No," is inside it.
+    s.svc.voice.transcribeWords = async (wav, options) => { asked.push(options.filename); return { text: 'No, go home.', words: [{ word: 'No,', start: 0.4, end: 0.8 }, { word: 'go', start: 1.0, end: 1.2 }, { word: 'home.', start: 1.2, end: 1.5 }] }; };
+    try {
+        const c = armedClient(s.file, audioFrames(Buffer.concat([tone(1, 0), tone(0.6), tone(1.0), tone(1.5, 0)])));
+        await c.closed;
+        assert.equal(c.messages.at(-1).transcript, 'go home.', JSON.stringify(c.messages.at(-1)));
+        assert.equal(c.messages.at(-1).reply, 'Home.');
+        assert.deepEqual(asked, ['speech.wav']);
+        assert.equal(s.calls.transcribe.length, 0, 'the plain transcription is not asked for as well');
+    } finally { await s.svc.close(); }
+});
+
+test('not woken: "no, don\'t go home" stays negated (push-to-talk), and the wake lead is never fuzzily stripped', async () => {
+    const { parseCommand } = require('../../lib/sofa-screen');
+    assert.equal(parseCommand("no, don't go home", { addressed: true }), null);
+    assert.equal(parseCommand("Nodie, no, don't go home"), null);
+    assert.equal(parseCommand('go home', { addressed: true }).action, 'home');
+    const s = await service({ fakes: { transcript: 'no dear, go home!', sofa: (text, options) => { const command = parseCommand(text, options); return command ? { handled: true, action: command.action, status: 'done', say: 'Done.' } : { handled: false }; } } });
+    try {
+        const r = await client(s.file, [header('ask'), ...audio(0.5), END]);
+        // Push-to-talk text is left as heard: no fast command, so it goes to the model.
+        assert.deepEqual(s.calls.sofa.at(-1), { text: 'no dear, go home!', options: { addressed: true } });
+        assert.equal(r.final.reply, 'Sunny and mild tomorrow.');
+        s.svc.voice.transcribe = async () => "no, don't go home";
+        await client(s.file, [header('ask'), ...audio(0.5), END]);
+        assert.equal(s.calls.sofa.at(-1).text, "no, don't go home");
+        assert.equal(s.calls.converse.length, 2, 'both went to the model, neither ran "go home"');
+    } finally { await s.svc.close(); }
+});
