@@ -71,14 +71,37 @@
         locked: "The saved key can't be unlocked on this computer. Enter it again.",
         'no-server-config': "The voice service keeps this setup itself, and Nodie can't see it from here.",
         'voice-off': "Sofa Launcher is here, but the service for its microphone button isn't running. Restart Nodie.",
-        'local-partial': "Some of the voice parts on this computer aren't answering."
+        'local-partial': "Some of the voice parts on this computer aren't answering.",
+        'bad-address-media': 'The address it should listen on (MEDIA_WEBHOOK_HOST or MEDIA_WEBHOOK_PORT in .env) is not allowed.',
+        'cant-listen': "It can't start listening on this computer. Nodie tries again every minute."
+    };
+    /** Lines for the announcement rows (New episodes and films, New YouTube videos). */
+    const ANNOUNCE_LINES = {
+        'media-announcements': {
+            heard: 'Listening, and Sonarr or Radarr has been in touch.',
+            waiting: 'Listening. Nothing has arrived from Sonarr or Radarr yet.',
+            off: 'Switched off in Settings → Announcements.',
+            'needs-secret': 'Add MEDIA_WEBHOOK_SECRET (at least 16 characters) to .env, then restart Nodie.'
+        },
+        youtube: {
+            heard: 'YouTube answered the last check.',
+            'some-failed': "YouTube answered the last check, but some channels didn't.",
+            waiting: "Following channels. Nodie hasn't checked them yet.",
+            off: 'Switched off in Settings → Announcements.',
+            'no-channels': "Switched on, but you aren't following any channels yet."
+        }
     };
     const duration = minutes => minutes < 60 ? plural(minutes, 'minute') : minutes < 2880 ? plural(Math.round(minutes / 60), 'hour') : plural(Math.round(minutes / 1440), 'day');
     /** { label, tone: ok|warn|off|unknown, line } for one connection's status. */
     function connectionStatus(item = {}) {
         const state = CONNECTION_LABELS[item.state] ? item.state : 'unknown', id = item.id, feed = FEEDS.includes(id);
         let label = CONNECTION_LABELS[state], line;
-        if (state === 'connected') {
+        const announce = ANNOUNCE_LINES[id]?.[item.detail];
+        if (item.detail === 'off') label = 'Switched off';
+        if (announce) line = announce;
+        else if (id === 'media-announcements' && item.detail === 'bad-address') line = DETAIL_LINES['bad-address-media'];
+        else if (id === 'youtube' && state === 'unreachable') line = "YouTube didn't answer the last check. Nodie tries again later.";
+        else if (state === 'connected') {
             const live = !feed || item.detail === 'live';
             if (!live) label = 'Up to date';
             line = !live ? 'Updated in the last few minutes.' : id === 'sofa' ? 'Nodie can change what is on the TV and hears its microphone button.' : item.place === 'here' ? 'Running on this computer.' : 'Answering now.';
@@ -130,6 +153,13 @@
         return { tone, text: parts.join(' ') };
     }
 
+    /**
+     * Asked before Remove. With the voice service, the key is also in its config (generated/mcp.json)
+     * and stays there until the next Send.
+     */
+    const connectionRemoveQuestion = voiceService => voiceService
+        ? "Remove this connection? Nodie stops using it and deletes its saved key here. The key stays in the voice service's config until you next Send."
+        : 'Remove this connection? Nodie stops using it and deletes its saved key.';
     /** The value beside "Connections" in the TV list: what needs looking at, else how many work. */
     function connectionsSummary(items) {
         if (!Array.isArray(items)) return '';
@@ -377,5 +407,24 @@
     /** "Today at 17:00 — Ben: came into view (not sure)" */
     const journalLine = (event, now = Date.now()) => `${capital(when(event.at, now))} — ${event.subject}: ${EVENTS[event.kind] || event.kind}${event.uncertain ? ' (not sure)' : ''}`;
 
-    return { when, ago, plural, capital, listStatus, connectionStatus, connectionsSummary, connectionResult, updatesWaiting, updates, partName, updateCard, updatePlan, updateResult, updateFailure, health, avatarStatus, personName, personLine, linkedLine, peopleRows, memoryCount, personSummary, peopleStatus, journalLine };
+    /**
+     * The Sonarr/Radarr listener in one line: "Listening on 127.0.0.1:8798. Last heard from Sonarr today at 17:00."
+     * Never titles: only the source and what was done with it.
+     */
+    const MEDIA_SOURCES = { sonarr: 'Sonarr', radarr: 'Radarr' };
+    const MEDIA_OUTCOMES = { test: ' (a test)', 'test-announced': ' (a test)', upgrade: ' (an upgrade, not announced)', 'event-type': ' (not a new download, not announced)', duplicate: ' (already announced)', invalid: ' (not understood)', disabled: ' (switched off)' };
+    const MEDIA_ERRORS = { EADDRNOTAVAIL: 'that address is not on this computer yet', EADDRINUSE: 'the port is in use', EACCES: 'not allowed' };
+    function mediaStatus(status, now = Date.now()) {
+        if (!status) return '';
+        const last = status.last && MEDIA_SOURCES[status.last.source] ? ` Last heard from ${MEDIA_SOURCES[status.last.source]} ${when(status.last.at, now)}${MEDIA_OUTCOMES[status.last.outcome] || ''}.` : '';
+        switch (status.state) {
+            case 'listening': return `Listening on ${status.host}:${status.port}.${last || ' Nothing received yet.'}`;
+            case 'needs-secret': return 'Not set up: add MEDIA_WEBHOOK_SECRET (at least 16 characters) to .env and restart Nodie.';
+            case 'invalid-address': return 'Not listening: MEDIA_WEBHOOK_HOST or MEDIA_WEBHOOK_PORT in .env is not allowed.';
+            case 'error': return `Can't listen on ${status.host}:${status.port} (${MEDIA_ERRORS[status.code] || 'failed'}). Trying again every minute.`;
+            default: return 'Off.';
+        }
+    }
+
+    return { when, ago, plural, capital, listStatus, connectionStatus, connectionsSummary, connectionResult, connectionRemoveQuestion, mediaStatus, updatesWaiting, updates, partName, updateCard, updatePlan, updateResult, updateFailure, health, avatarStatus, personName, personLine, linkedLine, peopleRows, memoryCount, personSummary, peopleStatus, journalLine };
 });

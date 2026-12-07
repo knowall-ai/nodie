@@ -24,6 +24,7 @@ image::settings-connections-tv.png[Connections on the TV,336]
 |Needs fixing |Its setup is there but wrong: a shared or broken setup file, a setup file the voice service was never given, or a service that answered "not ready".
 |Out of date |A status feed exists but has not been written recently, so the job that writes it may have stopped.
 |Can't check from here |The evidence is not on this computer (for example, the voice service runs elsewhere and keeps its own setup).
+|Switched off |Turned off in Settings → Announcements.
 |Coming soon |A slot kept for an integration that is not in this version yet.
 |===
 
@@ -38,8 +39,9 @@ image::settings-connections-tv.png[Connections on the TV,336]
 |Jellyfin library, Home Assistant, Met Office weather |Local voice: the private setup file (`JELLYFIN_CONFIG_PATH`, `~/.config/nodie/home-assistant.json`, `~/.config/nodie/weather.json`), checked to be private (mode 600) and valid with the skill's own validator. Unmute: the *names* of the servers in `unmute-service/generated/mcp.json` (or `$NODIE_UNMUTE_DIR/generated/mcp.json`), which the `prepare-*.cjs` scripts write; entries are never read. A valid setup file here that the voice service was not given reads Needs fixing; no generated file reads Can't check from here. |README, `docs/HOME-ASSISTANT.adoc`, `docs/WEATHER.adoc`
 |Sofa Launcher |Sofa's control socket is present and trusted (`SofaScreen.available()`), and Nod.ie's voice socket for Sofa's microphone button is listening. |`docs/SOFA-SCREEN.adoc`
 |Server health |`~/.config/nodie/events/server-status.json`: under 10 minutes old is Up to date. |`docs/SOLUTION_DESIGN.adoc`
-|Bitcoin Core, Lightning (LND) |Saved in Settings: one read-only call now (`getblockchaininfo` plus the rpcwhitelist check, or LND `GET /v1/getinfo`), Connected or Can't reach. Otherwise `~/.config/nodie/events/node-status.json`: under 5 minutes old with that node checked is Up to date. |This page
-|New episodes and films |Slot for Sonarr/Radarr announcements (the `media-announcements` entry in `lib/connections.js`). |—
+|Bitcoin Core, Lightning (LND) |Saved in Settings: one read-only call now (`getblockchaininfo`, or LND `GET /v1/getinfo`; the rpcwhitelist check runs only on Test and Save), Connected or Can't reach. Otherwise `~/.config/nodie/events/node-status.json`: under 5 minutes old with that node checked is Up to date. |This page
+|New episodes and films |The Sonarr/Radarr listener's own state (`lib/media-announcements.js` `status()`), with its address and any titles dropped. Connected once Sonarr or Radarr has sent something it understood; Set up while listening with nothing heard yet; Switched off, Not set up (no `MEDIA_WEBHOOK_SECRET`) or Needs fixing (address not allowed, or it can't listen). |`docs/INSTALLATION.adoc`
+|New YouTube videos |Counts from `lib/youtube-announcements.js` `health()`: whether it is switched on, whether any channel is followed, and how the last check went. No channel names or ids. Connected when YouTube answered the last check (with a note if some channels didn't); Can't reach when every channel failed; Set up before the first check; Switched off or Not set up (no channels). |`docs/INSTALLATION.adoc`
 |===
 
 === Setting up a connection in Settings

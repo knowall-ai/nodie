@@ -45,7 +45,7 @@ test('registry: every type has an id, name, description, fields and a probe; set
     const rows = [...html.matchAll(/data-connection="([a-z-]+)"/g)].map(m => m[1]);
     assert.deepEqual(rows, ids, 'rows in the page, in registry order');
     for (const type of CONNECTION_TYPES) if (type.doc) assert.ok(html.includes(`<code>${type.doc}</code>`), `${type.id} row names its doc`);
-    assert.ok(ids.includes('media-announcements'), 'the Sonarr/Radarr slot is kept for feat/media-announcements');
+    assert.ok(ids.includes('media-announcements') && ids.includes('youtube'), 'the announcement sources have rows');
 });
 
 test('voice service (Unmute): health ok → Connected, not ok → Needs fixing, other answers → Can\'t check', async () => {
@@ -165,8 +165,49 @@ test('status feeds (server health, node): fresh → Connected, old → Out of da
     assert.deepEqual(byId(await setup(dir).status())['server-health'], { id: 'server-health', state: 'needs-fixing', detail: 'invalid' });
 });
 
-test('the Sonarr/Radarr slot reads Coming soon until feat/media-announcements fills it', async () => {
-    assert.deepEqual(byId(await setup(workdir()).status())['media-announcements'], { id: 'media-announcements', state: 'coming' });
+test('New episodes and films: the listener state maps to fixed codes; its address and titles never leave', async () => {
+    const media = status => async () => byId(await setup(workdir(), { mediaStatus: async () => status }).status())['media-announcements'];
+    const row = (state, detail) => ({ id: 'media-announcements', state, place: 'here', ...(detail ? { detail } : {}) });
+    assert.deepEqual(await media({ state: 'off' })(), row('not-set-up', 'off'));
+    assert.deepEqual(await media({ state: 'needs-secret' })(), row('not-set-up', 'needs-secret'));
+    assert.deepEqual(await media({ state: 'invalid-address' })(), row('needs-fixing', 'bad-address'));
+    assert.deepEqual(await media({ state: 'error', code: 'EADDRINUSE', host: '192.168.1.9', port: 8798 })(), row('needs-fixing', 'cant-listen'));
+    assert.deepEqual(await media({ state: 'listening', host: '192.168.1.9', port: 8798 })(), row('set-up', 'waiting'));
+    assert.deepEqual(await media({ state: 'listening', host: '192.168.1.9', port: 8798, last: { source: 'sonarr', outcome: 'announced', at: 1, title: 'Secret Show' } })(), row('connected', 'heard'));
+    assert.deepEqual(await media({ state: 'listening', host: '192.168.1.9', port: 8798, last: { source: 'radarr', outcome: 'invalid', at: 1 } })(), row('set-up', 'waiting'), 'something it did not understand is not evidence');
+    assert.deepEqual(await media(null)(), row('unknown'));
+    const out = JSON.stringify(await media({ state: 'listening', host: '192.168.1.9', port: 8798, last: { source: 'sonarr', outcome: 'announced', at: 1, title: 'Secret Show' } })());
+    assert.doesNotMatch(out, /192\.168|8798|Secret Show/);
+    assert.equal(copy.connectionStatus(row('not-set-up', 'off')).label, 'Switched off');
+    assert.match(copy.connectionStatus(row('not-set-up', 'needs-secret')).line, /MEDIA_WEBHOOK_SECRET/);
+    assert.match(copy.connectionStatus(row('connected', 'heard')).line, /Sonarr or Radarr has been in touch/);
+    assert.match(copy.connectionStatus(row('needs-fixing', 'bad-address')).line, /MEDIA_WEBHOOK_HOST/);
+});
+
+test('New YouTube videos: switched on, following and the last check decide; no channel names or ids leave', async () => {
+    const yt = health => async () => byId(await setup(workdir(), { youtubeHealth: async () => health }).status()).youtube;
+    const row = (state, detail) => ({ id: 'youtube', state, place: 'here', ...(detail ? { detail } : {}) });
+    assert.deepEqual(await yt({ enabled: false, following: true })(), row('not-set-up', 'off'));
+    assert.deepEqual(await yt({ enabled: true, following: false })(), row('not-set-up', 'no-channels'));
+    assert.deepEqual(await yt({ enabled: true, following: true, lastCheck: null })(), row('set-up', 'waiting'));
+    assert.deepEqual(await yt({ enabled: true, following: true, lastCheck: 1, checked: 2, failed: 0 })(), row('connected', 'heard'));
+    assert.deepEqual(await yt({ enabled: true, following: true, lastCheck: 1, checked: 2, failed: 1 })(), row('connected', 'some-failed'));
+    assert.deepEqual(await yt({ enabled: true, following: true, lastCheck: 1, checked: 2, failed: 2 })(), row('unreachable'));
+    assert.deepEqual(await yt(null)(), row('unknown'));
+    assert.match(copy.connectionStatus(row('unreachable')).line, /YouTube didn't answer/);
+    assert.match(copy.connectionStatus(row('not-set-up', 'no-channels')).line, /aren't following any channels/);
+});
+
+test('YouTubeAnnouncer.health(): counts only, from the last check', async () => {
+    const { YouTubeAnnouncer } = require('../../lib/youtube-announcements');
+    const data = { youtubeChannels: [{ id: 'UC' + 'a'.repeat(22), name: 'Private Channel Name', enabled: true, addedAt: 1 }] };
+    const store = { get: key => data[key], set: (key, value) => { data[key] = value; } };
+    const announcer = new YouTubeAnnouncer({ enabled: () => true, store, fetch: async () => { throw Object.assign(new Error('down'), { code: 'network' }); }, deliver: () => {}, now: () => 1000 });
+    assert.deepEqual(announcer.health(), { enabled: true, following: true, lastCheck: null, checked: 0, failed: 0 });
+    await announcer.poll();
+    const health = announcer.health();
+    assert.deepEqual(health, { enabled: true, following: true, lastCheck: 1000, checked: 1, failed: 1 });
+    assert.doesNotMatch(JSON.stringify(health), /Private Channel|UCa/);
 });
 
 test('nothing private crosses the IPC: no tokens, keys, hosts, paths or error text, only known codes', async () => {

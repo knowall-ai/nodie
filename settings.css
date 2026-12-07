@@ -202,3 +202,6 @@ dialog.choice h2 { margin: 0 0 10px; line-height: 1.35; }
 #connections-apply-result[data-tone='warn'] { color: #8a2b17; }
 /* The certificate box needs the full width: label above it. */
 .connection-form .setting-row:has(textarea) { flex-direction: column; align-items: stretch; }
+.youtube-channels { list-style: none; margin: 6px 0 10px; padding: 0; }
+.youtube-channels:empty { display: none; }
+.youtube-channel button { margin-left: 10px; }

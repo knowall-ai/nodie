@@ -82,13 +82,27 @@ blank `ANNOUNCEMENTS_HOLD_MINUTES` means 15, and the cap of five includes put-ba
 `tests/unit/announcement-banner.test.js` drives the off-screen pop-up against a fake Sofa
 socket: the exact `notify` request, every reply (ok, locked, rate_limited, invalid, Unknown
 command, no socket), sanitising and the 140-character limit, the *Wait until I'm back* setting,
-and that one being sent as a banner is never also spoken. It also checks that going away offers the announcements already waiting, oldest first, within Sofa's sliding limits (at most 2 in any 10 s and 4 in any 60 s; offers at 0, 5, 16, 31 and 46 s send the fifth at 60.25 s), and that each is tried once. Announcements already waiting go only after she has been away 3 s, so a 1 ms flap puts up no pop-up, while one that arrives while she is away goes at once. The wait timer is cleared when she comes back and by `dispose()`.
+and that one being sent as a banner is never also spoken. It also checks that going away offers the announcements already waiting, oldest first, within Sofa's sliding limits (at most 2 in any 10 s and 4 in any 60 s; offers at 0, 5, 16, 31 and 46 s send the fifth at 60.25 s), and that each is tried once. Urgent (doorbell) announcements: five media lines then a doorbell accepts the doorbell, evicts the oldest media line (`evicted`) and speaks the doorbell first; urgent never evicts urgent (a fourth urgent one is refused); a given-back ordinary one stays behind a waiting doorbell; and while away the doorbell is the next pop-up within Sofa's budget. Announcements already waiting go only after she has been away 3 s, so a 1 ms flap puts up no pop-up, while one that arrives while she is away goes at once. The wait timer is cleared when she comes back and by `dispose()`.
 `announcements.test.js` checks that main forgets an announcement once the page reports it played, failed or dropped, so a later give-back is refused. It also checks that give-back and played are accepted only from her own window, not from Settings.
 Mock HTTP/WebSocket TTS checks assert verbatim text, Kyutai Ready/Text/Eos/PCM framing,
 WAV conversion, unavailable/malformed/timeout recovery, and no conversation request.
 The output-only renderer harness mocks media paths and verifies speaker mute,
 no microphone opening or listening restart, buffered-audio deferral, cleanup,
 and empty polling leaving continuous listening alone. Run `npm test` without Electron.
+
+`tests/unit/media-announcements.test.js` uses Sonarr v4 and Radarr v5 webhook payloads written
+from their documented schemas (`tests/fixtures/media/`, placeholder titles only): parsing, upgrade
+and other event types ignored, Test events, malformed bodies, title cleaning, two-minute batching
+and the hour's de-duplication, listen-address rules, and a real loopback listener for the secret
+(Basic auth and header), 401/413/415/405/404/429, off by default and when the setting is off,
+codes-only logs, and delivery through `Announcements.offer()` with presence holding.
+
+`tests/unit/youtube-announcements.test.js` uses a fixture channel feed (`tests/fixtures/youtube/`,
+placeholder names): channel input forms and the `@handle` hint, feed parsing (entities, Shorts
+links, malformed entries, DOCTYPE refused, descriptions never read), the 140-character line,
+no backlog on adding, once-only announcements, the 48-hour limit, Shorts setting, several channels
+in one line, failures skipped, fetch options (no redirects, timeout, size cap), the poll schedule
+and jitter, per-channel switch and removal, codes-only logs, and delivery through the queue.
 
 The announcement settings before/after screenshots are static Chromium fixtures of
 the real Connection Settings markup and stylesheet; they do not establish live

@@ -53,6 +53,14 @@ async function loadAnnouncementsWaiting() {
     note.textContent = count > 0 ? `${count} waiting for you.` : '';
 }
 
+/** "Listening on 127.0.0.1:8798. Last heard from Sonarr 5 minutes ago." Never titles. */
+async function loadMediaStatus() {
+    const note = el('media-announcements-status');
+    if (!note || !api.mediaAnnouncementsStatus) return;
+    note.textContent = window.NodieSettingsCopy?.mediaStatus?.(await api.mediaAnnouncementsStatus(), Date.now()) || '';
+}
+setInterval(() => { if (!document.hidden) loadMediaStatus().catch(() => {}); }, 10000);
+el('mediaAnnouncementsEnabled').addEventListener('change', () => setTimeout(() => loadMediaStatus().catch(() => {}), 800));
 /* Theme: the choices and each theme's own options come from lib/themes.js. */
 const themes = window.NodieThemes;
 el('theme').append(...themes.CHOICES.map(id => make('option', { value: id, textContent: id === themes.AUTOMATIC ? 'Automatic (seasonal)' : themes.byId(id).name })));
@@ -70,11 +78,45 @@ function themeOptionRows() {
 }
 el('theme').addEventListener('change', themeOptionRows);
 
+/* YouTube channels: one row each, with its own on/off switch and Remove. Adding needs typing (desktop or Sofa's keyboard). */
+function renderYouTube(info) {
+    const list = el('youtube-channels');
+    if (!list || !info) return;
+    list.replaceChildren(...info.channels.map(channel => {
+        const box = make('input', { type: 'checkbox', checked: channel.enabled, id: `youtube-${channel.id}` });
+        box.setAttribute('aria-label', `Announce new videos from ${channel.name}`);
+        box.onchange = () => api.youtubeEnable(channel.id, box.checked).then(renderYouTube).then(() => ui.toast('Saved')).catch(err => { box.checked = !box.checked; error(err); });
+        const remove = make('button', { type: 'button', textContent: 'Remove' });
+        remove.onclick = async () => {
+            if (!await ui.confirm(`Stop following ${channel.name}?`, 'Remove', 'Keep')) return;
+            api.youtubeRemove(channel.id).then(renderYouTube).then(() => ui.toast('Removed')).catch(error);
+        };
+        return make('li', { className: 'setting-row youtube-channel' }, make('div', { className: 'setting-label' }, make('h3', {}, make('label', { htmlFor: box.id, textContent: channel.name }))), box, make('span', { className: 'tv-state' }), remove);
+    }));
+    el('youtube-status').textContent = info.channels.length ? '' : 'No channels yet.';
+}
+async function loadYouTube() { if (api.youtubeChannels) renderYouTube(await api.youtubeChannels()); }
+async function addYouTube() {
+    const input = el('youtube-add-input'), button = el('youtube-add'), value = input.value.trim();
+    if (!value) return;
+    button.disabled = true; el('youtube-status').textContent = 'Looking it up…';
+    try { renderYouTube(await api.youtubeAdd(value)); input.value = ''; ui.toast('Added'); }
+    catch (err) { el('youtube-status').textContent = String(err?.message || err).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''); }
+    finally { button.disabled = false; }
+}
+el('youtube-add').onclick = () => addYouTube();
+el('youtube-add-input').addEventListener('keydown', event => { if (event.key === 'Enter') { event.preventDefault(); addYouTube(); } });
+
 async function load() {
     const config = await api.getConfig();
     el('announcementsEnabled').checked = config.ANNOUNCEMENTS_ENABLED;
+    el('mediaAnnouncementsEnabled').checked = config.MEDIA_ANNOUNCEMENTS_ENABLED;
     el('announcementsAway').value = config.ANNOUNCEMENTS_AWAY;
     loadAnnouncementsWaiting().catch(() => {});
+    loadMediaStatus().catch(() => {});
+    el('youtubeAnnouncementsEnabled').checked = config.YOUTUBE_ANNOUNCEMENTS_ENABLED;
+    el('youtubeSkipShorts').checked = config.YOUTUBE_SKIP_SHORTS;
+    loadYouTube().catch(() => {});
     el('curiosityLevel').value = config.CURIOSITY_LEVEL;
     el('avatarEnabled').checked = config.AVATAR_ENABLED;
     el('avatarIdleEnabled').checked = config.AVATAR_IDLE_ENABLED;
@@ -333,7 +375,7 @@ el('cancel').onclick = () => window.close();
 el('save').onclick = async () => {
     el('settings-error').textContent = '';
     el('save').disabled = true;
-    try { await api.saveSettings({ ANNOUNCEMENTS_ENABLED: el('announcementsEnabled').checked, ANNOUNCEMENTS_AWAY: el('announcementsAway').value, CURIOSITY_LEVEL: el('curiosityLevel').value, AVATAR_ENABLED: el('avatarEnabled').checked, AVATAR_IDLE_ENABLED: el('avatarIdleEnabled').checked, THEME: el('theme').value, ...Object.fromEntries(themes.options().map(option => [option.key, el(option.alias).value])), NODIE_ROOM: el('room').value, ASSISTANT_NAME: el('assistantName').value, UNMUTE_BACKEND_URL: el('unmuteBackendUrl').value, VOICE_MODEL: el('voiceModel').value, GLOBAL_HOTKEY: el('globalHotkey').value }); window.close(); }
+    try { await api.saveSettings({ ANNOUNCEMENTS_ENABLED: el('announcementsEnabled').checked, ANNOUNCEMENTS_AWAY: el('announcementsAway').value, MEDIA_ANNOUNCEMENTS_ENABLED: el('mediaAnnouncementsEnabled').checked, YOUTUBE_ANNOUNCEMENTS_ENABLED: el('youtubeAnnouncementsEnabled').checked, YOUTUBE_SKIP_SHORTS: el('youtubeSkipShorts').checked, CURIOSITY_LEVEL: el('curiosityLevel').value, AVATAR_ENABLED: el('avatarEnabled').checked, AVATAR_IDLE_ENABLED: el('avatarIdleEnabled').checked, THEME: el('theme').value, ...Object.fromEntries(themes.options().map(option => [option.key, el(option.alias).value])), NODIE_ROOM: el('room').value, ASSISTANT_NAME: el('assistantName').value, UNMUTE_BACKEND_URL: el('unmuteBackendUrl').value, VOICE_MODEL: el('voiceModel').value, GLOBAL_HOTKEY: el('globalHotkey').value }); window.close(); }
     catch (err) { error(err); }
     finally { el('save').disabled = false; }
 };

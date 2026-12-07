@@ -64,7 +64,7 @@ Wording: a doorbell says "Someone's at the <label>" and a parcel says "A parcel 
 
 * *Cooldown.* Per entity, default 60 seconds (0 to 86400): a bell pressed three times in a minute is one announcement.
 * *Quiet hours.* Local time, `HH:MM`. A range that crosses midnight works. Events in quiet hours are dropped, not saved for later. Leave it out for no quiet hours.
-* Doorbell announcements skip the general five-second admission limit (`offer(text, { urgent: true })`), so a doorbell right after a parcel is not lost; the queue cap of five, duplicate text and the spacing between starts still apply. Parcel announcements keep the limit. Held announcements wait up to 15 minutes while she is away (`ANNOUNCEMENTS_HOLD_MINUTES`).
+* Doorbell announcements are urgent (`offer(text, { urgent: true })`): they skip the general five-second admission limit, so a doorbell right after a parcel is not lost, and they go ahead of ordinary announcements already waiting (after other doorbell ones, and after the one playing). A full queue never refuses one: the oldest ordinary announcement waiting is dropped instead (logged `evicted`, a code only). At most three urgent ones wait; a fourth is refused (`queue-full`), so urgent never evicts urgent. Duplicate text and the spacing between starts still apply. While she is off screen with _Show a pop-up_, a doorbell is the next pop-up, within Sofa's limits (at most 2 in any 10 seconds and 4 in any 60 seconds). Parcel announcements keep the limit. Held announcements wait up to 15 minutes while she is away (`ANNOUNCEMENTS_HOLD_MINUTES`).
 * The dedupe key and the cooldown are recorded only when the announcement was accepted, so a refused one never silences the next.
 
 === One announcement for a doorbell and a camera (dedupe key)

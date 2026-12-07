@@ -3,7 +3,7 @@
 [cols="1,2,2",options="header"]
 |===
 |Record |Contents |Storage
-|Settings |Backend URL, model, voice, hotkey, avatar visibility, window position, room for enrolment lights, announcements switch |Electron user-data store
+|Settings |Backend URL, model, voice, hotkey, avatar visibility, window position, room for enrolment lights, announcements switch, new episodes and films switch, YouTube switches and followed channels (ID, name, on/off, when added, seen video IDs) |Electron user-data store
 |Memory connection |Neo4j address, database and username; password encrypted with Electron `safeStorage` (OS keyring), never in plain text |Electron user-data store (desktop only)
 |Connections (Settings) |Per connection: address and other shown fields; tokens, API keys, passwords and macaroons encrypted with Electron `safeStorage` (OS keyring), never in plain text and never sent back to the page; LND TLS certificate (public). Which ones were last sent to the voice service, and when |Electron user-data store (`connections`, `connectionsApplied`)
 |Person links |Local person IDs linking face and voice profiles to a selected memory record, per memory target; IDs and labels only |Private `~/.config/nodie/events/person-links.json` (shared with Unmute) and, per configured memory target, user-data `memory-links/`
