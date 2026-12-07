@@ -1030,3 +1030,48 @@ test('Unmute prompt: with Sofa available she is told screen changes are made for
     assert.match(fs.readFileSync('SYSTEM-PROMPT.md', 'utf8'), /no note below says screen changes are made for you/);
     assert.match(fs.readFileSync('preload.js', 'utf8'), /sofaScreenAvailable: \(\) => ipcRenderer\.invoke\('sofa-screen-available'\)/);
 });
+
+// ---- "Hey Nodie, pause" / "play": media control for the app in front ---------------------------
+test('parseMedia: whole-utterance play/pause only, with her name or a wake/button press; never mid-sentence', () => {
+    const { parseMedia } = require('../../lib/sofa-screen');
+    const cases = [
+        ['Hey Nodie, pause.', false, 'pause'], ['Nodie, pause the film please', false, 'pause'], ['Hey Noddy play.', false, 'play'],
+        ['pause', true, 'pause'], ['Pause it.', true, 'pause'], ['stop', true, 'pause'], ['resume', true, 'play'], ['play', true, 'play'],
+        ['carry on', true, 'play'], ['unpause', true, 'play'], ['keep watching', true, 'play'], ['can you pause the tv please', true, 'pause'],
+        // No wake word, no button, no name: never.
+        ['pause', false, null], ['play', false, null], ['Somebody pause the film please', false, null],
+        // Inside a longer sentence, even when addressed.
+        ['let me pause here', true, null], ['I want to pause for a moment and think', true, null], ['pause and open Netflix', true, null],
+        ["don't pause", true, null], ['press play on the next one', true, null], ['play Netflix', true, null], ['"pause"', true, null],
+        ['Nodie, let me pause here', false, null], ['Hey naughty, pause', false, null]
+    ];
+    for (const [text, addressed, expected] of cases) assert.deepEqual(parseMedia(text, { addressed }), expected && { action: expected }, `${text} (addressed ${addressed})`);
+    // "Play Netflix" is still an open command, not media.
+    assert.equal(parseCommand('play Netflix', { addressed: true }).action, 'open');
+});
+
+test('media, wake-mic and voice requests: exact Sofa contract lines, honest lines when Sofa refuses', async () => {
+    const sofa = await fakeSofa(message => message.cmd === 'media' && message.action === 'play' ? { ok: false, error: 'no_base', message: 'nothing in front' } : { ok: true });
+    const logs = [];
+    const screen = new SofaScreen({ file: sofa.file, logger: { write: (level, event, fields) => logs.push({ event, ...fields }) } });
+    try {
+        assert.deepEqual(await screen.media('pause'), { status: 'done', say: 'Paused.' });
+        assert.deepEqual(await screen.media('play'), { status: 'error', code: 'no_base', say: 'Nothing is playing.' });
+        assert.equal((await screen.media('rewind')).status, 'error');
+        await screen.wakeMic(true); await screen.wakeMic(false);
+        await screen.startVoice('c'.repeat(32));
+        await assert.rejects(screen.startVoice('not-a-ticket'), { code: 'invalid-request' });
+        assert.deepEqual(sofa.requests, [
+            { v: 1, cmd: 'media', action: 'pause' }, { v: 1, cmd: 'media', action: 'play' },
+            { v: 1, cmd: 'wake-mic', live: true, source: 'nodie' }, { v: 1, cmd: 'wake-mic', live: false, source: 'nodie' },
+            { v: 1, cmd: 'voice', source: 'wake', ticket: 'c'.repeat(32) }
+        ]);
+        assert.deepEqual(logs.map(l => [l.event, l.code || l.stage]), [['sofa.media', 'pause'], ['sofa.media-failed', 'no_base']]);
+    } finally { await sofa.close(); }
+    const old = await fakeSofa(() => ({ ok: false, error: 'invalid', message: 'Unknown command' }));
+    try {
+        const screen = new SofaScreen({ file: old.file });
+        assert.deepEqual(await screen.media('pause'), { status: 'error', code: 'needs-update', say: 'That needs a newer Sofa.' });
+        await assert.rejects(screen.wakeMic(true), { code: 'needs-update' });
+    } finally { await old.close(); }
+});

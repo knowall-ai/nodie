@@ -411,6 +411,25 @@
     const MEDIA_SOURCES = { sonarr: 'Sonarr', radarr: 'Radarr' };
     const MEDIA_OUTCOMES = { test: ' (a test)', 'test-announced': ' (a test)', upgrade: ' (an upgrade, not announced)', 'event-type': ' (not a new download, not announced)', duplicate: ' (already announced)', invalid: ' (not understood)', disabled: ' (switched off)' };
     const MEDIA_ERRORS = { EADDRNOTAVAIL: 'that address is not on this computer yet', EADDRINUSE: 'the port is in use', EACCES: 'not allowed' };
+    /** "Hey Nodie" wake word status line (lib/wake-word.js status()). */
+    const WAKE_LINES = {
+        listening: 'Listening for "Hey Nodie" now. Sofa shows a microphone sign while it is.',
+        'on-screen': 'Paused while Nodie is on screen: her own microphone is listening.',
+        'not-home': 'Paused: listens only on the Sofa home screen.',
+        'not-installed': 'Needs setting up first: run scripts/setup-wake-word.sh (see the wake word guide).',
+        'needs-update': 'Needs a newer Sofa, which can show the microphone sign.',
+        unavailable: "Waiting for Sofa: it isn't running.",
+        untrusted: "Waiting for Sofa: its control socket isn't private.",
+        locked: 'Paused while the TV is locked.',
+        'no-recorder': 'No microphone recorder found (pw-record, parec or arecord).',
+        'mic-failed': "The microphone isn't available. Trying again shortly.",
+        'engine-missing': 'Needs setting up first: run scripts/setup-wake-word.sh (see the wake word guide).',
+        'model-failed': "The wake word model couldn't be loaded. Run scripts/setup-wake-word.sh again."
+    };
+    function wakeWordStatus(status) {
+        if (!status || status.state === 'off') return '';
+        return WAKE_LINES[status.code] || (status.state === 'listening' ? WAKE_LINES.listening : 'Starting…');
+    }
     function mediaStatus(status, now = Date.now()) {
         if (!status) return '';
         const last = status.last && MEDIA_SOURCES[status.last.source] ? ` Last heard from ${MEDIA_SOURCES[status.last.source]} ${when(status.last.at, now)}${MEDIA_OUTCOMES[status.last.outcome] || ''}.` : '';
@@ -423,5 +442,5 @@
         }
     }
 
-    return { when, ago, plural, capital, listStatus, connectionStatus, connectionsSummary, connectionResult, connectionRemoveQuestion, mediaStatus, updatesWaiting, updates, partName, updateCard, updatePlan, updateResult, updateFailure, health, avatarStatus, personName, personLine, linkedLine, peopleRows, memoryCount, personSummary, peopleStatus, journalLine };
+    return { when, ago, plural, capital, listStatus, connectionStatus, connectionsSummary, connectionResult, connectionRemoveQuestion, mediaStatus, wakeWordStatus, updatesWaiting, updates, partName, updateCard, updatePlan, updateResult, updateFailure, health, avatarStatus, personName, personLine, linkedLine, peopleRows, memoryCount, personSummary, peopleStatus, journalLine };
 });

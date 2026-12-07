@@ -1247,3 +1247,90 @@ test('frame cap follow-ups: lazy truncation, encoded-byte shrinking, caption cap
     assert.ok(written.every(frame => frame.length - 5 <= 4096));
     assert.equal(JSON.parse(written.at(-1).subarray(5)).caption, stored);
 });
+
+// ---- "Hey Nodie": Nod.ie's own wake word (lib/wake-word.js), screen reports and play/pause ----------
+const tone = (seconds, amplitude = 4000) => { const n = Math.round(16000 * seconds), b = Buffer.alloc(n * 2); for (let i = 0; i < n; i++) b.writeInt16LE(Math.round(Math.sin(i / 8) * amplitude), i * 2); return b; };
+/** A fake wake word: one ticket whose audio is the wake phrase, then a command, then quiet (fed live). */
+function fakeWake({ ticket = 'a'.repeat(32) } = {}) {
+    const calls = { screen: [], claims: [], closed: 0 };
+    return {
+        calls,
+        setScreen: value => calls.screen.push(value),
+        claim: id => {
+            calls.claims.push(id);
+            if (id !== ticket) return null;
+            let listener;
+            const feed = { wake: tone(0.6), after: tone(0.3), onAudio: fn => { listener = fn; setTimeout(() => { listener?.(tone(0.4)); listener?.(tone(1.2, 0)); }, 10); }, onEnd: () => {}, close: () => { calls.closed++; listener = null; } };
+            return feed;
+        }
+    };
+}
+
+test('screen: Sofa reports its home screen or an app for the wake word; it never cancels an ask', async () => {
+    const wake = fakeWake();
+    const s = await service({ service: { wake } });
+    try {
+        assert.deepEqual((await client(s.file, [jsonFrame({ v: 1, type: 'screen', value: 'home' })])).final, { type: 'ok', screen: 'home' });
+        assert.deepEqual((await client(s.file, [jsonFrame({ v: 1, type: 'screen', value: 'app' })])).messages, [{ type: 'ok', screen: 'app' }], 'no status frames');
+        assert.deepEqual(wake.calls.screen, ['home', 'app']);
+        for (const bad of [{ v: 1, type: 'screen', value: 'settings' }, { v: 1, type: 'screen', value: 'home', app: 'netflix' }]) assert.equal((await client(s.file, [jsonFrame(bad)])).final.code, 'invalid');
+        const caps = (await client(s.file, [header('ping')])).final.caps;
+        assert.ok(caps.includes('screen') && caps.includes('wake-ticket'));
+        assert.ok(!s.calls.logs.some(l => l.stage === 'screen'), 'screen reports (every 30 s) are not logged');
+    } finally { await s.svc.close(); }
+    const plain = await service();
+    try {
+        assert.equal((await client(plain.file, [jsonFrame({ v: 1, type: 'screen', value: 'home' })])).final.code, 'unavailable');
+        assert.ok(!(await client(plain.file, [header('ping')])).final.caps.includes('screen'));
+    } finally { await plain.svc.close(); }
+});
+
+test('a wake ticket: the audio comes from her wake mic, the turn is addressed like push-to-talk, and the wake phrase is dropped', async () => {
+    const wake = fakeWake();
+    const s = await service({ service: { wake }, fakes: { transcript: 'Hey naughty, open Netflix', sofa: (text, options) => options.addressed ? { handled: true, action: 'open', status: 'done', say: 'Opening Netflix.' } : { handled: false } } });
+    try {
+        // Sofa sends no audio of its own; anything it does send is ignored.
+        const r = await client(s.file, [header('ask', { source: 'wake', ticket: 'a'.repeat(32) }), ...audio(0.2, 30000)]);
+        assert.equal(r.final.type, 'result', JSON.stringify(r.final));
+        assert.equal(r.final.action.action, 'open');
+        assert.deepEqual(s.calls.sofa.at(-1), { text: 'open Netflix', options: { addressed: true } });
+        // The transcript covers the wake phrase and the command (0.6 + 0.3 + 0.4 s of sound, then quiet).
+        const wav = s.calls.transcribe.at(-1).wav;
+        assert.ok(wav.length - 44 >= (0.6 + 0.3 + 0.4) * 32000, `audio ${wav.length}`);
+        assert.ok(r.statuses.some(m => m.state === 'endpoint'), 'the pause after the wake phrase did not end listening; the quiet after the command did');
+        assert.equal(wake.calls.closed, 1, 'the ticket is closed when the request ends');
+        // A wrong, used or expired ticket.
+        assert.equal((await client(s.file, [header('ask', { source: 'wake', ticket: 'b'.repeat(32) })])).final.code, 'expired');
+        // Malformed tickets, or a ticket without source wake, are invalid.
+        for (const bad of [header('ask', { source: 'wake', ticket: 'xyz' }), header('ask', { ticket: 'a'.repeat(32) }), header('ask', { source: 'push', ticket: 'a'.repeat(32) }), header('transcribe', { ticket: 'a'.repeat(32) })]) assert.equal((await client(s.file, [bad])).final.code, 'invalid');
+    } finally { await s.svc.close(); }
+});
+
+test('"Hey Nodie, pause" and "play" are fast play/pause commands: no model turn, never spoken over the programme', async () => {
+    const media = [];
+    const s = await service({ fakes: { transcript: 'Hey Nodie, pause.' } });
+    s.svc.sofaScreen.media = async action => { media.push(action); return { status: 'done', say: action === 'pause' ? 'Paused.' : 'Playing.' }; };
+    try {
+        const named = await client(s.file, [header('ask', { source: 'wake' }), ...audio(0.5), END]);
+        assert.deepEqual(named.final, { type: 'result', transcript: 'Hey Nodie, pause.', reply: 'Paused.', action: { kind: 'sofa', action: 'media', status: 'done' }, spoken: false, quiet: true });
+        assert.equal(s.calls.speak.length, 0); assert.equal(s.calls.converse.length, 0); assert.equal(s.calls.sofa.length, 0);
+        assert.ok(!named.statuses.some(m => m.state === 'speaking'));
+        s.svc.voice.transcribe = async () => 'resume';
+        assert.equal((await client(s.file, [header('ask'), ...audio(0.5), END])).final.reply, 'Playing.');
+        assert.deepEqual(media, ['pause', 'play']);
+        // Without the wake word or a button press, "pause" alone is not for her...
+        s.svc.voice.transcribe = async () => 'pause';
+        assert.equal((await client(s.file, [header('ask', { source: 'wake' }), ...audio(0.5), END])).final.code, 'not-addressed');
+        // ...and "pause" in the middle of a sentence is never a media command, even after a press.
+        s.svc.voice.transcribe = async () => 'let me pause here and think';
+        const sentence = await client(s.file, [header('ask'), ...audio(0.5), END]);
+        assert.equal(sentence.final.type, 'result'); assert.equal(sentence.final.action, undefined);
+        assert.deepEqual(media, ['pause', 'play']);
+        assert.ok((await client(s.file, [header('ping')])).final.caps.includes('media'));
+        // A failure is still quiet: the line is for Sofa's voice bar.
+        s.svc.voice.transcribe = async () => 'Nodie, play';
+        s.svc.sofaScreen.media = async () => ({ status: 'error', code: 'needs-update', say: 'That needs a newer Sofa.' });
+        const old = await client(s.file, [header('ask', { source: 'wake' }), ...audio(0.5), END]);
+        assert.deepEqual([old.final.reply, old.final.action.status, old.final.spoken, old.final.quiet], ['That needs a newer Sofa.', 'error', false, true]);
+    } finally { await s.svc.close(); }
+});

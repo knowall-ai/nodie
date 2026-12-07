@@ -432,10 +432,25 @@ function start() {
         speakerMuted: () => store.get('speakerMuted') === true,
         speak: (text, options) => require('./lib/audio-out').speak(text, { ...options, synthesize: (chunk, timeout) => require('./lib/announcement-tts').synthesize(chunk, timeout, { config: (key, fallback) => config()[key] ?? env.getConfig(key, fallback) }) })
     });
+    // "Hey Nodie" on the TV (opt-in, Settings → Privacy): a local wake word that pops up Sofa's voice bar while she is
+    // off screen. The mic opens only while Sofa shows its indicator, and only on the home screen in 'home' mode.
+    const wakeWord = new (require('./lib/wake-word').WakeWord)({
+        mode: () => config().WAKE_WORD,
+        presence: () => presenceGate.value,
+        sofa: sofaScreen,
+        busy: () => Boolean(voiceService.active) || Boolean(voice.busy),
+        detector: () => require('./lib/wake-word').detectorCommand((key, fallback) => env.getConfig(key, fallback), __dirname),
+        recorders: require('./lib/wake-word').recordersFor(env.getConfig('NODIE_WAKE_SOURCE', require('./lib/wake-word').DEFAULT_SOURCE)),
+        logger
+    });
+    app.on('before-quit', () => wakeWord.stop());
+    handle('wake-word-status', () => wakeWord.status(), true);
+    voiceService.wake = wakeWord;
     voiceService.start().then(file => console.info(`Nod.ie voice service: ${file}`)).catch(() => logger.write('error', 'voice-service.failed', { code: 'start-failed' }));
+    wakeWord.update();
     // The photo slideshow ends when she goes off screen; its ids are forgotten (lib/immich.js).
     const presenceChanged = presenceGate.onChange;
-    presenceGate.onChange = (value, reason) => { presenceChanged(value, reason); if (value === 'away') photos.stop(); };
+    presenceGate.onChange = (value, reason) => { presenceChanged(value, reason); if (value === 'away') photos.stop(); wakeWord.update(); };
     handle('voice-turn', presenceGate.guard('voice-turn', OFF_SCREEN.voiceTurn, async audio => {
         // While the enrolment guide is open, speech is only read as a name: no model turn, no history.
         try { return await voice.converse(audio, { transcribeOnly: Boolean(enrolment.session) }); }
@@ -587,6 +602,7 @@ function start() {
             shortcuts();
             if ('MEDIA_ANNOUNCEMENTS_ENABLED' in settings) void mediaHook.reconcile().catch(() => {});
             if ('YOUTUBE_ANNOUNCEMENTS_ENABLED' in settings) youtube.reconcile();
+            if ('WAKE_WORD' in settings) wakeWord.update();
             mainWindow?.webContents.send('config-changed', next);
             logger.write('info', 'settings.saved', { count: Object.keys(settings).length });
             return next;
