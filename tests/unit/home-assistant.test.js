@@ -273,7 +273,7 @@ test('local voice offers the tools only when configured and feeds verified resul
 
 // Review probes (B1-B3 and follow-ups) against a minimal synthetic Home Assistant with a virtual clock.
 const S = (id, state, attributes = {}) => ({ entity_id: id, state, attributes, last_changed: ago(1) });
-function probe(states, { serviceMs = 50, stateMs = 20, onService } = {}) {
+function probe(states, { serviceMs = 50, stateMs = 20, onService, exclude = [] } = {}) {
     const calls = [];
     const fetchImpl = async (url, options = {}) => {
         const p = new URL(url).pathname, reply = (body, ms) => { clock += ms; return new Response(JSON.stringify(body)); };
@@ -283,7 +283,7 @@ function probe(states, { serviceMs = 50, stateMs = 20, onService } = {}) {
         if (p.startsWith('/api/services/')) { const body = JSON.parse(options.body); calls.push(`${p.slice(14)}:${body.entity_id}`); onService?.(body, states.find(s => s.entity_id === body.entity_id)); return reply([], serviceMs); }
         return new Response('', { status: 404 });
     };
-    return { calls, ha: new ha.HomeAssistant({ url: 'http://ha.invalid:8123', token: TOKEN, fetchImpl, now: () => clock, sleep: async ms => { clock += ms; }, requestTimeoutMs: 2500, budgetMs: 7500 }) };
+    return { calls, ha: new ha.HomeAssistant({ url: 'http://ha.invalid:8123', token: TOKEN, fetchImpl, now: () => clock, sleep: async ms => { clock += ms; }, requestTimeoutMs: 2500, budgetMs: 7500, exclude }) };
 }
 
 test('B1: doors, gates, latches, window covers, risky scenes and essential switches are refused', async () => {
@@ -420,3 +420,52 @@ async function prepareEnv() {
         return JSON.parse(fs.readFileSync(output, 'utf8')).mcpServers.homeassistant.env;
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 }
+
+test('B1 residual: groups and scenes are refused unless every member is known and allowed', async () => {
+    const garage = S('switch.garage_door', 'off', { friendly_name: 'Garage door' }), freezer = S('switch.kitchen_freezer', 'on', { friendly_name: 'Kitchen freezer' });
+    const group = S('switch.downstairs', 'on', { friendly_name: 'Downstairs plugs', entity_id: ['switch.garage_door', 'switch.kitchen_freezer'] });
+    const hall = S('light.hall', 'off', { friendly_name: 'Hall' });
+    const scene = members => S('scene.movie_night', ago(60), { friendly_name: 'Movie night', entity_id: members });
+    const cases = [
+        [[group, garage, freezer], { action: 'turn_off', target: 'downstairs plugs' }, [], 'switch group with garage door and freezer'],
+        [[scene(['light.hall', 'switch.downstairs']), group, garage, freezer, hall], { action: 'activate', target: 'movie night' }, [], 'scene containing that group'],
+        [[scene(['light.hall', 'switch.shelly_1']), S('switch.shelly_1', 'off', { friendly_name: 'Garage Door' }), hall], { action: 'activate', target: 'movie night' }, ['switch.shelly_*'], 'scene with an excluded switch'],
+        [[scene(['light.hall', 'switch.ghost']), hall], { action: 'activate', target: 'movie night' }, [], 'scene with a member missing from states'],
+        [[S('switch.plugs', 'on', { friendly_name: 'Desk plugs', entity_id: ['switch.p1', 'switch.p2'] }), S('switch.p1', 'on', { friendly_name: 'Plug one', device_class: 'outlet' }), S('switch.p2', 'on', { friendly_name: 'Plug two' })], { action: 'turn_off', target: 'desk plugs' }, [], 'switch group with a non-outlet member'],
+        [[S('light.all', 'on', { friendly_name: 'All lights', entity_id: ['light.hall', 'light.missing'] }), hall], { action: 'turn_off', target: 'all lights' }, [], 'light group with an unknown member']
+    ];
+    for (const [states, args, exclude, label] of cases) {
+        const p = probe(states, { exclude });
+        assert.equal((await ha.runTool(p.ha, 'control_home_device', args, { authorize: allow })).status, 'refused', label);
+        assert.deepEqual(p.calls, [], label);
+    }
+    // A group whose members are all known outlets, and a light group of known lights, still work.
+    for (const [states, args] of [
+        [[S('switch.plugs', 'on', { friendly_name: 'Desk plugs', entity_id: ['switch.p1', 'switch.p2'] }), S('switch.p1', 'on', { friendly_name: 'Plug one', device_class: 'outlet' }), S('switch.p2', 'on', { friendly_name: 'Plug two', device_class: 'outlet' })], { action: 'turn_off', target: 'desk plugs' }],
+        [[S('light.lounge_group', 'on', { friendly_name: 'Lounge lights', entity_id: ['light.hall'] }), hall], { action: 'turn_off', target: 'lounge lights' }]
+    ]) {
+        const p = probe(states);
+        await ha.runTool(p.ha, 'control_home_device', args, { authorize: allow });
+        assert.equal(p.calls.length, 1, args.target);
+    }
+});
+
+test('names are folded and checked in full before the risk check', async () => {
+    const long = 'Utility room extension lead for the workshop bench beside the garage door';
+    for (const [id, name] of [['switch.shelly_1', 'Garáge Döor'], ['switch.shelly_2', 'Front D\u043e\u043er'], ['switch.shelly_3', '\uff27\uff21\uff32\uff21\uff27\uff25 relay'], ['switch.shelly_4', long], ['switch.sidedoorrelay', 'Relay 4'], ['switch.shelly_5', 'Entries'], ['switch.shelly_6', 'Intercom buzzer'], ['switch.shelly_7', 'Shed release'], ['switch.shelly_8', 'G a r a g e'], ['switch.shelly_9', 'Gar.age D00r']]) {
+        const p = probe([S(id, 'off', { friendly_name: name })]);
+        assert.equal((await ha.runTool(p.ha, 'control_home_device', { action: 'turn_on', target: id }, { authorize: allow })).status, 'refused', name);
+        assert.deepEqual(p.calls, [], name);
+    }
+    for (const name of ['Outdoor lights', 'Pumpkin lamp', 'Clock light']) {
+        const p = probe([S('light.x', 'off', { friendly_name: name })]);
+        await ha.runTool(p.ha, 'control_home_device', { action: 'turn_on', target: 'light.x' }, { authorize: allow });
+        assert.equal(p.calls.length, 1, name);
+    }
+});
+
+test('temperature is capped at 5-35 degrees whatever the device advertises', async () => {
+    const p = probe([S('climate.h', 'heat', { friendly_name: 'Heating', min_temp: -40, max_temp: 500, hvac_modes: ['heat'] })]);
+    for (const value of [300, 36, 4]) assert.equal((await p.ha.control({ action: 'set_temperature', target: 'heating', value }, { authorize: allow })).status, 'invalid', String(value));
+    assert.deepEqual(p.calls, []);
+});

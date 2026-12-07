@@ -32,6 +32,12 @@ class HomeAssistantContextTests(unittest.TestCase):
   history=history+[{'role':'assistant','content':'Done'},{'role':'user','content':'Nodie, lamp on'}]
   m.home_assistant_messages(history,history,env,now=60.0,config_path=self.cfg)
   self.assertEqual(json.loads(env['NODIE_HA_TURN'])['at'],60.0)
+ def test_trimmed_history_does_not_restamp_the_same_turn(self):
+  env={};history=chat(('user','Hello'),('assistant','Hi'),('user','Nodie, lamp on'))
+  m.home_assistant_messages(history,history,env,now=10.0,config_path=self.cfg)
+  trimmed=[history[0]]+history[2:]
+  m.home_assistant_messages(trimmed,trimmed,env,now=40.0,config_path=self.cfg)
+  self.assertEqual(json.loads(env['NODIE_HA_TURN'])['at'],10.0)
  def test_policy_only_when_home_assistant_is_configured(self):
   history=chat(('user','Is the kitchen light on?'))
   self.assertIs(m.home_assistant_messages(history,history,{},config_path=Path(self.dir.name)/'missing.json'),history)

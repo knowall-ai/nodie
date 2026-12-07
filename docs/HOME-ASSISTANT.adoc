@@ -13,7 +13,7 @@ The core adapter, `unmute-service/home-assistant.cjs`, discovers areas, devices 
 `get_door_activity`:: Read-only. Returns doorbell presses, camera person detections and motion times from Home Assistant `event` and `binary_sensor` entities, such as Ring or Frigate. It gives times only: no images and no identities.
 `control_home_device`:: Controls lights, switches and plugs, fans, climate, media players, covers and scenes through a fixed action-to-service allow-list. The safeguards:
 +
-* *Validation:* arguments are checked strictly.
+* *Validation:* arguments are checked strictly. Temperatures must also be within 5–35 degrees, whatever range the device advertises.
 * *Ambiguity:* when a name matches several devices, Nod.ie asks which one.
 * *Group actions:* `all` acts only within one device type. Several switches are changed together only if they are all outlets.
 * *Verification:* after the change the device state is polled, and each result is reported as `confirmed`, `pending`, `unconfirmed` or `failed`.
@@ -22,14 +22,17 @@ The core adapter, `unmute-service/home-assistant.cjs`, discovers areas, devices 
 === Safety rules
 
 * *Direct requests only.* A device change needs a direct, current request that addresses Nod.ie by name, or a direct answer to her own clarification question. A fail-closed model check confirms this against the real transcribed turn, never against text the model wrote:
-** In Unmute mode, `home_assistant_context.py` publishes the turn to the bridge once per utterance. It stays valid for 30 seconds.
+** In Unmute mode, `home_assistant_context.py` publishes the turn to the bridge once per utterance, keyed by the message itself, so trimming older history does not refresh it. It stays valid for 30 seconds.
 ** Background talk, television, camera views, memories and tool output never authorise a change.
-* *Security and essential devices are refused.* Device names are matched as singular words and compounds such as `frontdoor` and `garagedoor`. Refused devices are:
-** locks, alarm panels, valves, sirens, scripts and automations
-** any device whose name suggests a door, gate, garage, latch, strike, lock, alarm, window or entrance
-** cameras and detection, fridges and freezers, network equipment and pumps
+* *Security and essential devices are refused.* Names are folded first: accents, fullwidth letters and common Cyrillic and Greek look-alikes are converted. The entity id, the full friendly name and the name squashed together are then checked as whole words and as parts of compounds such as `frontdoor` or `sidedoorrelay`. These are always refused:
+** locks, alarm panels, valves, sirens, scripts, automations and `group.*` entities
+** devices whose class is door, garage, gate, lock, opening, window, safety or tamper
+** any domain: names suggesting cameras or detection, recording, fridges and freezers, network equipment, servers, pumps, boilers or medical equipment
+** switches, covers and scenes: names suggesting a door, gate, garage, lock, latch, strike, bolt, entrance or entry, window, hatch, opener, barrier, alarm, intercom, buzzer, release or shed
+** lights, fans, media players and climate: only names suggesting an actuator are refused (lock, latch, strike, bolt, opener, barrier, alarm, siren, relay, intercom, buzzer, release). A light named "Garage door" is therefore controllable; a door or gate relay exposed as a light is not protected by its name, so add it to `exclude`.
 ** covers that are not a blind, curtain, shade, shutter or awning
-** scenes that contain any such device, or whose members are unknown
+** switch, cover and scene names that still contain non-ASCII letters after folding
+** scenes and group helpers whose members include anything refused above, any member that is unknown, missing from Home Assistant or excluded, nested groups more than two levels deep, or more than 50 members; scenes without a member list; switch groups unless every member is an outlet
 * *Private entities can be hidden.* List entity-id globs in `exclude`; excluded entities are neither readable nor controllable.
 
 === Setup
@@ -63,5 +66,8 @@ Notes:
 === Limitations
 
 * Device names are matched with simple rules, and the security word list deliberately over-refuses. For example, a switch named "Garage light" is refused.
+* A garage or roller door configured as a cover with device class `shutter` (for example "Roller Shutter") can be opened, because shutters are treated as blinds. Add such entities to `exclude`.
+* Names in languages other than English are not checked against the word lists (they are not translated). Use `exclude` for security devices with such names.
+* `prepare-memory.cjs` keeps the Home Assistant entry only while the default `~/.config/nodie/home-assistant.json` exists. If you prepared it from a custom config path, regenerating the memory configuration removes the entry; run `prepare-home-assistant.cjs` again afterwards.
 * In Unmute mode the latest turn is shared through the backend process environment. The design assumes one household session at a time.
 * State subscriptions, Debug and journal events, and mower or vacuum control are not implemented yet.
