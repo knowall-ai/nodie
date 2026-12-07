@@ -75,6 +75,7 @@ test('settings presentation IPC restricts the sender and returns a whitelisted l
         const handler = handlers.get('settings-presentation');
         const result = handler(sender(settingsWindow));
         assert.equal(result.layout, launchMode === 'compact' ? 'desktop' : 'tv');
+        assert.equal(result.panel, launchMode !== 'compact', 'full-screen modes show settings as a side panel');
         assert.throws(() => handler(sender(mainWindow)), /Untrusted IPC sender/);
         assert.throws(() => handler({ ...sender(settingsWindow), senderFrame: { url: 'https://example.com' } }), /Untrusted IPC sender/);
     }

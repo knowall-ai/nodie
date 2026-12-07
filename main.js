@@ -60,9 +60,18 @@ function start() {
     function showSettings() {
         if (settingsWindow && !settingsWindow.isDestroyed()) return settingsWindow.focus();
         const tv = launchMode !== 'compact';
-        settingsWindow = secureWindow({ width: 780, height: 850, parent: mainWindow, title: 'Nod.ie Settings', show: false, ...(tv ? { fullscreen: true, frame: false, autoHideMenuBar: true, skipTaskbar: true } : {}) }, 'settings.html');
+        // Full-screen modes: a right-hand side panel on Nod.ie's display (Sofa's detail-panel look),
+        // not a second full-screen window, so she stays visible. As her child (transient) window it
+        // stacks above her without being always-on-top, so a launcher's overlays (Sofa's menu and
+        // on-screen keyboard) still appear above it.
+        const panel = tv && mainWindow && !mainWindow.isDestroyed() ? require('./lib/window-controls').settingsPanelBounds(require('electron').screen.getDisplayMatching(mainWindow.getBounds()).workArea) : null;
+        settingsWindow = secureWindow({ width: 780, height: 850, parent: mainWindow, title: 'Nod.ie Settings', show: false, ...(tv ? { frame: false, autoHideMenuBar: true, skipTaskbar: true } : {}), ...(panel ? { ...panel, resizable: false, movable: false, minimizable: false, maximizable: false, fullscreenable: false, backgroundColor: '#121722' } : tv ? { fullscreen: true } : {}) }, 'settings.html');
         settingsWindow.once('ready-to-show', () => { settingsWindow?.show(); settingsWindow?.focus(); });
-        settingsWindow.on('closed', () => { settingsWindow = null; });
+        settingsWindow.on('closed', () => {
+            settingsWindow = null;
+            // The remote goes back to Nod.ie, not to whatever the window manager picks.
+            if (panel && mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible()) mainWindow.focus();
+        });
     }
     function shortcuts() {
         globalShortcut.unregisterAll();
@@ -79,7 +88,7 @@ function start() {
     handle('get-config', config);
     handle('open-settings', () => { showSettings(); return { status: 'opened' }; });
     // Both full-screen modes get the remote-friendly settings layout; only --tv follows Sofa's look.
-    handle('settings-presentation', () => ({ layout: launchMode === 'compact' ? 'desktop' : 'tv', sofa: launchMode === 'tv' ? sofaAppearance : null }), true);
+    handle('settings-presentation', () => ({ layout: launchMode === 'compact' ? 'desktop' : 'tv', panel: launchMode !== 'compact', sofa: launchMode === 'tv' ? sofaAppearance : null }), true);
     handle('diagnostics-status', () => diagnostics.status());
     const streamLips = new (require('./lib/streaming-lip-sync').StreamingLipSync)({ url: env.getConfig('LOCAL_LIP_SYNC_URL'), enabled: () => config().AVATAR_ENABLED });
     handle('lip-segment', (audio, trim) => streamLips.render(audio, undefined, trim));

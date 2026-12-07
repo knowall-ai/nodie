@@ -94,11 +94,14 @@ With Debug on, the log takes focus and scrolls with Up/Down, and Back switches D
 
 === TV settings screen (`--tv` and `--fullscreen`)
 
-In both full-screen modes, Settings is a TV screen with section names on the left and one
-section on the right, sized in 1%-of-screen-width units like Sofa Launcher. Up/Down move through
-the sections; Right or OK enters one; Up/Down then move through its controls in reading order and
-Left/Right between controls on the same row. Left at the edge, or Back, returns to the list;
-Back from the list closes Settings. Switches toggle with OK and show On/Off. Choice lists open
+In both full-screen modes, Settings opens as a side panel on the right of Nod.ie's display (35%
+of its width, full height), like the detail panel of a container in Sofa Launcher, so Nod.ie
+stays visible on the left. It is sized in 1%-of-screen-width units like Sofa Launcher. The panel
+is Nod.ie's child window: it stays above her without being always-on-top, so Sofa's menu and
+keyboard can still appear above it. The panel lists the sections; Up/Down move through them;
+Right or OK opens one, which then fills the panel; Up/Down move through its controls in reading
+order and Left/Right between controls on the same row. Left at the edge, or Back, returns to
+the list; Back from the list closes Settings and returns focus to Nod.ie. Switches toggle with OK and show On/Off. Choice lists open
 as an on-screen list (Up/Down, OK chooses, Back cancels). Status blocks that overflow scroll with
 Up/Down. Changes apply immediately, with a short "Saved" confirmation; an invalid value is
 reported and put back. Destructive actions (forgetting profiles, clearing history or the event
