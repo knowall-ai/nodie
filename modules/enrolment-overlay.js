@@ -247,7 +247,9 @@ class EnrolmentOverlay {
         if (!this.mayCapture('camera')) { this.close(); return; }
         const starting = this.privateStarting = {};
         try {
-            const stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 15, max: 30 } } });
+            // Native 1080p where the camera offers it (some, like a Kinect v2, offer nothing smaller), so the
+            // full-screen self-view is not a 720p picture stretched to the TV. Analysis frames stay small (frame()).
+            const stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 15, max: 30 } } });
             if (generation !== this.generation || this.state?.step !== 'face' || !this.mayCapture('camera')) { stream.getTracks().forEach(track => track.stop()); return; }
             clearInterval(this.frameTimer); this.frameTimer = null;
             this.stopPrivateCamera();
@@ -295,6 +297,7 @@ class EnrolmentOverlay {
         if (this.framePending || !video || video.readyState < 2 || !video.videoWidth || this.state?.step !== 'face') return;
         this.framePending = true;
         try {
+            // Up to 720p is plenty at enrolment's arm's length (lib/enrolment.js LIMITS are tuned for it).
             const scale = Math.min(1, 1280 / video.videoWidth, 720 / video.videoHeight);
             this.canvas.width = Math.max(1, Math.round(video.videoWidth * scale)); this.canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
             // The frame analysed is the camera's own picture, never the mirrored preview: drawImage reads

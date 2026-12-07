@@ -463,7 +463,7 @@ test('enrolment IPC is limited to the avatar window; Settings can only ask it to
 test('the face worker reports why a face was skipped and where the eyes and nose are', () => {
     const source = fsSync.readFileSync('recognition/face_frame.py', 'utf8');
     assert.match(source, /skipped\.append\(\{'box': box, 'reason': 'small'\}\)/);
-    assert.match(source, /skipped\.append\(\{'box': box, 'reason': 'blurry', \*\*light\}\)/);
+    assert.match(source, /skipped\.append\(\{'box': box, 'reason': 'blurry', 'sharpness': round\(sharpness, 1\), \*\*light\}\)/);
     assert.match(source, /'landmarks': \[float\(v\) for v in face\[4:14\]\]/);
     assert.match(source, /'size': \[width, height\], 'faces': result, 'skipped': skipped/);
 });

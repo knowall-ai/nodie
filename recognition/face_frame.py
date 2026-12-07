@@ -8,6 +8,16 @@ import cv2
 import numpy as np
 from PIL import Image
 
+# The usable-face gate. A detection must clear all three to produce a recognition vector.
+MIN_SCORE = 0.9       # YuNet confidence
+MIN_FACE_PX = 64      # shorter side of the face box, in frame pixels
+MIN_SHARPNESS = 40    # variance of the Laplacian over the aligned 112x112 face crop
+# Detections down to this score are counted (never used) so a debug line can say "low score".
+WEAK_SCORE = 0.6
+# Up to a 1080p frame (a Kinect v2 sends only 1920x1080): faces across a room need the native pixels.
+MAX_SIDE = 1920
+MAX_PIXELS = 1920 * 1080
+
 class FrameEngine:
     def __init__(self, root):
         cv2.setNumThreads(1)
@@ -17,7 +27,7 @@ class FrameEngine:
             if hashlib.sha256((models / name).read_bytes()).hexdigest() != item['sha256']:
                 raise ValueError('Unverified face model')
         self.model_id = manifest['files']['face_recognition_sface_2021dec.onnx']['sha256']
-        self.detector = cv2.FaceDetectorYN.create(str(models / 'face_detection_yunet_2023mar.onnx'), '', (320, 240), 0.9, 0.3, 5000)
+        self.detector = cv2.FaceDetectorYN.create(str(models / 'face_detection_yunet_2023mar.onnx'), '', (320, 240), WEAK_SCORE, 0.3, 5000)
         self.recognizer = cv2.FaceRecognizerSF.create(str(models / 'face_recognition_sface_2021dec.onnx'), '')
 
     def analyse(self, body):
@@ -25,7 +35,7 @@ class FrameEngine:
             raise ValueError('Invalid JPEG')
         with Image.open(io.BytesIO(body)) as header:
             width, height = header.size
-            if width < 32 or height < 32 or width > 1280 or height > 960:
+            if width < 32 or height < 32 or max(width, height) > MAX_SIDE or width * height > MAX_PIXELS:
                 raise ValueError('Invalid image dimensions')
         image = cv2.imdecode(np.frombuffer(body, dtype=np.uint8), cv2.IMREAD_COLOR)
         if image is None:
@@ -37,9 +47,14 @@ class FrameEngine:
         result = []
         # `skipped` tells guided enrolment why a detected face was not usable (never a vector).
         skipped = []
+        # Below MIN_SCORE: only counted, never vectors or boxes (enrolment must not see them as people).
+        weak = 0
         for face in ([] if faces is None else faces[:8]):
+            if float(face[14]) < MIN_SCORE:
+                weak += 1
+                continue
             box = [float(v) for v in face[:4]]
-            if min(face[2:4]) < 64:
+            if min(face[2:4]) < MIN_FACE_PX:
                 skipped.append({'box': box, 'reason': 'small'})
                 continue
             crop = recognizer.alignCrop(image, face)
@@ -48,8 +63,8 @@ class FrameEngine:
             # How well lit the face is (0-255 mean and spread of the aligned crop): enrolment asks for
             # more light instead of "hold still" when a dark face is the reason it looks soft.
             light = {'brightness': round(float(gray.mean()), 1), 'contrast': round(float(gray.std()), 1)}
-            if sharpness < 40:
-                skipped.append({'box': box, 'reason': 'blurry', **light})
+            if sharpness < MIN_SHARPNESS:
+                skipped.append({'box': box, 'reason': 'blurry', 'sharpness': round(sharpness, 1), **light})
                 continue
             vector = recognizer.feature(crop).reshape(-1)
             norm = np.linalg.norm(vector)
@@ -57,7 +72,7 @@ class FrameEngine:
                 continue
             # Landmarks (right eye, left eye, nose tip, mouth corners) let enrolment estimate head turn.
             result.append({'box': box, 'vector': (vector / norm).tolist(), 'landmarks': [float(v) for v in face[4:14]], 'sharpness': round(sharpness, 1), **light})
-        return {'model': self.model_id, 'size': [width, height], 'faces': result, 'skipped': skipped}
+        return {'model': self.model_id, 'size': [width, height], 'faces': result, 'skipped': skipped, 'weak': weak}
 
 if __name__ == '__main__':
     try:

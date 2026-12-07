@@ -37,18 +37,21 @@ class AvatarControls {
             this.cameraSource = new window.VisionCamera({
                 preview: this.preview,
                 canAnalyse: () => renderer.visionContext.canAnalyse(),
+                wantsFaces: () => typeof window.nodie?.analyseFaces === 'function',
+                // Her own camera (recognition only) never builds a scene frame; only the face frame exists.
+                wantsScene: () => !this.cameraAuto,
                 mayStart: () => renderer.mayCapture?.('camera', 'camera') ?? true,
                 onFrame: async frame => {
                     // Recognition only: the frame goes to face recognition alone. No scene snapshot,
                     // no activity-log note and no curiosity, so tools are never paused by it.
                     if (this.cameraAuto && !renderer.visionContext.recognitionFrame()) return;
-                    const analysis = this.cameraAuto ? undefined : renderer.visionContext.analyse(frame);
-                    if(!this.cameraAuto && window.nodie?.journalFrame && !renderer.streamingLips?.sources.size && Date.now()-(renderer.lastUserSpeech||0)>5000){
+                    const analysis = this.cameraAuto || !frame.image ? undefined : renderer.visionContext.analyse(frame);
+                    if(!this.cameraAuto && frame.image && window.nodie?.journalFrame && !renderer.streamingLips?.sources.size && Date.now()-(renderer.lastUserSpeech||0)>5000){
                         void frame.image.arrayBuffer().then(buffer=>{if(!frame.signal.aborted)return window.nodie.journalFrame(new Uint8Array(buffer),frame.capturedAt);}).then(candidate=>{if(!frame.signal.aborted)return renderer.curiosity?.consider(candidate,frame);}).catch(()=>{});
                     }
                     if (typeof window.nodie?.analyseFaces !== 'function') return analysis;
                     void (async () => {
-                    const image = new Uint8Array(await frame.image.arrayBuffer());
+                    const image = new Uint8Array(await (frame.faceImage || frame.image).arrayBuffer());
                     if (frame.signal.aborted) return;
                     const cancel = () => window.nodie.cancelFaces().catch(() => {});
                     frame.signal.addEventListener('abort', cancel, { once: true });
