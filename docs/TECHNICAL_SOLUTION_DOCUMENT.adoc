@@ -32,6 +32,8 @@ include::LIP_SYNC.adoc[]
 
 include::UNMUTE.adoc[]
 
+include::HOME-ASSISTANT.adoc[]
+
 include::VISION.adoc[]
 
 include::TESTING.adoc[]
