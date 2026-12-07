@@ -420,3 +420,21 @@ test('wpctl/pactl run in the C locale, so their English output parses on any des
         assert.equal(out, 'C C true');
     } finally { for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; } }
 });
+
+test('local voice fast path: no name needed while she is on screen; off screen, no name and no push changes nothing', async () => {
+    const sink = fakeSink({ volume: 40 }), chats = [];
+    const voice = new LocalVoice({ config, volume: new Volume({ run: sink.run }), nowPlaying: async () => null, fetchImpl: async url => {
+        if (url.includes('/api/tts')) return new Response(wav());
+        if (url.includes('/api/chat')) { chats.push(url); return Response.json({ message: { content: 'Was that for me?' } }); }
+        throw new Error('unexpected ' + url);
+    } });
+    const changes = () => sink.calls.filter(c => ['set-volume', 'set-mute'].includes(c[1])).length;
+    // On screen in a conversation (lib/attention.js): "volume up" alone is hers.
+    voice.attention = { addressed: () => 'on-screen' };
+    const result = await voice.converse(null, { text: 'volume up' });
+    assert.equal(result.reply, 'Volume 45%'); assert.equal(changes(), 1); assert.equal(chats.length, 0);
+    // Off screen: no name, no push, so nothing changes.
+    voice.attention = { addressed: () => null };
+    await voice.converse(null, { text: 'volume up' });
+    assert.equal(changes(), 1); assert.equal(sink.volume, 45);
+});
