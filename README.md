@@ -27,6 +27,7 @@ The optional CPU voice uses Kokoro and two inference threads. Run `bash scripts/
 - **Camera and recognition** (opt-in): snapshot questions in Unmute mode, local face and voice recognition, and a guided enrolment that learns a face and voice with the remote alone. See [camera and recognition](docs/VISION.adoc).
 - **Skills and integrations** (one line each, alphabetical; add yours on its own line):
   - Bitcoin Core and Lightning (LND) node status, read only ([connections](docs/CONNECTIONS.adoc))
+  - BTCPay invoices and LNbits wallet balance, read only ([payments](docs/PAYMENTS.adoc))
   - Docker container status, read only
   - Doorbell and parcel announcements ([doorbell](docs/DOORBELL.adoc))
   - Downloads progress, read only ([downloads](docs/DOWNLOADS.adoc))
@@ -54,6 +55,7 @@ Controls need her name at the start of the sentence; ordinary questions do not. 
 | "Nodie, what was I watching on YouTube?" / "Nodie, put it back on" | Sofa watch history |
 | "Will it rain tomorrow?" / "Nodie, turn the lounge lights off" | Weather / Home Assistant, where configured |
 | "Nodie, play some jazz in the kitchen" / "pause the music" | Music through Home Assistant speakers, where allowed |
+| "Did that invoice get paid?" / "How much came in today?" | BTCPay / LNbits (read only), where configured |
 
 ## Appearance
 

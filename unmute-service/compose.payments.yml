@@ -1,0 +1,12 @@
+# Optional read-only BTCPay/LNbits skill. Apply after compose.override.yml (which mounts the kit and
+# turn-intent), and set PAYMENTS_CONFIG_PATH before running prepare-memory.cjs.
+services:
+  unmute-backend:
+    extra_hosts:
+      - host.docker.internal:host-gateway
+    volumes:
+      - ${NODIE_UNMUTE_DIR:?}/payments-core.cjs:/app/nodie/payments-core.cjs:ro
+      - ${NODIE_UNMUTE_DIR:?}/payments-readonly.cjs:/app/nodie/payments-readonly.cjs:ro
+      # Her-name check for the optional speakAmounts "named" setting (lib/audio-gate.js and its name list).
+      - ${NODIE_UNMUTE_DIR:?}/../lib/audio-gate.js:/app/lib/audio-gate.js:ro
+      - ${NODIE_UNMUTE_DIR:?}/../modules/name-variants.js:/app/modules/name-variants.js:ro

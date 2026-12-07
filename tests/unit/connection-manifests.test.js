@@ -22,10 +22,26 @@ test('the registry is the folder: every manifest file is loaded, ordered by `ord
     for (let i = 1; i < orders.length; i++) assert.ok(orders[i - 1][0] < orders[i][0] || (orders[i - 1][0] === orders[i][0] && orders[i - 1][1] < orders[i][1]), `${orders[i - 1][1]} before ${orders[i][1]}`);
     assert.doesNotMatch(fs.readFileSync(path.join(ROOT, 'unmute-service/connections/index.cjs'), 'utf8'), /require\('\.\/[a-z-]+\.cjs'\)(?<!helpers\.cjs'\))/, 'no hand-kept list of manifests');
     assert.throws(() => defineConnection({ id: 'printer', order: 1.5 }), /order must be a whole number/);
+    // Payments sits right after LND.
+    const ids = CONNECTIONS.map(c => c.id);
+    assert.equal(ids.indexOf('payments'), ids.indexOf('lnd') + 1);
+});
+
+test('the registry loads only plain files named <id>.cjs: never a dotfile, folder, link or backup copy', () => {
+    const os = require('node:os');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nodie-manifests-'));
+    try {
+        for (const name of ['printer.cjs', 'jellyfin.bak.cjs', '.hidden.cjs', 'Upper.cjs', 'notes.js', 'index.cjs', 'helpers.cjs', 'build.cjs']) fs.writeFileSync(path.join(dir, name), 'throw new Error("must not load")');
+        fs.mkdirSync(path.join(dir, 'folder.cjs'));
+        fs.symlinkSync(path.join(dir, 'printer.cjs'), path.join(dir, 'linked.cjs'));
+        assert.deepEqual(registry.manifestFiles(dir), ['printer.cjs']);
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
 test('every registry file is a manifest in the registry, and every manifest is a file of its own', () => {
-    const files = fs.readdirSync(path.join(ROOT, 'unmute-service/connections')).filter(f => f.endsWith('.cjs') && !['index.cjs', 'helpers.cjs', 'build.cjs'].includes(f));
+    const files = registry.manifestFiles(path.join(ROOT, 'unmute-service/connections'));
+    // Nothing in the folder looks like a manifest but is skipped.
+    assert.deepEqual(fs.readdirSync(path.join(ROOT, 'unmute-service/connections')).filter(f => f.endsWith('.cjs') && !['index.cjs', 'helpers.cjs', 'build.cjs'].includes(f)).sort(), files);
     // Each manifest file is named after its id.
     assert.deepEqual(files.map(f => f.replace(/\.cjs$/, '')).sort(), CONNECTIONS.map(c => c.id).sort());
 });

@@ -1,6 +1,6 @@
 /**
- * Settings result words per connection: a manifest's copy.results gives its own sentences for Test,
- * Save and its status line, the store keeps the codes a manifest declares, and testBeforeSave works
+ * Settings result words per connection: a manifest's copy.results gives its own sentences for Test
+ * and Save (never its status line), the store keeps the codes a manifest declares, and testBeforeSave works
  * for any manifest. No connection's wording shows for another.
  */
 const test = require('node:test');
@@ -31,8 +31,29 @@ test('a connection\'s own result sentence never shows for another connection', (
         assert.equal(copy.connectionResult({ code }, c.copy).text, text, `${c.id}/${code}`);
         for (const other of registry.CONNECTIONS.filter(o => o !== c && !(o.copy?.results || {})[code])) assert.notEqual(copy.connectionResult({ code }, other.copy).text, text, `${c.id}/${code} leaks to ${other.id}`);
     }
-    // The status line uses them too.
-    assert.match(copy.connectionStatus({ id: 'x', state: 'needs-fixing', detail: 'auto-approve-user' }, { results: { 'auto-approve-user': 'That user approves every request.' } }).line, /approves every request/);
+});
+
+// Status codes a connection row can carry (lib/connections.js), plus every code a manifest names.
+const STATES = ['connected', 'set-up', 'not-set-up', 'unreachable', 'needs-fixing', 'stale', 'unknown', 'coming', 'checking'];
+const SHARED_DETAILS = ['live', 'timeout', 'not-ready', 'no-health', 'bad-address', 'not-private', 'invalid', 'not-applied', 'refused', 'not-read-only', 'locked', 'no-server-config', 'local-partial', 'cant-listen', undefined];
+
+test('the status line never uses Test and Save words: it is the row\'s own detail or the shared sentence', () => {
+    for (const c of registry.CONNECTIONS) {
+        const row = c.copy || {}, withoutResults = { ...row, results: undefined };
+        const codes = new Set([...SHARED_DETAILS, ...Object.keys(row.results || {}), ...Object.keys(row.details || {}), ...Object.keys(row.labels || {})]);
+        const resultWords = new Set(Object.values(row.results || {}));
+        for (const state of STATES) for (const detail of codes) for (const place of ['here', 'server']) {
+            const item = { id: c.id, state, detail, place, minutes: 90 };
+            const shown = copy.connectionStatus(item, row);
+            assert.deepEqual(shown, copy.connectionStatus(item, withoutResults), `${c.id} ${state}/${detail}`);
+            if (!Object.values(row.details || {}).includes(shown.line)) assert.ok(!resultWords.has(shown.line), `${c.id} ${state}/${detail} shows a result sentence`);
+        }
+    }
+    // The node rows keep the shared status sentence (a result sentence such as "Not saved: that macaroon…" is for Save only).
+    for (const id of ['lnd', 'bitcoin']) {
+        assert.equal(copy.connectionStatus({ id, state: 'needs-fixing', detail: 'not-read-only' }, registry.byId(id).copy).line, 'It is not limited to reading, so Nodie will not use it. Set it up again with read-only access.');
+        assert.equal(copy.connectionStatus({ id, state: 'needs-fixing', detail: 'refused' }, registry.byId(id).copy).line, 'It refused the saved password, key or token.');
+    }
 });
 
 test('the store keeps codes a manifest declares, and testBeforeSave refuses to keep a failing setup for any manifest', async () => {

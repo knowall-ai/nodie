@@ -295,6 +295,14 @@ test('fileRateStore refuses a folder that is not private to this user', { skip: 
         assert.ok(!fs.existsSync(path.join(open, 'rate.json')));
         fs.chmodSync(open, 0o770);
         assert.equal(kit.fileRateStore(path.join(open, 'rate.json')).take('t', rule), false, 'group-writable');
+        // A private folder inside a parent anyone can write to (and swap it in) is refused, unless
+        // the parent has the sticky bit, as /tmp does.
+        const shared = path.join(dir, 'shared'), inside = path.join(shared, 'nodie');
+        fs.mkdirSync(inside, { recursive: true, mode: 0o700 }); fs.chmodSync(inside, 0o700); fs.chmodSync(shared, 0o777);
+        assert.equal(kit.fileRateStore(path.join(inside, 'rate.json')).take('t', rule), false, 'world-writable parent');
+        fs.chmodSync(shared, 0o1777);
+        assert.equal(kit.fileRateStore(path.join(inside, 'rate.json')).take('t', rule), true, 'sticky parent');
+        fs.chmodSync(shared, 0o755);
         // A link standing in for the folder is refused.
         fs.symlinkSync(fresh, path.join(dir, 'link'));
         assert.equal(kit.fileRateStore(path.join(dir, 'link', 'rate.json')).take('t', rule), false);

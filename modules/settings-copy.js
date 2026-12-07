@@ -85,7 +85,7 @@
      */
     function connectionStatus(item = {}, row = {}) {
         const state = CONNECTION_LABELS[item.state] ? item.state : 'unknown', feed = row.feed === true;
-        const own = (row.details || {})[item.detail] ?? (row.results || {})[item.detail];
+        const own = (row.details || {})[item.detail];
         let label = (row.labels || {})[item.detail] || CONNECTION_LABELS[state], line;
         if (typeof own === 'string') line = own;
         else if (state === 'unreachable' && row.unreachable) line = row.unreachable;

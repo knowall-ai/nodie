@@ -86,7 +86,7 @@ const onlyKeys = (value, allowed, where, problem) => {
  *                                      A 'tool' probe needs a bridge, validate(data) and localFile(ctx).
  *   copy { feed, connected, notSetUp, unreachable, details, labels, results }
  *                                      this row's own words in Settings (modules/settings-copy.js).
- *                                      results: { code: sentence } for Test, Save and its status line;
+ *                                      results: { code: sentence } for Test and Save (not the status line);
  *                                      a code listed here is also one its settings.test may throw
  *                                      (the store keeps it instead of reporting `failed`)
  *   bridge { server, entry, compose, tools(), prepare(getConfig), serverEntry(config, host, options) }
