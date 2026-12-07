@@ -31,18 +31,20 @@ const ONSET_MAX_MS=30000;
 class SpokenControls {
     constructor(renderer){this.renderer=renderer;this.text='';this.pendingControl=false;}
     async event(data){
-        if(data.type==='nodie.turn'&&['gated','silent'].includes(data.outcome)){this.text='';this.pendingControl=false;return false;}
+        if(data.type==='nodie.turn'&&['gated','silent'].includes(data.outcome)){this.text='';this.pendingControl=false;this.onsetAt=null;return false;}
         // When this turn's speech began (the one "user started speaking" time): the latest VAD speech_started
         // before its first words, else when the words arrived. Main judges the follow-up window from it.
-        if(data.type==='input_audio_buffer.speech_started')this.onsetAt=Date.now();
-        if(data.type==='conversation.item.input_audio_transcription.delta'){if(!this.text){const onset=this.onsetAt;this.startedAt=Number.isFinite(onset)&&Date.now()-onset<=ONSET_MAX_MS?onset:Date.now();this.onsetAt=null;}this.text=(this.text+' '+(data.delta||'')).trim().slice(-1000);}
-        if(data.type==='conversation.item.input_audio_transcription.completed'){const text=data.transcript||this.text;const heard=this.heard();this.text='';this.pendingControl=await this.accept(text,heard);return this.pendingControl;}
-        if(data.type==='response.created'){const text=this.text;const heard=this.heard();this.text='';const handled=this.pendingControl;this.pendingControl=false;return handled || this.accept(text,heard);}
+        // The Unmute adapter can send speech_started after the first words: that turn already has its start
+        // (the words' arrival, which is earlier), so a late one is dropped, never left for the next turn.
+        if(data.type==='input_audio_buffer.speech_started')this.onsetAt=this.text?null:Date.now();
+        if(data.type==='conversation.item.input_audio_transcription.delta'){if(!this.text&&String(data.delta||'').trim()){const onset=this.onsetAt;this.startedAt=Number.isFinite(onset)&&Date.now()-onset<=ONSET_MAX_MS?onset:Date.now();this.onsetAt=null;}this.text=(this.text+' '+(data.delta||'')).trim().slice(-1000);}
+        if(data.type==='conversation.item.input_audio_transcription.completed'){const text=data.transcript||this.text;const heard=this.heard();this.text='';this.onsetAt=null;this.pendingControl=await this.accept(text,heard);return this.pendingControl;}
+        if(data.type==='response.created'){const text=this.text;const heard=this.heard();this.text='';this.onsetAt=null;const handled=this.pendingControl;this.pendingControl=false;return handled || this.accept(text,heard);}
     }
     /** How long ago this turn's speech began ({ sinceMs }), or undefined if unknown. */
     heard(){const at=this.startedAt;this.startedAt=null;return Number.isFinite(at)?{sinceMs:Math.max(0,Date.now()-at)}:undefined;}
     async accept(text,heard){
-        const intent=addressedIntent(text);if(!intent)return await this.photos(text,heard)||this.sofa(text,heard);
+        const intent=addressedIntent(text);if(!intent)return await this.settings(text)||await this.photos(text,heard)||this.sofa(text,heard);
         const r=this.renderer;
         if(intent==='speaker-off'||intent==='speaker-on')r.controls.setSpeakerMuted(intent==='speaker-off');
         else if(intent.startsWith('enrol-')){
@@ -50,6 +52,10 @@ class SpokenControls {
             if(!r.enrolment?.available)return false;
             void r.enrolment.open(intent.slice('enrol-'.length));
         }
+        // Her whole Settings panel goes through main's runner (presence, bring-to-front, the real outcome spoken).
+        // Local voice mode: main already ran it in the voice turn (lib/local-voice.js) and the reply is its outcome.
+        else if(intent==='settings'&&r.localVoice)return false;
+        else if(intent==='settings'&&window.nodie?.settingsVoiceCommand)return this.settings(text);
         else if(intent.startsWith('settings')){
             if(!window.nodie?.openSettings)return false;
             await window.nodie.openSettings(intent==='settings'?null:intent.slice('settings-'.length));
@@ -61,6 +67,15 @@ class SpokenControls {
         }else if(window.nodie?.windowAction)await window.nodie.windowAction(intent);
         else return false;
         return true;
+    }
+    /** Both voice modes: "Nodie settings", "close your settings", "open Sofa's settings": main opens or closes the panel and returns the real outcome. */
+    async settings(text){
+        const parse=(typeof window!=='undefined'&&window.SettingsRequest?.parse)||require('./settings-request').parse;
+        // Local voice mode: main's voice turn already ran it (lib/local-voice.js); never twice.
+        if(this.renderer.localVoice||typeof window==='undefined'||!window.nodie?.settingsVoiceCommand||!parse(text))return false;
+        let result;
+        try{result=await window.nodie.settingsVoiceCommand(text);}catch{return false;}
+        return this.speak(result);
     }
     /** Unmute mode: an addressed photo request ("Nodie, show photos from last Christmas") is found and shown by main (lib/immich.js). */
     async photos(text,heard){

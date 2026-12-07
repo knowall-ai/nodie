@@ -356,6 +356,8 @@ ${window.PhotosNote}`;
         window.nodie?.attentionReplied?.();
         this.sendSession({ nodie_replied: true });
     },
+    /** Her streamed reply was cut off or superseded: it opens no follow-up window. */
+    cancelDrain() { this.replyAudible = false; this.drainToken = (this.drainToken || 0) + 1; },
     /** A streamed Unmute reply: wait until its decoded audio has played (at most 60 s), then herSpeechEnded(). */
     repliedWhenDrained({ poll = 200, limit = 60000 } = {}) {
         const token = this.drainToken = (this.drainToken || 0) + 1, started = Date.now();
@@ -405,7 +407,9 @@ ${window.PhotosNote}`;
                 // She finished speaking a reply: herSpeechEnded() once playback drains. Only a reply whose audio was
                 // actually handed to playback counts (replyAudible is set there, after the enrolment and
                 // control-only guards); a suppressed (<silent>) reply also ends with audio.done.
-                if (data.type === 'response.created' || (data.type === 'nodie.turn' && ['gated', 'silent'].includes(data.outcome))) { this.replyAudible = false; this.drainToken = (this.drainToken || 0) + 1; }
+                // Someone spoke over her (speech_started, a VAD interruption): playback is cut off, so the reply was not
+                // heard out; any drain already polling is cancelled too.
+                if (['response.created', 'input_audio_buffer.speech_started', 'unmute.interrupted_by_vad'].includes(data.type) || (data.type === 'nodie.turn' && ['gated', 'silent'].includes(data.outcome))) this.cancelDrain();
                 if (data.type === 'response.audio.done') { if (this.replyAudible) this.repliedWhenDrained(); this.replyAudible = false; }
                 if(['input_audio_buffer.speech_started','conversation.item.input_audio_transcription.delta','response.created','response.audio.delta'].includes(data.type)){this.lastUserSpeech=Date.now();if(!this.lastJournalCancel||Date.now()-this.lastJournalCancel>=1000){this.lastJournalCancel=Date.now();window.nodie?.cancelJournal?.().catch(()=>{});}}
                 // Guided enrolment pauses the conversation: read-aloud phrases and the spoken name are
@@ -682,6 +686,7 @@ ${window.PhotosNote}`;
         window.nodie.onWindowMode?.(() => this.cameraDefault.evaluate());
     },
     stopPlayback() {
+        this.cancelDrain();
         const lipStop = this.streamingLips?.cancel();
         const playback = this.state.audioPlayback;
         this.state.audioPlayback = null;

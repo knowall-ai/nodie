@@ -197,12 +197,16 @@ function start() {
     // Older spoken names for People ("open faces", "open voices"): voices and faces are one section now.
     const SETTINGS_SECTION_ALIASES = { voices: 'people', faces: 'people' };
     let pendingSettingsSection = null;
+    // Consulted when any panel is ready to show, at that moment (so a voice request may adopt a panel the gear
+    // button started): false closes it unseen. The voice runner sets it below; other panels always show.
+    let settingsMayShow = () => true;
     function showSettings(section = null) {
         if (section !== null && Object.hasOwn(SETTINGS_SECTION_ALIASES, section)) section = SETTINGS_SECTION_ALIASES[section];
         if (section !== null && !SETTINGS_SECTIONS.includes(section)) throw new Error('Unknown settings section');
         if (settingsWindow && !settingsWindow.isDestroyed()) {
             if (section) settingsWindow.webContents.send('settings-section', section);
-            return settingsWindow.focus();
+            settingsWindow.focus();
+            return settingsWindow;
         }
         pendingSettingsSection = section;
         const tv = launchMode !== 'compact';
@@ -212,12 +216,19 @@ function start() {
         // on-screen keyboard) still appear above it.
         const panel = tv && mainWindow && !mainWindow.isDestroyed() ? require('./lib/window-controls').settingsPanelBounds(require('electron').screen.getDisplayMatching(mainWindow.getBounds()).workArea) : null;
         settingsWindow = secureWindow({ width: 780, height: 850, parent: mainWindow, title: 'Nod.ie Settings', show: false, ...(tv ? { frame: false, autoHideMenuBar: true, skipTaskbar: true } : {}), ...(panel ? { ...panel, resizable: false, movable: false, minimizable: false, maximizable: false, fullscreenable: false, backgroundColor: '#121722' } : tv ? { fullscreen: true } : {}) }, 'settings.html');
-        settingsWindow.once('ready-to-show', () => { settingsWindow?.show(); settingsWindow?.focus(); });
-        settingsWindow.on('closed', () => {
-            settingsWindow = null;
+        const pending = settingsWindow;
+        pending.once('ready-to-show', () => {
+            if (pending.isDestroyed()) return;
+            if (!settingsMayShow(pending)) { logger.write('info', 'settings.voice', { stage: 'open', status: 'cancelled', code: 'off-screen' }); pending.destroy(); return; }
+            pending.show(); pending.focus();
+        });
+        pending.on('closed', () => {
+            // A cancelled panel must not clear a newer one.
+            if (settingsWindow === pending) settingsWindow = null;
             // The remote goes back to Nod.ie, not to whatever the window manager picks.
             if (panel && mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible()) mainWindow.focus();
         });
+        return pending;
     }
     function shortcuts() {
         globalShortcut.unregisterAll();
@@ -659,6 +670,41 @@ function start() {
         save: patch => saveSettings(patch),
         here: () => !presenceGate.away && Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible()),
         logger
+    });
+    // Her own Settings panel by voice (lib/own-settings.js): the gear button's panel, opened only while she is
+    // on screen. Asked from Sofa's mic while she is not in front, Sofa is asked to bring her forward first.
+    const voiceSettings = { pending: null };
+    // A panel a voice request owns (started or adopted) shows only while she is on screen.
+    settingsMayShow = win => voiceSettings.pending !== win || onScreen();
+    const onScreen = () => !presenceGate.away && Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && !mainWindow.isMinimized());
+    sofaScreen.settings = new (require('./lib/own-settings').OwnSettings)({
+        sofa: sofaScreen,
+        front: onScreen,
+        // A voice-opened panel belongs to the request that started (or adopted) it: it shows at ready-to-show only
+        // while still owned and she is on screen. cancel() (any unsuccessful end, or a close overtaking the open)
+        // drops ownership and destroys the panel unseen, so a failed request's panel can never appear later.
+        show: () => {
+            if (!onScreen()) throw new Error('Nodie is off screen');
+            const win = showSettings(null);
+            // A panel not yet visible (new, or one still loading) is this request's to show or drop.
+            voiceSettings.pending = win && !win.isDestroyed() && !win.isVisible() ? win : null;
+        },
+        cancel: () => {
+            const win = voiceSettings.pending; voiceSettings.pending = null;
+            if (win && !win.isDestroyed() && !win.isVisible()) win.destroy();
+        },
+        shown: () => Boolean(settingsWindow && !settingsWindow.isDestroyed() && settingsWindow.isVisible()),
+        // Also drops a panel still loading, so it cannot appear after "My settings aren't open."
+        close: () => { const win = settingsWindow; if (win && !win.isDestroyed()) { if (win.isVisible()) win.close(); else win.destroy(); } },
+        logger
+    });
+    // Her window's spoken controls (both voice modes): the same runner and the real outcome, spoken.
+    handleAvatar('settings-voice-command', async text => {
+        if (typeof text !== 'string' || text.length > 1000) return { handled: false };
+        const result = await sofaScreen.settingsCommand(text);
+        if (!result) return { handled: false };
+        try { return { ...result, audio: new Uint8Array(await require('./lib/announcement-tts').synthesize(result.say, 6000, { config: (key, fallback) => config()[key] ?? env.getConfig(key, fallback) })) }; }
+        catch { return result; }
     });
     // The microphone the avatar window is capturing from (modules/microphone.js), for Settings' "In use" line.
     let microphoneInUse = null;

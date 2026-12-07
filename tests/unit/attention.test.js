@@ -551,3 +551,51 @@ test('confirmation is a whole-utterance match against a short list', () => {
     const now = 100000;
     for (const text of ["It's raining outside", 'I bought a gift for you']) assert.notEqual(localTurnGate({ text, mediaPlaying: false, now, silencedAt: now - 2000 }).reason, 'confirmed', text);
 });
+
+// The real Unmute adapter order (prepare-audio-gate.py _nodie_user_word): the first word's delta, then speech_started.
+test('Unmute replay: a speech_started after the first words is not carried into the next turn', async () => {
+    const controls = new SpokenControls({ state: {} });
+    const heardBy = [];
+    controls.accept = async (text, heard) => { heardBy.push(heard); return false; };
+    const realNow = Date.now;
+    let now = 5000000;
+    Date.now = () => now;
+    const turn = async words => {
+        await controls.event({ type: 'conversation.item.input_audio_transcription.delta', delta: '' });
+        await controls.event({ type: 'conversation.item.input_audio_transcription.delta', delta: words[0] });
+        await controls.event({ type: 'input_audio_buffer.speech_started' });
+        for (const word of words.slice(1)) { now += 300; await controls.event({ type: 'conversation.item.input_audio_transcription.delta', delta: ' ' + word }); }
+        now += 700;
+        await controls.event({ type: 'conversation.item.input_audio_transcription.completed', transcript: words.join(' ') });
+    };
+    try {
+        await turn(['what', 'about', 'the', 'news']);
+        now += 25000;
+        await turn(['and', 'the', 'weather']);
+    } finally { Date.now = realNow; }
+    assert.equal(heardBy[0].sinceMs, 1600);
+    assert.equal(heardBy[1].sinceMs, 1300, 'not 25 s from the previous turn');
+});
+
+test('Unmute replay: speech over her reply while playback drains cancels the follow-up (speech_started, VAD interruption)', async () => {
+    for (const cut of ['input_audio_buffer.speech_started', 'unmute.interrupted_by_vad']) {
+        const vm = require('node:vm');
+        let replied = 0;
+        const context = { window: { addEventListener() {}, nodie: { logTurn: async () => {}, attentionReplied: () => { replied++; } } }, document: { readyState: 'loading', addEventListener() {} }, console: { debug() {}, log() {}, error() {}, warn() {} }, module: { exports: {} }, setTimeout, clearTimeout, atob, Uint8Array };
+        vm.runInNewContext(fs.readFileSync('renderer.js', 'utf8'), context);
+        const renderer = context.module.exports;
+        let busy = false;
+        renderer.state.audioPlayback = { announcementBusy: () => busy, beginResponse() {}, setMuted() {}, initialize: async () => {}, processAudioDelta: async () => {}, stop: async () => {}, interrupt() { busy = false; } };
+        const send = async data => { try { await renderer.handleRealtimeMessage(data); } catch { /* playback is not available here */ } };
+        await send({ type: 'response.created' });
+        await send({ type: 'response.audio.delta', delta: 'AAAA' });
+        busy = true;
+        await send({ type: 'response.audio.done' });
+        await new Promise(resolve => setTimeout(resolve, 50));
+        // Real adapter order: the first word, then speech_started (which interrupts playback, clearing busy).
+        await send({ type: 'conversation.item.input_audio_transcription.delta', delta: 'wait' });
+        await send({ type: cut });
+        await new Promise(resolve => setTimeout(resolve, 450));
+        assert.equal(replied, 0, cut);
+    }
+});
