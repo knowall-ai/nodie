@@ -130,7 +130,7 @@ test('side panel drill-down: OK opens a section to fill the panel, Back returns 
     const context = vm.createContext({
         document, route, items, sections, active: 0, level: 'list', overlay: null, CONFIG: {},
         root: { classList: { toggle: (name, on) => on ? classes.add(name) : classes.delete(name) } },
-        hint: { textContent: '' }, pane: { scrollTop: 40 },
+        backLabel: { textContent: '' }, hintRest: { textContent: '' }, pane: { scrollTop: 40 },
         window: { close: () => { closed++; } },
         controls: () => context.active === 0 && classes.has('tv-in-section') ? [control] : [],
         focusInPane: node => node.focus(),
@@ -145,12 +145,12 @@ test('side panel drill-down: OK opens a section to fill the panel, Back returns 
     assert.ok(classes.has('tv-in-section'), 'the section replaces the list');
     assert.equal(document.activeElement, control, 'its first control is focused once it is on screen');
     assert.equal(context.pane.scrollTop, 0);
-    assert.match(context.hint.textContent, /Back returns/);
+    assert.equal(context.backLabel.textContent, 'Back to the list');
     press('Escape');
     assert.equal(context.level, 'list');
     assert.ok(!classes.has('tv-in-section'), 'the list is back');
     assert.equal(document.activeElement, items[0]);
-    assert.match(context.hint.textContent, /Back closes/);
+    assert.equal(context.backLabel.textContent, 'Close settings');
     assert.equal(closed, 0);
 
     // A section without controls still opens; OK does nothing there; Left (or Back) returns.

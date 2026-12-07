@@ -47,7 +47,16 @@ html.tv .tv-section-item {
 html.tv .tv-section-item[aria-current] { background: rgba(255, 255, 255, 0.06); }
 html.tv .tv-section-item::after { content: '›'; font-size: 1.9rem; line-height: 1; color: var(--tv-muted); }
 html.tv .tv-section-item:focus::after { color: inherit; }
-#tv-hint { flex-shrink: 0; margin: 0; padding-top: .8rem; font-size: 1.15rem; color: var(--tv-muted); }
+#tv-hint { flex-shrink: 0; margin: 0; padding-top: .8rem; display: flex; align-items: center; gap: 1.4rem; font-size: 1.15rem; color: var(--tv-muted); }
+/* Back, as Sofa Launcher draws it: the remote's back icon in a key chip, then what it does. */
+html.tv .tv-back { all: unset; cursor: pointer; display: inline-flex; align-items: center; color: var(--tv-muted); }
+html.tv .tv-back:hover { color: #fff; }
+html.tv .tv-back:hover .tv-key { background: #2f3a4e; }
+html.tv .tv-key { display: inline-flex; align-items: center; justify-content: center; min-width: 1.8rem; height: 1.8rem; padding: 0 .45rem; margin-right: .5rem; border-radius: .45rem; background: #222a38; color: #fff; }
+html.tv .tv-key svg { width: 1.5em; height: 1.5em; flex: none; }
+html.tv .tv-key { font-weight: 700; font-size: .95rem; }
+html.tv .tv-ok-hint { display: inline-flex; align-items: center; }
+html.tv-in-section .tv-ok-hint, html.tv .tv-hint-rest:empty { display: none; }
 
 #tv-pane { display: none; flex: 1 1 auto; overflow: auto; min-height: 0; padding: 1rem 1.4rem 4rem; margin: -1rem -1.4rem; scroll-padding: 2rem; scrollbar-width: none; }
 html.tv-in-section .settings-header, html.tv-in-section #tv-sections { display: none; }

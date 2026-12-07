@@ -27,7 +27,10 @@
             // Focus only once the layout is visible, or the first remote key is lost.
             if (root.classList.contains('tv')) (level === 'pane' ? controls()[0] || sections[active] : items[active])?.focus();
         });
-    const HINTS = { list: 'OK opens · Back closes settings', pane: 'Back returns to the list · Changes apply immediately' };
+    // [back button label, rest of the hint]. The button does what the remote's Back does.
+    const HINTS = { list: ['Close settings', ''], pane: ['Back to the list', 'Changes apply immediately'] };
+    // Sofa Launcher's remote "back" icon (RemoteIcon.svelte, MIT), so Back looks the same in both apps.
+    const BACK_ICON = 'M9 4 3 8l6 4M3 8h14q4 0 4 4v5q0 3-3 3h-5';
 
     const make = (tag, props = {}, ...children) => { const node = Object.assign(document.createElement(tag), props); node.append(...children); return node; };
     const NAMES = { 'Avatar Settings': 'Avatar', 'Connection Settings': 'Connection', 'Keyboard Shortcuts': 'Shortcuts', 'Security and container updates': 'Updates', 'Health and unusual activity': 'Health', 'People': 'Voices and history', 'People — faces': 'Faces', 'Visual curiosity': 'Curiosity', 'Linked people and memory': 'Linked people', 'Event journal': 'Event journal' };
@@ -36,7 +39,7 @@
     // Destructive buttons that settings.js runs without its own confirm().
     const GUARDED = [['#clear-history', 'Clear the saved conversation history? Reverie memories remain.'], ['#people-list button', 'Unlink this person? Their face and voice profiles are kept.'], ['#apply', 'Apply this update? The service will restart; a second confirmation follows.']];
 
-    let lastInPane = null, level = 'list', active = 0, items = [], sections = [], pane, hint, toastTimer, approved = null, overlay = null;
+    let lastInPane = null, level = 'list', active = 0, items = [], sections = [], pane, hint, toastTimer, approved = null, overlay = null, backLabel, hintRest;
     const isText = node => node?.matches?.('input:not([type="checkbox"]):not([type="radio"]):not([type="range"]), textarea');
     // An opened section without controls holds focus itself (Back and Left still return).
     const kindOf = node => node === sections[active] ? 'scroll' : node.matches('input[type="checkbox"]') ? 'switch' : node.matches('select') ? 'select' : isText(node) ? 'text' : node.classList.contains('tv-scroll') ? 'scroll' : 'button';
@@ -77,7 +80,13 @@
         });
         // Inside a section, a crumb replaces the header; the section's own h2 is the heading.
         const crumb = make('p', { id: 'tv-crumb', textContent: 'Nod.ie · Settings' });
-        hint = make('p', { id: 'tv-hint', textContent: HINTS.list });
+        backLabel = make('span', { textContent: HINTS.list[0] });
+        hintRest = make('span', { className: 'tv-hint-rest', textContent: HINTS.list[1] });
+        // Out of the remote's focus order: on the remote, Back is the key itself.
+        const back = make('button', { type: 'button', className: 'tv-back', tabIndex: -1 }, make('span', { className: 'tv-key' }, backIcon()), backLabel);
+        back.addEventListener('click', () => (level === 'pane' ? toList() : window.close()));
+        const ok = make('span', { className: 'tv-ok-hint' }, make('span', { className: 'tv-key', textContent: 'OK' }), 'Open');
+        hint = make('p', { id: 'tv-hint' }, back, ok, hintRest);
         const shell = make('div', { id: 'tv-shell' }, header, crumb, list, pane, hint);
         document.body.prepend(shell);
         document.body.append(make('div', { id: 'tv-toast', hidden: true, role: 'status' }));
@@ -144,11 +153,18 @@
             if (document.activeElement === document.body && level === 'pane') focusInPane(node);
         }, 50);
     }
+    function backIcon() {
+        const NS = 'http://www.w3.org/2000/svg';
+        const svg = document.createElementNS(NS, 'svg'), path = document.createElementNS(NS, 'path');
+        for (const [k, v] of Object.entries({ viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.8', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' })) svg.setAttribute(k, v);
+        path.setAttribute('d', BACK_ICON); svg.append(path);
+        return svg;
+    }
     /** Drill-down: the list and an opened section take turns to fill the panel. */
     function view(next) {
         level = next;
         root.classList.toggle('tv-in-section', next === 'pane');
-        hint.textContent = HINTS[next];
+        backLabel.textContent = HINTS[next][0]; hintRest.textContent = HINTS[next][1];
     }
     // The section must be on screen before its controls can be found (they must be visible).
     // Spoken "add my voice/face": the People sections. A chooser or confirm left open is cancelled first.
