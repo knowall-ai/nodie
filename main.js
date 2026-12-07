@@ -164,6 +164,7 @@ function start() {
         try { return { ...result, audio: new Uint8Array(await require('./lib/announcement-tts').synthesize(result.say, 6000, { config: (key, fallback) => config()[key] ?? env.getConfig(key, fallback) })) }; }
         catch { return result; }
     });
+    handle('now-playing', () => require('./lib/now-playing').readNowPlaying());
     handle('voice-turn', async audio => {
         try { return await voice.converse(audio); }
         catch (error) { return { failure: require('./lib/voice-error').publicError(error) }; }
