@@ -3,7 +3,8 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const themes = require('../../lib/themes');
-const { ThemeManager, headPose, particles, lookOnlyChange, HEAD_TRACKS } = require('../../modules/theme-manager');
+const { ThemeManager, headPose, lookOnlyChange, HEAD_TRACKS } = require('../../modules/theme-manager');
+const { Snowfall, particles, positions, painter, canvasSize, WIDTH, FPS } = require('../../modules/snowfall');
 const schema = require('../../lib/config-schema');
 const copy = require('../../modules/settings-copy');
 
@@ -128,7 +129,7 @@ function dom() {
 }
 const manager = (d, now = () => local(2026, 6, 1)) => new ThemeManager({ document: d.document, setTimer: d.setTimer, clearTimer: d.clearTimer, now });
 
-test('Christmas: data-theme and its option on <body>, its stylesheet, the hat and one container of particles', () => {
+test('Christmas: data-theme and its option on <body>, its stylesheet, the hat and one canvas of snow', () => {
     const d = dom(), theme = manager(d);
     theme.setConfig(schema.normalize({}));
     assert.equal(d.body.dataset.theme, 'standard');
@@ -145,10 +146,12 @@ test('Christmas: data-theme and its option on <body>, its stylesheet, the hat an
     assert.equal(d.wearing.img.style.cssText, 'left:6.6%;top:-36%;width:90.8%;height:89.8%');
     const container = d.body.children[0];
     assert.equal(container.id, 'theme-particles');
-    assert.equal(container.children.length, 48);
+    assert.equal(container.tag, 'canvas');
+    assert.equal(container.attributes['aria-hidden'], 'true');
+    assert.equal(theme.snow.flakes.length, 48);
     theme.setConfig(schema.normalize({ theme: 'christmas', christmasBackdrop: 'scene' }));
     assert.equal(d.body.dataset.themeBackground, 'scene');
-    assert.equal(d.body.children.length, 1, 'no second container');
+    assert.equal(d.body.children.length, 1, 'no second canvas');
     assert.equal(d.head.children.length, 1, 'no second stylesheet');
     theme.setConfig(schema.normalize({ theme: 'standard', christmasBackdrop: 'scene' }));
     assert.equal(d.body.dataset.theme, 'standard');
@@ -215,18 +218,163 @@ test('particles vary in size, speed, sway and brightness, and nearer ones fall f
     assert.ok(big.duration < small.duration);
 });
 
-test('particles animate transform only and show only full screen, here, outside the corner and without reduced motion', () => {
-    for (const frames of [...base.match(/@keyframes[^{]+\{[\s\S]*?\n\}/g), ...(christmas.match(/@keyframes[^{]+\{[\s\S]*?\n\}/g) || [])]) {
-        const properties = [...frames.matchAll(/\{\s*([a-z-]+)\s*:/g)].map(m => m[1]);
-        assert.deepEqual([...new Set(properties)], ['transform'], frames);
-    }
+test('the snow canvas shows only full screen, here, outside the corner and while the page shows', () => {
+    assert.doesNotMatch(base, /@keyframes|\.particle/, 'no CSS particle animations: a worker draws the snow');
     assert.match(rules(base).find(r => r.selectors.includes('#theme-particles')).body, /display:\s*none/);
-    assert.match(base, /@media \(prefers-reduced-motion: no-preference\) \{\s*body\.fullscreen #theme-particles \{ display: block; \}\s*\}/);
     const shown = rules(base).filter(r => /display:\s*block/.test(r.body) && r.selectors.some(s => s.endsWith('#theme-particles')));
-    assert.deepEqual(shown.flatMap(r => r.selectors), ['body.fullscreen #theme-particles'], 'only inside the no-preference block');
+    assert.deepEqual(shown.flatMap(r => r.selectors), ['body.fullscreen #theme-particles'], 'only full screen');
     const hidden = rules(base).find(r => r.selectors.includes('body.away #theme-particles'));
-    assert.ok(hidden.selectors.includes('body.tv-corner #theme-particles') && /display:\s*none/.test(hidden.body));
+    for (const selector of ['body.tv-corner #theme-particles', 'body.page-hidden #theme-particles']) assert.ok(hidden.selectors.includes(selector), selector);
+    assert.match(hidden.body, /display:\s*none/);
     assert.ok(base.indexOf('body.away #theme-particles') > base.indexOf('body.fullscreen #theme-particles { display: block; }'), 'later, so it wins at equal specificity');
+    assert.match(rules(base).find(r => r.selectors.includes('#theme-particles')).body, /pointer-events:\s*none/);
+});
+
+/** A canvas whose 2D context counts what is drawn. */
+function fakeCanvas() {
+    const calls = { clear: 0, images: 0 };
+    const ctx = { clearRect: () => calls.clear++, drawImage: () => calls.images++, globalAlpha: 1,
+        createRadialGradient: () => ({ addColorStop() {} }), fillRect() {} };
+    return { calls, width: 0, height: 0, getContext: () => ctx, ownerDocument: { createElement: () => ({ getContext: () => ctx }) } };
+}
+function frames() {
+    const queue = new Map(); let id = 0, time = 0;
+    return { queue, frame: fn => { queue.set(++id, fn); return id; }, cancel: n => queue.delete(n), now: () => time,
+        advance(seconds) { time += seconds; const due = [...queue.values()]; queue.clear(); due.forEach(fn => fn()); } };
+}
+
+test('flakes fall from above the top to below the bottom, sway, and rest where they lie when still', () => {
+    const list = particles(48, () => 0.5);
+    const at = t => positions(list, t, 960, 540)[0];
+    const [, top, size] = at(-list[0].delay), [, bottom] = at(-list[0].delay + list[0].duration * 0.999);
+    assert.ok(top < 0 && top >= -3 * size - 0.01, 'starts just above the top');
+    assert.ok(bottom > 540, 'leaves below the bottom');
+    assert.notEqual(at(1)[0], at(1 + list[0].swayDuration / 2)[0], 'sways');
+    assert.deepEqual(positions(list, null, 960, 540)[0], [list[0].x * 9.6, list[0].rest * 5.4, list[0].size * 5.4]);
+    assert.deepEqual(canvasSize(3840, 2160), { width: WIDTH, height: 540 }, 'the same small drawing on a 4K screen');
+    assert.deepEqual(canvasSize(1920, 1200), { width: WIDTH, height: 600 });
+});
+
+test('the drawing runs at 30 fps only while running; reduced motion draws one still frame and requests none', () => {
+    const canvas = fakeCanvas(), clock = frames();
+    const paint = painter(canvas, particles(48), clock);
+    paint.size(960, 540);
+    paint.set({ running: true });
+    assert.equal(canvas.calls.clear, 1);
+    assert.equal(canvas.calls.images, 48);
+    for (let i = 0; i < 60; i++) clock.advance(1 / 60);
+    assert.ok(canvas.calls.clear >= 29 && canvas.calls.clear <= 32, `about ${FPS} frames a second, not 60 (${canvas.calls.clear})`);
+    paint.set({ running: false });
+    assert.equal(clock.queue.size, 0, 'stopped: no frame requested');
+    const drawn = canvas.calls.clear;
+    clock.advance(1);
+    assert.equal(canvas.calls.clear, drawn);
+    paint.set({ running: false, still: true });
+    assert.equal(canvas.calls.clear, drawn + 1, 'one still frame');
+    assert.equal(clock.queue.size, 0, 'and no loop');
+    assert.equal(paint.running, false);
+});
+
+test('Snowfall hands the canvas to a worker and tells it only about changes; without one it draws on the page', () => {
+    const posted = [];
+    class FakeWorker { constructor(url) { this.url = url; } postMessage(message, transfer) { posted.push({ message, transfer }); } terminate() { this.terminated = true; } }
+    const offscreen = { offscreen: true };
+    const canvas = { transferControlToOffscreen: () => offscreen };
+    const snow = new Snowfall({ canvas, count: 48, view: { innerWidth: 1920, innerHeight: 1080 }, Worker: FakeWorker });
+    assert.equal(snow.worker.url, 'modules/snowfall.js');
+    assert.equal(posted[0].message.type, 'init');
+    assert.equal(posted[0].message.canvas, offscreen);
+    assert.deepEqual(posted[0].transfer, [offscreen]);
+    assert.deepEqual([posted[0].message.width, posted[0].message.height], [960, 540]);
+    snow.set({ running: true }); snow.set({ running: true });
+    snow.set({ running: true, still: true });
+    assert.deepEqual(posted.slice(1).map(p => p.message.state), [{ running: true, still: false }, { running: false, still: true }], 'repeats are not sent; still never runs');
+    snow.dispose();
+    assert.deepEqual(posted.at(-1).message.state, { running: false, still: false });
+    assert.equal(snow.worker, null);
+    // No OffscreenCanvas: the same loop on the page.
+    const page = fakeCanvas(), clock = frames();
+    const local = new Snowfall({ canvas: page, count: 12, view: { innerWidth: 1280, innerHeight: 720, requestAnimationFrame: clock.frame, cancelAnimationFrame: clock.cancel } });
+    assert.equal(local.worker, undefined);
+    local.set({ running: false, still: true });
+    assert.equal(page.calls.images, 12);
+    assert.equal(clock.queue.size, 0);
+});
+
+test('the theme manager runs the snow only while CSS shows it, re-checks on class changes, and keeps it still under reduced motion', () => {
+    const d = dom(), sets = [];
+    let display = 'none', observer, reduce = { matches: false, listeners: {}, addEventListener(name, fn) { this.listeners[name] = fn; }, removeEventListener(name) { delete this.listeners[name]; } };
+    const view = { getComputedStyle: () => ({ display }), matchMedia: query => (assert.equal(query, '(prefers-reduced-motion: reduce)'), reduce),
+        addEventListener() {}, removeEventListener() {},
+        MutationObserver: class { constructor(fn) { this.fn = fn; observer = this; } observe(target, options) { this.options = options; } disconnect() { this.disconnected = true; } } };
+    class FakeSnow { constructor({ count }) { this.flakes = { length: count }; } set(state) { sets.push(state); } resize() {} dispose() { this.disposed = true; } }
+    const theme = new ThemeManager({ document: d.document, view, setTimer: d.setTimer, clearTimer: d.clearTimer, now: () => local(2026, 6, 1), Snowfall: FakeSnow });
+    theme.setConfig(schema.normalize({ theme: 'christmas' }));
+    assert.deepEqual(sets.at(-1), { running: false, still: false }, 'not full screen: not drawn');
+    assert.deepEqual(observer.options.attributeFilter, ['class', 'data-theme-background']);
+    display = 'block'; observer.fn();
+    assert.deepEqual(sets.at(-1), { running: true, still: false }, 'full screen: falling');
+    reduce.matches = true; reduce.listeners.change();
+    assert.deepEqual(sets.at(-1), { running: true, still: true }, 'reduced motion: still');
+    display = 'none'; observer.fn();
+    assert.deepEqual(sets.at(-1), { running: false, still: false }, 'away, corner or hidden page: stopped');
+    // The theme's stylesheet may hide it once loaded (the evening scene): checked again then.
+    const link = d.head.children[0];
+    assert.equal(typeof link.listeners.load, 'function');
+    const snow = theme.snow;
+    theme.setConfig(schema.normalize({ theme: 'standard' }));
+    assert.equal(snow.disposed, true); assert.equal(observer.disconnected, true);
+    assert.equal(reduce.listeners.change, undefined, 'listeners removed');
+});
+
+test('the snow layer exists only in the Christmas theme, whichever Christmas background shows', () => {
+    const d = dom(), theme = manager(d);
+    const layer = () => d.body.children.filter(child => child.id === 'theme-particles');
+    theme.setConfig(schema.normalize({}));
+    assert.equal(layer().length, 0, 'Standard has no snow layer');
+    for (const backdrop of ['snow', 'flakes', 'scene']) {
+        theme.setConfig(schema.normalize({ theme: 'christmas', christmasBackdrop: backdrop }));
+        assert.equal(layer().length, 1, backdrop);
+        assert.equal(d.body.dataset.themeBackground, backdrop);
+    }
+    theme.setConfig(schema.normalize({ theme: 'standard' }));
+    assert.equal(layer().length, 0, 'switching back removes it');
+    for (const { selectors } of rules(christmas)) for (const selector of selectors) assert.match(selector, /data-theme="christmas"/, 'the backdrop rules are scoped to the theme');
+    // Snow falls over the night scene, not in the room by the tree.
+    assert.ok(!rules(christmas).some(r => r.selectors.some(s => s.includes('[data-theme-background="snow"] #theme-particles'))));
+});
+
+test('Snowy night is the default Christmas background: the picture replaces the backdrop (Sofa\'s too), darkened for legibility, with no aurora', () => {
+    const christmasTheme = themes.byId('christmas');
+    const option = christmasTheme.options.find(o => o.id === 'background');
+    assert.equal(option.default, 'snow');
+    assert.deepEqual(option.choices.map(c => [c.id, c.name]), [['snow', 'Snowy night'], ['flakes', 'Falling snow'], ['scene', 'Snowy evening by the tree']]);
+    assert.ok(christmasTheme.assets.includes('assets/christmas/night.webp'));
+    assert.ok(fs.statSync('assets/christmas/night.webp').size < 150000, 'small enough for the TV');
+    const night = rules(christmas).find(r => r.selectors.includes(':root body.fullscreen[data-theme="christmas"][data-theme-background="snow"]'));
+    assert.match(night.body, /url\('\.\.\/assets\/christmas\/night\.webp'\) center \/ cover/);
+    assert.match(night.body, /radial-gradient\([^;]*rgba\(4, 8, 18, 0\.42\)/, 'darker behind her');
+    assert.match(night.body, /rgba\(4, 8, 18, 0\.62\)\)/, 'darker at the bottom, under the controls and captions');
+    for (const pseudo of ['before', 'after'])
+        assert.ok(rules(christmas).some(r => r.selectors.includes(`body.fullscreen[data-theme="christmas"][data-theme-background="snow"]::${pseudo}`) && /display:\s*none/.test(r.body)), pseudo);
+    // Outranks Sofa's backdrops (:root[data-sofa-background=…] body.tv-fullscreen).
+    assert.match(fs.readFileSync('sofa-backdrops.css', 'utf8'), /^:root\[data-sofa-background="[a-z-]+"\] body\.tv-fullscreen \{/m);
+});
+
+test('a hidden page (web mode) hides the snow; showing it again brings it back', () => {
+    const d = dom();
+    const classes = new Set();
+    d.body.classList = { toggle: (name, on) => (on ? classes.add(name) : classes.delete(name)) };
+    let listener;
+    d.document.hidden = true;
+    d.document.addEventListener = (name, fn) => { if (name === 'visibilitychange') listener = fn; };
+    d.document.removeEventListener = (name, fn) => { if (fn === listener) listener = null; };
+    const theme = manager(d);
+    assert.ok(classes.has('page-hidden'), 'hidden at start');
+    d.document.hidden = false; listener();
+    assert.ok(!classes.has('page-hidden'));
+    theme.dispose();
+    assert.equal(listener, null, 'disposed');
 });
 
 test('presence and Sofa\'s corner set body.away and body.tv-corner', () => {
@@ -241,6 +389,7 @@ test('headwear is decorative: above the rim only on the full screen, cropped by 
     assert.ok(html.indexOf('themes.css') > html.indexOf('ambient-backdrop.css'));
     assert.ok(html.indexOf('lib/themes.js') < html.indexOf('lib/config-schema.js'));
     assert.ok(html.indexOf('modules/theme-manager.js') < html.indexOf('renderer.js'));
+    assert.ok(html.indexOf('modules/snowfall.js') < html.indexOf('modules/theme-manager.js'), 'the snow before the theme manager that uses it');
     const layer = rules(base).find(r => r.selectors.includes('#theme-headwear'));
     assert.match(layer.body, /pointer-events:\s*none/);
     assert.match(layer.body, /clip-path:\s*circle\(50%/);
@@ -262,7 +411,7 @@ test('the Christmas scene replaces the backdrop (Sofa\'s too), with no snow in t
 
 test('web mode serves every theme file', () => {
     const server = fs.readFileSync('lib/web-server.js', 'utf8');
-    assert.match(server, /'lib\/themes\.js', 'modules\/theme-manager\.js', 'themes\.css', \.\.\.require\('\.\/themes'\)\.files\(\)/);
+    assert.match(server, /'lib\/themes\.js', 'modules\/snowfall\.js', 'modules\/theme-manager\.js', 'themes\.css', \.\.\.require\('\.\/themes'\)\.files\(\)/);
     assert.match(server, /'\.webp': 'image\/webp'/);
 });
 

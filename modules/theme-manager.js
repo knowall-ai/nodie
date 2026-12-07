@@ -8,9 +8,10 @@
  * measured offline from those clips (scripts/track-christmas-hat.py); speech only animates the
  * lower face, so they rest there.
  *
- * Particles are CSS animations (transform only; themes.css and the theme's stylesheet). They show
- * only while full screen: not while she is away, in Sofa's screen-in-screen corner, or with
- * reduced motion.
+ * Particles (snow) are drawn on one canvas by modules/snowfall.js, in a worker. themes.css decides
+ * when the canvas shows: only full screen, and not while she is away (her window hidden, minimised
+ * or off screen), in Sofa's screen-in-screen corner, or while the page is hidden. The drawing runs
+ * only while it shows; with reduced motion it is one still frame.
  */
 (function (root) {
     const FPS = 25;
@@ -22,6 +23,7 @@
     };
 
     const registry = () => (typeof module !== 'undefined' && module.exports ? require('../lib/themes') : root.NodieThemes);
+    const snowfall = () => (typeof module !== 'undefined' && module.exports ? require('./snowfall') : root.NodieSnowfall);
 
     /** True when only the look (theme and its options) changed between two configs, so nothing needs restarting. */
     function lookOnlyChange(previous, next, themes = registry()) {
@@ -44,28 +46,12 @@
         return a.map((value, k) => value + (b[k] - value) * t);
     }
 
-    /** Falling particles: varied size, speed, sway and brightness. Bigger ones are nearer, so they fall faster. */
-    function particles(count, random = Math.random) {
-        return Array.from({ length: count }, () => {
-            const depth = random();
-            const duration = 26 - depth * 13;
-            return {
-                x: +(random() * 100).toFixed(2),
-                size: +(0.35 + depth * 0.85).toFixed(3),
-                duration: +duration.toFixed(2),
-                delay: +(-random() * duration).toFixed(2),
-                sway: +(0.6 + random() * 2.4).toFixed(2),
-                swayDuration: +(4 + random() * 5).toFixed(2),
-                opacity: +(0.35 + depth * 0.5).toFixed(2)
-            };
-        });
-    }
-
     const optionAttribute = id => `theme${id[0].toUpperCase()}${id.slice(1)}`;
 
     class ThemeManager {
-        constructor({ document = root.document, themes = registry(), setTimer = (fn, ms) => setTimeout(fn, ms), clearTimer = id => clearTimeout(id), now = () => new Date(), random = Math.random } = {}) {
-            Object.assign(this, { document, themes, setTimer, clearTimer, now, random });
+        constructor({ document = root.document, view = root, themes = registry(), setTimer = (fn, ms) => setTimeout(fn, ms), clearTimer = id => clearTimeout(id), now = () => new Date(), random = Math.random, Snowfall = snowfall()?.Snowfall } = {}) {
+            Object.assign(this, { document, view, themes, setTimer, clearTimer, now, random, Snowfall });
+            this.syncSnow = () => this.snowState();
             this.choice = themes.DEFAULT; this.values = {}; this.following = false;
             this.headwear = document.getElementById('theme-headwear');
             this.motion = [...document.querySelectorAll('.theme-headwear-motion')];
@@ -73,6 +59,11 @@
             this.onRest = () => this.pose([0, 0, 0], true);
             this.idle?.addEventListener('pause', this.onRest);
             this.idle?.addEventListener('emptied', this.onRest);
+            // A hidden page (web mode: a background tab) draws no particles. Her Electron window
+            // keeps 'visible' (no background throttling); hidden or minimised, it is away instead.
+            this.onVisibility = () => this.document.body?.classList?.toggle('page-hidden', this.document.hidden === true);
+            this.document.addEventListener?.('visibilitychange', this.onVisibility);
+            this.onVisibility();
         }
 
         /** Apply the saved settings (THEME and the themes' options; lib/config-schema.js normalises both). */
@@ -103,7 +94,8 @@
             const doc = this.document;
             let link = doc.getElementById('theme-stylesheet');
             if (!href) { link?.remove(); return; }
-            if (!link) { link = doc.createElement('link'); link.id = 'theme-stylesheet'; link.rel = 'stylesheet'; doc.head.append(link); }
+            // The theme's own rules may hide the snow (the Christmas evening scene): look again once they apply.
+            if (!link) { link = doc.createElement('link'); link.id = 'theme-stylesheet'; link.rel = 'stylesheet'; link.addEventListener?.('load', this.syncSnow); doc.head.append(link); }
             if (link.getAttribute('href') !== href) link.setAttribute('href', href);
         }
 
@@ -123,22 +115,48 @@
             if (headwear) this.follow(); else this.onRest();
         }
 
-        /** One container of particles; CSS hides it (and so stops every animation) outside full screen. */
+        /** One canvas of falling particles while the theme has them; none otherwise. */
         fall(count) {
-            if (this.particles && this.particles.children.length !== count) { this.particles.remove(); this.particles = null; }
-            if (!count || this.particles) return;
-            const doc = this.document;
-            this.particles = doc.createElement('div');
+            if (this.particles && this.snow?.flakes.length !== count) this.stopSnow();
+            if (!count || this.particles || !this.Snowfall) return;
+            const doc = this.document, view = this.view;
+            this.particles = doc.createElement('canvas');
             this.particles.id = 'theme-particles';
             this.particles.setAttribute('aria-hidden', 'true');
-            for (const item of particles(count, this.random)) {
-                const fall = doc.createElement('span'), sway = doc.createElement('span');
-                fall.className = 'particle-fall'; sway.className = 'particle';
-                fall.style.cssText = `left:${item.x}%;--size:${item.size}vh;animation-duration:${item.duration}s;animation-delay:${item.delay}s`;
-                sway.style.cssText = `--sway:${item.sway}vw;opacity:${item.opacity};animation-duration:${item.swayDuration}s;animation-delay:${item.delay}s`;
-                fall.append(sway); this.particles.append(fall);
-            }
             doc.body.prepend(this.particles);
+            this.snow = new this.Snowfall({ canvas: this.particles, count, random: this.random, view });
+            // Run only while CSS shows the canvas: body classes (full screen, away, Sofa's corner,
+            // page hidden) and the theme's options decide that. Reduced motion: one still frame.
+            this.reduce = view?.matchMedia?.('(prefers-reduced-motion: reduce)') || null;
+            this.reduce?.addEventListener?.('change', this.syncSnow);
+            this.onResize = () => { this.snow?.resize(); this.snowState(); };
+            view?.addEventListener?.('resize', this.onResize);
+            if (view?.MutationObserver) {
+                this.observer = new view.MutationObserver(this.syncSnow);
+                this.observer.observe(doc.body, { attributes: true, attributeFilter: ['class', 'data-theme-background'] });
+            }
+            this.snowState();
+        }
+
+        /** Is the snow canvas on screen? (themes.css and the theme's stylesheet decide.) */
+        snowShown() {
+            const canvas = this.particles;
+            if (!canvas || !this.view?.getComputedStyle) return false;
+            return this.view.getComputedStyle(canvas).display !== 'none';
+        }
+
+        snowState() {
+            if (!this.snow) return;
+            const shown = this.snowShown();
+            this.snow.set({ running: shown, still: shown && Boolean(this.reduce?.matches) });
+        }
+
+        stopSnow() {
+            this.observer?.disconnect(); this.observer = null;
+            this.reduce?.removeEventListener?.('change', this.syncSnow); this.reduce = null;
+            if (this.onResize) this.view?.removeEventListener?.('resize', this.onResize);
+            this.snow?.dispose(); this.snow = null;
+            this.particles?.remove(); this.particles = null;
         }
 
         /** Follow the idle clip's head pose frame by frame; one pending callback, nothing runs while paused. */
@@ -167,11 +185,12 @@
             this.disposed = true; this.clearTimer(this.timer);
             this.idle?.removeEventListener('pause', this.onRest);
             this.idle?.removeEventListener('emptied', this.onRest);
-            this.particles?.remove(); this.particles = null;
+            this.document.removeEventListener?.('visibilitychange', this.onVisibility);
+            this.stopSnow();
         }
     }
 
-    const api = { ThemeManager, lookOnlyChange, headPose, particles, HEAD_TRACKS };
+    const api = { ThemeManager, lookOnlyChange, headPose, HEAD_TRACKS };
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
     if (root) root.NodieThemeManager = api;
 })(typeof window !== 'undefined' ? window : globalThis);
