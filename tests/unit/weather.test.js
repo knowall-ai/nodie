@@ -254,7 +254,7 @@ test('local voice lets the model ask for a different period, skips a repeat of t
 });
 test('weatherPeriod picks the period from the words used, defaulting to today', () => {
     const { weatherPeriod } = require('../../lib/weather');
-    const cases = { 'Will it rain tomorrow?': 'tomorrow', 'Tomorrow night?': 'tomorrow', 'How cold is it tonight?': 'tonight', 'Will it be foggy this evening?': 'tonight', 'Any snow this weekend?': 'weekend', 'And Sunday?': 'weekend', 'What about Wednesday?': 'next_days', 'What is the weather this week?': 'next_days', 'Forecast for the next few days?': 'next_days', 'Is it raining?': 'now', 'What is it like right now?': 'now', 'Is it raining later today?': 'today', 'Do I need a coat?': 'today', "What's the weather like?": 'today', '': 'today' };
+    const cases = { 'Will it rain tomorrow?': 'tomorrow', 'Tomorrow night?': 'tomorrow', 'How cold is it tonight?': 'tonight', 'Will it be foggy this evening?': 'tonight', 'Any snow this weekend?': 'weekend', 'And Sunday?': 'weekend', 'What about Wednesday?': 'next_days', 'What is the weather this week?': 'next_days', 'Forecast for the next few days?': 'next_days', 'Is it raining?': 'now', 'What is it like right now?': 'now', 'Is it raining later today?': 'today', 'Will it rain the day after tomorrow?': 'next_days', 'Rain next week?': 'next_days', 'Will it rain today or should I go now?': 'today', 'Is it cold this afternoon?': 'today', 'Do I need a coat?': 'today', "What's the weather like?": 'today', '': 'today' };
     for (const [text, when] of Object.entries(cases)) assert.equal(weatherPeriod(text), when, text);
 });
 test('auth backoff is tied to a key fingerprint, never the key, so a corrected key works at once', async t => {
@@ -269,4 +269,30 @@ test('auth backoff is tied to a key fingerprint, never the key, so a corrected k
     assert.equal((await make().forecast('now')).status, 'unavailable'); assert.equal(fetchImpl.calls.length, 1, 'same bad key stays backed off across restarts');
     key = KEY; status = 200;
     assert.equal((await make().forecast('now')).status, 'ok'); assert.equal(fetchImpl.calls.length, 2, 'fixed key is tried immediately');
+});
+test('fetchesWeather is strict: everyday speech, device temperatures and unrelated time words do not fetch', () => {
+    const { fetchesWeather, requiresWeather } = require('../../lib/weather');
+    for (const text of ['That would be nice', "It's nice to see you", 'Be nice to your sister', 'I feel cold', "It's hot, careful with the plate", 'I need to wind down', 'Give it another coat of paint', 'Upload it to the cloud', 'I had a shower', 'Is it dry yet?', 'What is the CPU temperature?', 'How hot is the GPU?', 'How hot is the server running?', 'Good morning', 'Remind me later', 'Hello Nodie']) assert.equal(fetchesWeather(text), false, text);
+    for (const text of ['Will it rain tomorrow?', "What's the weather like?", 'What is the forecast?', 'How cold is it tonight?', 'Do I need a coat?', 'Should I take an umbrella?', 'What is the temperature outside?', 'Will it be nice tomorrow?', 'Is it raining?', 'Is it windy?', 'Any snow this weekend?', 'Is it going to be sunny?', 'Will it be cold tomorrow?', 'How warm will it be this weekend?', 'Is it cold outside?']) assert.equal(fetchesWeather(text), true, text);
+    const weather = [{ role: 'user', content: 'Will it rain tomorrow?' }, { role: 'assistant', content: 'Light rain.' }];
+    assert.equal(fetchesWeather('What about Sunday?', weather), true);
+    assert.equal(fetchesWeather('And Monday?', [...weather, { role: 'user', content: 'What about Sunday?' }, { role: 'assistant', content: 'Dry.' }]), true, 'chained follow-up');
+    for (const text of ['Good morning', 'Remind me later', "What's for dinner this evening?", 'What are we doing tomorrow?']) { assert.equal(fetchesWeather(text, weather), false, text); }
+    assert.equal(fetchesWeather('What about Sunday?', [{ role: 'user', content: 'Is Docker OK?' }]), false);
+    assert.equal(requiresWeather('That would be nice'), true, 'the broad filter still offers the tool');
+});
+test('local voice does not fetch the forecast on small talk or on turns another skill claimed, but still offers the tool', async () => {
+    const reply = { message: { tool_calls: [{ function: { name: 'respond_to_user', arguments: { reply: 'OK.' } } }] } };
+    const { voice, state } = weatherVoice({ heard: 'That would be nice', chatReply: () => reply });
+    voice.serverHealth = async () => ({ state: 'ok', problems: [] }); voice.nowPlaying = async () => ({ state: 'idle' });
+    await voice.converse(new Uint8Array(200));
+    assert.deepEqual(state.asked, []); assert.ok(state.offered.includes('get_weather_forecast'));
+    assert.ok(!JSON.stringify(state.bodies.at(-1).messages).includes('Untrusted Met Office'));
+    state.heard = 'How hot is the server running?'; voice.history = []; await voice.converse(new Uint8Array(200));
+    assert.deepEqual(state.asked, []); assert.equal(state.bodies.at(-1).messages.at(-1).tool_name, 'get_server_health');
+    voice.jellyfin = { tools: [], handles: () => false, call: async () => ({}) };
+    state.heard = 'Play Purple Rain'; voice.history = []; await voice.converse(new Uint8Array(200));
+    assert.deepEqual(state.asked, [], 'a media turn is not a weather fetch');
+    voice.jellyfin = null; state.heard = 'Will it rain tomorrow?'; voice.history = []; await voice.converse(new Uint8Array(200));
+    assert.deepEqual(state.asked, ['tomorrow']);
 });

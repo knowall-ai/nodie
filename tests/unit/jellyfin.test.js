@@ -259,6 +259,11 @@ test('requiresMedia matches media topics and short follow-ups to one, not other 
     for (const text of ['Is Docker OK?', 'Will it rain tomorrow?', 'How is the Lightning node?', 'Hello Nodie', 'Open settings', 'Is the server healthy?']) assert.equal(requiresMedia(text), false, text);
     assert.equal(requiresMedia('What year was it?', [{ role: 'user', content: 'Have we got Inception?' }]), true, 'short follow-up');
     assert.equal(requiresMedia('What year was it?', [{ role: 'user', content: 'Is Docker OK?' }]), false);
+    for (const text of ['Put on Bluey', 'Stick on some jazz', 'Resume Slow Horses', 'Find Inception', 'Is there any Bluey?', "Who's in Oppenheimer?", 'How long is Dune?', 'Something with Tom Hanks', 'Any good comedies?', 'What did we see last night?']) assert.equal(requiresMedia(text), true, text);
+    const chain = [{ role: 'user', content: 'Have we got Inception?' }, { role: 'assistant', content: 'Yes.' }, { role: 'user', content: 'What year was it?' }, { role: 'assistant', content: '2010.' }];
+    assert.equal(requiresMedia('Who made it?', chain), true, 'walks back through short follow-ups');
+    const old = new Date(Date.now() - 10 * 60 * 1000).toISOString();
+    assert.equal(requiresMedia('Who made it?', [{ role: 'user', content: 'Have we got Inception?', at: old }]), false, 'a media question from ten minutes ago no longer counts');
     assert.equal(requiresMedia('Tell me more about the containers and which of them restarted most recently please', [{ role: 'user', content: 'Have we got Inception?' }]), false, 'long new question');
 });
 test('local voice offers Jellyfin tools only on media turns, keeping other turns small', async () => {
