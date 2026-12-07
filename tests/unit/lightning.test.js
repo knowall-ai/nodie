@@ -521,3 +521,28 @@ test('capped paging says the totals are a minimum ("at least")', { skip }, async
         assert.equal(full.incomplete, undefined);
     } finally { lnd.close(); }
 });
+
+test('Unmute: an endpoint that never started removes nothing (another instance owns the socket, or a stop before start)', { skip }, async () => {
+    const lnd = await fakeLnd();
+    const owner = await endpoint(lnd, { context: async () => ({ desktop: true }) });
+    try {
+        const tokenFile = path.join(owner.dir, 'token'), socket = path.join(owner.dir, 'lightning.sock');
+        const token = fs.readFileSync(tokenFile, 'utf8');
+        const ino = fs.statSync(socket).ino;
+        const core = lightning.createLightning({ client: () => nodes.lndClient(lnd.config), timeZone: () => TZ });
+        // A second instance on the same folder: its start is refused, and neither its failed start nor its stop touches the files.
+        const second = new LightningEndpoint({ dir: owner.dir, lightning: core, context: async () => ({}) });
+        await assert.rejects(second.start(), /already in use/);
+        await second.stop();
+        // Local voice reconciling: a stop on an endpoint that was never started.
+        await new LightningEndpoint({ dir: owner.dir, lightning: core, context: async () => ({}) }).stop();
+        assert.equal(fs.readFileSync(tokenFile, 'utf8'), token, 'token kept');
+        assert.equal(fs.statSync(socket).ino, ino, 'socket kept');
+        assert.equal((await askNodie({ dir: owner.dir, args: { topic: 'balance' }, turn: freshTurn('What is my balance?') })).status, 'ok', 'the running instance still answers');
+        // The owner's own stop leaves a token that is no longer its own (a newer instance wrote one) in place.
+        fs.writeFileSync(tokenFile, 'cd'.repeat(32) + '\n');
+        await owner.server.stop();
+        assert.equal(fs.readFileSync(tokenFile, 'utf8').trim(), 'cd'.repeat(32));
+        assert.ok(!fs.existsSync(socket), 'its own socket is removed');
+    } finally { await owner.close(); lnd.close(); }
+});
