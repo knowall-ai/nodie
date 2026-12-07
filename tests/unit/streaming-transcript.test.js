@@ -170,3 +170,34 @@ test('an interruption before she spoke keeps the earlier user turn separate', as
  await s.finish();
  assert.deepEqual(await savedTurns(store), [['user', 'Nodie what time is it'], ['user', 'Nodie never mind'], ['assistant', 'Okay.']]);
 });
+test('a merge after her first spoken word: the trimmed TV fragment is not saved (reproduced history)', async t => {
+ const { store, transcript: s } = await fixture(t, { wordDeltas: true });
+ userWords(s, 'Nodie weather');
+ s.event({ type: 'response.created' });
+ s.event({ type: 'response.text.delta', delta: 'It' });
+ s.event({ type: 'unmute.interrupted_by_vad' });
+ s.event({ type: 'nodie.turn', outcome: 'merged', reason: 'merged' });
+ userWords(s, 'I told you we are not going there again now', 5);
+ s.event({ type: 'nodie.trim', keep: 2 });
+ s.event({ type: 'response.created' });
+ s.event({ type: 'response.text.delta', delta: 'Sunny.' });
+ s.event({ type: 'response.audio.done' });
+ await s.finish();
+ const saved = await savedTurns(store);
+ assert.ok(!JSON.stringify(saved).includes('told'), JSON.stringify(saved));
+ assert.deepEqual(saved.filter(([role]) => role === 'user'), [['user', 'Nodie weather']]);
+});
+test('a merge after her first word whose fragment is answered keeps the fragment as its own turn', async t => {
+ const { store, transcript: s } = await fixture(t, { wordDeltas: true });
+ userWords(s, "what's the weather");
+ s.event({ type: 'response.created' });
+ s.event({ type: 'response.text.delta', delta: 'It' });
+ s.event({ type: 'unmute.interrupted_by_vad' });
+ s.event({ type: 'nodie.turn', outcome: 'merged', reason: 'merged' });
+ userWords(s, 'tomorrow?', 5);
+ s.event({ type: 'response.created' });
+ s.event({ type: 'response.text.delta', delta: 'Rain.' });
+ s.event({ type: 'response.audio.done' });
+ await s.finish();
+ assert.deepEqual((await savedTurns(store)).filter(([role]) => role === 'user'), [['user', "what's the weather"], ['user', 'tomorrow?']]);
+});

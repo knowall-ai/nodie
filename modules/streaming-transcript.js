@@ -28,6 +28,10 @@ class StreamingTranscript {
             if (data.type === 'nodie.turn' && data.outcome === 'merged') return;
             this.finish();
         }
+        // A merge after her first spoken word: the original user turn is already saved, so the speech
+        // that follows is only the fragment; a nodie.trim for this turn discards all of it.
+        if (data.type === 'nodie.turn' && data.outcome === 'merged') { this.fragmentNext = this.turn?.role !== 'user'; return; }
+        if (data.type === 'response.text.delta') this.fragmentNext = false;
         if (data.type === 'unmute.interrupted_by_vad' && this.turn?.role === 'user') { this.awaitingMerge = true; return; }
         // The backend answers only the first `keep` words of a merged turn (the rest was TV audio).
         if (data.type === 'nodie.trim') { this.trim(data.keep); return; }
@@ -41,7 +45,7 @@ class StreamingTranscript {
         if (!role || typeof data.delta !== 'string' || !data.delta || !this.epoch) return;
         if (this.turn?.role !== role) this.finish();
         if (!this.turn && !data.delta.trim()) return;
-        if(!this.turn){this.turn={id:crypto.randomUUID(),role,content:''};this.recentTurns.push(this.turn);this.recentTurns=this.recentTurns.slice(-12);}
+        if(!this.turn){this.turn={id:crypto.randomUUID(),role,content:''};if(role==='user'&&this.fragmentNext){this.turn.fragment=true;this.fragmentNext=false;}this.recentTurns.push(this.turn);this.recentTurns=this.recentTurns.slice(-12);}
         if(role==='user'&&Number.isFinite(data.start_time)&&data.start_time>=0){this.turn.words ||= [];if(this.turn.words.length<100)this.turn.words.push({text:data.delta.slice(0,200),start:data.start_time,attribution:'unattributed'});}
         // Unmute emits words; generic streams emit literal fragments.
         // Match upstream Chatbot.add_chat_message_delta only for word events.
@@ -54,7 +58,7 @@ class StreamingTranscript {
     }
     save(target=this.turn) {
         if (!target || !this.epoch) return this.queue;
-        const { cuts, ...kept } = target;
+        const { cuts, fragment, ...kept } = target;
         const turn = { ...kept, ...(target.words?{words:target.words.map(w=>({...w}))}:{}) }, epoch = this.epoch, revision = this.revision;
         this.queue = this.queue.then(async () => {
             if (revision !== this.revision) return;
@@ -65,6 +69,8 @@ class StreamingTranscript {
     }
     trim(keep) {
         if (this.turn?.role !== 'user' || !Number.isInteger(keep) || keep < 0) return;
+        // Only the fragment of a merged turn is open here (the original was saved): drop all of it.
+        if (this.turn.fragment) { this.discard(); return; }
         const cuts = this.turn.cuts || [];
         if (keep >= cuts.length) return;
         if (keep === 0) { this.discard(); return; }

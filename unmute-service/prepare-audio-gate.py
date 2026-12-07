@@ -122,6 +122,13 @@ response = method('_generate_response_task')
 response.body[:0] = statements('self._nodie_gate.reply_started()')
 tools = one((n for n in ast.walk(response) if isinstance(n, ast.If) and ast.unparse(n.test).startswith('tool_calls')), 'tool execution')
 tools.body[:0] = statements('self._nodie_gate.tool_called()')
+# After the tools ran: if no tool reply follows (a tool failed or the reply was already spoken), the
+# turn is final once her speech has ended.
+done_hook = statements('await self._nodie_emit_turn(self._nodie_gate.tools_finished(bool(self.needs_response_after_tool)))')
+follow = [i for i, n in enumerate(tools.body) if isinstance(n, ast.If) and ast.unparse(n.test) == 'self.needs_response_after_tool']
+if len(follow) > 1:
+    raise SystemExit('Unsupported tool reply anchor')
+tools.body[follow[0] if follow else len(tools.body):follow[0] if follow else len(tools.body)] = done_hook
 stream = one((n for n in ast.walk(response) if isinstance(n, ast.AsyncFor) and ast.unparse(n.iter) == 'rechunk_to_words(llm.chat_completion(messages))'), 'reply stream')
 stream.iter = ast.parse('self._nodie_reply_words(llm, messages)', mode='eval').body
 # A <silent> reply (speech clearly not for her) stops here: nothing spoken, the user turn dropped.
@@ -235,6 +242,8 @@ async def _nodie_merge(self, base_text):
     self.output_queue = asyncio.Queue()
     await self.output_queue.put((SAMPLE_RATE, np.zeros(SAMPLES_PER_FRAME, dtype=np.float32)))
     await self.output_queue.put(ora.UnmuteInterruptedByVAD())
+    # The client keeps the user turn open only if "merged" directly follows the stop event.
+    await self._nodie_emit_turn(self._nodie_gate.merged(base_text))
     await self.quest_manager.remove('tts')
     await self.quest_manager.remove('llm')
     self.bot_started_speaking_time = None
@@ -243,7 +252,6 @@ async def _nodie_merge(self, base_text):
     history = self.chatbot.chat_history
     if history and history[-1].get('role') == 'assistant':
         history.pop()
-    await self._nodie_emit_turn(self._nodie_gate.merged(base_text))
 
 async def _nodie_reply_done(self):
     text = self.chatbot.last_message('assistant') or ''
