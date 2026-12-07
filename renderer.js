@@ -497,7 +497,8 @@ Streaming voice trial: the speech transport is Unmute with Qwen. The current loc
             if (value === 'away') {
                 blockedSeen.clear();
                 // The guided enrolment opens its own camera and microphone; leaving the screen ends it.
-                if (this.enrolment?.active) this.enrolment.close();
+                // Never let a failure here skip setAway(): the devices must go off regardless.
+                try { if (this.enrolment?.active) this.enrolment.close(); } catch (error) { console.error('Enrolment close on away failed:', error); }
             }
             const changed = value === 'away' ? this.presence.setAway() : value === 'here' ? this.presence.setHere() : false;
             console.log(`👀 Presence ${value}${changed ? '' : ' (no change)'}`);
