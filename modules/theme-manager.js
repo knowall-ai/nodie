@@ -84,7 +84,8 @@
             for (const option of theme.options || []) body.dataset[optionAttribute(option.id)] = this.values[option.key];
             this.stylesheet(theme.stylesheet);
             this.wear(theme.headwear);
-            this.fall(theme.particles || 0);
+            // Snow is decoration: a failure here must not stop the look, or Automatic's date checks.
+            try { this.fall(theme.particles || 0); } catch (error) { console.warn('Theme snow failed:', error?.message || error); try { this.stopSnow(); } catch {} }
             // Automatic switches with the seasons without a restart.
             if (this.choice === this.themes.AUTOMATIC) this.timer = this.setTimer(() => this.update(), this.themes.nextCheck(this.now()));
         }

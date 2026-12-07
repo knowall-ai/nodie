@@ -301,6 +301,55 @@ test('Snowfall hands the canvas to a worker and tells it only about changes; wit
     assert.equal(clock.queue.size, 0);
 });
 
+test('a Worker that cannot be made leaves the canvas on the page; a failure after the hand-over means no snow, never an error', () => {
+    const warn = console.warn, warnings = []; console.warn = (...args) => warnings.push(args.join(' '));
+    try {
+        // Throwing constructor: the canvas was never transferred, so the page draws it.
+        const page = fakeCanvas(), clock = frames();
+        let transfers = 0;
+        page.transferControlToOffscreen = () => { transfers++; return {}; };
+        class Refused { constructor() { throw new Error('worker blocked'); } }
+        const view = { innerWidth: 1920, innerHeight: 1080, requestAnimationFrame: clock.frame, cancelAnimationFrame: clock.cancel };
+        const local = new Snowfall({ canvas: page, count: 8, view, Worker: Refused });
+        assert.equal(transfers, 0, 'the worker is made before the canvas is handed over');
+        assert.equal(local.worker, null);
+        local.set({ still: true });
+        assert.equal(page.calls.images, 8, 'drawn on the page');
+        assert.match(warnings.at(-1), /drawing on the page instead of a worker: worker blocked/);
+        // Fails after the hand-over: the canvas is the worker's, so no page fallback and no throw.
+        let terminated = false;
+        class Broken { postMessage() { throw new Error('clone failed'); } terminate() { terminated = true; } }
+        const handed = fakeCanvas();
+        handed.transferControlToOffscreen = () => ({});
+        const gone = new Snowfall({ canvas: handed, count: 8, view, Worker: Broken });
+        assert.equal(gone.worker, null); assert.equal(gone.paint, undefined); assert.equal(terminated, true);
+        assert.doesNotThrow(() => { gone.set({ running: true }); gone.resize(); gone.dispose(); });
+        assert.match(warnings.at(-1), /could not start; no snow/);
+        // A worker that fails to load says what and where, not [object Event].
+        class Loads { postMessage() {} terminate() {} }
+        const ok = new Snowfall({ canvas: { transferControlToOffscreen: () => ({}) }, count: 8, view, Worker: Loads });
+        ok.worker.onerror({ type: 'error' });
+        assert.equal(warnings.at(-1), 'Snow worker failed: it could not be loaded (modules/snowfall.js)');
+        ok.worker.onerror({ message: 'SyntaxError: x', filename: 'modules/snowfall.js', lineno: 7 });
+        assert.equal(warnings.at(-1), 'Snow worker failed: SyntaxError: x (modules/snowfall.js:7)');
+    } finally { console.warn = warn; }
+});
+
+test('a snow failure never stops the theme: the look applies and Automatic still schedules its date check', () => {
+    const warn = console.warn; console.warn = () => {};
+    try {
+        const d = dom();
+        class Throws { constructor() { throw new Error('no canvas for you'); } }
+        const theme = new ThemeManager({ document: d.document, view: {}, setTimer: d.setTimer, clearTimer: d.clearTimer, now: () => local(2026, 11, 7), Snowfall: Throws });
+        assert.doesNotThrow(() => theme.setConfig(schema.normalize({ theme: 'automatic' })));
+        assert.equal(d.body.dataset.theme, 'christmas');
+        assert.equal(d.headwear.hidden, false, 'the hat still shows');
+        assert.equal(d.timers.length, 1, 'the midnight check is still scheduled');
+        assert.equal(d.body.children.filter(child => child.id === 'theme-particles').length, 0, 'no orphan canvas');
+        assert.equal(theme.particles, null);
+    } finally { console.warn = warn; }
+});
+
 test('the theme manager runs the snow only while CSS shows it, re-checks on class changes, and keeps it still under reduced motion', () => {
     const d = dom(), sets = [];
     let display = 'none', observer, reduce = { matches: false, listeners: {}, addEventListener(name, fn) { this.listeners[name] = fn; }, removeEventListener(name) { delete this.listeners[name]; } };

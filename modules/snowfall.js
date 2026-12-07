@@ -3,9 +3,10 @@
  *
  * Why a canvas in a worker rather than CSS: her window redraws the waveform ring every display
  * frame, and each of those main-thread frames restyles every running CSS animation. Two animated
- * spans per flake cost about 14% of a core on the main thread, which also decodes audio and lip-sync
- * frames. Here the main thread does nothing per frame: a worker draws the flakes into an
- * OffscreenCanvas 30 times a second, and the compositor stretches it to the screen. The canvas is
+ * spans per flake kept the main thread about 40% busy against 5% without snow
+ * (docs/PERFORMANCE_REVIEW.adoc#snow), and that thread also decodes audio and lip-sync frames.
+ * Here the main thread does nothing per frame: a worker draws the flakes into an OffscreenCanvas
+ * 30 times a second, and the compositor stretches it to the screen. The canvas is
  * WIDTH pixels wide whatever the screen (the flakes are soft, so 4K looks the same), which keeps
  * the GPU's share to one small texture beside MuseTalk.
  *
@@ -130,16 +131,23 @@
             this.canvas = canvas; this.view = view; this.flakes = particles(count, random);
             this.state = { running: false, still: false };
             const { width, height } = canvasSize(view?.innerWidth, view?.innerHeight);
+            let transferred = false;
             if (canvas?.transferControlToOffscreen && WorkerClass) {
                 try {
-                    const offscreen = canvas.transferControlToOffscreen();
+                    // The worker first: if it cannot be made, the canvas is still the page's to draw on.
                     this.worker = new WorkerClass(workerUrl);
-                    // The canvas now belongs to the worker: if it fails, there is simply no snow.
-                    this.worker.onerror = event => console.warn('Snow worker failed:', event?.message || event);
+                    // Once handed over the canvas belongs to the worker: if it then fails, there is simply no snow.
+                    this.worker.onerror = event => console.warn(`Snow worker failed: ${event?.message || 'it could not be loaded'} (${event?.filename || workerUrl}${event?.lineno ? `:${event.lineno}` : ''})`);
+                    const offscreen = canvas.transferControlToOffscreen();
+                    transferred = true;
                     this.worker.postMessage({ type: 'init', canvas: offscreen, flakes: this.flakes, width, height }, [offscreen]);
-                } catch (error) { this.worker = null; console.warn('Snow: drawing on the page instead of a worker:', error?.message || error); }
+                } catch (error) {
+                    try { this.worker?.terminate(); } catch {}
+                    this.worker = null;
+                    console.warn(transferred ? 'Snow: the worker could not start; no snow.' : 'Snow: drawing on the page instead of a worker:', error?.message || error);
+                }
             }
-            if (!this.worker && canvas?.getContext) {
+            if (!this.worker && !transferred && canvas?.getContext) {
                 Object.assign(canvas, { width, height });
                 this.paint = painter(canvas, this.flakes, { frame: fn => view.requestAnimationFrame(fn), cancel: id => view.cancelAnimationFrame(id) });
             }

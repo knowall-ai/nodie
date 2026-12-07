@@ -73,13 +73,13 @@ Settings → Appearance controls how Nodie looks:
 - **Blink and move when quiet**: short blinks, glances and tilts while she listens (see [idle motion](docs/IDLE_MOTION.adoc)).
 - **Theme**: *Standard* (her usual look), *Christmas*, or *Automatic*, which picks a seasonal theme while it is in season (Christmas from 1 to 31 December, by this computer's date) and Standard otherwise. In the Christmas theme Nodie wears a Santa hat, and full screen she gets a wintry background. **Christmas background**, shown only when Christmas can appear, chooses between *Snowy night* (the default: moonlit snowy hills, pines and a lit cottage, with snow falling over them), *Falling snow* (the same flakes over the usual backdrop, including Sofa's) and *Snowy evening by the tree* (a dim room by a lit tree, with snow outside the window). Changing the theme takes effect at once and does not interrupt a conversation.
 
-The hat is a separate picture layered over her face, so speech and lip sync work exactly as usual; it follows her head during idle glances and tilts. In the small floating window it is cropped by her circle; full screen it sits above it. The Snowy night picture is darkened behind her and towards the bottom, so her face, the controls and captions stay easy to read.
+The hat is a separate picture layered over her face, so speech and lip sync work exactly as usual; it follows her head during idle glances and tilts. In the small floating window it is cropped by her circle; full screen it sits above it. The Snowy night picture (`assets/christmas/night.webp`) is an original illustration generated with gpt-image for Nodie, with no people, characters or text. It is darkened behind her and towards the bottom, so her face, the controls and captions stay easy to read.
 
 Snow falls only while Nodie fills the screen: it stops while she is off screen (her window hidden or minimised), in Sofa's screen-in-screen corner, and in a hidden browser tab. When the system asks for reduced motion the flakes stay still instead of falling. The flakes are drawn by a worker on one small canvas, 30 times a second, so the page's main thread (which also plays her voice and lip sync) does no work for them, and the GPU's share is one small texture; see [Performance](docs/PERFORMANCE_REVIEW.adoc#snow).
 
 | Standard | Christmas: Snowy night |
 |---|---|
-| ![Nodie full screen in her usual look](docs/images/theme-standard.png) | ![Nodie in a Santa hat in front of a moonlit snowy landscape with a lit cottage, with snow falling](docs/images/christmas-night.png) |
+| ![Nodie full screen in her usual look](docs/images/theme-standard.jpg) | ![Nodie in a Santa hat in front of a moonlit snowy landscape with a lit cottage, with snow falling](docs/images/christmas-night.jpg) |
 
 | Christmas: Falling snow | Christmas: Snowy evening by the tree |
 |---|---|
