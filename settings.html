@@ -266,6 +266,27 @@
             <input type="checkbox" id="mediaAnnouncementsEnabled">
         </div>
         <p id="media-announcements-status" role="status"></p>
+        <div class="setting-row">
+            <div class="setting-label">
+                <h3><label for="youtubeAnnouncementsEnabled">New YouTube videos</label></h3>
+                <p>Say when a channel below posts a new video. Nodie checks each channel about every half hour.</p>
+            </div>
+            <input type="checkbox" id="youtubeAnnouncementsEnabled">
+        </div>
+        <div class="setting-row">
+            <div class="setting-label">
+                <h3><label for="youtubeSkipShorts">Skip Shorts</label></h3>
+                <p>Don't mention YouTube Shorts.</p>
+            </div>
+            <input type="checkbox" id="youtubeSkipShorts">
+        </div>
+        <h3>YouTube channels</h3>
+        <ul id="youtube-channels" class="youtube-channels"></ul>
+        <div class="memory-search">
+            <label for="youtube-add-input">Add a channel</label>
+            <div class="memory-search-row"><input type="text" id="youtube-add-input" maxlength="200" placeholder="Channel link or channel ID (UC…)"><button id="youtube-add">Add</button></div>
+        </div>
+        <p id="youtube-status" role="status"></p>
     </div>
 
     <div class="section" id="sec-connection" data-tv-name="Connection" data-tv-group="advanced" data-tv-hide>
