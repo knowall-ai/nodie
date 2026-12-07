@@ -39,6 +39,7 @@ services:
       - ${NODIE_UNMUTE_DIR:?}/scene_context.py:/app/unmute/scene_context.py:ro
       - ${NODIE_UNMUTE_DIR:?}/curiosity_context.py:/app/unmute/curiosity_context.py:ro
       - ${NODIE_UNMUTE_DIR:?}/interruption_context.py:/app/unmute/interruption_context.py:ro
+      - ${NODIE_UNMUTE_DIR:?}/opener_context.py:/app/unmute/opener_context.py:ro
       - ${NODIE_UNMUTE_DIR:?}/audio_gate.py:/app/unmute/audio_gate.py:ro
       - ${NODIE_UNMUTE_DIR:?}/thinking.py:/app/unmute/thinking.py:ro
       - ${NODIE_UNMUTE_DIR:?}/ollama_warmup.py:/app/unmute/ollama_warmup.py:ro
