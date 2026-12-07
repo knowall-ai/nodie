@@ -353,6 +353,53 @@ test('only tests load kit/testing.cjs, and without it forwarded fakes are droppe
     assert.deepEqual(JSON.parse(out), { keys: 0, called: false, code: 'remote-host' });
 });
 
+test('fileRateStore: a stale lock is taken over by exactly one bridge, and an immovable one refuses in time', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nodie-rate-stale-'));
+    const { execFile } = require('node:child_process');
+    const kitPath = require.resolve('../../unmute-service/kit/index.cjs');
+    const take = (file, max) => `const s = require(${JSON.stringify(kitPath)}).fileRateStore(${JSON.stringify(file)}); const t = Date.now(); const ok = s.take('pay', { max: ${max}, perMs: 60000 }); process.stdout.write(JSON.stringify({ ok, ms: Date.now() - t }));`;
+    const stale = file => { fs.writeFileSync(file + '.lock', 'crashed-bridge'); const old = (Date.now() - 60000) / 1000; fs.utimesSync(file + '.lock', old, old); };
+    try {
+        // Many bridges find the same stale lock at once: with a limit of one, exactly one passes.
+        for (let round = 0; round < 3; round++) {
+            const file = path.join(dir, `race-${round}.json`);
+            stale(file);
+            const go = Date.now() + 400;
+            const script = `const go = ${go}; while (Date.now() < go) {} ${take(file, 1)}`;
+            const runs = await Promise.all(Array.from({ length: 16 }, () => new Promise(resolve => execFile(process.execPath, ['-e', script], (error, out) => resolve(JSON.parse(out || '{}'))))));
+            assert.equal(runs.filter(run => run.ok).length, 1, `round ${round}: ${JSON.stringify(runs.map(run => run.ok))}`);
+            assert.ok(!fs.existsSync(file + '.lock'), 'released');
+            assert.deepEqual(fs.readdirSync(dir).filter(name => name.startsWith(`race-${round}.json.lock.`)), [], 'no moved locks left behind');
+        }
+        // The race a timing test rarely hits: B read the stale lock, A took it over and now holds a
+        // fresh lock, then B acts on what it read. B must not remove A's lock.
+        const { takeOverStale } = require('../../unmute-service/kit/file-lock.cjs');
+        const file = path.join(dir, 'interleave.json');
+        fs.writeFileSync(file + '.lock', 'holder-a-token');
+        assert.equal(takeOverStale(file + '.lock', 'crashed-bridge'), true, 'B goes round again');
+        assert.equal(fs.readFileSync(file + '.lock', 'utf8'), 'holder-a-token', "A's fresh lock is put back, not removed");
+        assert.deepEqual(fs.readdirSync(dir).filter(name => name.startsWith('interleave.json.lock.')), []);
+        // The same token but a fresh file (A reused nothing, but check age too) is also kept.
+        fs.writeFileSync(file + '.lock', 'crashed-bridge');
+        takeOverStale(file + '.lock', 'crashed-bridge');
+        assert.ok(fs.existsSync(file + '.lock'), 'a lock that is not old is never taken over');
+        fs.unlinkSync(file + '.lock');
+        // A stale lock that cannot be removed (a read-only folder): refused within the wait limit, never a spin.
+        if (process.getuid?.() !== 0 && process.platform !== 'win32') {
+            const locked = path.join(dir, 'locked');
+            fs.mkdirSync(locked);
+            const file = path.join(locked, 'rate.json');
+            stale(file);
+            fs.chmodSync(locked, 0o555);
+            try {
+                const run = await new Promise(resolve => execFile(process.execPath, ['-e', take(file, 9)], { timeout: 5000 }, (error, out) => resolve(error ? { error: error.killed ? 'hung' : error.code } : JSON.parse(out))));
+                assert.equal(run.ok, false, JSON.stringify(run));
+                assert.ok(run.ms < 1000, `refused in ${run.ms} ms`);
+            } finally { fs.chmodSync(locked, 0o755); }
+        }
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('the poller backs off after failures and reports codes only', async () => {
     let fail = true, results = [];
     const timers = { setTimeout: (fn, ms) => ({ fn, ms }), clearTimeout: () => {} };

@@ -79,31 +79,20 @@ function memoryRateStore() {
 }
 /**
  * Call times per tool in a small private file (a bridge is a new process for every call). The
- * read → check → write is done under an exclusive lock file (O_EXCL), so two bridges started at
- * the same moment cannot both pass; the new state is written to a temporary file and renamed into
- * place. A lock older than LOCK_STALE_MS (a crashed bridge) is taken over. Fails closed: an
- * unreadable or unwritable file, or a lock not won within LOCK_WAIT_MS, refuses the call.
+ * read → check → write is done under an exclusive lock file (O_EXCL) holding a random token, so
+ * two bridges started at the same moment cannot both pass; the new state is written to a
+ * temporary file and renamed into place.
+ * A lock older than LOCK_STALE_MS (a crashed bridge) is taken over atomically: it is renamed to a
+ * unique name (only one rename can win) and removed only if it is still the stale lock that was
+ * read (same token, still old); a fresh lock moved by mistake is put back. A holder writes only
+ * while the lock still holds its token, and removes only its own lock.
+ * Fails closed and never spins: the wait limit is checked on every pass, and a lock that cannot be
+ * created, read or taken over (a read-only folder, another user's file) refuses the call.
  */
-const LOCK_WAIT_MS = 300, LOCK_STALE_MS = 5000;
-const pause = ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-function withFileLock(file, action) {
-    const lock = `${file}.lock`, until = Date.now() + LOCK_WAIT_MS;
-    let fd = null;
-    while (fd === null) {
-        try { fd = fs.openSync(lock, 'wx', 0o600); }
-        catch (error) {
-            if (error.code !== 'EEXIST') return false;
-            try { if (Date.now() - fs.statSync(lock).mtimeMs > LOCK_STALE_MS) { fs.unlinkSync(lock); continue; } } catch { continue; }
-            if (Date.now() >= until) return false;
-            pause(5);
-        }
-    }
-    try { return action(); }
-    finally { try { fs.closeSync(fd); } catch { /* closed */ } try { fs.unlinkSync(lock); } catch { /* gone */ } }
-}
+const { withFileLock } = require('./file-lock.cjs');
 function fileRateStore(file) {
     return { take(name, { max, perMs }, now = Date.now()) {
-        return withFileLock(file, () => {
+        return withFileLock(file, stillMine => {
             let data = {};
             try { data = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (error) { if (error.code !== 'ENOENT') return false; }
             if (!data || typeof data !== 'object' || Array.isArray(data)) return false;
@@ -111,7 +100,12 @@ function fileRateStore(file) {
             if (recent.length >= max) return false;
             data[name] = [...recent, now];
             const temp = `${file}.${process.pid}.tmp`;
-            try { fs.writeFileSync(temp, JSON.stringify(data), { mode: 0o600 }); fs.renameSync(temp, file); }
+            try {
+                fs.writeFileSync(temp, JSON.stringify(data), { mode: 0o600 });
+                // Write only while the lock is still ours (a takeover never replaces a fresh lock, but check).
+                if (!stillMine()) { fs.unlinkSync(temp); return false; }
+                fs.renameSync(temp, file);
+            }
             catch { try { fs.unlinkSync(temp); } catch { /* none */ } return false; }
             return true;
         }) === true;
