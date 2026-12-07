@@ -68,6 +68,9 @@ sys.modules['unmute.journal_context']=journal_module
 node_spec=importlib.util.spec_from_file_location('unmute.node_context',root.parent/'node_context.py')
 node_module=importlib.util.module_from_spec(node_spec);node_spec.loader.exec_module(node_module)
 sys.modules['unmute.node_context']=node_module
+docker_spec=importlib.util.spec_from_file_location('unmute.docker_context',root.parent/'docker_context.py')
+docker_module=importlib.util.module_from_spec(docker_spec);docker_spec.loader.exec_module(docker_module)
+sys.modules['unmute.docker_context']=docker_module
 image=base64.b64encode(b'\xff\xd8a\xff\xd9').decode()
 for scene in [{'status':'camera-off'},{'status':'snapshot','imageJpeg':image,'capturedAt':datetime.now(timezone.utc).isoformat()}]:
  fake=types.SimpleNamespace(chatbot=types.SimpleNamespace(preprocessed_messages=lambda:history,chat_history=history),_scene_data=scene,mcp_manager=None,_nodie_interruption=InterruptionContext())
