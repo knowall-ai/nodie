@@ -187,7 +187,17 @@ function start() {
     handle('now-playing', () => require('./lib/now-playing').readNowPlaying());
     // Voice service for Sofa Launcher's mic button and keyboard dictation (docs/SOFA-VOICE.adoc).
     // Up from launch, even with no window; Nod.ie speaks replies herself from this process.
+    /**
+     * The TV launcher says whether Nod.ie is on screen (a --presence launch, or the voice socket's
+     * presence message): never shows, focuses or starts a window. Repeats are no-ops.
+     */
+    function applyPresence(presence) {
+        if (!presenceGate.set(presence)) return;
+        logger.write('info', `presence.${presence}`);
+        if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('presence', presence);
+    }
     const voiceService = new (require('./lib/voice-service').VoiceService)({
+        presence: { get: () => presenceGate.value, set: applyPresence },
         voice, sofaScreen, logger, debug,
         // Busy while a local voice turn runs, or while she is here with her window on screen and its mic live.
         // Away, hidden or minimised is never a conversation, even if her mic was left on.
@@ -451,13 +461,7 @@ function start() {
         let presence = null;
         try { presence = parsePresence(commandLine, additionalData); }
         catch { logger.write('warn', 'presence.dropped', { code: 'invalid' }); return; }
-        if (presence) {
-            // The TV launcher says whether Nod.ie is on screen: no show/focus, unlike a bare second launch.
-            presenceGate.set(presence);
-            logger.write('info', `presence.${presence}`);
-            if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('presence', presence);
-            return;
-        }
+        if (presence) { applyPresence(presence); return; }
         try {
             const command = parseSay(commandLine, additionalData);
             if (command) { announcements.offer(command.say); return; }

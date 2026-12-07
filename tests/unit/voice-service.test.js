@@ -571,7 +571,7 @@ test('second launches: presence-only (with or without --background) never shows 
     const sent = [], created = [];
     const mainWindow = { isDestroyed: () => false, shown: 0, show() { this.shown++; }, isMinimized: () => false, focus() {}, webContents: { send: (...args) => sent.push(args) } };
     const context = { app, parsePresence, parseSay, presenceGate, mainWindow, launchMode: 'tv', keepAwake: () => {}, launchFlags, logger: { write() {} }, announcements: { offer() {} }, Notification: { isSupported: () => false }, console, createMainWindow: () => created.push(1) };
-    vm.runInNewContext(show + handler, context);
+    vm.runInNewContext(show + source.slice(source.indexOf('    /**\n     * The TV launcher says whether Nod.ie is on screen'), source.indexOf("    const voiceService = new")) + handler, context);
     app.emit('second-instance', {}, ['nodie', '--presence=here'], '.', { presence: 'here' });
     app.emit('second-instance', {}, ['nodie', '--tv', '--background', '--presence=away'], '.', { presence: 'away' });
     app.emit('second-instance', {}, ['nodie', '--tv', '--background'], '.', {});
@@ -643,4 +643,66 @@ test('a player that fails partway is reported, not replayed from the start on th
     };
     await assert.rejects(audioOut.playWav(new Uint8Array(100), { spawnImpl }), /partway/);
     assert.deepEqual(tried, ['pw-play']);
+});
+
+// ---- Presence over the voice socket ----------------------------------------------------------------
+/** The real applyPresence from main.js, with a window that must never be shown or focused. */
+function mainPresence() {
+    const vm = require('node:vm');
+    const { PresenceGate } = require('../../lib/presence');
+    const source = fs.readFileSync('main.js', 'utf8');
+    const apply = source.slice(source.indexOf('    /**\n     * The TV launcher says whether Nod.ie is on screen'), source.indexOf('    const voiceService = new'));
+    const sent = [], logs = [];
+    const mainWindow = { isDestroyed: () => false, webContents: { send: (...args) => sent.push(args) }, show: () => assert.fail('presence showed the window'), focus: () => assert.fail('presence focused the window') };
+    const context = { presenceGate: new PresenceGate(), mainWindow, logger: { write: (...args) => logs.push(args) } };
+    vm.runInNewContext(apply + '\nthis.applyPresence = applyPresence;', context);
+    return { gate: context.presenceGate, sent, logs, presence: { get: () => context.presenceGate.value, set: context.applyPresence } };
+}
+
+test('presence over voice.sock: applied like a --presence launch, renderer told, no window; repeats are no-ops; pong reports it', async () => {
+    const m = mainPresence();
+    const s = await service({ service: { presence: m.presence } });
+    try {
+        const away = await client(s.file, [jsonFrame({ v: 1, type: 'presence', value: 'away' })]);
+        assert.deepEqual(away.messages, [{ type: 'ok', presence: 'away' }], 'one reply frame, no status frames');
+        assert.equal(m.gate.value, 'away');
+        assert.deepEqual(m.sent, [['presence', 'away']]);
+        // Sofa re-asserts every 30 s: nothing is re-sent or re-logged.
+        assert.deepEqual((await client(s.file, [jsonFrame({ v: 1, type: 'presence', value: 'away' })])).final, { type: 'ok', presence: 'away' });
+        assert.deepEqual(m.sent, [['presence', 'away']]);
+        assert.equal(m.logs.filter(l => l[1] === 'presence.away').length, 1);
+        assert.deepEqual((await client(s.file, [header('ping')])).final, { type: 'pong', v: 1, busy: false, presence: 'away' });
+        assert.deepEqual((await client(s.file, [jsonFrame({ v: 1, type: 'presence', value: 'here' })])).final, { type: 'ok', presence: 'here' });
+        assert.deepEqual(m.sent, [['presence', 'away'], ['presence', 'here']]);
+    } finally { await s.svc.close(); }
+});
+
+test('presence over voice.sock: invalid values and extra fields are refused; without a presence handler it is unavailable', async () => {
+    const m = mainPresence();
+    const s = await service({ service: { presence: m.presence } });
+    try {
+        for (const bad of [{ v: 1, type: 'presence', value: 'gone' }, { v: 1, type: 'presence' }, { v: 1, type: 'presence', value: 'away', rate: 16000 }, { v: 2, type: 'presence', value: 'away' }])
+            assert.equal((await client(s.file, [jsonFrame(bad)])).final.code, 'invalid', JSON.stringify(bad));
+        assert.equal((await client(s.file, [header('ask', { value: 'away' })])).final.code, 'invalid', 'value only belongs to presence');
+        assert.equal(m.gate.value, 'here'); assert.deepEqual(m.sent, []);
+    } finally { await s.svc.close(); }
+    const bare = await service();
+    try { assert.equal((await client(bare.file, [jsonFrame({ v: 1, type: 'presence', value: 'away' })])).final.code, 'unavailable'); }
+    finally { await bare.svc.close(); }
+});
+
+test('presence over voice.sock is allowed while an ask is in progress and does not disturb it', async () => {
+    const m = mainPresence();
+    const s = await service({ service: { presence: m.presence } });
+    try {
+        const asking = client(s.file, [header('ask'), ...audio(0.3), ...audio(0.3), END], { pause: 60 });
+        await new Promise(r => setTimeout(r, 40));
+        assert.ok(s.svc.active, 'an ask is in progress');
+        assert.deepEqual((await client(s.file, [jsonFrame({ v: 1, type: 'presence', value: 'away' })])).final, { type: 'ok', presence: 'away' });
+        assert.ok(s.svc.active, 'the ask is still the active request');
+        const result = await asking;
+        assert.equal(result.final.type, 'result');
+        assert.equal(result.final.reply, 'Sunny and mild tomorrow.');
+        assert.equal(m.gate.value, 'away');
+    } finally { await s.svc.close(); }
 });
