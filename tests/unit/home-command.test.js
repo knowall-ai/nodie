@@ -238,6 +238,16 @@ test('a woken turn: a misheard wake phrase in front of a whole command is droppe
     }
 });
 
+test('a woken lead: a lone "no" is never dropped; the lead stops at its first full stop; an unknown lead never gets the TV\'s room', () => {
+    assert.equal(parseHomeCommand('Hey no, turn off the lights in the lounge', { woken: true }), null);
+    assert.equal(parseHomeCommand('Hey nope, lights off in the lounge', { woken: true }), null);
+    assert.deepEqual(parseHomeCommand('Hey no dear, turn off the lights in the lounge', { woken: true })?.args, { action: 'turn_off', target: 'lights', area: 'lounge', all: true }, 'a heard form of her name');
+    assert.equal(parseHomeCommand('Hey Nodie. Bedroom. Lights off', { woken: true, defaultArea: 'Lounge' }), null, 'never the Lounge for "Bedroom"');
+    assert.deepEqual(parseHomeCommand('Hey Nod.ie, lights off', { woken: true, defaultArea: 'Lounge' })?.args, { action: 'turn_off', target: 'lights', area: 'Lounge', all: true }, 'her name spelt with a dot');
+    assert.equal(parseHomeCommand('Hey kitchen, lights off', { woken: true, defaultArea: 'Lounge' }), null, 'the dropped word may have been the room');
+    assert.deepEqual(parseHomeCommand('Hey Nodie, lights off', { woken: true, defaultArea: 'Lounge' })?.args, { action: 'turn_off', target: 'lights', area: 'Lounge', all: true });
+});
+
 test('local voice: a woken "Hey, no dear, turn off the lights in the lounge." takes the fast path', async () => {
     const skill = fakeSkill({ status: 'confirmed' });
     const v = localVoice({ homeAssistant: skill });
