@@ -224,9 +224,12 @@ test('a woken turn: a misheard wake phrase in front of a whole command is droppe
     }
     assert.equal(parseHomeCommand('Hey, no dear, turn off the lights in the lounge.'), null, 'not woken: the lead is not dropped');
     // A misheard multi-word lead before a bare command: none of it becomes part of the device's name.
-    assert.deepEqual(parseHomeCommand('Hey no dear lights off', { woken: true, defaultArea: 'Lounge' })?.args, { action: 'turn_off', target: 'lights', area: 'Lounge', all: true });
+    // Unmarked and unknown: accepted only when dropping one or two words agrees; otherwise the model decides.
+    assert.equal(parseHomeCommand('Hey no dear lights off', { woken: true, defaultArea: 'Lounge' }), null, '"dear lights" or the lights?');
+    const lounge = parseHomeCommand('Hey nobody lounge lights off', { woken: true, defaultArea: 'Bedroom' })?.args;
+    assert.ok(!lounge || (lounge.area !== 'Bedroom' && /lounge/.test(lounge.target)), `never trade the lounge for the default room: ${JSON.stringify(lounge)}`);
+    assert.deepEqual(parseHomeCommand('Hey the kitchen lights off', { woken: true })?.args, { action: 'turn_off', target: 'kitchen lights', all: true }, 'an article is never a wake phrase');
     assert.deepEqual(parseHomeCommand('Hey naughty lights on', { woken: true, defaultArea: 'Lounge' })?.args, { action: 'turn_on', target: 'lights', area: 'Lounge', all: true });
-    assert.deepEqual(parseHomeCommand('Hey no dear lounge lights off', { woken: true })?.args, { action: 'turn_off', target: 'lounge lights', all: true });
     assert.deepEqual(parseHomeCommand('Hey naughty lounge lights on', { woken: true })?.args, { action: 'turn_on', target: 'lounge lights', all: true });
     assert.deepEqual(parseHomeCommand('Hey Nodie lights off in the lounge', { woken: true })?.args, { action: 'turn_off', target: 'lights', area: 'lounge', all: true });
     for (const text of ["Hey, no dear, don't turn off the lights", 'Hey, no dear, do not turn off the lights', 'Hey nobody, never switch off the lamp', 'Hey why are the lights off', 'Hey Nadia what time is it', 'Hey, no dear, the lights were off in the lounge', 'Hey Nodie, who switched the lights off', 'Hey Nodie who turned the lights on in the lounge', 'Hey, I left the lights on', 'Hey Nadia, why are the lights off in the lounge', 'Hey, can you tell me if the lights are on']) {
