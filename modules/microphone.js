@@ -107,7 +107,7 @@
         const recommended = named.find(isEchoCancel);
         if (recommended && !isEchoCancel(plan.device)) lines.push(`${recommended.label} is recommended: it stops Nodie hearing herself.`);
         // Only once names are known can "no echo-cancelled microphone" be told.
-        if (!recommended && list.some(device => device.label)) lines.push(sofa ? 'For an echo-cancelled microphone, turn on echo cancellation in Sofa.' : 'No echo-cancelled microphone: Nodie may hear herself through loudspeakers.');
+        if (!recommended && list.some(device => device.label)) lines.push(sofa ? 'Set up echo cancellation (see Sofa → Settings → Microphone).' : 'No echo-cancelled microphone: Nodie may hear herself through loudspeakers.');
         if (list.length && !list.some(device => device.label)) lines.push("Microphone names appear once Nodie has been allowed to use the microphone.");
         if (!list.length) lines.push('No microphone found.');
         return { options, value: choice, status: lines.join(' '), missing: plan.missing };

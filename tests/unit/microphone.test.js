@@ -139,7 +139,7 @@ for (const [mode, node, sofa] of [['standalone', OURS, false], ['under Sofa', SO
         assert.deepEqual(mic.constraints(CONVERSATION, list, 'usb1').audio, { ...CONVERSATION, deviceId: { exact: 'usb1' } });
         assert.match(mic.describe(list, 'usb1', { sofa }).status, /is recommended: it stops Nodie hearing herself/);
     });
-    test(`${mode}: when the echo-cancel node goes (PipeWire restart, Sofa switched off) Nodie falls back quietly`, async () => {
+    test(`${mode}: when the echo-cancel node goes (PipeWire restart, its drop-in removed) Nodie falls back quietly`, async () => {
         const gone = [input('default', 'Default - USB Audio Microphone'), USB];
         for (const choice of ['', node.deviceId]) {
             const plan = mic.constraints(CONVERSATION, gone, choice);
@@ -150,7 +150,7 @@ for (const [mode, node, sofa] of [['standalone', OURS, false], ['under Sofa', SO
             assert.deepEqual(asked, [{ audio: CONVERSATION, video: false }]);
         }
         const status = mic.describe(gone, '', { sofa }).status;
-        assert.match(status, sofa ? /turn on echo cancellation in Sofa/ : /No echo-cancelled microphone/);
+        assert.match(status, sofa ? /^In use: USB Audio Microphone \(the system default\)\. Set up echo cancellation \(see Sofa → Settings → Microphone\)\.$/ : /No echo-cancelled microphone/);
         assert.ok(!/Sofa/.test(mic.describe(gone, '').status), 'standalone never mentions Sofa');
     });
 }
