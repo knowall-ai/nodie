@@ -1420,6 +1420,88 @@ test('wake: on "Hey Nodie" the same connection becomes an addressed ask; the wak
     } finally { await s.svc.close(); }
 });
 
+test('wake: "hey noddy open youtube" in one breath, reported late with the command folded into the wake phrase, still runs the command', async () => {
+    // 1 s quiet, "hey noddy" 1.0-1.6 s, "open youtube" 1.6-2.6 s, then quiet. The detector reports only after the
+    // utterance (at 3.4 s) and its span runs to the end of the command (1.0-2.6 s), so the endpointer hears no
+    // speech after it. Before this fix that was a no-speech error ~3 s after the wake.
+    const wake = fakeWake({ wakeAt: { start: 16000, end: 41600, after: 54400 } });
+    const s = await service({ service: { wake }, fakes: { transcript: 'Hey noddy open YouTube', sofa: (text, options) => options.addressed ? { handled: true, action: 'open', status: 'done', say: 'Opening YouTube.' } : { handled: false } } });
+    try {
+        const c = armedClient(s.file, audioFrames(Buffer.concat([tone(1, 0), tone(0.6), tone(1.0), tone(0.8, 0)])));
+        await c.until(m => m.some(x => x.state === 'wake'));
+        // 5 s of quiet after the wake: still listening (the old window was 4 s).
+        for (const f of audioFrames(tone(5, 0))) c.send(f);
+        await new Promise(r => setTimeout(r, 100));
+        assert.ok(!c.messages.some(m => m.type === 'result' || m.type === 'error'), 'still listening after 5 s');
+        for (const f of audioFrames(tone(1.5, 0))) c.send(f);
+        await c.closed;
+        const results = c.messages.filter(m => m.type === 'result');
+        assert.ok(!c.messages.some(m => m.type === 'error'), JSON.stringify(c.messages.at(-1)));
+        assert.deepEqual(results, [{ type: 'result', transcript: 'Hey noddy open YouTube', reply: 'Opening YouTube.', action: { kind: 'sofa', action: 'open', status: 'done' }, spoken: true, source: 'wake' }]);
+        // Only the audio held at the wake was transcribed (0.3 s pre-roll to 3.4 s), not the 6.5 s of quiet after it.
+        const seconds = (s.calls.transcribe.at(-1).wav.length - 44) / 32000;
+        assert.ok(seconds >= 2.6 && seconds <= 3.4, `audio ${seconds} s`);
+        assert.ok(s.calls.logs.some(l => l.event === 'wake-word.no-command'));
+    } finally { await s.svc.close(); }
+});
+
+test('wake: the command is taken from the wake phrase end onwards, from an 8 s in-memory buffer, even when the report is 5 s late', async () => {
+    // "Hey Nodie" 1.0-1.6 s and the command 1.6-2.6 s; the detector reports at 6.6 s. A 3 s buffer would have lost it.
+    const wake = fakeWake({ wakeAt: { start: 16000, end: 25600, after: 105600 } });
+    const s = await service({ service: { wake }, fakes: { transcript: 'Hey Nodie, open YouTube', sofa: (text, options) => options.addressed ? { handled: true, action: 'open', status: 'done', say: 'Opening YouTube.' } : { handled: false } } });
+    try {
+        const c = armedClient(s.file, audioFrames(Buffer.concat([tone(1, 0), tone(0.6), tone(1.0), tone(4.0, 0)])));
+        await c.closed;
+        const states = c.messages.filter(m => m.type === 'status').map(m => m.state);
+        // The command was in the held audio after the phrase end, so the endpointer heard it and its quiet.
+        assert.ok(states.includes('endpoint'), states.join(','));
+        assert.equal(c.messages.at(-1).reply, 'Opening YouTube.');
+        assert.ok(!s.calls.logs.some(l => l.event === 'wake-word.no-command'));
+        const seconds = (s.calls.transcribe.at(-1).wav.length - 44) / 32000;
+        assert.ok(seconds >= 0.3 + 0.6 + 1.0, `audio ${seconds} s`);
+        assert.equal(s.svc.timeouts.wakeRingMs, 8000);
+    } finally { await s.svc.close(); }
+});
+
+test('wake: the wake phrase counts at most wakeSpanMaxMs; a longer reported span leaves the rest to the endpointer', async () => {
+    // Reported span 1.0-4.0 s (3 s): capped at 2 s, so the command at 3.0-4.0 s is heard by the endpointer.
+    const wake = fakeWake({ wakeAt: { start: 16000, end: 64000, after: 64000 } });
+    const s = await service({ service: { wake }, fakes: { transcript: 'Hey Nodie, open YouTube', sofa: { handled: true, action: 'open', status: 'done', say: 'Opening YouTube.' } } });
+    try {
+        const c = armedClient(s.file, audioFrames(Buffer.concat([tone(1, 0), tone(0.6), tone(1.4, 0), tone(1.0), tone(1.5, 0)])));
+        await c.closed;
+        assert.ok(c.messages.some(m => m.state === 'endpoint'));
+        assert.equal(c.messages.at(-1).reply, 'Opening YouTube.');
+        assert.ok(!s.calls.logs.some(l => l.event === 'wake-word.no-command'));
+    } finally { await s.svc.close(); }
+});
+
+test('wake: "Hey Nodie" and nothing else gets a quiet "Yes?" prompt after 6 s, never a no-speech error', async () => {
+    for (const transcript of ['Hey Nodie.', 'Hey naughty?', '']) {
+        const wake = fakeWake({ wakeAt: { start: 16000, end: 25600, after: 32000 } });
+        const s = await service({ service: { wake }, fakes: { transcript } });
+        try {
+            const c = armedClient(s.file, audioFrames(Buffer.concat([tone(1, 0), tone(0.6), tone(0.4, 0)])));
+            await c.until(m => m.some(x => x.state === 'wake'));
+            for (const f of audioFrames(tone(6.5, 0))) c.send(f);
+            await c.closed;
+            assert.ok(!c.messages.some(m => m.type === 'error'), JSON.stringify(c.messages.at(-1)));
+            assert.deepEqual(c.messages.at(-1), { type: 'result', transcript: '', reply: 'Yes?', spoken: false, quiet: true, prompt: true, source: 'wake' });
+            assert.equal(s.calls.speak.length, 0); assert.equal(s.calls.converse.length, 0); assert.equal(s.calls.sofa.length, 0);
+            // Only the held audio (pre-roll, phrase, the 0.4 s after) went to speech-to-text, never the 6 s of quiet.
+            assert.ok(s.calls.transcribe.at(-1).wav.length - 44 <= 1.4 * 32000);
+            // Logs hold codes only.
+            assert.ok(s.calls.logs.every(l => !('transcript' in l) && !('text' in l)));
+        } finally { await s.svc.close(); }
+    }
+});
+
+test('wakeOnly: only the wake phrase (or nothing) counts as no command', () => {
+    const { wakeOnly } = require('../../lib/voice-service');
+    for (const t of ['', 'Hey Nodie.', 'Nodie?', 'hey noddy', 'Hey naughty', 'Okay, node e', 'Hey.']) assert.ok(wakeOnly(t), t);
+    for (const t of ['Hey Nodie, open YouTube', 'open YouTube', 'Hey nobody', 'pause']) assert.ok(!wakeOnly(t), t);
+});
+
 test('wake: a wake while another request is running is ignored and it stays armed', async () => {
     const wake = fakeWake({ wakeAt: { start: 0, end: 8000, after: 16000 } });
     const s = await service({ service: { wake, isBusy: () => 'busy' } });
