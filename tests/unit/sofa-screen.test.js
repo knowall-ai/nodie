@@ -1396,6 +1396,10 @@ test('camera picture-in-picture end to end: ids only, short replies, moving, clo
         pip = { base: 'netflix', inset: 'cot', focused: 'base' };
         assert.equal((await screen.voiceCommand('Nodie, move it to the top left')).say, 'Cot camera on.');
         assert.deepEqual(commands().at(-1), { v: 1, cmd: 'pip', inset: 'cot', base: 'netflix', corner: 'top-left' });
+        // A named camera never re-sends a cached base: the user may have changed apps in Sofa since.
+        await screen.list();
+        assert.equal((await screen.voiceCommand('Nodie, put the cot camera in the bottom left corner')).say, 'Cot camera on.');
+        assert.deepEqual(commands().at(-1), { v: 1, cmd: 'pip', inset: 'cot', corner: 'bottom-left' });
         // Changed in Sofa itself within the 10 s cache: "move it" reads the live state, not the cached one.
         await screen.list();
         pip = { base: 'netflix', inset: 'garden', focused: 'base' };
