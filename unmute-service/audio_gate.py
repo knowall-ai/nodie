@@ -287,9 +287,39 @@ def media_playing(relayed, now=None, summary=None):
         return False
 
 
-def turn_context(messages, media, how=None):
-    """One line on the current turn for the model: whether the TV is playing and how the speech
-    reached her ('name', 'push-to-talk' or None). No transcript text."""
+# Her page's local clock line (now-playing-relay.js localTime, sent as session.update nodie_local_time when
+# speech starts): "Monday 17:13 (evening)". Used for the time only while at most LOCAL_TIME_MAX_AGE_SEC old.
+LOCAL_TIME = re.compile(r'^([A-Z][a-z]{2,8}) ([0-2][0-9]):([0-5][0-9]) \((?:morning|afternoon|evening|night)\)$')
+LOCAL_TIME_MAX_AGE_SEC = 600.0
+_WEEKDAYS = ('Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday')
+
+
+def clock_line(local_time, clock=time.monotonic):
+    """The exact local time to the minute from her page's clock line (value, monotonic time received),
+    moved on by the whole minutes since it arrived, with an instruction to say it exactly; '' if missing,
+    malformed or stale. Unmute's constant instructions carry no clock, so without this she would guess."""
+    try:
+        value, received = local_time
+        match = LOCAL_TIME.match(value) if isinstance(value, str) else None
+        age = clock() - received
+        if not match or match.group(1) not in _WEEKDAYS or not 0 <= age <= LOCAL_TIME_MAX_AGE_SEC:
+            return ''
+        hour, minute = int(match.group(2)), int(match.group(3))
+        if hour > 23:
+            return ''
+        total = hour * 60 + minute + int(age // 60)
+        day = _WEEKDAYS[(_WEEKDAYS.index(match.group(1)) + total // 1440) % 7]
+        hour, minute = divmod(total % 1440, 60)
+        spoken = f"{hour % 12 or 12}:{minute:02d} {'am' if hour < 12 else 'pm'}"
+        return (f' The current local time is {hour:02d}:{minute:02d} ({spoken}) on {day}. When asked the time, say exactly'
+                f' this time to the minute, e.g. "It\'s {spoken}."; never round it, never say "about", and never give a different time.')
+    except (TypeError, ValueError):
+        return ''
+
+
+def turn_context(messages, media, how=None, local_time=None, clock=time.monotonic):
+    """One line on the current turn for the model: whether the TV is playing, how the speech
+    reached her ('name', 'push-to-talk' or None) and the local time (clock_line). No transcript text."""
     if not messages or messages[0].get('role') != 'system' or not isinstance(messages[0].get('content'), str):
         return messages
     line = ('\nRight now something is playing on the TV, so overheard speech is likely TV dialogue.' if media
@@ -297,13 +327,15 @@ def turn_context(messages, media, how=None):
     if how == 'name':
         line += ' The latest speech used your name, so it is for you: answer it.'
     elif how == 'push-to-talk':
-        line += ' The latest speech came from someone pressing to talk to you, so it is for you: answer it.'
+        line += (' The latest speech came from someone pressing to talk to you, so it is for you: answer it, and carry out'
+                 ' a clear request as one addressed directly to you.')
     elif how == 'confirmed':
         line += (' They have just told you the speech is for you: answer it, and do not ask again whether it was'
                  ' meant for you.')
     elif how == 'on-screen':
         line += (' You are on screen and in a conversation with them, so the latest speech is for you even without'
                  ' your name: answer it, and do not ask whether it was meant for you.')
+    line += clock_line(local_time, clock) if local_time else ''
     result = [dict(m) for m in messages]
     result[0]['content'] += line
     return result

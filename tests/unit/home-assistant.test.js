@@ -537,3 +537,78 @@ test('a change whose intent check cannot run (model server outside the home netw
     assert.equal(fake.states.get('light.kitchen_ceiling').state, before, 'nothing was changed');
     assert.ok(logs.some(l => l.level === 'warn' && l.event === 'home-assistant.intent' && l.fields.code === 'intent-insecure-remote'), JSON.stringify(logs));
 });
+
+// ---- Push asks and woken turns are addressed (Sofa's Record key, the wake word); ambient speech is not ----
+function pushVoice(reply = 'The lounge light is on.') {
+    const fake = fakeHomeAssistant(), intents = [], chats = [];
+    const skill = new HomeAssistantSkill({ load: () => ({ url: 'http://127.0.0.1:8123', token: TOKEN, exclude: [] }), fetchImpl: fake.fetchImpl, sleep: async () => {}, intent: async options => { intents.push(options); return true; } });
+    const values = { LOCAL_STT_URL: 'http://stt', LOCAL_TTS_URL: 'http://tts', OLLAMA_URL: 'http://llm', LOCAL_LLM_MODEL: 'test-model' };
+    const voice = new LocalVoice({ config: (k, d) => values[k] || d, homeAssistant: skill, nowPlaying: async () => null, fetchImpl: async (url, options) => {
+        if (!url.includes('/api/chat')) throw new Error('Unexpected request ' + url);
+        const body = JSON.parse(options.body); chats.push(body);
+        if (chats.length === 1) return Response.json({ message: { tool_calls: [{ function: { name: 'control_home_device', arguments: { action: 'turn_on', target: 'lounge ceiling light' } } }] } });
+        return Response.json({ message: { content: reply } });
+    } });
+    const ask = (text, options = {}) => voice.converse(null, { text, persist: false, speak: false, recall: false, history: [], ...options });
+    return { fake, intents, chats, ask };
+}
+
+test('a push ask is addressed: the model is told so, no name rule refuses it, and the intent check gets turn.how push-to-talk', async () => {
+    const t = pushVoice();
+    const result = await t.ask('Turn the lounge lights on.', { pushToTalk: true, controls: false });
+    assert.equal(result.reply, 'The lounge light is on.');
+    const system = t.chats[0].messages[0].content;
+    assert.match(system, /pressing to talk to you, so it is for you: answer it, and carry out a clear request as one addressed directly to you/);
+    assert.match(system, /push-to-talk button aimed at you, so it addresses you directly exactly as your name would: do not ask for your name/);
+    assert.doesNotMatch(system, /If the name is absent/, 'no name requirement on a push turn');
+    assert.equal(t.intents.length, 1);
+    assert.equal(t.intents[0].turn.how, 'push-to-talk');
+    assert.equal(t.intents[0].turn.utterance, 'Turn the lounge lights on.');
+    assert.equal(t.fake.states.get('light.lounge_ceiling').state, 'on');
+});
+
+test('a woken turn is addressed: the wake word is named in the context and the intent check gets turn.how wake', async () => {
+    const t = pushVoice();
+    await t.ask('turn the lounge lights on', { pushToTalk: true, woken: true, controls: false });
+    const system = t.chats[0].messages[0].content;
+    assert.match(system, /came straight after your wake word, so it is for you/);
+    assert.doesNotMatch(system, /If the name is absent/);
+    assert.equal(t.intents[0].turn.how, 'wake');
+});
+
+test('ambient speech is not addressed: no how on the turn, and the name rule still applies', async () => {
+    const t = pushVoice();
+    await t.ask('turn the lounge lights on');
+    const system = t.chats[0].messages[0].content;
+    assert.match(system, /If the name is absent or the intention is uncertain/);
+    assert.doesNotMatch(system, /The latest speech came (?:from someone pressing to talk|straight after your wake word)|so it addresses you directly exactly as your name would/);
+    assert.equal(t.intents.length, 1);
+    assert.equal('how' in t.intents[0].turn, false, 'ambient speech never carries an address');
+    // woken without pushToTalk is not an address on its own.
+    const w = pushVoice();
+    await w.ask('turn the lounge lights on', { woken: true });
+    assert.equal('how' in w.intents[0].turn, false);
+});
+
+test('kit intent check: push-to-talk and wake turns count as address by name; no how, on-screen or a forged value do not', async () => {
+    const kit = require('../../unmute-service/kit/index.cjs');
+    const seen = [];
+    const fetchImpl = async (url, options) => { seen.push(JSON.parse(options.body)); return Response.json({ message: { content: '{"allowed":true}' } }); };
+    const check = how => ha.checkControlIntent({ fetchImpl, url: 'http://llm', model: 'test-model', turn: { utterance: 'turn the lounge lights off', ...(how === undefined ? {} : { how }) }, proposal: { action: 'turn_off', devices: ['Ceiling light'] } });
+    for (const how of [undefined, 'push-to-talk', 'wake', 'on-screen', 'name', 'confirmed', '__proto__', 42]) await check(how);
+    const system = seen.map(body => body.messages[0].content);
+    assert.doesNotMatch(system[0], /Trusted fact from the app/);
+    assert.match(system[1], /Trusted fact from the app, not from the utterance: the user pressed a push-to-talk button to speak to the assistant, so the current utterance directly addresses the assistant by name/);
+    assert.match(system[2], /the user woke the assistant with her wake word/);
+    for (const i of [3, 4, 5, 6, 7]) assert.doesNotMatch(system[i], /Trusted fact from the app/, String(i));
+    // The note is in the system instruction only; the user message (the data) is unchanged and never carries it.
+    assert.doesNotMatch(seen[1].messages[1].content, /how|push-to-talk/);
+    assert.equal(kit.turnAddressed({ how: 'push-to-talk' }), true);
+    assert.equal(kit.turnAddressed({ how: 'wake' }), true);
+    assert.equal(kit.turnAddressed({ how: 'on-screen' }), false);
+    assert.equal(kit.turnAddressed(null), false);
+    // The backend's published turn keeps its how through the per-call _meta.nodieTurn.
+    const at = Date.now() / 1000;
+    const turn = kit.requestTurn({ params: { _meta: { nodieTurn: JSON.stringify({ utterance: 'lights off', at, how: 'push-to-talk' }) } } }, {}, Date.now());
+    assert.equal(turn.how, 'push-to-talk');
+});

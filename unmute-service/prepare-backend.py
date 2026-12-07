@@ -128,7 +128,9 @@ old = '        messages = await asyncio.to_thread(home_assistant_messages, messa
 if handler.count(old) != 1:
     raise SystemExit('Unsupported Unmute turn integration: review upstream source.')
 handler = handler.replace(old, '        _nodie_env = self.__dict__.setdefault("_nodie_turn_env", {})\n'
-    '        messages = await asyncio.to_thread(home_assistant_messages, messages, self.chatbot.chat_history, environ=_nodie_env, windows=getattr(self, "_nodie_windows", None), window=getattr(self, "_nodie_window", None))\n'
+    '        _nodie_gate = getattr(self, "_nodie_gate", None)\n'
+    '        _nodie_address = _nodie_gate.address_kind() if _nodie_gate is not None else None\n'
+    '        messages = await asyncio.to_thread(home_assistant_messages, messages, self.chatbot.chat_history, environ=_nodie_env, windows=getattr(self, "_nodie_windows", None), window=getattr(self, "_nodie_window", None), address=_nodie_address)\n'
     '        if self.mcp_manager is not None:\n            self.mcp_manager._nodie_turn = _nodie_env.get("NODIE_HA_TURN")\n')
 
 # Integration bridge results (Home Assistant, weather, Jellyfin, downloads...) are already bounded and framed as untrusted

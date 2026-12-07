@@ -1437,6 +1437,21 @@ test('wake: on "Hey Nodie" the same connection becomes an addressed ask; the wak
     } finally { await s.svc.close(); }
 });
 
+test('wake: a woken request that reaches the model is addressed (pushToTalk) and marked woken', async () => {
+    const wake = fakeWake({ wakeAt: { start: 16000, end: 25600, after: 32000 } });
+    const s = await service({ service: { wake }, fakes: { transcript: 'Hey Nodie, turn the lounge lights off' } });
+    try {
+        const c = armedClient(s.file, audioFrames(Buffer.concat([tone(1, 0), tone(0.6), tone(0.4)])));
+        await c.until(m => m.some(x => x.state === 'wake'));
+        c.send(audioFrames(Buffer.concat([tone(0.3), tone(1.3, 0)]))[0]); c.send(audioFrames(Buffer.concat([tone(0.3), tone(1.3, 0)]))[1]);
+        await c.closed;
+        const options = s.calls.converse.at(-1).options;
+        assert.match(options.text, /turn the lounge lights off$/);
+        assert.equal(options.pushToTalk, true, 'the wake word addresses her');
+        assert.equal(options.woken, true);
+    } finally { await s.svc.close(); }
+});
+
 test('wake: "hey noddy open youtube" in one breath, reported late with the command folded into the wake phrase, still runs the command', async () => {
     // 1 s quiet, "hey noddy" 1.0-1.6 s, "open youtube" 1.6-2.6 s, then quiet. The detector reports only after the
     // utterance (at 3.4 s) and its span runs to the end of the command (1.0-2.6 s), so the endpointer hears no
