@@ -468,9 +468,10 @@ function start() {
             try { credentials = await voice.memoryCredentials(); } catch { return 'not-configured'; }
             return credentials ? endpointRefusal(credentials.NEO4J_URI) : null;
         },
-        // Partial captions while listening (push and transcribe only), so Sofa's voice bar shows what she hears:
-        // on unless NODIE_VOICE_PARTIALS=0.
+        // Partial captions while listening (Record, wake-word asks and dictation), so Sofa's voice bar shows the words
+        // as they are spoken: on unless NODIE_VOICE_PARTIALS=0, due every NODIE_VOICE_PARTIAL_MS (default 400 ms).
         partials: require('./lib/voice-service').partialsEnabled(env.getConfig('NODIE_VOICE_PARTIALS')),
+        timeouts: { partialMs: require('./lib/voice-service').partialInterval(env.getConfig('NODIE_VOICE_PARTIAL_MS')) },
         voice, sofaScreen, logger, debug,
         // Busy while a local voice turn runs, or while she is here with her window on screen and its mic live.
         // Away, hidden or minimised is never a conversation, even if her mic was left on.
