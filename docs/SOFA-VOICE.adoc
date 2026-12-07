@@ -4,7 +4,8 @@ Nod.ie runs a small voice service so that Sofa Launcher can use her voice from i
 
 * `ask`: Sofa streams the user's speech. Nod.ie transcribes it. A screen command (open, picture-in-picture, close picture-in-picture, home, search YouTube, Netflix or Prime, or watch history: "what was I watching?", "put the second one back on") runs through Sofa's own control socket, as for her other screen commands. Anything else is answered by her local voice pipeline, which can use weather, now playing, server health, Jellyfin and Home Assistant where they are configured. Nod.ie speaks the reply herself. Sofa shows only a listening ring and a caption.
 * `transcribe`: Sofa streams speech and gets the text back for its keyboard. There are no actions and no speech.
-* `ping`: checks that the service is up and whether it is busy.
+* `ping`: checks that the service is up, whether it is busy and Nod.ie's presence.
+* `presence`: tells Nod.ie whether she is on screen (`away` or `here`), without spawning a `--presence` launch.
 
 Sofa does no command matching of its own.
 
@@ -43,7 +44,7 @@ const audio = pcm => frame(0x41, pcm);
 
 One request per connection:
 
-. The client sends a header JSON frame: `{"v":1,"type":"ask"}`, `{"v":1,"type":"transcribe"}` or `{"v":1,"type":"ping"}`. It may add `"format":"s16le","rate":16000,"channels":1`; other values, and any other field, are refused.
+. The client sends a header JSON frame: `{"v":1,"type":"ask"}`, `{"v":1,"type":"transcribe"}`, `{"v":1,"type":"ping"}` or `{"v":1,"type":"presence","value":"away"|"here"}`. `presence` takes only `value`. `ask` and `transcribe` may add `"format":"s16le","rate":16000,"channels":1`; other values, and any other field, are refused.
 . For `ask` and `transcribe`, the client streams audio frames, then sends `{"type":"end"}`. Sending `{"type":"cancel"}`, or simply closing the connection, cancels at any point, including while Nod.ie is thinking or speaking. Cancelling (or a timeout) stops whatever has not happened yet. It does not undo a Sofa command that was already sent: if the screen already changed, it stays changed. Cancelling also stops Nod.ie speaking.
 . The server sends `status` frames while it works, then exactly one `result` or `error` frame, and closes the connection. A client that keeps its side open is dropped about 1 s later.
 
@@ -54,7 +55,8 @@ One request per connection:
 |`{"type":"status","state","level","caption"}` |About 30 times a second while a request is active, for Sofa's ring. `state` is `listening`, `thinking`, `speaking` or `idle`. `level` is loudness from 0 to 1: the mic while listening, Nod.ie's voice while speaking. `caption` is empty while listening, the transcript while thinking (`ask` only) and the reply while speaking. A final `idle` status comes just before the result or error.
 |`{"type":"result","text","final":true}` |`transcribe` result.
 |`{"type":"result","transcript","reply","action"?,"spoken"}` |`ask` result, sent after Nod.ie has finished speaking. `action` is present when the screen was changed or a change was attempted, for example `{"kind":"sofa","action":"open","status":"done"}` or `{"kind":"sofa","action":"search","status":"confirm"}` (she asked first; see Follow-up presses). `action` is one of `open`, `pip`, `pip_close`, `home`, `search`, `recent` (she read out the watch history; `status` `ok`) or `resume` (put something back on; `status` `done`, `confirm`, `not-found`, `expired` and so on). Sofa has already received the real request on its control socket. `spoken` is false if her speech output failed; the reply text is still valid.
-|`{"type":"pong","v":1,"busy"}` |`ping` result. It never counts as the one active request.
+|`{"type":"pong","v":1,"busy","presence"}` |`ping` result. `presence` is `away` or `here`. It never counts as the one active request.
+|`{"type":"ok","presence"}` |`presence` result: the value now in force. It is the only frame sent; there are no status frames.
 |`{"type":"error","code","message"}` |`message` is a short line that Sofa may show. Codes are listed below.
 |===
 
@@ -103,6 +105,18 @@ Each press is one request, but Nod.ie remembers enough for the next press to ans
 * Search confirmation: when something is playing, she asks before searching ("Search YouTube for bluey?"), because the words might have come from the TV. A "yes" on the next press within 15 s sends the search. A later "yes" gets "That search timed out. Say it again?". Anything else drops the search. Repeating the same search request on the next press also confirms it.
 * Watch history: after "what was I watching?", the titles she read out stay numbered for two minutes. The next press can say "the second one", "put that back on" or "the Minecraft one". If a reference fits several, she asks "Which one: …?" and the next press within 20 s can answer with words from a title. Putting something back on while something else is playing asks "Put X back on?" first, and a "yes" on the next press within 15 s sends it.
 * Answers keep the last three `ask` turns in memory for two minutes, so "the kitchen" can answer "Which room?". This context is never written to disk and is separate from her saved conversation history. For watch-history turns it keeps a title-free note ("I read out three recent titles from Sofa's watch history") instead of the spoken line. Titles are untrusted, so they never reach the model, the screen-intent check or Home Assistant authorisation.
+
+=== Presence over the socket
+
+`{"v":1,"type":"presence","value":"away"|"here"}` sets Nod.ie's presence by the same path as a `nodie --presence=…` launch, so Sofa does not need to spawn Electron to send it:
+
+* Away closes her own microphone and camera; here reopens only what away closed (see `lib/presence.js`). Her window is told, as for a launch.
+* It never starts, shows or focuses a window.
+* It is allowed while another request is active (like `ping`) and never cancels or changes an `ask` in progress. `ask` and `transcribe` are not gated by presence; while away she is never `in-conversation`.
+* Repeats are no-ops, so Sofa can re-assert presence every 30 s cheaply: nothing is re-sent to the window or logged.
+* Reply: `{"type":"ok","presence":"away"}`, then the server closes (about 1 s linger for a client that keeps its side open). An unknown value or extra field gets `{"type":"error","code":"invalid"}`.
+* `ping` reports the current value in `pong.presence`.
+* The socket's permission model is unchanged: same user only (directory 0700, socket 0600).
 
 === Background start (`--background`)
 
