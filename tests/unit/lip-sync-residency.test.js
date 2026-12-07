@@ -572,3 +572,19 @@ test('each transition needs its own gap: a gap used by one step is not reused by
     assert.equal(h.residency.idleNow('reload'), false, 'consumed');
     h.residency.stop();
 });
+
+test('a turn starting (or lip sync switched off) during the fit check stops the load before the chat model is touched', async () => {
+    for (const change of ['busy', 'off']) {
+        const h = rig({ idleGapMs: 2000 });
+        h.svc.gpuFree = 10000;
+        h.residency.llm.reclaimableMiB = async () => { if (change === 'busy') h.world.busy = true; else h.world.mode = 'off'; return 3321; };
+        h.residency.start(); await h.timers.advance(10000);
+        assert.deepEqual(h.steps, [], `${change}: neither the chat model nor MuseTalk moved`);
+        if (change === 'busy') {
+            h.residency.llm.reclaimableMiB = async () => 3321;
+            h.world.busy = false; await h.timers.advance(4000);
+            assert.equal(h.steps[0], 'ollama.unload', 'loads in the next real gap');
+        }
+        h.residency.stop();
+    }
+});
