@@ -32,7 +32,7 @@ class SpokenControls {
         if(data.type==='response.created'){const text=this.text;this.text='';const handled=this.pendingControl;this.pendingControl=false;return handled || this.accept(text);}
     }
     async accept(text){
-        const intent=addressedIntent(text);if(!intent)return false;
+        const intent=addressedIntent(text);if(!intent)return this.sofa(text);
         const r=this.renderer;
         if(intent==='speaker-off'||intent==='speaker-on')r.controls.setSpeakerMuted(intent==='speaker-off');
         else if(intent.startsWith('enrol-')){
@@ -51,6 +51,23 @@ class SpokenControls {
         }else if(window.nodie?.windowAction)await window.nodie.windowAction(intent);
         else return false;
         return true;
+    }
+    /** Unmute mode: main parses, gates and runs addressed Sofa screen commands from the real transcript. */
+    async sofa(text){
+        const r=this.renderer;
+        if(r.localVoice||typeof window==='undefined'||!window.nodie?.sofaVoiceCommand||typeof text!=='string'||!text.trim())return false;
+        const result=await window.nodie.sofaVoiceCommand(text);
+        if(!result?.handled)return false;
+        // The backend's own reply is suppressed (it never saw the result); speak the verified outcome instead.
+        if(result.audio?.byteLength)void this.play(result.audio).catch(()=>r.showNotification?.(result.say,result.status==='done'?'info':'error'));
+        else if(result.say)r.showNotification?.(result.say,result.status==='done'?'info':'error');
+        return true;
+    }
+    play(audio){
+        const url=URL.createObjectURL(new Blob([audio],{type:'audio/wav'}));const player=new Audio(url);
+        player.muted=Boolean(this.renderer.state?.speakerMuted);
+        const release=()=>URL.revokeObjectURL(url);player.onended=release;player.onerror=release;
+        return Promise.resolve(player.play()).catch(error=>{release();throw error;});
     }
 }
 if(typeof window!=='undefined')window.SpokenControls=SpokenControls;

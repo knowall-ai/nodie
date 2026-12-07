@@ -26,7 +26,9 @@ function start() {
     const nodePublisher=new(require('./lib/node-status-publisher').NodeStatusPublisher)(path.join(require('node:os').homedir(),'.config/nodie/events/node-status.json'));
     nodePublisher.start();app.on('before-quit',()=>nodePublisher.stop());
     const speakerRecognition = new (require('./lib/speaker-recognition').SpeakerRecognition)();
-    const voice = new LocalVoice({ logger, historyStore, journal, speakerRecognition, avatarEnabled: () => config().AVATAR_ENABLED, diagnostics: () => diagnostics.status() });
+    // Sofa Launcher's control socket is in this user's runtime dir; only this process opens it.
+    const sofaScreen = new (require('./lib/sofa-screen').SofaScreen)({ logger });
+    const voice = new LocalVoice({ logger, historyStore, journal, speakerRecognition, sofaScreen, avatarEnabled: () => config().AVATAR_ENABLED, diagnostics: () => diagnostics.status() });
     let windowMode;
     const launchFlags = require('./lib/launch-flags');
     // 'compact' | 'fullscreen' (Nod.ie owns full screen) | 'tv' (a TV launcher manages the window).
@@ -158,6 +160,16 @@ function start() {
     handle('announcement-pending', () => announcements.hasPending());
     handle('announcement-take', busy => announcements.take(busy));
     handle('voice-health', () => voice.health());
+    // Unmute mode: the renderer forwards each real speech transcript; main parses, gates on direct
+    // address and executes it here. The backend container never sees the Sofa socket.
+    handle('sofa-voice-command', async text => {
+        if (typeof text !== 'string' || text.length > 1000) return { handled: false };
+        const result = await sofaScreen.voiceCommand(text);
+        if (!result.handled || !result.say) return result;
+        try { return { ...result, audio: new Uint8Array(await require('./lib/announcement-tts').synthesize(result.say, 6000, { config: (key, fallback) => config()[key] ?? env.getConfig(key, fallback) })) }; }
+        catch { return result; }
+    });
+    handle('now-playing', () => require('./lib/now-playing').readNowPlaying());
     handle('voice-turn', async audio => {
         try { return await voice.converse(audio); }
         catch (error) { return { failure: require('./lib/voice-error').publicError(error) }; }
