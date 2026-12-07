@@ -243,6 +243,24 @@ test('ask with the real SofaScreen parser: push-to-talk commands act; negation, 
     assert.equal(sent.length, 2);
 });
 
+test('ask with the real SofaScreen parser: a push-to-talk background request is changed by the app, no model turn', async () => {
+    const screen = new SofaScreen({ file: '/unused' });
+    const asked = [];
+    screen.backgrounds = async () => ({ value: 'midnight', options: [{ id: 'midnight', name: 'Midnight' }, { id: 'snowy-night', name: 'Snowy night' }] });
+    screen.setBackground = async option => { asked.push(option.id); };
+    for (const [text, handled] of [['change the background to snowy night', true], ['the background noise is loud', false]]) {
+        const s = await service({ fakes: { transcript: text } });
+        s.svc.sofaScreen = screen;
+        try {
+            const r = await client(s.file, [header('ask'), ...audio(0.5), END]);
+            assert.equal(r.final.action?.action, handled ? 'background' : undefined, text);
+            if (handled) assert.equal(r.final.reply, 'Snowy night it is.');
+            assert.equal(s.calls.converse.length, handled ? 0 : 1, text);
+        } finally { await s.svc.close(); }
+    }
+    assert.deepEqual(asked, ['snowy-night']);
+});
+
 test('status stream: listening at ~30 Hz with mic level, thinking with the transcript, speaking with the reply and level, then idle', async () => {
     const s = await service({ fakes: { transcript: 'tell me a joke', reply: 'Why did the TV blush?' } });
     try {
