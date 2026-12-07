@@ -700,13 +700,15 @@ function start() {
     // Unmute mode's lightning_summary (docs/LIGHTNING.adoc): the voice service's bridge asks over a Unix socket in
     // NODIE_LIGHTNING_DIR (default ~/.config/nodie/lightning, mounted by compose.lightning.yml). Nodie reads the node
     // and decides who hears amounts from her own speaker recognition for that turn. Only while the node is saved.
+    const lightningDesktop=require('./lib/lightning-desktop').createDesktopToken();
+    // The desktop window asks on each Unmute connection (rotating it); the TV layouts get none.
+    handle('lightning-desktop-token',()=>launchMode==='compact'?lightningDesktop.issue():null);
     const lightningEndpoint=new(require('./lib/lightning-endpoint').LightningEndpoint)({
         dir:env.getConfig('NODIE_LIGHTNING_DIR')||path.join(require('node:os').homedir(),'.config/nodie/lightning'),
         lightning:require('./lib/lightning').lightningFor(connectionContext),
-        // Desktop: her own window on the desktop is in a voice conversation. Otherwise the turn's recognised voices.
-        // Voices: only the recognition of this question's own audio (turn.audio on the STT clock), waiting up to 1.5 s
-        // for its last chunk; a skipped chunk or too little coverage is unrecognised (lib/lightning.js turnAudioVoices).
-        context:async turn=>({desktop:launchMode==='compact'&&conversationActive,...await require('./lib/lightning').awaitTurnVoices(()=>({observations:liveSpeakers.observations,gaps:liveSpeakers.gaps}),turn.audio)}),
+        // Desktop: only this window's own Unmute conversation, by its per-connection token; voices: only this
+        // question's own audio, waiting up to 1.5 s for its last chunk (lib/lightning-desktop.js, lib/lightning.js).
+        context:require('./lib/lightning-desktop').createTurnContext({desktopActive:()=>launchMode==='compact'&&conversationActive,token:lightningDesktop,read:()=>({observations:liveSpeakers.observations,gaps:liveSpeakers.gaps})}),
         onAnswer:()=>lightningTranscript.answered(),
         logger});
     reconcileLightning=async()=>{

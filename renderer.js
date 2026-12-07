@@ -321,7 +321,7 @@ ${window.VolumeNote}`;
             this.unmuteBasePrompt = config.SYSTEM_PROMPT;
             this.messageQueue = Promise.resolve();
             const handler = new window.WebSocketHandler(config, {
-                onConnect: () => { this.curiosity?.reset();this.state.isConnected = true; this.watchAttention(); if(window.RecognitionSession&&window.nodie?.analyseSpeakers){this.recognition ||= new window.RecognitionSession(this);this.recognition.start();} this.updateWSStatus('Connected'); this.checkIfFullyLoaded(); if(this.visionContext)this.visionContext.memoryBlocked=false; this.visionContext?.update(); this.refreshNowPlaying(); },
+                onConnect: () => { this.curiosity?.reset();this.state.isConnected = true; this.watchAttention(); if(window.RecognitionSession&&window.nodie?.analyseSpeakers){this.recognition ||= new window.RecognitionSession(this);this.recognition.start();} this.sendDesktopToken(); this.updateWSStatus('Connected'); this.checkIfFullyLoaded(); if(this.visionContext)this.visionContext.memoryBlocked=false; this.visionContext?.update(); this.refreshNowPlaying(); },
                 onClose: () => { this.setAnnouncementUserSpeaking(false); this.transcript?.finish(); this.state.isConnected = false; this.stopMicrophone(); this.stopPlayback(); this.updateWSStatus('Reconnecting...'); },
                 onError: error => this.showNotification(error.message, 'error'),
                 onMessage: data => {
@@ -374,6 +374,17 @@ ${window.VolumeNote}`;
     sendSession(fields) {
         if (this.localVoice || !this.state.isConnected || !this.state.wsHandler) return;
         this.state.wsHandler.send({ type: 'session.update', session: { allow_recording: false, ...fields } });
+    },
+    /**
+     * Unmute mode, desktop window only: a fresh token for this connection, so the voice service can show
+     * Nodie that a turn came from this conversation (the desktop exemption for Lightning amounts,
+     * lib/lightning-desktop.js). The TV layouts get none. Never logged or shown.
+     */
+    sendDesktopToken() {
+        if (this.localVoice || !window.nodie?.lightningDesktopToken) return;
+        window.nodie.lightningDesktopToken().then(token => {
+            if (typeof token === 'string' && this.state.isConnected && this.state.wsHandler) this.state.wsHandler.send({ type: 'session.update', session: { allow_recording: false, nodie_desktop: token } });
+        }).catch(() => {});
     },
     sendAttention() {
         if (this.localVoice || !this.state.isConnected || !this.state.wsHandler) return;

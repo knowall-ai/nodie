@@ -1287,6 +1287,15 @@ class GeneratedHandlerTests(unittest.TestCase):
             self.assertEqual(users[-2:], ['turn the lights on in the lounge', answer], answer)
             self.assertEqual(self.handler._nodie_gate.reason, 'push-to-talk' if ptt else 'addressed')
 
+    def test_desktop_token_is_kept_per_session_and_only_when_well_formed(self):
+        token = 'ab' * 32
+        self.assertIsNone(getattr(self.handler, '_nodie_desktop', None))
+        self.run_async(self.handler.update_session(types.SimpleNamespace(voice=None, nodie_push_to_talk=None, nodie_desktop=token)))
+        self.assertEqual(self.handler._nodie_desktop, token)
+        self.run_async(self.handler.update_session(types.SimpleNamespace(voice=None, nodie_push_to_talk=None, nodie_desktop='not-a-token')))
+        self.assertIsNone(self.handler._nodie_desktop)
+        self.assertIn('nodie_desktop: str | None = None', self.events)
+
     def test_spoken_control_acknowledgement_opens_the_backend_window_before_the_suppressed_reply_ends(self):
         gate = self.handler._nodie_gate
         self.run_async(self.handler.update_session(types.SimpleNamespace(voice=None, nodie_push_to_talk=None, nodie_attention='window')))

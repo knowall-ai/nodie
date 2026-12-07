@@ -82,4 +82,10 @@ class HomeAssistantContextTests(unittest.TestCase):
   env={};m._published.update(key=None,text=None,at=None,previous_text=None,previous_at=None)
   m.home_assistant_messages(history,history,env,now=101.0,config_path=self.cfg)
   self.assertNotIn('audio',json.loads(env['NODIE_HA_TURN']))
+ def test_desktop_token_travels_with_its_own_session_turn_only_when_well_formed(self):
+  history=chat(('user','What is my balance?'))
+  for desktop,expected in (('cd'*32,'cd'*32),('nope',None),(None,None)):
+   env={};m._published.update(key=None,text=None,at=None,previous_text=None,previous_at=None)
+   m.home_assistant_messages(history,history,env,now=100.0,config_path=self.cfg,desktop=desktop)
+   self.assertEqual(json.loads(env['NODIE_HA_TURN']).get('desktop'),expected)
 if __name__=='__main__':unittest.main()
