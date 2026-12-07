@@ -2,7 +2,7 @@
 
 [![CodeRabbit Pull Request Reviews](https://img.shields.io/coderabbit/prs/github/knowall-ai/Nod.ie?label=CodeRabbit+Reviews&labelColor=171717&color=FF570A)](https://coderabbit.ai)
 
-Nod.ie is KnowAll AI's local voice assistant. It offers an Electron overlay and a loopback browser interface, with either an Unmute realtime backend or push-to-talk transcription, Ollama and speech synthesis. Optional Reverie integration provides memory recall; the Unmute bridge also supports bounded, confirmed memory saves.
+Nod.ie is KnowAll AI's local voice assistant. It offers an Electron overlay and a loopback browser interface, with either an Unmute realtime backend or push-to-talk transcription, Ollama and speech synthesis. Optional Reverie integration provides memory recall; the Unmute bridge also supports bounded, confirmed memory saves when asked by name.
 
 ## Get started
 
@@ -23,7 +23,7 @@ The optional CPU voice uses Kokoro and two inference threads. Run `bash scripts/
 ## What Nod.ie can do
 
 - **Conversation** in two voice modes: Unmute realtime streaming, or local push-to-talk/continuous listening with Whisper, Ollama and local speech synthesis. See [Unmute](docs/UNMUTE.adoc) and [installation](docs/INSTALLATION.adoc).
-- **Memory** through Reverie: recall in both modes, bounded confirmed saves in Unmute mode, a read-only overview in Settings → Advanced → Memory, and a desktop-only memory connection with the password in the OS keyring. See [memory](docs/MEMORY.adoc).
+- **Memory** through Reverie: recall in both modes, bounded confirmed saves in Unmute mode when you ask her by name to remember something, a read-only overview in Settings → Advanced → Memory, and a desktop-only memory connection with the password in the OS keyring. See [memory](docs/MEMORY.adoc).
 - **Camera and recognition** (opt-in): snapshot questions in Unmute mode, local face and voice recognition, and a guided enrolment that learns a face and voice with the remote alone. See [camera and recognition](docs/VISION.adoc).
 - **Skills**: Met Office weather ([weather](docs/WEATHER.adoc)), Home Assistant devices ([Home Assistant](docs/HOME-ASSISTANT.adoc)), the Jellyfin library, Sofa now playing, server health, Docker and Bitcoin/Lightning node status (read only).
 - **TV**: `--tv` mode for Sofa Launcher, TV Settings driven by the remote, screen control (open apps and cameras, picture-in-picture, home, search YouTube/Netflix/Prime, watch history and resume; see [TV screen control](docs/SOFA-SCREEN.adoc)), and a voice service for Sofa's Home-screen mic ([Sofa voice service](docs/SOFA-VOICE.adoc)).
@@ -101,7 +101,7 @@ Docker monitoring checks running containers at startup and every six hours while
 npm run security:scan
 ```
 
-Nod.ie does not expose Docker administration through the browser or execute payments, shell commands, or memory writes through conversation. See [responsible disclosure](SECURITY.md) and [update monitoring](docs/SECURITY_UPDATES.adoc).
+Nod.ie does not expose Docker administration through the browser or execute payments or shell commands through conversation. The one conversational memory write, Unmute mode's `save_memory`, runs only when the current utterance addresses Nod.ie by name and asks her to remember that note, checked fail-closed against the real transcript; voice-written notes are tagged with their source and time. Local mode has no memory-write tool. See [responsible disclosure](SECURITY.md) and [update monitoring](docs/SECURITY_UPDATES.adoc).
 
 ## Diagnostics
 
