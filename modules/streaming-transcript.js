@@ -14,7 +14,7 @@ class StreamingTranscript {
     }
     attribute(words){
         if(!Array.isArray(words))return;
-        for(const turn of this.recentTurns){let changed=false;for(const word of turn.words||[]){const match=words.find(w=>w.start===word.start&&w.text===word.text);if(!match||!Number.isFinite(match.end)||match.end<word.start||match.end-word.start>5)continue;word.end=match.end;word.speaker=match.name||null;word.attribution=match.attribution==='possible-match'?'possible-match':'unattributed';changed=true;}if(changed&&!(turn===this.turn&&turn.role==='user'))this.save(turn);}
+        for(const turn of this.recentTurns){let changed=false;for(const word of turn.words||[]){const match=words.find(w=>w.start===word.start&&w.text===word.text);if(!match||!Number.isFinite(match.end)||match.end<word.start||match.end-word.start>5)continue;word.end=match.end;const possible=match.attribution==='possible-match';word.speaker=possible?match.name||null:null;word.attribution=possible?'possible-match':'unattributed';changed=true;}if(changed&&!(turn===this.turn&&turn.role==='user'))this.save(turn);}
     }
     event(data) {
         // The backend dropped this speech (gate: e.g. TV audio; silent: the model judged it not for

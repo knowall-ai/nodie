@@ -14,8 +14,13 @@ function addressedIntent(text) {
     if(/^(?:(?:go|enter|switch to|open in) full ?screen(?: mode)?|(?:maximi[sz]e|expand)(?: yourself)?|fill (?:the |my )?screen|make yourself (?:bigger|full ?screen))$/.test(request))return 'fullscreen';
     if(/^(?:minimi[sz]e(?: yourself)?|hide(?: yourself)?|(?:go|move) (?:to|into) (?:the )?(?:system )?tray)$/.test(request))return 'tray';
     if(/^(?:open|show)(?: me)?(?: (?:your|the))? settings$/.test(request))return 'settings';
-    if(/^(?:(?:add|create|set up|enrol+|register)(?: (?:a|my|me a))? (?:voice(?: profile)?|speaker profile)|(?:learn|remember) (?:my voice|what i sound like|how i sound)|open (?:the )?(?:people|voice|voices)(?: settings)?)$/.test(request))return 'settings-voices';
-    if(/^(?:(?:add|create|set up|enrol+|register)(?: (?:a|my|me a))? face(?: profile)?|(?:learn|remember) (?:my face|what i look like)|open (?:the )?faces?(?: settings)?)$/.test(request))return 'settings-faces';
+    // Guided enrolment: "learn my face", "learn my voice", "learn who I am".
+    const learn='(?:add|create|set up|enrol+|register|learn|remember|recogni[sz]e)';
+    if(new RegExp(`^(?:${learn} (?:who i am|me|my face and (?:my )?voice|my voice and (?:my )?face|(?:a|another) (?:new )?person|someone new)|get to know me|${learn} (?:what|how) i look and sound(?: like)?)$`).test(request))return 'enrol-both';
+    if(new RegExp(`^(?:${learn}(?: (?:a|my|me a))? (?:voice(?: profile)?|speaker profile)|${learn} (?:what i sound like|how i sound))$`).test(request))return 'enrol-voice';
+    if(new RegExp(`^(?:${learn}(?: (?:a|my|me a))? face(?: profile)?|${learn} what i look like)$`).test(request))return 'enrol-face';
+    if(/^open (?:the )?(?:people|voice|voices)(?: settings)?$/.test(request))return 'settings-voices';
+    if(/^open (?:the )?faces?(?: settings)?$/.test(request))return 'settings-faces';
     if(/^(?:open(?: yourself)?|show yourself|come back|reappear|bring yourself back)$/.test(request))return 'show';
     return null;
 }
@@ -31,6 +36,11 @@ class SpokenControls {
         const intent=addressedIntent(text);if(!intent)return this.sofa(text);
         const r=this.renderer;
         if(intent==='speaker-off'||intent==='speaker-on')r.controls.setSpeakerMuted(intent==='speaker-off');
+        else if(intent.startsWith('enrol-')){
+            // The guide asks for consent on screen before anything is captured.
+            if(!r.enrolment?.available)return false;
+            void r.enrolment.open(intent.slice('enrol-'.length));
+        }
         else if(intent.startsWith('settings')){
             if(!window.nodie?.openSettings)return false;
             await window.nodie.openSettings(intent==='settings'?null:intent.slice('settings-'.length));
@@ -50,8 +60,8 @@ class SpokenControls {
         const result=await window.nodie.sofaVoiceCommand(text);
         if(!result?.handled)return false;
         // The backend's own reply is suppressed (it never saw the result); speak the verified outcome instead.
-        if(result.audio?.byteLength)void this.play(result.audio).catch(()=>r.showNotification?.(result.say,result.status==='done'?'info':'error'));
-        else if(result.say)r.showNotification?.(result.say,result.status==='done'?'info':'error');
+        if(result.audio?.byteLength)void this.play(result.audio).catch(()=>r.showNotification?.(result.say,['done','ok'].includes(result.status)?'info':'error'));
+        else if(result.say)r.showNotification?.(result.say,['done','ok'].includes(result.status)?'info':'error');
         return true;
     }
     play(audio){

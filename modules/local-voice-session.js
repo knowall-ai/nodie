@@ -10,7 +10,10 @@ class LocalVoiceSession {
         this.renderer.state.isConnected = health.ready;
         this.renderer.updateWSStatus(health.ready ? 'Local voice ready' : 'Unavailable');
         this.status(health.ready ? '' : `Unavailable: ${health.unavailable.join(', ')}`);
-        if (startListening && health.ready) await this.toggle();
+        if (!startListening || !health.ready) return;
+        // Off screen (--presence=away arrived during start-up): listen once she is back, not now.
+        if (this.renderer.presence?.away) { this.renderer.presence.remember('mic'); return; }
+        await this.toggle();
     }
     status(text) {
         this.renderer.setStatus(this.state === 'processing' ? 'thinking' : 'idle');
@@ -22,12 +25,13 @@ class LocalVoiceSession {
         if (this.state === 'starting') { this.cancel(); return; }
         if (this.state === 'recording') { this.finish(); return; }
         if (this.state === 'processing' || this.state === 'speaking') { this.cancel(); this.status(''); return; }
+        if (this.renderer.mayCapture?.('mic', 'local-voice') === false) return;
         this.listeningEnabled = true;
         const generation = ++this.generation;
         this.state = 'starting'; this.status('');
         try {
             const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, channelCount: 1 }, video: false });
-            if (generation !== this.generation) { stream.getTracks().forEach(t => t.stop()); return; }
+            if (generation !== this.generation || this.renderer.presence?.away) { stream.getTracks().forEach(t => t.stop()); if (generation === this.generation) { this.state = 'idle'; this.listeningEnabled = false; } return; }
             this.stream = stream;
             this.context = new AudioContext();
             this.source = this.context.createMediaStreamSource(stream);
@@ -94,6 +98,8 @@ class LocalVoiceSession {
             const result = await window.nodie.voiceTurn(audio);
             if (generation !== this.generation) return;
             this.emptyTurns = 0;
+            // Guide open: main only transcribed this (no model turn, no history); it is read as a name.
+            if(this.renderer.enrolment?.active){this.renderer.enrolment.hear(result.transcript);this.state='idle';this.status('');this.resumeListening();return;}
             if(window.SpokenControls){this.renderer.spokenControls ||= new window.SpokenControls(this.renderer);if(await this.renderer.spokenControls.accept(result.transcript)){this.state='idle';this.status('');this.resumeListening();return;}}
             if (result.controls) this.renderer.controls.applyVoiceControls(result.controls);
             if (result.silent) { this.state = 'idle'; this.status(''); this.resumeListening(); return; }
