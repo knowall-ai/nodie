@@ -2,6 +2,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const vm = require('node:vm');
 const themes = require('../../lib/themes');
 const { ThemeManager, headPose, lookOnlyChange, HEAD_TRACKS } = require('../../modules/theme-manager');
 const { Snowfall, particles, positions, painter, canvasSize, WIDTH, FPS } = require('../../modules/snowfall');
@@ -479,4 +480,40 @@ test('Settings → Appearance: Theme from the registry, its options shown only w
     assert.equal(copy.listStatus({ faceOn: true, theme: 'Christmas (auto)' }).appearance, 'Face on · Christmas (auto)');
     assert.equal(copy.listStatus({ faceOn: true, theme: '' }).appearance, 'Face on');
     assert.equal(copy.listStatus({ faceOn: false, theme: 'Christmas' }).appearance, 'Hidden');
+});
+
+test('a theme\'s options show while it shows: chosen, or Automatic in its season, and never before the config loads', () => {
+    assert.deepEqual(themes.optionsShown('christmas', local(2026, 6, 1)), ['christmasBackdrop']);
+    assert.deepEqual(themes.optionsShown('automatic', local(2026, 11, 7)), ['christmasBackdrop']);
+    assert.deepEqual(themes.optionsShown('automatic', local(2026, 6, 1)), [], 'Automatic outside December shows Standard, which has none');
+    assert.deepEqual(themes.optionsShown('standard', local(2026, 11, 7)), []);
+    // The rows settings.js builds, run against a small stand-in for the page.
+    const source = fs.readFileSync('settings.js', 'utf8');
+    const block = source.slice(source.indexOf('/* Theme:'), source.indexOf('/* YouTube channels'));
+    const node = (tag, props = {}) => {
+        const n = { tag, children: [], dataset: {}, listeners: {}, hidden: false, ...props };
+        n.append = (...kids) => n.children.push(...kids);
+        n.addEventListener = (type, fn) => { (n.listeners[type] ||= []).push(fn); };
+        n.dispatch = type => (n.listeners[type] || []).forEach(fn => fn());
+        return n;
+    };
+    for (const [now, choice, shown] of [[local(2026, 11, 7), 'automatic', true], [local(2026, 6, 1), 'automatic', false], [local(2026, 6, 1), 'christmas', true], [local(2026, 11, 7), 'standard', false]]) {
+        const page = { theme: node('select', { value: 'standard' }), 'theme-options': node('div') };
+        const make = (tag, props = {}, ...kids) => { const n = node(tag, props); n.append(...kids); return n; };
+        const context = { el: id => page[id], make, window: { NodieThemes: { ...themes, optionsShown: c => themes.optionsShown(c, now) } } };
+        vm.runInNewContext(`${block}; this.themeOptionRows = themeOptionRows;`, context);
+        const row = page['theme-options'].children[0];
+        assert.equal(row.dataset.themeOption, 'christmasBackdrop');
+        assert.equal(row.hidden, true, 'hidden until the config says which theme is chosen');
+        assert.deepEqual(row.children[1].children.map(option => option.value), ['snow', 'flakes', 'scene']);
+        // load() sets the Theme and calls themeOptionRows(); the remote's chooser fires change.
+        page.theme.value = choice; context.themeOptionRows();
+        assert.equal(row.hidden, !shown, `${choice} on ${now.toDateString()}`);
+        page.theme.value = 'standard'; page.theme.dispatch('change');
+        assert.equal(row.hidden, true, 'Standard hides it again');
+        page.theme.value = choice; page.theme.dispatch('nodie-reverted');
+        assert.equal(row.hidden, !shown, 'a Theme put back after a failed save shows its rows again');
+    }
+    // display:flex on .setting-row must not show a hidden row (the TV skips hidden controls, so it would be shown but unreachable).
+    assert.match(fs.readFileSync('settings.css', 'utf8'), /\.setting-row\[hidden\] \{ display: none; \}/);
 });

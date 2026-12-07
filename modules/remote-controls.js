@@ -14,6 +14,10 @@
  * by data-remote-submit; Back puts back the baseline if the text changed, otherwise leaves the
  * field for that button; Left/Right move the caret until its edge, then move focus like Up/Down.
  * A window blur (Sofa's keyboard taking focus) does not end the visit.
+ *
+ * Up from the device controls with nothing above them puts the highlight away: no control is
+ * focused (or shown as focused). Left, Right, Down or OK brings it back on the control it left;
+ * Up alone leaves it away.
  */
 (() => {
     const nav = window.NodieSpatialNav;
@@ -27,12 +31,25 @@
     const group = el => el?.closest?.('[role="group"]') || null;
     const rect = el => el.getBoundingClientRect();
     let memory = null; // { from, to, key }: the last move, so its opposite can undo it.
+    let parked = null; // The device control Up put the highlight away from.
+    // Bring the highlight back where Up put it away; false when there is nothing to bring back.
+    function unpark() {
+        const control = parked;
+        parked = null;
+        if (!control || !candidates().includes(control)) return false;
+        control.focus({ preventScroll: true });
+        memory = null;
+        return true;
+    }
 
     function move(key) {
         const list = candidates();
         if (!list.length) return false;
         const current = document.activeElement;
         if (!list.includes(current)) {
+            // The highlight was put away: Up keeps it away (and leaves the key to the page).
+            if (parked && key === 'ArrowUp') return false;
+            if (unpark()) return true;
             (list.find(el => group(el)?.id === 'avatar-controls') || list[0]).focus();
             memory = null;
             return true;
@@ -57,7 +74,12 @@
             const region = list.find(el => scrollable(el) && el !== next && el.contains?.(next));
             if (region && !region.contains(current)) next = region;
         }
-        if (!next) return true;
+        if (!next) {
+            // Up past the device controls: no control stays highlighted.
+            if (key === 'ArrowUp' && group(current)?.id === 'avatar-controls') { parked = current; memory = null; current.blur(); }
+            return true;
+        }
+        parked = null;
         memory = { from: current, to: next, key };
         next.focus({ preventScroll: true });
         return true;
@@ -126,6 +148,8 @@
         }
         if (nav.DIRECTIONS[event.key]) { if (move(event.key)) event.preventDefault(); return; }
         if (event.key === 'Enter' || event.key === ' ') {
+            // OK after Up put the highlight away brings it back without pressing the control.
+            if (parked && !candidates().includes(current)) { if (unpark()) event.preventDefault(); return; }
             if (!current?.matches?.('button') || !candidates().includes(current)) return;
             event.preventDefault();
             if (!event.repeat) current.click();

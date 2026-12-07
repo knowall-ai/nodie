@@ -1,8 +1,11 @@
 == Connections (Settings)
 
 Settings → _Connections_ lists every service Nod.ie is connected to, what each one is for, and an
-honest status. It is in the first list on the TV and on the desktop page. On the TV, Up/Down
-moves through each row's buttons (Test, Set up / Change, Remove) and scrolls the text between them. Statuses are checked again whenever the section opens (and when the desktop window
+honest status. It is in the first list on the TV and on the desktop page. The Google account
+(xref:GOOGLE.adoc[Google account]) is its last row. On the TV each connection is one line (its
+name, status and a chevron) so the whole list fits on the screen; OK opens one, which then shows
+alone with what it is for, its status line, how to set it up and its buttons (Test, Set up /
+Change, Remove), and Back (or Left) closes it again. Statuses are checked again whenever the section opens (and when the desktop window
 regains focus), each with a time limit of four seconds. Nothing on the screen names an address,
 host, user name, key or token: the main process (`lib/connections.js`, IPC `connections-status`,
 Settings window only) returns fixed status codes, and `modules/settings-copy.js` turns them into words.
@@ -92,7 +95,7 @@ connection keeps its own form in the Memory row.
   "Needs fixing: the voice service hasn't been given this setup yet". Running `prepare-memory.cjs`
   rewrites the file from the setup files, so send the Settings connections again afterwards.
 
-On the TV, rows show their status and a _Test_ button; _Set up_ / _Change_ opens the same form,
+On the TV, an opened row shows its status and a _Test_ button; _Set up_ / _Change_ opens the same form,
 whose fields can be filled with Sofa's on-screen keyboard (OK in a field saves). Addresses only
 appear on the TV once the form is opened.
 

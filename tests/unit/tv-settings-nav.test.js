@@ -6,35 +6,44 @@ const { route, step, buildList, findSection } = require('../../modules/tv-settin
 const pane = (kind, extra = {}) => ({ level: 'pane', kind, hasNeighbour: () => false, ...extra });
 const type = (key, s) => route(key, s).type;
 
-test('section list: Up/Down move, Right or OK enters, Back closes settings', () => {
+test('section list: Up/Down move, Right or OK enters, Back or Left closes settings', () => {
     const list = { level: 'list' };
     assert.deepEqual(route('ArrowDown', list), { type: 'list-move', delta: 1 });
     assert.deepEqual(route('ArrowUp', list), { type: 'list-move', delta: -1 });
     assert.equal(type('ArrowRight', list), 'enter-section');
     assert.equal(type('Enter', list), 'enter-section');
     assert.equal(type('Escape', list), 'close');
-    assert.equal(type('ArrowLeft', list), 'ignore');
+    assert.equal(type('ArrowLeft', list), 'close', 'Left at the first list closes settings, as Back does');
 });
 
-test('section pane: arrows move between controls; only Back returns to the list', () => {
+test('section pane: arrows move between controls; Back, or Left with nothing to the left, returns to the list', () => {
     const neighbours = new Set(['ArrowDown', 'ArrowRight']);
     const s = pane('button', { hasNeighbour: key => neighbours.has(key) });
     assert.deepEqual(route('ArrowDown', s), { type: 'move', key: 'ArrowDown' });
     assert.deepEqual(route('ArrowRight', s), { type: 'move', key: 'ArrowRight' });
     assert.equal(type('ArrowUp', s), 'ignore', 'the top of a section that fits is a stop, not a jump to the list');
-    assert.equal(type('ArrowLeft', s), 'ignore', 'Left with nothing to the left stays in the section');
+    assert.equal(type('ArrowLeft', s), 'to-list', 'Left with nothing to the left goes back, as Back does');
+    assert.equal(type('ArrowRight', pane('button')), 'ignore', 'Right with nothing to the right stays');
     assert.equal(type('Escape', s), 'to-list');
     neighbours.add('ArrowLeft');
     assert.equal(type('ArrowLeft', s), 'move', 'Left moves to a control on the same row');
 });
 
-test('Left and Right never leave a section, whatever is focused', () => {
+test('Left goes back only where it has nothing else to do; Right never leaves a section', () => {
+    const leaves = action => ['to-list', 'close', 'list-back'].includes(action);
     for (const kind of ['button', 'switch', 'select', 'scroll', 'text']) {
-        for (const key of ['ArrowLeft', 'ArrowRight']) {
-            const action = type(key, pane(kind, { caret: 'empty', dirty: false, canScroll: { up: false, down: false }, paneCanScroll: { up: true, down: true } }));
-            assert.ok(!['to-list', 'close', 'list-back'].includes(action), `${key} on ${kind} gave ${action}`);
-        }
+        const alone = pane(kind, { caret: 'empty', dirty: false, canScroll: { up: false, down: false }, paneCanScroll: { up: true, down: true } });
+        assert.ok(!leaves(type('ArrowRight', alone)), `Right on ${kind}`);
+        // A control to the left is reached first.
+        assert.ok(!leaves(type('ArrowLeft', { ...alone, hasNeighbour: key => key === 'ArrowLeft' })), `Left beside a control on ${kind}`);
+        // A switch is turned off with Left; anything else with nothing to the left goes back.
+        assert.equal(type('ArrowLeft', alone), kind === 'switch' ? 'set-switch' : 'to-list', `Left alone on ${kind}`);
     }
+    // A caret that can still move left keeps Left; an unsaved change is not thrown away by it.
+    for (const caret of ['middle', 'end']) assert.equal(type('ArrowLeft', pane('text', { caret, dirty: false })), 'native', caret);
+    assert.equal(type('ArrowLeft', pane('text', { caret: 'start', dirty: true })), 'ignore');
+    // Choice lists and confirmations step with Left; they never close.
+    for (const level of ['chooser', 'dialog']) assert.deepEqual(route('ArrowLeft', { level }), { type: 'step', delta: -1 });
 });
 
 test('switches: Left turns off, Right turns on, OK toggles; Up/Down still move on', () => {
@@ -77,7 +86,7 @@ test('a list inside a group: Back returns to the first list instead of closing s
     assert.equal(type('Escape', { level: 'list', nested: true }), 'list-back');
     assert.equal(type('Escape', { level: 'list', nested: false }), 'close');
     assert.equal(type('Enter', { level: 'list', nested: true }), 'enter-section');
-    assert.equal(type('ArrowLeft', { level: 'list', nested: true }), 'ignore');
+    assert.equal(type('ArrowLeft', { level: 'list', nested: true }), 'list-back', 'Left goes up one level, as Back does');
 });
 
 test('OK: buttons and switches activate, choice lists open, status blocks do nothing', () => {
@@ -109,7 +118,7 @@ test('text fields: typing is native (Sofa\'s keyboard sends key presses), OK sav
     assert.equal(type('ArrowRight', s), 'ignore');
     assert.equal(type('ArrowLeft', s), 'native');
     s.caret = 'start';
-    assert.equal(type('ArrowLeft', s), 'ignore', 'with nothing beside it, Left at the start stays in the field');
+    assert.equal(type('ArrowLeft', s), 'to-list', 'with nothing beside it, Left at the start goes back, as Back does');
     s.dirty = true;
     assert.equal(type('Escape', s), 'revert-text');
     s.dirty = false;
@@ -231,7 +240,7 @@ function tvPanel({ sectionMeta, controlsOf = () => [], stateOf }) {
         heading: { textContent: '' }, crumb: { textContent: '' }, backLabel: { textContent: '' }, pane: { scrollTop: 40, clientHeight: 900, scrolled: [], scrollBy({ top }) { this.scrolled.push(top); } },
         window: { close: () => { closed++; } }, ui: { toast: text => toasts.push(text) },
         controls: () => classes.has('tv-in-section') ? controlsOf(context.active) : [],
-        focusInPane: node => node.focus(), keepFocus: () => {}, visible: () => true,
+        focusInPane: node => node.focus(), keepFocus: () => {}, visible: () => true, closeConnection: () => false,
         updateOkHint: () => {}, updateStatus: () => {}, saved: [], save(input, key) { context.saved.push([key, input.value]); },
         show: index => { context.active = index; },
         state: () => context.level !== 'pane' ? { level: context.level, nested: context.list !== 'root' } : stateOf(document.activeElement, context)
@@ -259,7 +268,7 @@ test('side panel drill-down: OK opens a section, Advanced opens a second list, B
     assert.equal(context.backLabel.textContent, 'Back');
     assert.deepEqual(panel.document.events, ['sec-appearance'], 'opening a section asks settings.js to reload it');
     press('ArrowLeft');
-    assert.equal(context.level, 'pane', 'Left does not leave the section');
+    assert.equal(context.level, 'pane', 'Left on a switch turns it off; it does not leave the section');
     press('Escape');
     assert.equal(context.level, 'list');
     assert.ok(!classes.has('tv-in-section'), 'the list is back');
@@ -269,9 +278,10 @@ test('side panel drill-down: OK opens a section, Advanced opens a second list, B
     // A section without controls still opens and holds focus itself; OK does nothing there.
     press('ArrowDown'); press('Enter');
     assert.equal(focused(), 'section:Voices');
-    press('Enter'); press('ArrowLeft');
+    press('Enter');
     assert.equal(context.level, 'pane');
-    press('Escape');
+    press('ArrowLeft');
+    assert.equal(context.level, 'list', 'Left with nothing to its left leaves the section, as Back does');
     assert.equal(focused(), 'item:Voices');
 
     // Advanced is a list of its own.
@@ -296,6 +306,27 @@ test('side panel drill-down: OK opens a section, Advanced opens a second list, B
     assert.equal(panel.closedCount(), 0);
     press('Escape');
     assert.equal(panel.closedCount(), 1, 'Back at the first list closes settings');
+});
+
+test('side panel: Left goes up one level at a time like Back, but holding it never falls through to closing', () => {
+    const sectionMeta = [{ name: 'Appearance', id: 'sec-appearance' }, { name: 'Updates', id: 'sec-updates', group: 'advanced' }];
+    const { context, press, focused, closedCount } = tvPanel({ sectionMeta, stateOf: () => pane('scroll', { canScroll: { up: false, down: false } }) });
+    press('ArrowDown'); press('Enter'); press('Enter');
+    assert.equal(context.crumb.textContent, 'Settings · Updates');
+    // Held down: the first press leaves the section; the repeats that follow do nothing.
+    press('ArrowLeft', true);
+    assert.equal(context.level, 'pane', 'a repeat alone never leaves');
+    press('ArrowLeft');
+    assert.equal(focused(), 'item:Updates');
+    press('ArrowLeft', true); press('ArrowLeft', true);
+    assert.equal(context.list, 'advanced', 'still in the group while Left is held');
+    press('ArrowLeft');
+    assert.equal(context.list, 'root');
+    assert.equal(focused(), 'item:Advanced', 'Left from a group returns to its row, as Back does');
+    press('ArrowLeft', true);
+    assert.equal(closedCount(), 0);
+    press('ArrowLeft');
+    assert.equal(closedCount(), 1, 'Left at the first list closes settings, as Back does');
 });
 
 test('a spoken command opens its section wherever it is listed, cancelling an open chooser first', () => {
@@ -416,4 +447,37 @@ test('a text field keeps its baseline across a window focus bounce, so OK still 
     formField.value = 'Bob';   // settings.js fills in another person's name
     document.activeElement = formField; context.enterText(formField);
     assert.equal(formField.dataset.tvSaved, 'Bob', 'Back restores the value the field had on this visit');
+});
+
+test('Google account is a row of Connections, not a section of its own, and keeps every control', () => {
+    const html = fs.readFileSync('settings.html', 'utf8');
+    const connections = html.slice(html.indexOf('id="sec-connections"'), html.indexOf('<p class="group-heading">Advanced</p>'));
+    const list = connections.slice(connections.indexOf('<ul id="connections-list"'), connections.indexOf('</ul>'));
+    assert.match(list, /<li class="connection google-account" id="sec-google" data-connection-local="google">\s*<div class="connection-head"><h3>Google account<\/h3><span id="google-pill" class="connection-pill"/);
+    for (const id of ['google-status', 'google-message', 'google-device', 'google-url', 'google-code', 'google-sign-in', 'google-cancel', 'google-fetch', 'google-sign-out', 'google-channels', 'google-all', 'google-channel-list', 'google-save', 'google-followed']) assert.ok(list.includes(`id="${id}"`), id);
+    assert.match(list, /class="google-privacy"/, 'the permission note stays');
+    assert.ok(!/class="section[^"]*" id="sec-google"/.test(html), 'no separate section');
+    // Not a manifest row: connections-status must not overwrite its chip with "Can't check".
+    assert.ok(!/data-connection="google"/.test(html));
+    const google = fs.readFileSync('modules/google-settings.js', 'utf8');
+    assert.match(google, /event\.detail === 'sec-connections'/, 'reloads when Connections opens');
+    assert.match(fs.readFileSync('settings.js', 'utf8'), /list\.insertBefore\(connectionRow\(type\), list\.querySelector\('\[data-connection-local\]'\)\)/, 'manifest rows go before it, so it stays last');
+});
+
+test('an opened connection closes back to the Connections list before Back or Left leaves the section', () => {
+    const sectionMeta = [{ name: 'Connections', id: 'sec-connections' }];
+    let open = false, control;
+    const panel = tvPanel({ sectionMeta, controlsOf: () => [control], stateOf: () => pane('button') });
+    control = panel.focusable('opener');
+    panel.context.closeConnection = () => { const was = open; open = false; return was; };
+    panel.press('Enter');
+    open = true;
+    panel.press('Escape');
+    assert.equal(panel.context.level, 'pane', 'Back closed the connection, still in Connections');
+    assert.equal(open, false);
+    open = true;
+    panel.press('ArrowLeft');
+    assert.equal(panel.context.level, 'pane', 'Left with nothing to its left does the same');
+    panel.press('ArrowLeft');
+    assert.equal(panel.context.level, 'list', 'with none open, Left leaves the section');
 });

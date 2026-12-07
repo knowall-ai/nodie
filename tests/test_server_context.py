@@ -148,4 +148,13 @@ class ServerGuardTests(unittest.TestCase):
     out=json.loads(m.server_messages(messages,messages,status,NOW,logs)[-2]['content'].split(': ',1)[1])
    self.assertEqual(out['logs']['state'],'omitted');self.assertIn('too long to include',out['logs']['reason'])
    self.assertEqual([p['component'] for p in out['problems']],['frigate'])
+
+class SystemHealthPhraseTests(unittest.TestCase):
+ def test_shared_system_health_phrases(self):
+  cases=json.loads((FIX/'topic-cases.json').read_text())
+  for q in cases['ask']:
+   messages=ask(q);self.assertIsNot(m.server_messages(messages,messages,'/missing'),messages,q)
+  for q in cases['ignore']:
+   messages=ask(q);self.assertIs(m.server_messages(messages,messages,'/missing'),messages,q)
+
 if __name__=='__main__':unittest.main()
