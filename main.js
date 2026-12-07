@@ -11,6 +11,7 @@ const { Logger } = require('./lib/logger');
 const { Diagnostics } = require('./lib/diagnostics');
 const { dragPosition } = require('./lib/window-drag');
 const { launch, parseSay, Announcements } = require('./lib/announcements');
+const { parsePresence, PresenceGate } = require('./lib/presence');
 launch(app, process.argv, start);
 function start() {
     const store = new Store();
@@ -46,10 +47,18 @@ function start() {
             if (code === 'unavailable' && Notification.isSupported()) new Notification({ title: 'Nod.ie', body: 'Announcement unavailable: speech backend could not be reached.' }).show();
         }
     });
+    // On screen or not (--presence). Held here so a window reload while away keeps the mic off;
+    // presenceGate.mayCapture(source) is the main-process gate (see lib/presence.js).
+    const presenceGate = new PresenceGate({ onBlocked: source => logger.write('info', 'presence.blocked', { code: source }) });
     const isLocalFrame = (event, file) => event.senderFrame === event.sender.mainFrame && event.senderFrame.url === pathToFileURL(path.join(__dirname, file)).href;
     const trusted = event => [mainWindow, settingsWindow].some(win => win && !win.isDestroyed() && event.sender === win.webContents) && (isLocalFrame(event, 'index.html') || isLocalFrame(event, 'settings.html'));
     const handle = (channel, callback, settingsOnly = false) => ipcMain.handle(channel, (event, ...args) => {
         if (!trusted(event) || (settingsOnly && event.sender !== settingsWindow?.webContents)) throw new Error('Untrusted IPC sender');
+        return callback(...args);
+    });
+    // Guided enrolment handles camera frames and microphone clips: the avatar window only.
+    const handleAvatar = (channel, callback) => ipcMain.handle(channel, (event, ...args) => {
+        if (!trusted(event) || event.sender !== mainWindow?.webContents || !isLocalFrame(event, 'index.html')) throw new Error('Untrusted IPC sender');
         return callback(...args);
     });
     function secureWindow(options, file) {
@@ -153,6 +162,7 @@ function start() {
     handle('vision-analyse' , image => vision.analyse(image));
     handle('vision-cancel', () => vision.cancel());
     app.on('before-quit', () => vision.cancel());
+    handle('presence-get', () => presenceGate.value);
     handle('announcement-pending', () => announcements.hasPending());
     handle('announcement-take', busy => announcements.take(busy));
     handle('voice-health', () => voice.health());
@@ -167,7 +177,8 @@ function start() {
     });
     handle('now-playing', () => require('./lib/now-playing').readNowPlaying());
     handle('voice-turn', async audio => {
-        try { return await voice.converse(audio); }
+        // While the enrolment guide is open, speech is only read as a name: no model turn, no history.
+        try { return await voice.converse(audio, { transcribeOnly: Boolean(enrolment.session) }); }
         catch (error) { return { failure: require('./lib/voice-error').publicError(error) }; }
     });
     handle('transcript-session', async () => ({ epoch: (await historyStore.load()).epoch }));
@@ -202,6 +213,44 @@ function start() {
     const sharedScreen=()=>launchMode!=='compact';
     handle('memory-overview',refresh=>memoryOverview.overview(refresh===true).then(value=>sharedScreen()?memoryOverviewLib.forSharedScreen(value):value),true);
     handle('memory-search',query=>sharedScreen()?memoryOverviewLib.SHARED_SCREEN_SEARCH:memoryOverview.search(query),true);
+    // Guided face + voice enrolment. Its own short-lived face worker keeps live recognition unblocked.
+    let enrolWorker = null;
+    // Lights of the room chosen in Settings: turned up for a dark face, always put back afterwards.
+    const roomLights = new (require('./lib/enrolment-lights').RoomLights)({ client: () => voice.homeAssistant.client(), room: () => config().NODIE_ROOM || '', logger });
+    // A crash or kill during the face step left lights changed: put them back now.
+    void roomLights.recover();
+    handle('room-options', async () => ({ ...(await roomLights.rooms()), room: config().NODIE_ROOM || '' }), true);
+    const enrolment = new (require('./lib/enrolment').Enrolment)({
+        lights: roomLights,
+        faceStore: faces.store, speakerStore: speakerRecognition.store, people, memoryOptions, serial: identityChange, record: event => recorder.record(event),
+        analyseFace: (image, signal) => (enrolWorker ||= new (require('./lib/face-worker').FaceWorker)()).analyse(image, signal),
+        closeFace: () => { enrolWorker?.close(); enrolWorker = null; },
+        diarize: (audio, signal) => speakerRecognition.diarize(audio, signal),
+        // Timed out in main: tell the guide so it closes its camera and microphone too.
+        onExpire: () => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('enrolment-expired'); }
+    });
+    handleAvatar('enrol-begin', mode => enrolment.begin(mode));
+    handleAvatar('enrol-consent', token => enrolment.consent(token));
+    handleAvatar('enrol-face-frame', (token, image) => enrolment.faceFrame(token, image));
+    handleAvatar('enrol-voice-clip', (token, audio) => enrolment.voiceClip(token, audio));
+    handleAvatar('enrol-skip', (token, kind) => enrolment.skip(token, kind));
+    handleAvatar('enrol-suggest', token => enrolment.suggest(token));
+    handleAvatar('enrol-check', (token, name) => enrolment.check(token, name));
+    handleAvatar('enrol-commit', (token, name, replace) => enrolment.commit(token, name, replace === true));
+    handleAvatar('enrol-link-memory', token => enrolment.linkMemory(token));
+    handleAvatar('enrol-cancel', () => enrolment.cancel());
+    app.on('before-quit', () => enrolment.cancel());
+    // Settings only asks the avatar window to start; it never sees frames, clips or samples.
+    handle('enrol-open', mode => {
+        if (!['face', 'voice', 'both'].includes(mode)) throw new Error('Invalid enrolment mode');
+        if (!mainWindow || mainWindow.isDestroyed()) throw new Error('Nod.ie is not available');
+        // Off screen the guide could not open the camera or microphone anyway; say so instead of failing silently.
+        if (!presenceGate.mayCapture('enrolment')) throw new Error('Nodie is off screen. Open her from the launcher first, then try again.');
+        mainWindow.show(); mainWindow.webContents.send('enrolment-open', mode);
+        // Closing Settings hands the remote back to Nod.ie, where the guide is shown.
+        setImmediate(() => { if (settingsWindow && !settingsWindow.isDestroyed()) settingsWindow.close(); if (!mainWindow.isDestroyed()) mainWindow.focus(); });
+        return { status: 'opened' };
+    }, true);
     const liveSpeakers = new (require('./lib/live-speakers').LiveSpeakers)(speakerRecognition);
     const recognitionNames=new(require('./lib/recognition-names').RecognitionNames)({faces,voices:{store:speakerRecognition.store,forInterval:(start,end)=>liveSpeakers.forInterval(start,end)},classify:require('./lib/recognition-intent').recognitionIntent({url:env.getConfig('OLLAMA_URL'),model:env.LLM_MODEL||env.getConfig('LOCAL_LLM_MODEL')}),record:event=>recorder.record(event)});
     voice.proposeSpeakerName=async(observation,text,previousAssistant)=>{const proposal=await recognitionNames.proposeLocal(observation,text,previousAssistant);if(proposal.status==='pending')mainWindow?.webContents.send('recognition-proposal',proposal);return proposal;};
@@ -283,6 +332,8 @@ function start() {
         const input = require('./lib/window-hit-test');
         pointerTracker = process.platform === 'linux' && process.env.DISPLAY ? input.nativeInputRegion(mainWindow, logger) : input.trackPointer(mainWindow, require('electron').screen, () => Boolean(dragTimer));
         const win = mainWindow;
+        // A reload or crash of the avatar window ends any guided enrolment: its samples are dropped.
+        for (const gone of ['did-navigate', 'render-process-gone', 'destroyed']) win.webContents.on(gone, () => enrolment.cancel());
         windowMode=require('./lib/window-controls').windowControls(win,pointerTracker,globalShortcut,{mode:launchMode,screen:require('electron').screen});
         const position = store.get('position');
         const { screen } = require('electron');
@@ -316,7 +367,8 @@ function start() {
     app.whenReady().then(() => {
         if (process.argv.includes('--keep-awake')) keepAwake();
         session.defaultSession.setPermissionRequestHandler((contents, permission, callback, details) => {
-            callback(contents === mainWindow?.webContents && contents.getURL() === pathToFileURL(path.join(__dirname, 'index.html')).href && permission === 'media');
+            // Backstop for the presence gate: no microphone or camera while Nod.ie is off screen.
+            callback(contents === mainWindow?.webContents && contents.getURL() === pathToFileURL(path.join(__dirname, 'index.html')).href && permission === 'media' && presenceGate.mayCapture('permission'));
         });
         session.defaultSession.setPermissionCheckHandler((contents, permission, _origin, details) => contents === mainWindow?.webContents && permission === 'media' && contents.getURL() === pathToFileURL(path.join(__dirname, 'index.html')).href);
         const menu = createMainWindow();
@@ -338,7 +390,9 @@ function start() {
         stopDrag(); monitor?.stop(); diagnostics.stop(); voice.close().catch(() => {});
         mainWindow?.webContents.send('app-will-quit');
         (async () => {
-            try { await pointerTracker?.stop(); }
+            // enrolment.cancel() ran in an earlier before-quit handler and queued the lights' restore:
+            // wait for it (bounded) so quitting never leaves the room lit up.
+            try { await Promise.all([pointerTracker?.stop(), roomLights.pending ? Promise.race([roomLights.restore(), new Promise(resolve => setTimeout(resolve, 6000))]) : null]); }
             finally { quitCleanup = true; app.quit(); }
         })().catch(() => {});
     });
@@ -347,6 +401,16 @@ function start() {
     process.once('SIGTERM', () => app.quit());
     process.once('SIGINT', () => app.quit());
     app.on('second-instance', (_event, commandLine, _directory, additionalData) => {
+        let presence = null;
+        try { presence = parsePresence(commandLine, additionalData); }
+        catch { logger.write('warn', 'presence.dropped', { code: 'invalid' }); return; }
+        if (presence) {
+            // The TV launcher says whether Nod.ie is on screen: no show/focus, unlike a bare second launch.
+            presenceGate.set(presence);
+            logger.write('info', `presence.${presence}`);
+            if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('presence', presence);
+            return;
+        }
         try {
             const command = parseSay(commandLine, additionalData);
             if (command) { announcements.offer(command.say); return; }

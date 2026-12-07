@@ -47,7 +47,7 @@
         <h2>Voices</h2>
         <!-- Slot for the guided enrolment entry point ("Learn my face and voice"): a button placed
              here is the first thing the remote lands on when the section opens. -->
-        <div class="enrol-slot" data-enrol-slot="voices"></div>
+        <div class="enrol-slot" data-enrol-slot="voices"><button id="enrol-person" type="button">Learn my face and voice</button></div>
         <p>Nodie learns who is speaking, so she can use your name. She can get it wrong in a noisy room. Learned voices are kept on this computer.</p>
         <div class="setting-row">
             <div class="setting-label">
@@ -63,7 +63,7 @@
     <div class="section" id="sec-faces" data-tv-name="Faces" data-tv-key="faces">
         <h2>Faces</h2>
         <!-- Slot for the guided enrolment entry point ("Learn my face and voice"), as in Voices. -->
-        <div class="enrol-slot" data-enrol-slot="faces"></div>
+        <div class="enrol-slot" data-enrol-slot="faces"><button id="enrol-face" type="button">Learn my face</button></div>
         <p>Nodie learns faces she sees while the camera is on. Only people you name are saved, and only on this computer. She can get it wrong.</p>
         <div class="setting-row">
             <div class="setting-label">
@@ -71,6 +71,16 @@
                 <p id="face-status" role="status"></p>
             </div>
             <input type="checkbox" id="face-enabled">
+        </div>
+        <div class="setting-row">
+            <div class="setting-label">
+                <h3><label for="room">Which room is Nodie in?</label></h3>
+                <p>If your face is too dark while Nodie learns it, she turns this room's lights up, then puts them back exactly as they were.</p>
+                <p id="room-note" class="note" role="status" hidden></p>
+            </div>
+            <select id="room" data-title="Which room is Nodie in?">
+                <option value="">Not set (Nodie asks you to turn a light on)</option>
+            </select>
         </div>
         <div id="face-profiles" class="people"></div>
         <button id="face-forget">Forget all faces</button>

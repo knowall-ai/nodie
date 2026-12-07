@@ -14,6 +14,7 @@ class AvatarControls {
         try { renderer.state.speakerMuted = localStorage.getItem(AvatarControls.speakerStorageKey) === 'true'; } catch { renderer.state.speakerMuted = false; }
         this.mic?.addEventListener('click', () => {
             if (renderer.state.isLoading && !this.microphoneOn()) return;
+            if (renderer.presenceUserToggle?.('mic')) return;
             const voice = renderer.localVoice;
             if (voice) voice.toggleListening();
             else renderer.toggleMute();
@@ -27,6 +28,7 @@ class AvatarControls {
             this.cameraSource = new window.VisionCamera({
                 preview: this.preview,
                 canAnalyse: () => renderer.visionContext.canAnalyse(),
+                mayStart: () => renderer.mayCapture?.('camera', 'camera') ?? true,
                 onFrame: async frame => {
                     const analysis = renderer.visionContext.analyse(frame);
                     if(window.nodie?.journalFrame && !renderer.streamingLips?.sources.size && Date.now()-(renderer.lastUserSpeech||0)>5000){
@@ -50,6 +52,7 @@ class AvatarControls {
         }
         this.camera?.addEventListener('click', () => {
             if (!this.cameraSource) return renderer.showNotification('Camera is off. Preview is unavailable.', 'info');
+            if (renderer.presenceUserToggle?.('camera')) return;
             if (this.cameraSource.active || this.cameraSource.starting) this.cameraSource.stop();
             else void this.cameraSource.start();
         });
