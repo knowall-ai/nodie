@@ -38,6 +38,24 @@ At most one command is admitted per five seconds; extras are dropped. There is o
 
 Settings → Advanced → Announcements → **Spoken announcements** defaults ON. When OFF, commands are ignored and logged without their text. This is a local convenience interface for apps running in the same Electron user profile, not an authenticated messaging service.
 
+### On screen or not (`--presence`)
+
+A TV launcher tells Nod.ie whether she is on screen:
+
+```bash
+nodie --presence=away   # off screen: microphone and camera off
+nodie --presence=here   # back on screen: turns back on only what `away` turned off
+```
+
+Like `--say`, it forwards to the running instance without opening, showing or focusing a window, and never starts Nod.ie: if she isn't running it exits 0 and does nothing (malformed values exit 2). Repeats are ignored.
+
+- The main process holds the value, so reloading the window while away comes back with the microphone off.
+- An `away` that arrives during start-up, before the microphone has opened, keeps it closed; `here` then opens it.
+- While away, only `here` reopens the microphone or camera. Curiosity holds back, `--say` still speaks but never listens, and the page's media permission requests are refused. Switching the mic or camera while away (button, mute shortcut) changes what `here` turns back on, not the device.
+- **One gate for new features.** Anything that would open Nod.ie's own microphone or camera (enrolment, the Sofa voice-service ask, ...) asks first and does nothing on `false`: `presenceGate.mayCapture('<source>')` in the main process, or `NodieRenderer.mayCapture('mic' | 'camera', '<source>')` in the page. See `lib/presence.js`.
+
+Sofa Launcher will send these when Nod.ie leaves or returns to the screen (foreground, or either window of a screen-in-screen pair); that side ships once this is installed on the TV.
+
 Local voice mode uses the configured `LOCAL_TTS_URL` service. Unmute mode connects directly to moshi at `KYUTAI_TTS_URL` (default `ws://127.0.0.1:8089`), using the selected `VOICE_MODEL`. The TTS port must be reachable from the Nod.ie host. A loopback binding on the speech server is accessible only from that server; remote clients such as warmachine/batman need a reachable `KYUTAI_TTS_URL` (for example via an SSH tunnel or private network). Otherwise `--say` falls back to the visible **Announcement unavailable** notice even when conversation works. The Unmute conversation backend on port 8767 does not provide this standalone TTS endpoint. Follow-up: add a bounded TTS proxy to unmute-backend so clients can reuse that connection; this needs a backend route and deployment change, rather than a client URL substitution. No service is started automatically. See [installation](docs/INSTALLATION.adoc).
 
 ## Updates and security
