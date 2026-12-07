@@ -1,0 +1,376 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const fsp = require('node:fs/promises');
+const net = require('node:net');
+const os = require('node:os');
+const path = require('node:path');
+const { VoiceService, FrameDecoder, encodeFrame, jsonFrame, KIND, voiceSocketPath } = require('../../lib/voice-service');
+const { parseCommand, SofaScreen } = require('../../lib/sofa-screen');
+const { LocalVoice } = require('../../lib/local-voice');
+const audioOut = require('../../lib/audio-out');
+const launchFlags = require('../../lib/launch-flags');
+
+// ---- Helpers: a fake Sofa client over the real Unix socket ---------------------------------
+const tempDir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'nvs-'));
+const header = (type = 'ask', extra = {}) => jsonFrame({ v: 1, type, format: 's16le', rate: 16000, channels: 1, ...extra });
+const END = jsonFrame({ type: 'end' });
+/** s16le tone: seconds of audio in frames of at most one second. */
+function audio(seconds = 0.5, amplitude = 4000) {
+    const samples = Math.round(16000 * seconds), frames = [];
+    for (let start = 0; start < samples; start += 16000) {
+        const count = Math.min(16000, samples - start), pcm = Buffer.alloc(count * 2);
+        for (let i = 0; i < count; i++) pcm.writeInt16LE(Math.round(Math.sin((start + i) / 8) * amplitude), i * 2);
+        frames.push(encodeFrame(KIND.audio, pcm));
+    }
+    return frames;
+}
+/** Connect, send frames (optionally with pauses), collect server frames until the server closes. */
+function client(file, frames = [], { pause = 0, closeAfter } = {}) {
+    return new Promise((resolve, reject) => {
+        const socket = net.createConnection({ path: file });
+        const decoder = new FrameDecoder({ json: 1 << 20, audioFrame: 0 }), messages = [];
+        socket.on('connect', async () => {
+            for (const frame of frames) { if (socket.destroyed) return; socket.write(frame); if (pause) await new Promise(r => setTimeout(r, pause)); }
+            if (closeAfter !== undefined) setTimeout(() => socket.destroy(), closeAfter);
+        });
+        socket.on('data', chunk => { for (const f of decoder.push(chunk)) messages.push(f.message); });
+        socket.on('error', reject);
+        socket.on('close', () => resolve({ messages, final: messages.at(-1), statuses: messages.filter(m => m.type === 'status') }));
+    });
+}
+function fakes({ transcript = 'what is the weather tomorrow', sofa = { handled: false }, reply = 'Sunny and mild tomorrow.', transcribe, converse } = {}) {
+    const calls = { transcribe: [], sofa: [], converse: [], speak: [], cancel: 0, debug: [], logs: [] };
+    const voice = {
+        transcribe: transcribe || (async (wav, options) => { calls.transcribe.push({ wav, options }); return transcript; }),
+        converse: converse || (async (audioIn, options) => { calls.converse.push({ audioIn, options }); return { reply }; }),
+        cancel() { calls.cancel++; }
+    };
+    const sofaScreen = { voiceCommand: async (text, options) => { calls.sofa.push({ text, options }); return typeof sofa === 'function' ? sofa(text, options) : sofa; } };
+    const speak = async (text, { level }) => { calls.speak.push(text); level(0.6); await new Promise(r => setTimeout(r, 80)); level(0); };
+    const logger = { write: (level, event, fields) => calls.logs.push({ level, event, ...fields }) };
+    return { calls, voice, sofaScreen, speak, logger, debug: (source, text) => calls.debug.push([source, text]) };
+}
+async function service(options = {}) {
+    const dir = tempDir(), file = path.join(dir, 'nodie', 'voice.sock');
+    const f = fakes(options.fakes);
+    const svc = new VoiceService({ file, ...f, ...options.service });
+    await svc.start();
+    return { svc, file, dir, ...f };
+}
+
+// ---- Framing ---------------------------------------------------------------------------------
+test('frames decode across arbitrary chunk boundaries; bad kinds, odd audio and oversize frames are refused', () => {
+    const d = new FrameDecoder();
+    const bytes = Buffer.concat([header('ask'), ...audio(0.1), END]);
+    const out = [];
+    for (let i = 0; i < bytes.length; i += 7) out.push(...d.push(bytes.subarray(i, i + 7)));
+    assert.deepEqual(out.map(f => f.kind), ['json', 'audio', 'json']);
+    assert.equal(out[1].payload.length, 3200);
+    assert.equal(out[2].message.type, 'end');
+    assert.throws(() => new FrameDecoder().push(encodeFrame(0x42, 'x')), { code: 'invalid' });
+    assert.throws(() => new FrameDecoder().push(encodeFrame(KIND.audio, Buffer.alloc(3))), { code: 'invalid' });
+    assert.throws(() => new FrameDecoder().push(encodeFrame(KIND.audio, Buffer.alloc(32002))), { code: 'too-long' });
+    assert.throws(() => new FrameDecoder().push(encodeFrame(KIND.json, Buffer.alloc(5000, 32))), { code: 'invalid' });
+    assert.throws(() => new FrameDecoder().push(encodeFrame(KIND.json, '[1]')), { code: 'invalid' });
+    assert.throws(() => new FrameDecoder().push(encodeFrame(KIND.json, '{"type":1}')), { code: 'invalid' });
+    // A length is refused from the 5-byte header alone, before the payload arrives.
+    assert.throws(() => new FrameDecoder().push(Buffer.from([KIND.audio, 0xff, 0xff, 0xff, 0xfe])), { code: 'too-long' });
+});
+
+test('socket path is $XDG_RUNTIME_DIR/nodie/voice.sock', () => {
+    const saved = process.env.XDG_RUNTIME_DIR;
+    process.env.XDG_RUNTIME_DIR = '/run/user/1234';
+    try { assert.equal(voiceSocketPath(), '/run/user/1234/nodie/voice.sock'); } finally { if (saved === undefined) delete process.env.XDG_RUNTIME_DIR; else process.env.XDG_RUNTIME_DIR = saved; }
+});
+
+// ---- Permissions and lifecycle ---------------------------------------------------------------
+test('directory 0700 and socket 0600; a loose directory is tightened; close removes the socket', async () => {
+    const dir = tempDir(), file = path.join(dir, 'nodie', 'voice.sock');
+    fs.mkdirSync(path.join(dir, 'nodie'), { mode: 0o755 }); fs.chmodSync(path.join(dir, 'nodie'), 0o755);
+    const svc = new VoiceService({ file, ...fakes() });
+    await svc.start();
+    assert.equal(fs.statSync(path.join(dir, 'nodie')).mode & 0o777, 0o700);
+    assert.equal(fs.lstatSync(file).mode & 0o777, 0o600);
+    assert.ok(fs.lstatSync(file).isSocket());
+    await svc.close();
+    assert.equal(fs.existsSync(file), false);
+});
+
+test('a stale socket is replaced, a live one is refused, and a symlinked or foreign path is refused', async () => {
+    const dir = tempDir(), file = path.join(dir, 'nodie', 'voice.sock');
+    const first = new VoiceService({ file, ...fakes() }); await first.start();
+    await assert.rejects(new VoiceService({ file, ...fakes() }).start(), { code: 'EADDRINUSE' });
+    await first.close();
+    // Simulate a crash: a process listening on the path is killed, leaving the socket file behind.
+    const child = require('node:child_process').spawn(process.execPath, ['-e', `require('node:net').createServer().listen(${JSON.stringify(file)}, () => process.stdout.write('up'))`]);
+    await new Promise(r => child.stdout.once('data', r));
+    child.kill('SIGKILL'); await new Promise(r => child.once('exit', r));
+    assert.ok(fs.lstatSync(file).isSocket());
+    const second = new VoiceService({ file, ...fakes() }); await second.start();
+    assert.equal((await client(file, [header('ping')])).final.type, 'pong');
+    await second.close();
+    // A regular file where the socket should be is never deleted.
+    fs.writeFileSync(file, 'not a socket');
+    await assert.rejects(new VoiceService({ file, ...fakes() }).start(), /not ours/);
+    assert.equal(fs.readFileSync(file, 'utf8'), 'not a socket');
+    // A symlinked directory is refused.
+    const other = tempDir(), link = path.join(tempDir(), 'nodie');
+    fs.symlinkSync(other, link);
+    await assert.rejects(new VoiceService({ file: path.join(link, 'voice.sock'), ...fakes() }).start(), /not ours/);
+});
+
+// ---- Header, busy, ping ----------------------------------------------------------------------
+test('header: v1 only, unknown fields and other audio formats refused; ping answers', async () => {
+    const s = await service();
+    try {
+        assert.equal((await client(s.file, [jsonFrame({ v: 2, type: 'ask' })])).final.code, 'invalid');
+        assert.equal((await client(s.file, [header('ask', { extra: true })])).final.code, 'invalid');
+        assert.equal((await client(s.file, [header('ask', { rate: 48000 })])).final.code, 'invalid');
+        assert.equal((await client(s.file, [header('ask', { format: 'f32le' })])).final.code, 'invalid');
+        assert.equal((await client(s.file, audio(0.1))).final.code, 'invalid', 'audio before a header');
+        assert.deepEqual((await client(s.file, [header('ping')])).final, { type: 'pong', v: 1, busy: false });
+        const bad = await client(s.file, [header('ask'), jsonFrame({ type: 'hello' })]);
+        assert.equal(bad.final.type, 'error'); assert.equal(bad.final.code, 'invalid'); assert.equal(typeof bad.final.message, 'string');
+    } finally { await s.svc.close(); }
+});
+
+test('one request at a time: a second request is busy, ping reports busy; her own conversation is in-conversation', async () => {
+    let conversation = null;
+    const s = await service({ service: { isBusy: () => conversation } });
+    try {
+        const first = client(s.file, [header('transcribe'), ...audio(0.3)], { closeAfter: 300 });
+        await new Promise(r => setTimeout(r, 80));
+        assert.equal((await client(s.file, [header('ask')])).final.code, 'busy');
+        assert.equal((await client(s.file, [header('ping')])).final.busy, true);
+        await first;
+        assert.equal(s.svc.active, null, 'closing the first connection released the slot');
+        conversation = 'in-conversation';
+        assert.equal((await client(s.file, [header('ask')])).final.code, 'in-conversation');
+        conversation = 'busy';
+        assert.equal((await client(s.file, [header('transcribe')])).final.code, 'busy');
+        conversation = null;
+        assert.equal((await client(s.file, [header('transcribe'), ...audio(0.5), END])).final.type, 'result');
+    } finally { await s.svc.close(); }
+});
+
+// ---- Limits and timeouts ---------------------------------------------------------------------
+test('limits: more than 30 s of audio is too-long; under 0.2 s is no-speech without calling the services', async () => {
+    const s = await service();
+    try {
+        const long = await client(s.file, [header('transcribe'), ...audio(31, 100)]);
+        assert.equal(long.final.code, 'too-long');
+        const short = await client(s.file, [header('ask'), ...audio(0.1), END]);
+        assert.equal(short.final.code, 'no-speech');
+        assert.equal(s.calls.transcribe.length, 0);
+        const empty = await client(s.file, [header('ask'), ...audio(0.5), END]);
+        assert.equal(empty.final.type, 'result');
+    } finally { await s.svc.close(); }
+});
+
+test('timeouts: no header, a stalled stream and a hung service each end with an error and free the slot', async () => {
+    let aborted = false;
+    const s = await service({
+        service: { timeouts: { headerMs: 50, idleMs: 100, transcribeMs: 120, askMs: 120 } },
+        fakes: { transcribe: (_wav, { signal }) => new Promise((_r, reject) => signal.addEventListener('abort', () => { aborted = true; reject(Error('aborted')); })) }
+    });
+    try {
+        assert.equal((await client(s.file, [])).final.code, 'timeout');
+        assert.equal((await client(s.file, [header('ask'), ...audio(0.5)])).final.code, 'timeout');
+        const hung = await client(s.file, [header('ask'), ...audio(0.5), END]);
+        assert.equal(hung.final.code, 'timeout'); assert.equal(aborted, true);
+        assert.equal(s.svc.active, null);
+    } finally { await s.svc.close(); }
+});
+
+// ---- transcribe ------------------------------------------------------------------------------
+test('transcribe: 16 kHz mono PCM goes to Whisper as WAV; text comes back with no actions, speech or debug', async () => {
+    const s = await service({ fakes: { transcript: 'stranger things' } });
+    try {
+        const r = await client(s.file, [header('transcribe'), ...audio(1.2), END]);
+        assert.deepEqual(r.final, { type: 'result', text: 'stranger things', final: true });
+        const { wav, options } = s.calls.transcribe[0];
+        const b = Buffer.from(wav);
+        assert.equal(b.toString('ascii', 0, 4), 'RIFF'); assert.equal(b.readUInt32LE(24), 16000); assert.equal(b.readUInt16LE(22), 1);
+        assert.equal(b.readUInt32LE(40), 1.2 * 32000); assert.equal(options.filename, 'speech.wav');
+        assert.equal(s.calls.sofa.length, 0); assert.equal(s.calls.converse.length, 0); assert.equal(s.calls.speak.length, 0);
+        assert.deepEqual(s.calls.debug, [], 'dictation never reaches the debug stream');
+        assert.deepEqual(r.statuses.map(m => m.state).filter((v, i, a) => v !== a[i - 1]), ['listening', 'thinking', 'idle']);
+    } finally { await s.svc.close(); }
+});
+
+// ---- ask -------------------------------------------------------------------------------------
+test('ask → Sofa action: push-to-talk needs no name; Nod.ie speaks the verified line; no model turn', async () => {
+    const s = await service({ fakes: { transcript: 'open Netflix', sofa: { handled: true, action: 'open', status: 'done', say: 'Opening Netflix.' } } });
+    try {
+        const r = await client(s.file, [header('ask'), ...audio(0.8), END]);
+        assert.deepEqual(r.final, { type: 'result', transcript: 'open Netflix', reply: 'Opening Netflix.', action: { kind: 'sofa', action: 'open', status: 'done' }, spoken: true });
+        assert.deepEqual(s.calls.sofa, [{ text: 'open Netflix', options: { addressed: true } }]);
+        assert.equal(s.calls.converse.length, 0);
+        assert.deepEqual(s.calls.speak, ['Opening Netflix.']);
+    } finally { await s.svc.close(); }
+});
+
+test('ask → answer: not a screen command, so the local voice pipeline answers without saving history or its own TTS', async () => {
+    const s = await service();
+    try {
+        const r = await client(s.file, [header('ask'), ...audio(0.8), END]);
+        assert.deepEqual(r.final, { type: 'result', transcript: 'what is the weather tomorrow', reply: 'Sunny and mild tomorrow.', spoken: true });
+        assert.deepEqual(s.calls.converse[0], { audioIn: null, options: { text: 'what is the weather tomorrow', persist: false, speak: false, pushToTalk: true } });
+        assert.deepEqual(s.calls.debug, [['Heard', 'what is the weather tomorrow'], ['Said', 'Sunny and mild tomorrow.']]);
+    } finally { await s.svc.close(); }
+});
+
+test('ask with the real SofaScreen parser: push-to-talk commands act; negation, quotes and reported speech fall through', async () => {
+    const sent = [];
+    const screen = new SofaScreen({ file: '/unused' });
+    screen.execute = async args => { sent.push(args); return { status: 'done', say: 'Opening Netflix.' }; };
+    for (const [text, handled] of [['open Netflix', true], ['Nodie, open Netflix', true], ["don't open Netflix", false], ['"open Netflix"', false], ['he said open Netflix', false], ['what if you open Netflix', false]]) {
+        const s = await service({ fakes: { transcript: text } });
+        s.svc.sofaScreen = screen;
+        try {
+            const r = await client(s.file, [header('ask'), ...audio(0.5), END]);
+            assert.equal(Boolean(r.final.action), handled, text);
+            assert.equal(s.calls.converse.length, handled ? 0 : 1, text);
+        } finally { await s.svc.close(); }
+    }
+    assert.equal(sent.length, 2);
+});
+
+test('status stream: listening at ~30 Hz with mic level, thinking with the transcript, speaking with the reply and level, then idle', async () => {
+    const s = await service({ fakes: { transcript: 'tell me a joke', reply: 'Why did the TV blush?' } });
+    try {
+        const frames = [header('ask'), ...audio(0.3), ...audio(0.3)];
+        const r = await client(s.file, [...frames, END], { pause: 120 });
+        const listening = r.statuses.filter(m => m.state === 'listening');
+        assert.ok(listening.length >= 10, `listening updates: ${listening.length}`);
+        assert.ok(listening.some(m => m.level > 0), 'mic level reported');
+        assert.ok(r.statuses.every(m => typeof m.level === 'number' && m.level >= 0 && m.level <= 1 && typeof m.caption === 'string'));
+        assert.ok(r.statuses.some(m => m.state === 'thinking' && m.caption === 'tell me a joke'));
+        assert.ok(r.statuses.some(m => m.state === 'speaking' && m.caption === 'Why did the TV blush?' && m.level === 0.6));
+        assert.deepEqual(r.statuses.at(-1), { type: 'status', state: 'idle', level: 0, caption: '' });
+        assert.equal(r.final.type, 'result');
+    } finally { await s.svc.close(); }
+});
+
+test('closing the connection cancels: the answer is aborted, speech stops and the slot is free', async () => {
+    let started;
+    const s = await service({ fakes: { converse: () => new Promise((_resolve, reject) => { started = true; s.voice.cancel = () => { s.calls.cancel++; reject(Object.assign(Error('cancelled'), { code: 'cancelled' })); }; }) } });
+    try {
+        await client(s.file, [header('ask'), ...audio(0.5), END], { closeAfter: 100 });
+        await new Promise(r => setTimeout(r, 20));
+        assert.equal(started, true); assert.equal(s.calls.cancel, 1);
+        assert.equal(s.svc.active, null);
+        assert.ok(s.calls.logs.some(l => l.event === 'voice-service.request' && l.status === 'cancelled'));
+    } finally { await s.svc.close(); }
+});
+
+test('failures are honest: transcription down is unavailable, speech failure still returns the reply with spoken false', async () => {
+    const s = await service({ fakes: { transcribe: async () => { throw Error('ECONNREFUSED http://127.0.0.1:8100'); } } });
+    try {
+        const r = await client(s.file, [header('ask'), ...audio(0.5), END]);
+        assert.equal(r.final.code, 'unavailable'); assert.doesNotMatch(r.final.message, /8100|ECONN/);
+    } finally { await s.svc.close(); }
+    const t = await service();
+    t.svc.speak = async () => { throw Error('no player'); };
+    try {
+        const r = await client(t.file, [header('ask'), ...audio(0.5), END]);
+        assert.equal(r.final.reply, 'Sunny and mild tomorrow.'); assert.equal(r.final.spoken, false);
+    } finally { await t.svc.close(); }
+});
+
+test('privacy: no file is written during a request and logs carry codes and timings only', async () => {
+    const s = await service({ fakes: { transcript: 'my secret phrase', reply: 'A private reply.' } });
+    const writes = [], originals = {};
+    const spy = (object, name) => { originals[name + (object === fsp ? 'P' : '')] = object[name]; object[name] = function (...args) { writes.push([name, String(args[0])]); return originals[name + (object === fsp ? 'P' : '')].apply(this, args); }; };
+    for (const name of ['writeFile', 'writeFileSync', 'appendFile', 'appendFileSync', 'createWriteStream', 'openSync', 'open']) spy(fs, name);
+    for (const name of ['writeFile', 'appendFile', 'open']) spy(fsp, name);
+    try {
+        await client(s.file, [header('ask'), ...audio(0.5), END]);
+        await client(s.file, [header('transcribe'), ...audio(0.5), END]);
+    } finally {
+        for (const [key, fn] of Object.entries(originals)) (key.endsWith('P') ? fsp : fs)[key.replace(/P$/, '')] = fn;
+        await s.svc.close();
+    }
+    assert.deepEqual(writes, []);
+    const logged = JSON.stringify(s.calls.logs);
+    assert.doesNotMatch(logged, /secret|private/i);
+    assert.ok(s.calls.logs.every(l => Object.keys(l).every(k => ['level', 'event', 'stage', 'status', 'code', 'durationMs'].includes(k))));
+});
+
+// ---- Push-to-talk parsing and the local voice pipeline options ---------------------------------
+test('parseCommand: addressed (push-to-talk) drops the name requirement and keeps every other guard', () => {
+    assert.equal(parseCommand('open Netflix'), null, 'unaddressed speech in the room is never a command');
+    assert.deepEqual(parseCommand('open Netflix', { addressed: true }), { action: 'open', target: 'netflix' });
+    assert.deepEqual(parseCommand('go home', { addressed: true }), { action: 'home' });
+    assert.deepEqual(parseCommand('hey Nodie, open Netflix', { addressed: true }), { action: 'open', target: 'netflix' });
+    for (const text of ["don't open Netflix", 'never open Netflix', '"open Netflix"', 'she said open Netflix', 'if I say open Netflix', 'open Netflix tomorrow', 'how do I open Netflix'])
+        assert.equal(parseCommand(text, { addressed: true }), null, text);
+});
+
+test('LocalVoice push-to-talk turn: transcript in, no history saved, no TTS, no mic/speaker tool, name-free screen intent', async () => {
+    const values = { LOCAL_STT_URL: 'http://stt', LOCAL_TTS_URL: 'http://tts', OLLAMA_URL: 'http://llm', LOCAL_LLM_MODEL: 'm' };
+    const requests = [], appended = [];
+    const historyStore = { load: async () => ({ epoch: 'e', turns: [] }), append: async (...args) => { appended.push(args); return { epoch: 'e', turns: [] }; } };
+    let intentOptions;
+    const sofaScreen = { available: async () => true, execute: async () => ({ status: 'done', say: 'Opening Netflix.' }) };
+    const voice = new LocalVoice({ config: (k, f) => values[k] || f, historyStore, sofaScreen, sofaIntent: async (_t, _p, _prev, options) => { intentOptions = options; return true; }, homeAssistant: { tools: () => [], handles: () => false }, jellyfin: null, fetchImpl: async (url, options) => {
+        requests.push({ url, body: options.body });
+        if (url.includes('/api/chat')) return Response.json({ message: { tool_calls: [{ function: { name: 'sofa_screen', arguments: { action: 'open', target: 'Netflix' } } }] } });
+        throw Error('unexpected ' + url);
+    } });
+    const result = await voice.converse(null, { text: 'put Netflix on please', persist: false, speak: false, pushToTalk: true });
+    assert.equal(result.reply, 'Opening Netflix.');
+    assert.deepEqual(result.action, { kind: 'sofa', action: 'open', status: 'done' });
+    assert.equal(result.audio.length, 0);
+    assert.deepEqual(intentOptions, { pushToTalk: true });
+    assert.deepEqual(appended, [], 'not saved to conversation history');
+    assert.ok(requests.every(r => !/stt|tts/.test(r.url)), 'no transcription or speech requests');
+    const tools = JSON.parse(requests[0].body).tools.map(t => t.function.name);
+    assert.ok(!tools.includes('set_voice_controls')); assert.ok(tools.includes('sofa_screen'));
+    assert.match(JSON.parse(requests[0].body).messages[0].content, /push-to-talk/);
+    // transcribe() posts WAV with its own signal.
+    const stt = new LocalVoice({ config: (k, f) => values[k] || f, fetchImpl: async (url, options) => { assert.match(url, /transcriptions$/); assert.equal(options.body.get('file').name, 'speech.wav'); assert.ok(options.signal); return Response.json({ text: '  hello  ' }); } });
+    assert.equal(await stt.transcribe(new Uint8Array(100), { filename: 'speech.wav', signal: new AbortController().signal }), 'hello');
+});
+
+// ---- Speech output ---------------------------------------------------------------------------
+test('audio-out: chunking, loudness envelope, player fallback through stdin, and abort', async () => {
+    assert.deepEqual(audioOut.speechChunks('Short.'), ['Short.']);
+    const long = 'One sentence here. '.repeat(20).trim();
+    const chunks = audioOut.speechChunks(long, 200);
+    assert.ok(chunks.length > 1 && chunks.every(c => c.length <= 200 && c.endsWith('.')));
+    const { pcmToWav } = require('../../lib/voice-service');
+    const tone = Buffer.alloc(32000); for (let i = 0; i < 16000; i++) tone.writeInt16LE(i < 8000 ? 0 : 8000, i * 2);
+    const levels = audioOut.envelope(pcmToWav(tone));
+    assert.ok(levels.length >= 30 && levels[0] === 0 && levels.at(-1) > 0.9);
+    assert.deepEqual(audioOut.envelope(new Uint8Array(10)), []);
+    // Fake spawn: pw-play missing, paplay plays.
+    const { EventEmitter } = require('node:events');
+    const spawned = [];
+    const spawnImpl = (command, args) => {
+        const child = Object.assign(new EventEmitter(), { exitCode: null, kill() { this.killed = true; this.exitCode = 143; this.emit('exit', null); }, stdin: Object.assign(new EventEmitter(), { end(data) { child.data = data; } }) });
+        spawned.push({ command, args, child });
+        setImmediate(() => { if (command === 'pw-play') child.emit('error', Object.assign(Error('missing'), { code: 'ENOENT' })); else { child.emit('spawn'); if (!child.hold) { child.exitCode = 0; child.emit('exit', 0); } } });
+        return child;
+    };
+    const wav = pcmToWav(tone);
+    await audioOut.playWav(wav, { spawnImpl });
+    assert.deepEqual(spawned.map(s => s.command), ['pw-play', 'paplay']);
+    assert.equal(spawned[1].child.data.length, wav.length);
+    // Abort kills the player and resolves.
+    const controller = new AbortController(); spawned.length = 0;
+    const holdSpawn = (c, a) => { const child = spawnImpl(c, a); child.hold = true; return child; };
+    const playing = audioOut.playWav(wav, { spawnImpl: holdSpawn, signal: controller.signal, players: [['paplay', []]] });
+    await new Promise(r => setTimeout(r, 10)); controller.abort(); await playing;
+    assert.equal(spawned[0].child.killed, true);
+    await assert.rejects(audioOut.playWav(wav, { spawnImpl, players: [['pw-play', ['-']]] }), /No audio player/);
+});
+
+test('--background is a launch flag; a second launch without it shows Nod.ie, with it does nothing', () => {
+    assert.equal(launchFlags.background(['nodie', '--tv', '--background']), true);
+    assert.equal(launchFlags.background(['nodie', '--tv']), false);
+    const source = fs.readFileSync('main.js', 'utf8');
+    assert.match(source, /if \(!startInBackground\) createMainWindow\(\);/);
+    assert.match(source, /const show = !launchFlags\.background\(commandLine\);[\s\S]*window: show \? showMain\(\) : null/);
+});

@@ -173,8 +173,8 @@ test('Unmute-mode transcripts drive Sofa end to end, ambiguity asks and a short 
     try {
         const screen = new SofaScreen({ file: sofa.file });
         const commands = () => sofa.requests.filter(r => r.cmd !== 'list');
-        assert.deepEqual(await screen.voiceCommand('Nodie, open Netflix'), { handled: true, status: 'done', say: 'Opening Netflix.' });
-        assert.deepEqual(await screen.voiceCommand('Nodie, show the front door camera'), { handled: true, status: 'done', say: 'Opening Front door.' });
+        assert.deepEqual(await screen.voiceCommand('Nodie, open Netflix'), { handled: true, action: 'open', status: 'done', say: 'Opening Netflix.' });
+        assert.deepEqual(await screen.voiceCommand('Nodie, show the front door camera'), { handled: true, action: 'open', status: 'done', say: 'Opening Front door.' });
         assert.equal((await screen.voiceCommand('Nodie, put the garden camera in the top left corner')).status, 'done');
         pip = { base: 'netflix', inset: 'garden', focused: 'base' };
         assert.equal((await screen.voiceCommand('Nodie, close the camera')).status, 'done');
