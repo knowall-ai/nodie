@@ -47,7 +47,11 @@ function fixtures() {
         { memo: MEMO, r_hash: HASH, state: 'SETTLED', amt_paid_sat: '5000', creation_date: String(sec(NOW - 2 * 3600000)), settle_date: String(sec(NOW - 3600000)) },
         { memo: MEMO, r_hash: HASH, state: 'SETTLED', amt_paid_sat: '700', creation_date: String(sec(NOW - DAY - 3600000)), settle_date: String(sec(NOW - DAY)) },
         { memo: MEMO, r_hash: HASH, state: 'SETTLED', amt_paid_sat: '300', creation_date: String(sec(Date.UTC(2026, 2, 15))), settle_date: String(sec(Date.UTC(2026, 2, 15, 1))) },
-        { memo: MEMO, r_hash: HASH, state: 'OPEN', amt_paid_sat: '0', creation_date: String(sec(NOW - 600000)), settle_date: '0' }
+        { memo: MEMO, r_hash: HASH, state: 'OPEN', amt_paid_sat: '0', creation_date: String(sec(NOW - 600000)), settle_date: '0' },
+        // Created 90 days ago, paid today: found only by reading the whole history.
+        { memo: MEMO, r_hash: HASH, state: 'SETTLED', amt_paid_sat: '40', creation_date: String(sec(NOW - 90 * DAY)), settle_date: String(sec(NOW - 7200000)) },
+        // Old history, to page through: 250 invoices settled a year ago.
+        ...Array.from({ length: 250 }, (_, i) => ({ memo: MEMO, r_hash: HASH, state: 'SETTLED', amt_paid_sat: '1', creation_date: String(sec(NOW - 400 * DAY + i * 1000)), settle_date: String(sec(NOW - 400 * DAY + i * 1000 + 60)) }))
     ].sort((a, b) => a.creation_date - b.creation_date).map((inv, i) => ({ ...inv, add_index: String(i + 1) }));
     return { payments, invoices };
 }
@@ -86,10 +90,11 @@ async function fakeLnd({ honourFilters = true } = {}) {
         if (req.headers['grpc-metadata-macaroon'] !== BAKED.toString('hex')) { res.writeHead(403); return res.end(); }
         const q = url.searchParams, offset = Number(q.get('index_offset') || 0);
         const page = (items, index, created, max) => {
-            let list = items.filter(item => Number(item[index]) > offset);
+            const reversed = q.get('reversed') === 'true';
+            let list = reversed ? items.filter(item => offset === 0 || Number(item[index]) < offset) : items.filter(item => Number(item[index]) > offset);
             if (honourFilters && q.get('creation_date_start')) list = list.filter(item => created(item) >= Number(q.get('creation_date_start')));
             if (honourFilters && q.get('creation_date_end')) list = list.filter(item => created(item) <= Number(q.get('creation_date_end')));
-            list = list.slice(0, max);
+            list = reversed ? list.slice(-max) : list.slice(0, max);
             return { list, first: list[0]?.[index] || '0', last: list.at(-1)?.[index] || '0' };
         };
         switch (url.pathname) {
@@ -133,12 +138,16 @@ test('payments: pages through every payment and counts only succeeded ones', { s
         const out = await summary(lnd).call('lightning_summary', { topic: 'payments', period: 'all_time' }, desktop());
         assert.equal(out.status, 'ok');
         assert.deepEqual(out.sent, { count: 250, amountSats: 250000, feesSats: 250 });
-        assert.deepEqual(out.received, { count: 3, amountSats: 6000 });
+        assert.deepEqual(out.received, { count: 254, amountSats: 6290 });
         assert.equal(out.incomplete, undefined);
         const pages = lnd.requests.filter(r => r.path === '/v1/payments');
         assert.deepEqual(pages.map(r => r.query.index_offset), ['0', '100', '200']);
         assert.ok(pages.every(r => r.query.include_incomplete === 'false' && r.query.max_payments === '100'));
         assert.ok(pages.every(r => !r.query.creation_date_start), 'all time has no start filter');
+        // Invoices: the whole history, newest first, each page continuing below the last one's lowest index.
+        const invoicePages = lnd.requests.filter(r => r.path === '/v1/invoices');
+        assert.ok(invoicePages.every(r => r.query.reversed === 'true' && !r.query.creation_date_start));
+        assert.deepEqual(invoicePages.map(r => r.query.index_offset), ['0', '156', '56']);
     } finally { lnd.close(); }
 });
 
@@ -162,13 +171,15 @@ test('payments: periods in the household time zone, filtered here even when the 
             assert.equal(await sent('december'), 31, 'last December');
             assert.equal(await sent('2025'), 250 - 161, '250 days back reaches into 2025');
             const today = await ask('today');
-            assert.deepEqual(today.received, { count: 1, amountSats: 5000 });
+            assert.deepEqual(today.received, { count: 2, amountSats: 5040 }, 'includes the invoice created 90 days ago and paid today');
             assert.deepEqual((await ask('March')).received, { count: 1, amountSats: 300 });
             if (honourFilters) {
                 const filtered = lnd.requests.filter(r => r.path === '/v1/payments' && r.query.creation_date_start);
                 assert.ok(filtered.length > 0, 'creation_date filters are sent');
             }
             assert.equal((await ask('next tuesday')).status, 'invalid');
+            // An old invoice paid in the period is never missed, and the history is read without a creation start.
+            assert.ok(lnd.requests.filter(r => r.path === '/v1/invoices').every(r => !r.query.creation_date_start));
         } finally { lnd.close(); }
     }
 });
@@ -496,4 +507,17 @@ test('Unmute bridge entry: no credentials in mcp.json, and the overlay mounts th
     const compose = fs.readFileSync(path.join(__dirname, '../../unmute-service/compose.lightning.yml'), 'utf8');
     assert.match(compose, /target: \/app\/nodie-lightning\s+read_only: true/);
     assert.match(compose, /lightning-tool\.cjs:\/app\/nodie\/lightning-tool\.cjs:ro/);
+});
+
+test('capped paging says the totals are a minimum ("at least")', { skip }, async () => {
+    const lnd = await fakeLnd();
+    try {
+        const capped = lightning.createLightning({ client: () => nodes.lndClient(lnd.config), timeZone: () => TZ, now: () => NOW, maxPages: 1 });
+        const out = await capped.call('lightning_summary', { topic: 'payments' }, desktop());
+        assert.equal(out.incomplete, true);
+        assert.match(out.note, /at least/);
+        assert.equal(out.received.count, 99, 'only the newest page of invoices (100, one open) was read');
+        const full = await summary(lnd).call('lightning_summary', { topic: 'payments' }, desktop());
+        assert.equal(full.incomplete, undefined);
+    } finally { lnd.close(); }
 });

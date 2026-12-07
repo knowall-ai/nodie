@@ -34,10 +34,10 @@ Only these `GET` requests (`READ_PATHS` in `lib/node-connections.js`). Any other
 |`/v1/balance/channels` |Channel balances
 |`/v1/balance/blockchain` |On-chain wallet balance
 |`/v1/payments` |Payments sent: `include_incomplete=false`, paged with `index_offset` and `max_payments` (100 a page), narrowed with `creation_date_start`/`creation_date_end` where the node supports them. Only `SUCCEEDED` payments created in the period are counted.
-|`/v1/invoices` |Invoices received: paged with `index_offset` and `num_max_invoices`. Only `SETTLED` invoices whose settle date is in the period are counted. The search is narrowed to invoices created up to 30 days before the period starts.
+|`/v1/invoices` |Invoices received: the whole invoice history, newest first (`reversed=true`, paged with `index_offset` and `num_max_invoices`), because an invoice can be paid long after it was created. Only `creation_date_end` narrows it, for a period that has ended. Only `SETTLED` invoices whose settle date is in the period are counted.
 |===
 
-At most 100 pages are read per question (10,000 payments or invoices). Beyond that the answer says the totals are a minimum.
+At most 100 pages each of payments and invoices are read per question (10,000 of each). Beyond that the answer is marked incomplete, and she says "at least" before the totals.
 
 === Setup
 
