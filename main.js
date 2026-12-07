@@ -79,7 +79,7 @@ function start() {
     const trusted = event => [mainWindow, settingsWindow].some(win => win && !win.isDestroyed() && event.sender === win.webContents) && (isLocalFrame(event, 'index.html') || isLocalFrame(event, 'settings.html'));
     // only: true = Settings window only; 'avatar' = her own (main) window only.
     const handle = (channel, callback, only = false) => ipcMain.handle(channel, (event, ...args) => {
-        if (!trusted(event) || (only === true && event.sender !== settingsWindow?.webContents) || (only === 'avatar' && event.sender !== mainWindow?.webContents)) throw new Error('Untrusted IPC sender');
+        if (!trusted(event) || (only === true && event.sender !== settingsWindow?.webContents) || (only === 'avatar' && (event.sender !== mainWindow?.webContents || !isLocalFrame(event, 'index.html')))) throw new Error('Untrusted IPC sender');
         return callback(...args);
     });
     // Guided enrolment handles camera frames and microphone clips: the avatar window only.
@@ -207,6 +207,7 @@ function start() {
     // Only her own window plays announcements, so only it may give one back or say it was played.
     handle('announcement-give-back', (id, reason) => announcements.giveBack(id, reason), 'avatar');
     handle('announcement-played', id => announcements.played(id), 'avatar');
+    app.on('before-quit', () => announcements.dispose());
     handle('announcement-waiting', () => announcements.waiting(), true);
     handle('voice-health', () => voice.health());
     // Unmute mode: the renderer forwards each real speech transcript; main parses, gates on direct
