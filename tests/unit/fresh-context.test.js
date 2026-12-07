@@ -77,16 +77,16 @@ test('thinking that keeps running out of budget is skipped: no thinking pass for
         : say('Done.') });
     const push = (text, history = []) => v.voice.converse(null, { text, pushToTalk: true, persist: false, speak: false, controls: false, history });
     // Two home-device asks plan to think first, and both passes run out of budget.
-    await push('turn the lounge lights on'); await push('turn the kitchen lights on');
+    await push('turn the lounge lights on for me'); await push('turn the kitchen lights on for me');
     assert.deepEqual(v.requests.map(r => r.think), [true, false, true, false]);
     assert.deepEqual(v.thinks().map(l => [l.thought, l.thinkCode]), [['none', 'budget'], ['none', 'budget']]);
     assert.equal(v.logs.filter(l => l.event === 'voice.think-skip').length, 1, 'the skip is logged once');
 
     // From then on the same asks answer fast, with no model-think stage.
     v.requests.length = 0; v.logs.length = 0;
-    await push('turn the lounge lights off');
+    await push('turn the lounge lights off for me');
     // "what time is it" right after her question about the lights reads as an answer to it, so it planned a home-device think.
-    await push('what time is it', [{ role: 'user', content: 'turn the lounge lights on' }, { role: 'assistant', content: 'Which lights do you mean?' }]);
+    await push('what time is it', [{ role: 'user', content: 'turn the lounge lights on for me' }, { role: 'assistant', content: 'Which lights do you mean?' }]);
     assert.deepEqual(v.requests.map(r => r.think), [false, false]);
     assert.ok(!v.stages().includes('model-think'));
     assert.deepEqual(v.thinks().map(l => [l.thought, l.thinkCode]), [['none', 'budget'], ['none', 'budget']]);
@@ -98,22 +98,22 @@ test('a skipped model is probed again now and then; an answer within budget, or 
         ? new Promise((_resolve, reject) => options.signal.addEventListener('abort', () => reject(options.signal.reason), { once: true }))
         : say('Done.') });
     const push = text => v.voice.converse(null, { text, pushToTalk: true, persist: false, speak: false, controls: false, history: [] });
-    await push('turn the lounge lights on'); await push('turn the lounge lights off');
+    await push('turn the lounge lights on for me'); await push('turn the lounge lights off for me');
     v.requests.length = 0; slow = false;
-    for (let i = 0; i < 20; i++) await push('turn the lounge lights on');
+    for (let i = 0; i < 20; i++) await push('turn the lounge lights on for me');
     assert.equal(v.requests.filter(r => r.think).length, 1, 'one probe in twenty');
     v.requests.length = 0;
-    await push('turn the lounge lights on');
+    await push('turn the lounge lights on for me');
     assert.equal(v.requests[0].think, true, 'the probe answered within budget, so thinking is back');
 
     const other = localVoice({ thinkBudgetMs: 30, values: {}, chat: (body, _n, options) => body.think
         ? new Promise((_resolve, reject) => options.signal.addEventListener('abort', () => reject(options.signal.reason), { once: true }))
         : say('Done.') });
     const ask = text => other.voice.converse(null, { text, pushToTalk: true, persist: false, speak: false, controls: false, history: [] });
-    await ask('turn the lounge lights on'); await ask('turn the lounge lights off');
+    await ask('turn the lounge lights on for me'); await ask('turn the lounge lights off for me');
     other.voice.config = (k, d) => ({ LOCAL_STT_URL: 'http://stt', LOCAL_TTS_URL: 'http://tts', OLLAMA_URL: 'http://llm', LOCAL_LLM_MODEL: 'qwen3:8b', THINK_MODE: 'auto' })[k] ?? d;
     other.requests.length = 0;
-    await ask('turn the lounge lights on');
+    await ask('turn the lounge lights on for me');
     assert.equal(other.requests[0].think, true, 'another model is not skipped');
 });
 
@@ -125,20 +125,20 @@ test('the budget skip is for Automatic only: Always still thinks, and a mode cha
     const config = { LOCAL_STT_URL: 'http://stt', LOCAL_TTS_URL: 'http://tts', OLLAMA_URL: 'http://llm', LOCAL_LLM_MODEL: 'qwen3.5:9b' };
     v.voice.config = (k, d) => ({ ...config, ...values })[k] ?? d;
     const push = text => v.voice.converse(null, { text, pushToTalk: true, persist: false, speak: false, controls: false, history: [] });
-    for (let i = 0; i < 3; i++) await push('turn the lounge lights on');
+    for (let i = 0; i < 3; i++) await push('turn the lounge lights on for me');
     assert.deepEqual(v.requests.filter(r => r.think).length, 3, 'Always thinks on every reply, however often it runs out of budget');
     assert.equal(v.logs.filter(l => l.event === 'voice.think-skip').length, 0);
 
     // Automatic: two misses arm the skip.
     values.THINK_MODE = 'auto'; v.requests.length = 0;
-    await push('turn the lounge lights on'); await push('turn the lounge lights off'); await push('turn the lounge lights on');
+    await push('turn the lounge lights on for me'); await push('turn the lounge lights off for me'); await push('turn the lounge lights on for me');
     assert.deepEqual(v.requests.map(r => r.think), [true, false, true, false, false], 'misses under Always do not count for Automatic');
 
     // Switching to Always and back starts again: Always thinks, and Automatic needs two new misses.
     values.THINK_MODE = 'always'; v.requests.length = 0;
-    await push('turn the lounge lights on');
+    await push('turn the lounge lights on for me');
     values.THINK_MODE = 'auto';
-    await push('turn the lounge lights on');
+    await push('turn the lounge lights on for me');
     assert.deepEqual(v.requests.map(r => r.think), [true, false, true, false]);
 });
 
@@ -149,12 +149,12 @@ test('a turn under Never, or with another model, also starts the Automatic miss 
         : say('Done.') });
     v.voice.config = (k, d) => ({ LOCAL_STT_URL: 'http://stt', LOCAL_TTS_URL: 'http://tts', OLLAMA_URL: 'http://llm', ...values })[k] ?? d;
     const push = text => v.voice.converse(null, { text, pushToTalk: true, persist: false, speak: false, controls: false, history: [] });
-    const armed = async () => { await push('turn the lounge lights on'); await push('turn the lounge lights off'); };
+    const armed = async () => { await push('turn the lounge lights on for me'); await push('turn the lounge lights off for me'); };
     for (const change of [() => { values.THINK_MODE = 'never'; }, () => { values.LOCAL_LLM_MODEL = 'llama3.2:3b'; }]) {
         await armed();
-        change(); await push('turn the lounge lights on');
+        change(); await push('turn the lounge lights on for me');
         values.THINK_MODE = 'auto'; values.LOCAL_LLM_MODEL = 'qwen3.5:9b'; v.requests.length = 0;
-        await push('turn the lounge lights on');
+        await push('turn the lounge lights on for me');
         assert.equal(v.requests[0].think, true, 'Automatic starts fresh');
     }
 });
