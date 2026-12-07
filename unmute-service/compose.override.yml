@@ -31,6 +31,7 @@ services:
       - ${NODIE_UNMUTE_DIR:?}/person-recall.cjs:/app/nodie/person-recall.cjs:ro
       - ${NODIE_UNMUTE_DIR:?}/linked-people.cjs:/app/nodie/linked-people.cjs:ro
       - ${NODIE_UNMUTE_DIR:?}/node_context.py:/app/unmute/node_context.py:ro
+      - ${NODIE_UNMUTE_DIR:?}/lightning_context.py:/app/unmute/lightning_context.py:ro
       - ${NODIE_UNMUTE_DIR:?}/docker_context.py:/app/unmute/docker_context.py:ro
       - ${NODIE_UNMUTE_DIR:?}/home_assistant_context.py:/app/unmute/home_assistant_context.py:ro
       - ${NODIE_UNMUTE_DIR:?}/now_playing_context.py:/app/unmute/now_playing_context.py:ro

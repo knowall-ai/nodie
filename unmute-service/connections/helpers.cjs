@@ -57,7 +57,7 @@ const KEYS = {
     copy: ['feed', 'connected', 'notSetUp', 'unreachable', 'details', 'labels', 'results'],
     bridge: ['server', 'entry', 'compose', 'tools', 'prepare', 'serverEntry'],
     local: ['option', 'create', 'topic', 'deep', 'refresh'],
-    settings: ['normalise', 'test', 'setupFile', 'extras', 'remote', 'allowHosts', 'testBeforeSave', 'httpsForRemote']
+    settings: ['normalise', 'test', 'setupFile', 'extras', 'remote', 'allowHosts', 'testBeforeSave', 'httpsForRemote', 'legacySecrets']
 };
 
 function checkFields(fields, problem, where = 'fields') {
@@ -104,7 +104,7 @@ const onlyKeys = (value, allowed, where, problem) => {
  *                                      the same tools in local voice (topic: when they are offered;
  *                                      deep: this turn's topic needs thinking first (lib/thinking.js);
  *                                      refresh: after its Settings connection changes)
- *   settings { normalise, test, setupFile, extras, remote, allowHosts, testBeforeSave }
+ *   settings { normalise, test, setupFile, extras, remote, allowHosts, testBeforeSave, legacySecrets }
  *                                      add, change and remove it in Settings (lib/connection-store.js).
  *                                      normalise defaults to the kit's validateFields over `fields`.
  */
@@ -154,6 +154,9 @@ function defineConnection(manifest) {
         const unshown = fields.filter(field => !FORM_KINDS.includes(field.kind));
         if (unshown.length) problem(`Settings cannot show ${unshown.map(f => `${f.key} (${f.kind})`).join(', ')}: keep it in the setup file (settings.extras)`);
         if (settings.normalise !== undefined && !isFn(settings.normalise)) problem('settings.normalise must be a function');
+        // Secrets an earlier build saved for fields this one no longer has: read back for normalise, never shown or saved again.
+        if (settings.legacySecrets !== undefined && (!Array.isArray(settings.legacySecrets) || settings.legacySecrets.some(l => !l || !/^[a-z][A-Za-z0-9]{1,40}$/.test(l.key || '') || !['secret', 'certificate'].includes(l.kind) || fields.some(f => f.key === l.key)))) problem('settings.legacySecrets lists { key, kind: secret|certificate } not among the fields');
+        if (settings.legacySecrets !== undefined && !isFn(settings.normalise)) problem('settings.legacySecrets needs its own normalise');
         // https for addresses outside the home network is the default; the only allowed value is an explicit opt-out.
         if (settings.httpsForRemote !== undefined && settings.httpsForRemote !== false) problem('settings.httpsForRemote can only be false (an explicit opt-out); https is the default');
         // By default the form is checked against the same fields, with the setup file's extras kept.

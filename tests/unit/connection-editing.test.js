@@ -46,16 +46,119 @@ test('macaroon permissions come from the macaroon itself: readonly accepted, adm
     for (const bad of ['', 'zz', 'deadbeef', Buffer.from('readonly.macaroon').toString('hex')]) assert.throws(() => nodes.macaroonPermissions(bad), /bad-macaroon/);
 });
 
+/** A private folder with a macaroon file (binary, as LND writes it) and a certificate file. */
+function lndFiles(mac = READONLY, cert = CERT) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nodie-lnd-'));
+    fs.writeFileSync(path.join(dir, 'nodie.macaroon'), Buffer.from(mac, 'hex'), { mode: 0o600 });
+    fs.writeFileSync(path.join(dir, 'tls.cert'), cert);
+    return { dir, macaroonPath: path.join(dir, 'nodie.macaroon'), certificatePath: path.join(dir, 'tls.cert') };
+}
+
 test('LND kind refuses a non-read-only macaroon before any network call, whatever it is called', async () => {
     let calls = 0;
     const store = new ConnectionStore({ store: memoryStore(), safeStorage: safeStorage(), lookup: lanLookup, request: () => { calls++; throw new Error('no'); } });
     for (const mac of [ADMIN, INVOICE]) {
-        assert.deepEqual(await store.save('lnd', { url: 'https://192.168.1.10:8080', macaroon: mac, certificate: CERT }), { code: 'not-read-only' });
-        assert.deepEqual(await store.test('lnd', { url: 'https://192.168.1.10:8080', macaroon: mac, certificate: CERT }), { code: 'not-read-only' });
+        const { dir, macaroonPath, certificatePath } = lndFiles(mac);
+        assert.deepEqual(await store.save('lnd', { url: 'https://192.168.1.10:8080', macaroonPath, certificatePath }), { code: 'not-read-only' });
+        assert.deepEqual(await store.test('lnd', { url: 'https://192.168.1.10:8080', macaroonPath, certificatePath }), { code: 'not-read-only' });
+        fs.rmSync(dir, { recursive: true, force: true });
     }
     assert.equal(calls, 0);
     assert.equal(store.saved('lnd'), false);
     assert.throws(() => nodes.lndClient({ url: 'https://x:8080', macaroon: ADMIN, certificate: CERT }), /not-read-only/);
+});
+
+test('LND kind keeps only the address and the two paths; the macaroon and certificate are never stored', async () => {
+    const { dir, macaroonPath, certificatePath } = lndFiles();
+    const data = memoryStore();
+    const request = (url, options, onResponse) => {
+        const { EventEmitter } = require('node:events');
+        const req = new EventEmitter(); req.end = () => { const res = new EventEmitter(); res.statusCode = 200; onResponse(res); res.emit('data', Buffer.from('{"alias":"node-alias-here","version":"0.18.0"}')); res.emit('end'); }; req.destroy = () => {};
+        return req;
+    };
+    const store = new ConnectionStore({ store: data, safeStorage: safeStorage(), lookup: async () => [{ address: '127.0.0.1' }], request });
+    assert.equal((await store.save('lnd', { url: '', macaroonPath, certificatePath })).code, 'saved');
+    const saved = JSON.stringify(data.data);
+    assert.doesNotMatch(saved, new RegExp(READONLY, 'i'));
+    assert.doesNotMatch(saved, /BEGIN CERTIFICATE|node-alias-here/);
+    assert.deepEqual(store.config('lnd'), { url: 'https://127.0.0.1:8080', macaroonPath, certificatePath });
+    assert.deepEqual(await store.test('lnd', { url: '', macaroonPath: 'relative/path.macaroon', certificatePath }), { code: 'macaroon-file' });
+    assert.deepEqual(await store.test('lnd', { url: '', macaroonPath: path.join(dir, 'missing'), certificatePath }), { code: 'macaroon-file' });
+    assert.deepEqual(await store.test('lnd', { url: '', macaroonPath, certificatePath: path.join(dir, 'missing') }), { code: 'certificate-file' });
+    assert.deepEqual(await store.test('lnd', { url: 'http://127.0.0.1:8080', macaroonPath, certificatePath }), { code: 'invalid' }, 'https only');
+    fs.rmSync(dir, { recursive: true, force: true });
+});
+
+/* ---- A connection saved by an earlier build: macaroon (hex, keyring) and certificate stored in Settings ---- */
+function legacyStore(mac, { values = { url: 'https://127.0.0.1:8080' } } = {}) {
+    const data = memoryStore(), storage = safeStorage(), seen = [];
+    data.set('connections', { lnd: { values, secrets: { macaroon: storage.encryptString(mac).toString('base64'), certificate: CERT }, savedAt: 1 } });
+    const request = (url, options, onResponse) => {
+        seen.push({ url: String(url), method: options.method, macaroon: options.headers['Grpc-Metadata-macaroon'] });
+        const { EventEmitter } = require('node:events');
+        const req = new EventEmitter(); req.end = () => { const res = new EventEmitter(); res.statusCode = 200; onResponse(res); res.emit('data', Buffer.from('{"version":"0.18.0","num_pending_channels":0,"channels":[]}')); res.emit('end'); }; req.destroy = () => {};
+        return req;
+    };
+    const store = new ConnectionStore({ store: data, safeStorage: storage, lookup: async () => [{ address: '127.0.0.1' }], request });
+    return { store, data, seen, request };
+}
+
+test('legacy LND (stored read-only macaroon and certificate): still loads, checks and serves node status', async () => {
+    const { store, seen, request } = legacyStore(READONLY);
+    const config = store.config('lnd');
+    assert.equal(config.legacy, true);
+    assert.equal(config.macaroon, READONLY.toLowerCase());
+    await store.check('lnd');
+    assert.deepEqual(seen.map(s => [s.method, new URL(s.url).pathname]), [['GET', '/v1/getinfo']]);
+    assert.equal(seen[0].macaroon, READONLY.toLowerCase());
+    const page = store.settings('lnd');
+    assert.equal(JSON.stringify(page).includes(READONLY), false, 'never sent to the page');
+    assert.deepEqual(Object.keys(page.values).sort(), ['certificatePath', 'macaroonPath', 'url']);
+    // Node status stays on the configured node (not the container).
+    const client = nodes.savedLndClient({ saved: () => store.saved('lnd'), config: () => store.config('lnd'), build: (c, o) => nodes.lndClient(c, { ...o, request }) });
+    const snapshot = await nodeSnapshot({ clients: { lnd: () => client, bitcoin: () => null }, run: async () => { throw new Error('the container must not be asked'); } });
+    assert.equal(snapshot.lightning.state, 'checked');
+});
+
+test('legacy LND with an admin macaroon: never used, Settings says it needs fixing, node status does not fall back', async () => {
+    const { store, seen } = legacyStore(ADMIN);
+    assert.ok(store.config('lnd'), 'still loads, so the row is not dropped');
+    await assert.rejects(store.check('lnd'), e => e.code === 'not-read-only');
+    assert.equal(seen.length, 0, 'no request with it');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nodie-lnd-status-'));
+    const status = await createConnections({ mcpFile: () => path.join(dir, 'mcp.json'), configDir: path.join(dir, 'none'), nodeStatusFile: path.join(dir, 'none.json'), timeoutMs: 500, saved: id => id === 'lnd', check: id => store.check(id), pendingApply: () => false }).status();
+    fs.rmSync(dir, { recursive: true, force: true });
+    const item = status.items.find(i => i.id === 'lnd');
+    assert.deepEqual({ state: item.state, detail: item.detail }, { state: 'needs-fixing', detail: 'not-read-only' });
+    const line = copy.connectionStatus(item, require('../../unmute-service/connections/lnd.cjs').copy).line;
+    assert.match(line, /can do more than read, so Nodie will not use it\. Save the path of a read-only macaroon/);
+    let asked = 0;
+    const client = nodes.savedLndClient({ saved: () => store.saved('lnd'), config: () => store.config('lnd') });
+    const snapshot = await nodeSnapshot({ clients: { lnd: () => client, bitcoin: () => null }, run: async () => { asked++; throw new Error('no container'); } });
+    assert.equal(snapshot.lightning.state, 'unavailable');
+    assert.equal(asked <= 1, true); // bitcoin only
+    await assert.rejects(client.get('/v1/getinfo'), e => e.code === 'not-read-only');
+});
+
+test('legacy LND: saving file paths takes precedence and drops the stored macaroon and certificate', async () => {
+    const { store, data } = legacyStore(ADMIN);
+    const { dir, macaroonPath, certificatePath } = lndFiles();
+    assert.equal((await store.save('lnd', { url: '', macaroonPath, certificatePath })).code, 'saved');
+    assert.deepEqual(store.config('lnd'), { url: 'https://127.0.0.1:8080', macaroonPath, certificatePath });
+    assert.equal(JSON.stringify(data.data).includes('BEGIN CERTIFICATE'), false);
+    // Paths win even when old secrets are still present beside them.
+    const mixed = legacyStore(ADMIN, { values: { url: 'https://127.0.0.1:8080', macaroonPath, certificatePath } });
+    assert.deepEqual(mixed.store.config('lnd'), { url: 'https://127.0.0.1:8080', macaroonPath, certificatePath });
+    fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('manifests: legacySecrets must be secret or certificate keys outside the fields, with their own normalise', () => {
+    const { defineConnection } = require('../../unmute-service/connections/helpers.cjs');
+    const base = { id: 'x-test', fields: [{ key: 'url', kind: 'address', label: 'Address' }], settings: { test: async () => {}, normalise: i => i } };
+    assert.throws(() => defineConnection({ ...base, settings: { ...base.settings, legacySecrets: [{ key: 'url', kind: 'secret' }] } }), /legacySecrets/);
+    assert.throws(() => defineConnection({ ...base, settings: { ...base.settings, legacySecrets: [{ key: 'token', kind: 'text' }] } }), /legacySecrets/);
+    assert.throws(() => defineConnection({ ...base, settings: { test: async () => {}, legacySecrets: [{ key: 'token', kind: 'secret' }] } }), /own normalise/);
+    assert.ok(defineConnection({ ...base, settings: { ...base.settings, legacySecrets: [{ key: 'token', kind: 'secret' }] } }));
 });
 
 test('LND client: only read paths, macaroon header, TLS pinned to the node certificate', async () => {
@@ -68,7 +171,9 @@ test('LND client: only read paths, macaroon header, TLS pinned to the node certi
     };
     const client = nodes.lndClient({ url: 'https://192.168.1.10:8080', macaroon: READONLY, certificate: CERT }, { request });
     assert.equal((await client.get('/v1/getinfo')).version, '0.18.0');
-    await assert.rejects(client.get('/v1/invoices'), /not-allowed/);
+    await assert.rejects(client.get('/v2/router/send'), /not-allowed/);
+    await assert.rejects(client.get('/v1/payments', { amt: '1' }), /not-allowed/, 'unknown query keys are refused');
+    await assert.rejects(client.get('/v1/payments', { index_offset: '1&x=2' }), /not-allowed/, 'free-form values are refused');
     assert.equal(seen.length, 1);
     assert.equal(seen[0].options.ca, CERT);
     assert.equal(seen[0].options.method, 'GET');

@@ -121,12 +121,14 @@ read"). The check is not repeated on each status refresh, which only calls `getb
 
 ==== LND: the read-only macaroon
 
-Only a macaroon whose every permission is `read` is accepted. Nodie decodes the macaroon itself
-(its identifier lists the permissions) instead of trusting the file name, so `admin.macaroon`,
-`invoice.macaroon` or a baked macaroon with any write or generate permission is refused before any
-network call. Enter the REST address (`https://lnd.local:8080`), the macaroon as hex
-(`xxd -ps -u -c 10000 readonly.macaroon`) and the node's `tls.cert`; connections are pinned to that
-certificate. Nodie reads only `/v1/getinfo`, `/v1/channels` and `/v1/balance/channels`.
+The *Lightning node* row keeps the REST address (blank means `https://127.0.0.1:8080`) and the
+*paths* of a macaroon file and the node's `tls.cert`. Both files are read each time Nodie talks to
+the node; neither is copied into Nodie's settings. Only a macaroon whose every permission is `read`
+is accepted. Nodie decodes the macaroon itself (its identifier lists the permissions) instead of
+trusting the file name, so `admin.macaroon`, `invoice.macaroon` or a baked macaroon with any write
+or generate permission is refused before any network call. Connections are pinned to the
+certificate. How to bake a dedicated macaroon, what Nodie reads and who hears the answers are in
+the Lightning node chapter (`docs/LIGHTNING.adoc`).
 
 A saved Bitcoin Core or LND connection is used by the existing node status (`get_node_status` in
 local voice, and `node-status.json` for the voice service) instead of `docker exec`.
