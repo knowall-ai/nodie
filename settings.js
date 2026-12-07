@@ -291,8 +291,9 @@ function showConnection(row, item) {
 /* Connection editors (lib/connection-store.js): Test, Set up / Change, Save, Remove. Keys and
    passwords go to the main process and never come back: a saved one only shows as "Saved". */
 const editors = {};
-function showConnectionResult(node, result) {
-    const words = copy.connectionResult(result);
+function showConnectionResult(node, result, id) {
+    // A connection's own sentences (its manifest's copy.results); the shared ones otherwise.
+    const words = copy.connectionResult(result, id ? connectionTypes.get(id)?.copy : undefined);
     node.textContent = words.text; node.dataset.tone = words.tone; node.hidden = false;
 }
 // Form controls for the manifest field kinds the shared form shows (helpers.cjs FORM_KINDS). Values go to the main process as text.
@@ -335,7 +336,7 @@ async function connectionAction(id, action) {
     } catch { result = { code: 'failed' }; }
     editor.busy = false;
     buttons.forEach(button => { button.disabled = false; });
-    showConnectionResult(editor.result, result);
+    showConnectionResult(editor.result, result, id);
     if (['saved', 'removed'].includes(result.code)) { editor.form.hidden = true; await fillEditor(id).catch(() => {}); loadConnections().catch(() => {}); }
 }
 function buildEditor(type) {

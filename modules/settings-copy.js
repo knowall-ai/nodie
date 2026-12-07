@@ -110,27 +110,35 @@
         'missing-secret': ['warn', 'Fill in every field, including the key or password.'],
         'address-changed': ['warn', 'The address has changed, so enter the key or password again. A saved one is only used for the address it was saved with.'],
         'not-allowed': ['warn', "Nodie won't make that call: it only reads."],
-        'rpc-error': ['warn', 'The node answered with an error. Check that it has finished starting.'],
+        'rpc-error': ['warn', 'It answered with an error. Check that it has finished starting.'],
         failed: ['warn', "That didn't work. Try again."],
         'no-keyring': ['warn', "This computer has no keyring Nodie can use, so keys and passwords can't be saved here."],
         locked: ['warn', "The saved key can't be unlocked on this computer. Enter it again."],
         'remote-host': ['warn', 'That address is not on your home network. Nodie only connects to computers at home.'],
+        'insecure-remote': ['warn', 'That address is outside your home network, so Nodie only connects to it over https. Use an https:// address.'],
         unreachable: ['warn', "Nodie couldn't reach it. Check the address and that it is switched on."],
         timeout: ['warn', "It didn't answer in time."],
         'refused-credentials': ['warn', 'It refused the key, token or password.'],
         quota: ['warn', "The day's allowance of requests is used up. Try again tomorrow."],
         'bad-reply': ['warn', "Something answered, but not in the way Nodie expected. Check the address."],
-        tls: ['warn', "The node's certificate doesn't match. Paste its tls.cert again."],
-        'not-restricted': ['warn', 'Not saved: this RPC user can do more than read. Limit it with rpcwhitelist in bitcoin.conf (see the guide), restart the node and try again.'],
-        'not-whitelisted': ['warn', "The node refused a reading call. Add Nodie's calls to the rpcwhitelist line (see the guide)."],
-        'not-read-only': ['warn', 'Not saved: that macaroon can do more than read. Use readonly.macaroon.'],
-        'bad-macaroon': ['warn', "That doesn't look like a macaroon. Paste readonly.macaroon as hex."],
+        // Neutral words for codes several connections can give; a connection's own sentence is in
+        // its manifest (copy.results) and never shows for another connection.
+        tls: ['warn', "Its certificate doesn't match. Paste the certificate again."],
+        'not-restricted': ['warn', 'Not saved: this account can do more than read. Give Nodie one that can only read (see the guide).'],
+        'not-whitelisted': ['warn', 'It refused a reading call. Check what this account is allowed to do (see the guide).'],
+        'not-read-only': ['warn', 'Not saved: that key can do more than read. Use a read-only key.'],
+        'bad-macaroon': ['warn', "That key doesn't look right. Check it and paste it again."],
         'bad-certificate': ['warn', 'Paste the whole certificate, from -----BEGIN CERTIFICATE----- to -----END CERTIFICATE-----.'],
         'no-server-config': ['warn', "The voice service's setup isn't on this computer, so Nodie can't give it these connections."]
     };
-    /** { tone, text } for one result; "restart" adds the step that applies it, "remote" a warning. */
-    function connectionResult(result = {}) {
-        const [tone, text] = RESULTS[result.code] || ['warn', "That didn't work. Try again."];
+    /**
+     * { tone, text } for one result; "restart" adds the step that applies it, "remote" a warning.
+     * `row` is the connection's manifest copy: its `results` replace the shared sentence for a code.
+     */
+    function connectionResult(result = {}, row = {}) {
+        const own = (row.results || {})[result.code];
+        const [sharedTone, sharedText] = RESULTS[result.code] || ['warn', "That didn't work. Try again."];
+        const tone = typeof own === 'string' && !RESULTS[result.code] ? 'warn' : sharedTone, text = typeof own === 'string' ? own : sharedText;
         const parts = [text];
         if (result.warning === 'remote') parts.push('This address is outside your home network.');
         if (result.restartService) parts.push('Restart the voice service to apply them.');

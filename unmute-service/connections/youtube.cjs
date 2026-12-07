@@ -2,7 +2,7 @@
 const { defineConnection } = require('./helpers.cjs');
 
 module.exports = defineConnection({
-    id: 'youtube', name: 'New YouTube videos', description: 'Nodie checks the channels you follow and tells you about new videos.', doc: 'docs/INSTALLATION.adoc', docSection: 'New YouTube videos',
+    id: 'youtube', order: 120, name: 'New YouTube videos', description: 'Nodie checks the channels you follow and tells you about new videos.', doc: 'docs/INSTALLATION.adoc', docSection: 'New YouTube videos',
     status: { probe: 'youtube' },
     copy: {
         unreachable: "YouTube didn't answer the last check. Nodie tries again later.",

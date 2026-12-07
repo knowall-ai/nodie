@@ -8,7 +8,7 @@ const { defineConnection } = require('./helpers.cjs');
 const core = () => require('../payments-core.cjs');
 
 module.exports = defineConnection({
-    id: 'payments', name: 'BTCPay and LNbits', description: 'Lets Nodie tell you whether an invoice was paid, what came in and the wallet balance. Read only: it can never pay, refund or create invoices.', doc: 'docs/PAYMENTS.adoc',
+    id: 'payments', order: 105, name: 'BTCPay and LNbits', description: 'Lets Nodie tell you whether an invoice was paid, what came in and the wallet balance. Read only: it can never pay, refund or create invoices.', doc: 'docs/PAYMENTS.adoc',
     // The kit's field vocabulary: one group per sub-service (the same list the setup file is checked against).
     fields: require('../payments-core.cjs').FIELDS,
     status: { probe: 'tool', localFile: ctx => ctx.getConfig('PAYMENTS_CONFIG_PATH'), validate: data => core().validConfig(data) },
