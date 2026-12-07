@@ -98,10 +98,12 @@ body[data-platform="web"] #circle.loading {
 }
 
 /* Waveform canvas */
+/* Centred on the 250px avatar with room for the voice ring to reach 60px beyond its rim plus its glow
+   (lib/voice-ring.js). Wider than the 300px small window, so the ring there is held inside the window. */
 #waveform {
     position: absolute;
-    width: 300px;
-    height: 300px;
+    width: 460px;
+    height: 460px;
     top: 50%;
     left: 50%;
     transform: translate(-50%, -50%);
@@ -397,12 +399,12 @@ body.fullscreen #circle,body.fullscreen #avatar-controls { pointer-events:auto; 
 body.fullscreen #recognition-confirm { top:auto;bottom:88px;transform:translateX(-50%);width:min(360px,calc(100vw - 48px)); }
 /* Debug log (TV layout): a left-hand column read from the sofa. Everything inside is sized in em
    off one vw-based font size, so it is the same physical size at 1080p, scaled 4K and native 4K.
-   The width stops short of the centred orb and its 300px waveform ring; the bottom edge clears the controls row. */
+   The width stops short of the centred orb and its voice ring (60px beyond the 125px rim); the bottom edge clears the controls row. */
 body.fullscreen #debug-stream:not([hidden]) {
     --debug-gap: max(24px, 1.25vw);
     display:flex; flex-direction:column; position:fixed; z-index:1; box-sizing:border-box;
     left:var(--debug-gap); top:var(--debug-gap); bottom:max(88px, var(--debug-gap));
-    width:clamp(260px, calc(50vw - var(--avatar-scale, 1) * 150px - 2 * var(--debug-gap)), 32vw);
+    width:clamp(260px, calc(50vw - var(--avatar-scale, 1) * 190px - 2 * var(--debug-gap)), 32vw);
     overflow:hidden auto; overscroll-behavior:contain; text-align:left;
     font:400 clamp(14px, 1.05vw, 48px)/1.4 system-ui, sans-serif; color:#e6edf5;
     background:#0d1117eb; border:1px solid #ffffff24; border-radius:.6em;
