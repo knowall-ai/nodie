@@ -178,7 +178,7 @@ test('repeated second launches retain the renderer and a single blocker in every
 // showSettings(): the desktop window is unchanged; the full-screen modes get a right-hand side panel.
 function settings(launchMode) {
     const source = fs.readFileSync(require.resolve('../../main'), 'utf8');
-    const factory = source.slice(source.indexOf('    function showSettings()'), source.indexOf('    function shortcuts()'));
+    const factory = source.slice(source.indexOf('    // Sections Nod.ie may open Settings at'), source.indexOf('    function shortcuts()'));
     // Nod.ie full screen on the second of two 4K displays.
     const displays = [{ workArea: { x: 0, y: 0, width: 3840, height: 2100 } }, { workArea: { x: 3840, y: 0, width: 3840, height: 2160 } }];
     const matched = [], created = [];
@@ -231,4 +231,10 @@ test('full-screen modes open settings as a right-hand side panel on Nod.ie\'s di
         assert.equal(s.context.settingsWindow, null);
         assert.equal(s.mainWindow.focused, 1);
     }
+});
+
+test('tray menu and notification open plain Settings, never passing Electron objects as a section', () => {
+    const source = require('node:fs').readFileSync('main.js', 'utf8');
+    assert.doesNotMatch(source, /click:\s*showSettings\b/, 'tray item must not pass its MenuItem as a section');
+    assert.doesNotMatch(source, /\.on\('click',\s*showSettings\)/, 'notification click must not pass its event as a section');
 });
