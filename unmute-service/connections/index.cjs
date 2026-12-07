@@ -16,6 +16,7 @@ const CONNECTIONS = Object.freeze([
     require('./memory.cjs'),
     require('./jellyfin.cjs'),
     require('./downloads.cjs'),
+    require('./jellyseerr.cjs'),
     require('./home-assistant.cjs'),
     require('./weather.cjs'),
     require('./sofa.cjs'),

@@ -1,5 +1,5 @@
 # Optional Jellyseerr request skill. Apply after compose.override.yml (which mounts node_modules,
-# turn-intent.cjs and the generated private MCP config). Run prepare-jellyseerr.cjs (or
+# the integration kit and the generated private MCP config). Run prepare-jellyseerr.cjs (or
 # prepare-memory.cjs) first so generated/mcp.json includes it.
 services:
   unmute-backend:
@@ -9,4 +9,3 @@ services:
     volumes:
       - ${NODIE_UNMUTE_DIR:?}/jellyseerr-core.cjs:/app/nodie/jellyseerr-core.cjs:ro
       - ${NODIE_UNMUTE_DIR:?}/jellyseerr-mcp.cjs:/app/nodie/jellyseerr-mcp.cjs:ro
-      - ${NODIE_UNMUTE_DIR:?}/../lib/ai-endpoints.js:/app/nodie/ai-endpoints.js:ro

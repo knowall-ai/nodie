@@ -31,7 +31,7 @@ test('Settings, Settings → Connections and the store are views of the manifest
     assert.deepEqual(CONNECTION_TYPES.filter(t => t.editable).map(t => t.id), CONNECTIONS.filter(c => c.settings).map(c => c.id));
     assert.deepEqual(Object.keys(KINDS), CONNECTIONS.filter(c => c.settings).map(c => c.id));
     for (const type of CONNECTION_TYPES) assert.equal(type.fields, registry.byId(type.id).fields);
-    assert.deepEqual(SERVER_NAMES, { jellyfin: 'jellyfin', 'home-assistant': 'homeassistant', weather: 'weather' });
+    assert.deepEqual(SERVER_NAMES, { jellyfin: 'jellyfin', jellyseerr: 'jellyseerr', 'home-assistant': 'homeassistant', weather: 'weather' });
 });
 
 test('each bridge exists, is mounted, lists the tools its server serves, and keeps its results whole', () => {
@@ -45,7 +45,7 @@ test('each bridge exists, is mounted, lists the tools its server serves, and kee
         const names = c.bridge.tools();
         assert.ok(names.length && names.every(name => /^[a-z_]+$/.test(name)), c.id);
     }
-    assert.deepEqual(registry.condensePrefixes(), ['jellyfin.', 'downloads.', 'homeassistant.', 'weather.']);
+    assert.deepEqual(registry.condensePrefixes(), ['jellyfin.', 'downloads.', 'jellyseerr.', 'homeassistant.', 'weather.']);
 });
 
 test('local voice offers the skills of manifests with a local section, and an option replaces or turns one off', () => {

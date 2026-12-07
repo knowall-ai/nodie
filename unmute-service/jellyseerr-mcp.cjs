@@ -1,36 +1,42 @@
 /**
- * Jellyseerr MCP stdio bridge for the Unmute backend. Credentials arrive only via the generated
- * private MCP config env. Searching and status are read-only; request_media additionally needs
- * the real transcribed turn (NODIE_HA_TURN, published by home_assistant_context.py from chat
- * history, never by the model) to show Nod.ie asked about this exact title and to pass the
- * fail-closed intent check. No logs, URLs, titles or keys are emitted.
+ * Jellyseerr MCP stdio bridge for the Unmute backend, built on the integration kit. Configuration
+ * arrives only via the generated private MCP config env and is read into a snapshot, then removed.
+ * request_media additionally needs the real transcribed turn (NODIE_HA_TURN, published by
+ * home_assistant_context.py from chat history, never by the model); the kit's host refuses it
+ * without one and runs the intent gate. No logs, URLs, titles or keys are emitted.
  */
-const { Server } = require('@modelcontextprotocol/sdk/server/index.js');
-const { StdioServerTransport } = require('@modelcontextprotocol/sdk/server/stdio.js');
-const { ListToolsRequestSchema, CallToolRequestSchema } = require('@modelcontextprotocol/sdk/types.js');
-const { createJellyseerr, configFromEnv, checkRequestIntent, TOOLS } = require('./jellyseerr-core.cjs');
-const { currentTurn } = require('./turn-intent.cjs');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const kit = require('./kit/index.cjs');
+const { createJellyseerrHost, configFromEnv } = require('./jellyseerr-core.cjs');
 
-/** Build the MCP handler; `client` is injectable for transport-level tests. */
-function createJellyseerrServer({ env = process.env, fetchImpl = fetch, now = () => Date.now(), client, lookup } = {}) {
-    let cached;
-    // Validate lazily so a bad config yields a spoken "not set up" instead of a crashed bridge.
-    const authorize = proposal => checkRequestIntent({ fetchImpl, url: env.JELLYSEERR_INTENT_LLM_URL, model: env.JELLYSEERR_INTENT_LLM_MODEL, turn: currentTurn(env, now()), proposal, timeoutMs: 3500, numCtx: Number.parseInt(env.JELLYSEERR_INTENT_NUM_CTX, 10) || 8192 });
-    const jellyseerr = client || createJellyseerr({ config: () => cached || (cached = configFromEnv(env)), fetchImpl, authorize, lookup });
-    const server = new Server({ name: 'nodie-jellyseerr', version: '1.0.0' }, { capabilities: { tools: {} } });
-    server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: TOOLS }));
-    server.setRequestHandler(CallToolRequestSchema, async request => {
-        const result = await jellyseerr.call(request.params.name, request.params.arguments ?? {}, { turn: currentTurn(env, now()) });
-        return { ...(result.status === 'invalid' ? { isError: true } : {}), content: [{ type: 'text', text: JSON.stringify(result) }] };
-    });
-    return server;
+const INTENT_VARS = ['NODIE_INTENT_LLM_URL', 'NODIE_INTENT_LLM_MODEL', 'NODIE_INTENT_NUM_CTX', 'NODIE_ALLOW_REMOTE_AI', 'NODIE_ALLOW_REMOTE_CONNECTIONS'];
+/** A bridge is a new process per call, so request_media's rate limit is counted in a private file. */
+function rateFile() {
+    const dir = path.join(os.tmpdir(), 'nodie-jellyseerr');
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    return path.join(dir, 'rate.json');
+}
+
+/**
+ * config: { state, config } (the snapshot); settings: the host-level env snapshot (switches, intent
+ * model); turnEnv: where the live turn is read (process.env, updated by the backend before each
+ * generation). fetchImpl/lookup/intentFetch are unit-test seams.
+ */
+function createJellyseerrServer({ config, settings = {}, turnEnv = process.env, now = () => Date.now(), rateStore, fetchImpl, lookup, intentFetch } = {}) {
+    const intent = { settings: kit.intentSettings(settings), ...(intentFetch ? { fetchImpl: intentFetch } : {}) };
+    const host = createJellyseerrHost({ config: () => config, allowRemote: kit.allowRemoteFromEnv(settings), intent, rateStore, fetchImpl, lookup });
+    return kit.createMcpServer(host, { name: 'nodie-jellyseerr', turn: () => kit.currentTurn(turnEnv, now()) });
 }
 
 async function run() {
-    const server = createJellyseerrServer();
-    const close = () => process.exit(0);
-    process.on('SIGTERM', close); process.on('SIGINT', close); process.stdin.on('end', close);
-    await server.connect(new StdioServerTransport());
+    // Read first, then remove: child processes never inherit the key; the turn stays live in process.env.
+    const config = configFromEnv(process.env);
+    const settings = kit.takeEnv({ names: INTENT_VARS });
+    let rateStore;
+    try { rateStore = kit.fileRateStore(rateFile()); } catch { rateStore = { take: () => false }; } // fail closed
+    await kit.serveStdio(createJellyseerrServer({ config, settings, rateStore }), { label: 'Jellyseerr bridge' });
 }
-if (require.main === module) run().catch(() => { process.stderr.write('Jellyseerr bridge failed\n'); process.exitCode = 1; });
+if (require.main === module) run();
 module.exports = { createJellyseerrServer };

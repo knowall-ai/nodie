@@ -3,9 +3,9 @@
 Nod.ie can search Jellyseerr, say whether a film or series has been requested, list what is waiting to download, and request a film or series after you confirm it. It works in both voice modes:
 
 * *Unmute mode:* the `jellyseerr` MCP stdio bridge (`unmute-service/jellyseerr-mcp.cjs`) runs inside `unmute-backend`.
-* *Local voice mode:* the same tools are registered in `lib/local-voice.js` through `lib/jellyseerr.js`. They are offered only on request or media turns, and only when a valid configuration exists.
+* *Local voice mode:* the same tools, built by `lib/jellyseerr.js`, are offered only on request or media turns (including a short yes after her own ask line), and only when a valid configuration exists.
 
-Both use the shared client `unmute-service/jellyseerr-core.cjs`, which talks to the Jellyseerr API v1.
+Both run the same tool host, `unmute-service/jellyseerr-core.cjs`, built on the integration kit (`unmute-service/kit/`, see the integrations chapter), which talks to the Jellyseerr API v1. The integration is registered by one manifest, `unmute-service/connections/jellyseerr.cjs`, which supplies the bridge, the local-voice skill, the status row and the Settings form.
 
 Things to say:
 
@@ -18,12 +18,12 @@ Things to say:
 `search_requestable`:: Read-only. Searches Jellyseerr by title and gives each match's year, type and state (available, partly available, requested and waiting for approval, approved and waiting to download, or not requested). Use the Jellyfin skill for what is already in the library.
 `request_status`:: Read-only. The state of one film or series. For a series it also gives the state of each season and the latest season number.
 `list_requests`:: Read-only. Lists up to six requests: `waiting` (requested but not yet available), `awaiting_approval`, `downloading`, `available`, `failed` or `recent`. Titles are looked up from each item's own record. Requester names are never returned.
-`request_media`:: The only tool that changes anything. It works in two steps:
-+
-. Without `confirmed`, it finds the exact title and returns an _ask_ line such as "Dune: Part Two (2024), shall I request it?". Nothing is requested. For a series with no seasons given, it asks whether you want every season or just the latest one. Seasons that are already available or requested are left out. If nothing is left to request, it says so.
-. With `confirmed: true` on your next turn, the request is sent only if all of these hold:
-** Nod.ie's own previous message, taken from the real conversation history and never from the model's tool arguments, contains the whole ask line for this request: title, year, seasons and "shall I request it". A status answer or a list that merely names the title does not count.
+`prepare_request`:: Read-only. Step one of a request: it finds the exact title and returns an _ask_ line such as "Dune: Part Two (2024), shall I request it?". Nothing is requested. For a series with no seasons given, it asks whether you want every season or just the latest one. Seasons that are already available or requested are left out. If nothing is left to request, it says so.
+`request_media`:: The only tool that changes anything (a declared write on the kit's tool host). On your next turn, with the same title, year, type and seasons, the request is sent only if all of these hold:
+** There is a fresh, real transcribed turn. The host refuses a write without one, before anything is looked up. Local voice passes the turn with each call; in Unmute mode the bridge reads the turn the backend published (at most 30 seconds old).
+** Nod.ie's own previous message, taken from that real turn and never from the model's tool arguments, contains the whole ask line for this request (title, year, seasons and "shall I request it"), at the start of her message or of one of its sentences. A status answer or a list that merely names the title does not count.
 ** A fail-closed model check of the real transcribed turn agrees that her previous message asked about exactly this title (and seasons), and that your answer is a clear yes. "No", "wait", a different title, television or background speech, and text from a screen, tool or memory are refused. If the check fails or cannot run, nothing is requested.
+** No more than three requests have been sent in the last ten minutes (a per-tool rate limit kept by the host; the bridge keeps it in a private file because it runs once per call).
 ** Every tool call, read-only ones included, has one eight-second budget, below Unmute's ten-second tool deadline. Every Jellyseerr request and the private-address lookup are cut off by it, and no request is sent with less than 1.5 seconds of it left.
 
 === Safety rules
@@ -31,8 +31,8 @@ Things to say:
 * *Requests are made as one user only.* The request is sent _as_ the configured Jellyseerr user, with the `X-API-User` header, and is never 4K. Jellyseerr then decides approval, request limits and permissions from that user. With the API key alone, Jellyseerr would treat the caller as its first admin and approve the request straight away. Before asking and again before sending, Nod.ie reads that user's permissions (with the API key). She refuses to request as a user whose requests would be approved automatically: Admin, Manage Requests, Auto-Approve, Auto-Approve Movies or Auto-Approve Series. A request that Jellyseerr does not report as waiting for approval is treated as unconfirmed, and she says she could not confirm it. Approval stays with a person in Jellyseerr.
 * *Refusals are reported as refusals.* If Jellyseerr refuses the request (the user lacks permission, has reached its request limit, or the title is blocklisted), she says so rather than blaming the API key.
 * *Settings are never touched.* The client only uses `GET /search`, `GET /movie/{id}`, `GET /tv/{id}`, `GET /request`, `GET /user/{id}` and `POST /request`. Only the `POST` is sent as the Nod.ie user. The reads use the API key alone, so the list shows the whole household's requests.
-* *Home network only.* The Jellyseerr address must be on this machine or the home network, using the same check as the speech, model and Reverie recall services: loopback, `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `fd00::/8`, `localhost`, or a single-label or `*.local` name whose addresses are all in those ranges. Set `NODIE_ALLOW_REMOTE_AI=1` to override.
-* *Bounded, untrusted results.* Requests time out after four seconds and do not follow redirects. Responses over 1 MB are abandoned. A private-address lookup that takes more than two seconds counts as a refusal. Every field is validated and trimmed (ids, years, season numbers, states and titles). Tool results are capped at 2,400 characters and marked as untrusted data, so a title that reads like an instruction stays a title.
+* *Home network only.* The Jellyseerr address must be on this machine or the home network, using the same check as the speech, model and Reverie recall services: loopback, `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `fd00::/8`, `localhost`, or a single-label or `*.local` name whose addresses are all in those ranges. Set `NODIE_ALLOW_REMOTE_CONNECTIONS=1` to override.
+* *Bounded, untrusted results.* Requests time out after four seconds and do not follow redirects. Responses over 1 MB are abandoned. The private-address lookup is cut off by the same deadline, and the request is pinned to the address that passed the check. Every field is validated and trimmed (ids, years, season numbers, states and titles). Tool results are capped at 2,400 characters and marked as untrusted data, so a title that reads like an instruction stays a title.
 * *Private credentials and logs.* The API key is sent only in the `X-Api-Key` header. It is never put in a URL, a tool result or a log. Local voice logs only the tool name, the status and an error code, never titles or names.
 
 === Setup
@@ -69,7 +69,7 @@ Notes:
 
 === Settings → Connections
 
-`jellyseerr-core.cjs` exports a `CONNECTION` descriptor (`id`, `name`, `description`, `docs`, `fields` and a read-only `probe`) for the Settings → Connections registry. The probe checks the address, the key and the request user's permissions, and returns only a status code.
+The manifest gives Jellyseerr a row in Settings → Connections and a form with three fields: address, API key (kept in the keyring) and the request user's number. A saved connection is used before the setup file. *Test* is read-only: it checks the key and that the user exists and would not approve its own requests, and reports only a status code.
 
 === Limitations
 
@@ -77,4 +77,3 @@ Notes:
 * When several titles share a name (remakes, for example) and no year was given, she asks which one.
 * In Unmute mode the latest turn is shared through the backend process environment (as for Home Assistant). The design assumes one household session at a time.
 * Approving, declining or deleting requests is not available by voice. For how far along a download is, see the downloads skill.
-* The private-address check is not pinned to the fetch: a LAN attacker who controls DNS for a single-label or `*.local` name could change its address between the check and the request. IP addresses and Docker container names avoid this.
