@@ -473,6 +473,9 @@ ${window.PhotosNote}`;
             }
         });
         this.state.audioCapture = capture;
+        // The microphone vanished mid-conversation, or the chosen one came back: reopen on what is there
+        // now. startMicrophone does nothing while muted, disconnected or off screen.
+        capture.onReopen = () => { if (this.state.audioCapture !== capture) return; console.info('🎤 Microphone changed; reopening'); this.stopMicrophone(); void this.startMicrophone(); };
         try {
             await capture.start();
             if (this.state.audioCapture !== capture || this.state.isMuted || this.presence?.away) { capture.stop(); if (this.state.audioCapture === capture) this.state.audioCapture = null; return; }

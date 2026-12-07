@@ -10,9 +10,18 @@ class AudioCaptureWeb {
     }
     async open(generation) {
         try {
-            const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: false, autoGainControl: true, channelCount: 1 }, video: false });
+            // The chosen microphone (Settings); on PipeWire's echo-cancel node the browser's own processing is off (modules/microphone.js).
+            const audio = { echoCancellation: true, noiseSuppression: false, autoGainControl: true, channelCount: 1 };
+            const stream = await (globalThis.NodieMicrophone ? globalThis.NodieMicrophone.open(audio) : navigator.mediaDevices.getUserMedia({ audio, video: false }));
             if (generation !== this.generation) { stream.getTracks().forEach(track => track.stop()); return; }
             this.stream = stream;
+            // onReopen lets the owner reopen through its usual start (which respects mute and presence):
+            // when the device went away while in use (unplugged, PipeWire restarted, the echo-cancel
+            // drop-in removed), and when the chosen microphone comes back after this opened on the
+            // default (modules/microphone.js watch: one-shot, debounced). Not while paused: then on resume.
+            const reopen = () => { if (generation !== this.generation) return; if (this.isPaused) this.reopenPending = true; else this.onReopen?.(); };
+            for (const track of stream.getAudioTracks?.() || []) track.addEventListener?.('ended', reopen);
+            this.unwatch = globalThis.NodieMicrophone?.watch?.(stream, reopen);
             this.audioContext = new (window.AudioContext || window.webkitAudioContext)();
             this.source = this.audioContext.createMediaStreamSource(stream);
             this.analyser = this.audioContext.createAnalyser();
@@ -39,6 +48,7 @@ class AudioCaptureWeb {
         ++this.generation;
         this.isCapturing = false;
         this.isPaused = false;
+        this.unwatch?.(); this.unwatch = null; this.reopenPending = false;
         const recorder = this.recorder;
         this.recorder = null;
         if (recorder) { recorder.ondataavailable = () => {}; try { recorder.close(); } catch {} }
@@ -51,7 +61,7 @@ class AudioCaptureWeb {
     }
     setGain(gain) { this.recorder?.setRecordingGain(gain); }
     pause() { this.isPaused = true; }
-    resume() { this.isPaused = false; }
+    resume() { this.isPaused = false; if (this.reopenPending) { this.reopenPending = false; this.onReopen?.(); } }
     getAnalyser() { return this.analyser; }
 }
 if (typeof module !== 'undefined' && module.exports) module.exports = AudioCaptureWeb;

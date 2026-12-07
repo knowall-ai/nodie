@@ -349,8 +349,9 @@ class EnrolmentOverlay {
         const generation = this.generation;
         if (!this.mayCapture('mic')) { this.close(); return; }
         try {
-            // The same capture settings as conversation, so the learned voice matches what is heard later.
-            const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: false, autoGainControl: true, channelCount: 1 }, video: false });
+            // The same microphone and capture settings as conversation, so the learned voice matches what is heard later.
+            const audio = { echoCancellation: true, noiseSuppression: false, autoGainControl: true, channelCount: 1 };
+            const stream = await (globalThis.NodieMicrophone ? globalThis.NodieMicrophone.open(audio) : navigator.mediaDevices.getUserMedia({ audio, video: false }));
             if (generation !== this.generation || this.state?.step !== 'voice' || !this.mayCapture('mic')) { stream.getTracks().forEach(track => track.stop()); return; }
             // Never two: an earlier stream (a second start) is stopped before this one is kept.
             this.micStream?.getTracks().forEach(track => track.stop());

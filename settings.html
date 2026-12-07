@@ -274,6 +274,20 @@
         </div>
     </div>
 
+    <div class="section" id="sec-microphone" data-tv-name="Microphone" data-tv-key="microphone" data-tv-group="advanced">
+        <h2>Microphone</h2>
+        <div class="setting-row">
+            <div class="setting-label">
+                <h3><label for="microphoneDevice">Microphone</label></h3>
+                <p>Which microphone Nodie listens through. Automatic uses the system's default microphone. An echo-cancelled microphone removes the TV's own sound, so Nodie doesn't hear herself.</p>
+                <p id="microphone-status" role="status"></p>
+            </div>
+            <select id="microphoneDevice" data-title="Microphone">
+                <option value="">Automatic (system default)</option>
+            </select>
+        </div>
+    </div>
+
     <div class="section" id="sec-thinking" data-tv-name="Thinking" data-tv-group="advanced">
         <h2>Thinking</h2>
         <div class="setting-row">
@@ -429,6 +443,7 @@
 
     <script src="lib/themes.js"></script>
     <script src="modules/settings-copy.js"></script>
+    <script src="modules/microphone.js"></script>
     <script src="settings.js"></script>
     <script src="modules/google-settings.js"></script>
     <script src="modules/settings-remote.js"></script>
