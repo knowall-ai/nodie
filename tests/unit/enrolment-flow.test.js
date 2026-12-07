@@ -80,16 +80,18 @@ test('a spoken answer yields a name, or nothing', () => {
 test('every reason the main process can give has words on screen', () => {
     const face = { box: [560, 260, 160, 180], vector: Array.from({ length: 128 }, (_, i) => i ? 0 : 1) };
     const frame = (faces, skipped = []) => ({ size: [1280, 720], faces, skipped });
-    const codes = new Set(['look-straight', 'turn', 'turn-other', 'too-far', 'different', 'done']);
+    const codes = new Set(['look-straight', 'too-far', 'different', 'done']);
     for (const f of [frame([]), frame([face, { ...face, box: [200, 260, 160, 180] }]), frame([], [{ box: [1, 1, 20, 20], reason: 'small' }]), frame([{ ...face, box: [20, 260, 160, 180] }]), frame([face])]) codes.add(assessFace(f, { samples: [] }, 1000).code);
     codes.add(assessFace(frame([face]), { samples: [], steady: [640, 350] }, 1000).code);
     for (const code of codes) assert.ok(flow.FACE_GUIDANCE[code], code);
+    // 'turn' and 'wrong-way' take their words from the pose (your left / your right).
+    for (const pose of ['left', 'right']) for (const code of ['turn', 'wrong-way']) assert.match(flow.faceGuidance({ code, pose }), new RegExp(`your ${pose}`), `${code} ${pose}`);
     assert.ok(codes.has('captured') && codes.has('hold-still') && codes.has('centre') && codes.has('closer') && codes.has('multiple') && codes.has('no-face'));
     for (const code of ['quiet', 'multiple', 'short', 'different', 'captured', 'done']) assert.ok(flow.VOICE_GUIDANCE[code], code);
     assert.equal(assessVoice({ speakers: [] }, { samples: [] }).code, 'quiet');
-    assert.equal(flow.faceGuidance({ code: null, pose: 'side' }), flow.FACE_PROMPT.side);
-    assert.equal(flow.faceGuidance({ code: 'closer', pose: 'side' }), 'Move a little closer');
-    assert.equal(flow.faceGuidance(null), 'Look at the screen');
+    assert.equal(flow.faceGuidance({ code: null, pose: 'left' }), flow.FACE_PROMPT.left);
+    assert.equal(flow.faceGuidance({ code: 'closer', pose: 'left' }), 'Move a little closer');
+    assert.equal(flow.faceGuidance(null), 'Look straight at the screen');
     assert.equal(flow.voiceGuidance(null), 'Use your normal voice');
     assert.equal(flow.PHRASES.length, 3);
     for (const phrase of flow.PHRASES) assert.ok(phrase.length < 90 && phrase.split(' ').length >= 8, phrase);

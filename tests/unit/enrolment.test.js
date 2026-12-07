@@ -6,7 +6,7 @@ const os = require('node:os');
 const path = require('node:path');
 const vm = require('node:vm');
 const { pathToFileURL } = require('node:url');
-const { Enrolment, assessFace, assessVoice, headTurn, FACE_TARGET, VOICE_TARGET, LIMITS } = require('../../lib/enrolment');
+const { Enrolment, assessFace, assessVoice, headTurn, FACE_TARGET, VOICE_TARGET, POSES, POSE_SIGN, LIMITS } = require('../../lib/enrolment');
 const { FaceStore, MODEL: FACE_MODEL } = require('../../lib/face-recognition');
 const { SpeakerStore, MODEL: VOICE_MODEL } = require('../../lib/speaker-recognition');
 const { PersonRegistry } = require('../../lib/person-registry');
@@ -43,20 +43,62 @@ test('face guidance: nobody, several people, too far, blurry, off-centre', () =>
     assert.equal(code(frame([face({ sharpness: 45 })])), 'hold-still');
 });
 
-test('four samples: straight, one side, the other side, straight again; each needs a steady frame', () => {
+// In face(), `turn` > 0 puts the nose to the right of the eyes in the camera's own (unmirrored) picture:
+// the camera faces the person, so that is the person turning to THEIR left.
+test('four samples: straight, your left, your right, straight again; each needs a steady frame', () => {
     const steps = [face(), face(), face(), face({ turn: .2 }), face({ turn: .2 }), face({ turn: .25 }), face({ turn: -.2 }), face({ turn: -.2 }), face({ turn: -.2 }), face(), face()];
     const { progress, codes } = feed(fresh(), steps.map(f => frame([f])));
-    assert.deepEqual(codes, ['hold-still', 'captured', 'turn', 'hold-still', 'captured', 'turn-other', 'hold-still', 'captured', 'look-straight', 'hold-still', 'captured']);
+    assert.deepEqual(codes, ['hold-still', 'captured', 'turn', 'hold-still', 'captured', 'wrong-way', 'hold-still', 'captured', 'look-straight', 'hold-still', 'captured']);
     assert.equal(progress.samples.length, FACE_TARGET);
     assert.equal(assessFace(frame([face({ turn: .6 })]), { samples: [fv(0)], turn0: 0 }, 5000).code, 'too-far');
 });
 
-test('either side may come first, and the pose is relative to how the person first sat', () => {
+test('the pose is relative to how the person first sat', () => {
     // A camera off to one side: looking at the screen already reads as a turn of 0.2.
-    const steps = [face({ turn: .2 }), face({ turn: .2 }), face({ turn: .2 }), face({ turn: 0 }), face({ turn: 0 }), face({ turn: .38 }), face({ turn: .38 }), face({ turn: .2 }), face({ turn: .2 })];
+    const steps = [face({ turn: .2 }), face({ turn: .2 }), face({ turn: .2 }), face({ turn: .38 }), face({ turn: .38 }), face({ turn: 0 }), face({ turn: 0 }), face({ turn: .2 }), face({ turn: .2 })];
     const { progress, codes } = feed(fresh(), steps.map(f => frame([f])));
     assert.deepEqual(codes, ['hold-still', 'captured', 'turn', 'hold-still', 'captured', 'hold-still', 'captured', 'hold-still', 'captured']);
     assert.equal(progress.samples.length, 4);
+});
+
+test('direction mapping is pinned: your left is + in the camera picture, your right is -, the words and arrow agree', () => {
+    const flow = require('../../modules/enrolment-flow');
+    // The camera faces the person: their left is the camera's right, so turning to their left moves
+    // the nose towards the right of the raw picture (+). The sign every pose wants, written out:
+    assert.deepEqual({ ...POSE_SIGN }, { left: 1, right: -1 });
+    assert.deepEqual(POSES, ['front', 'left', 'right', 'front']);
+    assert.ok(headTurn(face({ turn: .2 })) > 0, 'nose right of the eyes in the picture reads +');
+    const firstSat = feed(fresh(), [frame([face()]), frame([face()])]).progress;
+    const asked = (progress, turn, options) => assessFace(frame([face({ turn })]), { ...progress, steady: [640, 350] }, 9000, options);
+    // Asked for your left (second sample).
+    assert.equal(asked(firstSat, .2).code, 'captured', 'nose to picture-right = your left: accepted');
+    assert.equal(asked(firstSat, -.2).code, 'wrong-way', 'nose to picture-left = your right: told to turn the other way');
+    assert.equal(asked(firstSat, .05).code, 'turn', 'not far enough yet');
+    // Asked for your right (third sample).
+    const afterLeft = { ...firstSat, samples: [...firstSat.samples, fv(0)] };
+    assert.equal(asked(afterLeft, -.2).code, 'captured');
+    assert.equal(asked(afterLeft, .2).code, 'wrong-way');
+    // A camera that already sends a mirror image flips the picture, so it flips the sign too.
+    assert.equal(asked(firstSat, -.2, { mirrored: true }).code, 'captured');
+    assert.equal(asked(firstSat, .2, { mirrored: true }).code, 'wrong-way');
+    // The on-screen side and the words name the same direction as the check.
+    for (const pose of ['left', 'right']) {
+        assert.equal(flow.poseCue(pose).arrow, pose, 'the arrow points to the screen side the person turns towards (they face the screen)');
+        assert.match(flow.FACE_PROMPT[pose], new RegExp(`to your ${pose}$`));
+        assert.match(flow.faceGuidance({ code: 'turn', pose }), new RegExp(`your ${pose}`));
+        assert.match(flow.faceGuidance({ code: 'wrong-way', pose }), new RegExp(`to your ${pose}$`));
+        assert.doesNotMatch(flow.faceGuidance({ code: 'turn', pose }), /one side|other side/, 'never "one side"');
+    }
+    assert.equal(flow.poseCue('front').arrow, null);
+});
+
+test('reach: how far the head has come towards the pose asked for, 0 to 1', () => {
+    const firstSat = feed(fresh(), [frame([face()]), frame([face()])]).progress;
+    const reach = turn => assessFace(frame([face({ turn })]), firstSat, 9000).reach;
+    assert.equal(reach(0), 0); assert.equal(reach(-.2), 0, 'the wrong way is no progress');
+    assert.equal(reach(LIMITS.turnMin / 2), .5); assert.equal(reach(.2), 1);
+    assert.equal(assessFace(frame([face()]), fresh(), 1000).reach, 1, 'looking straight on the first sample');
+    assert.equal(assessFace(frame([]), fresh(), 1000).reach, undefined, 'no face, nothing measured');
 });
 
 test('a moving face, a quick repeat and a different person are not captured', () => {
@@ -146,7 +188,7 @@ test('a full run saves a named face and voice, switches recognition on and links
     const replies = await capture(c, token);
     assert.equal(replies.filter(r => r.code === 'captured').length, FACE_TARGET + VOICE_TARGET);
     assert.equal(replies[7].done, true); assert.equal(replies.at(-1).done, true);
-    assert.equal(replies[2].pose, 'side'); assert.equal(replies[4].pose, 'other-side');
+    assert.equal(replies[2].pose, 'left'); assert.equal(replies[4].pose, 'right');
     assert.doesNotMatch(JSON.stringify(replies), /vector|embedding|box|landmarks/, 'the window only ever receives guidance');
     assert.equal((await c.faceStore.status()).profiles.length, 0, 'nothing is saved before the name is confirmed');
     assert.deepEqual(await c.enrolment.suggest(token), { match: null, names: [] });

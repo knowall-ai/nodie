@@ -349,7 +349,11 @@ body.fullscreen .orbit-control:focus::after {
 /* The live preview fills the camera control, inside its amber border. */
 #control-camera { overflow: hidden; isolation: isolate; }
 body.fullscreen #control-camera:focus { overflow: visible; }
-#control-camera .camera-preview { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; border-radius: inherit; pointer-events: none; }
+/* A self-view, so shown mirrored like the enrolment camera. Display only: modules/vision-camera.js
+   draws the unflipped video into its own canvases for analysis. A camera that already sends a mirror
+   image (CAMERA_MIRRORED, renderer.js) sets --camera-flip to 1 so it is not flipped back. */
+#control-camera .camera-preview { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; border-radius: inherit; pointer-events: none; transform: scaleX(var(--camera-flip, -1)); }
+body.camera-source-mirrored { --camera-flip: 1; }
 #control-camera .camera-preview[hidden], #control-camera img[hidden] { display: none; }
 #control-camera[data-on="true"] { background: #291507; border-color: #f7931a; }
 

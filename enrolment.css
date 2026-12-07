@@ -72,9 +72,13 @@ body.enrolling #recognition-confirm, body.enrolling #notification { display: non
 #enrolment[data-view="camera"] .enrol-trail, #enrolment[data-view="camera"] .enrol-hints { position: relative; z-index: 1; }
 #enrolment[data-view="camera"] .enrol-stage { display: flex; flex-direction: column; justify-content: flex-end; align-items: center; }
 .enrol-view { position: absolute; inset: 0; z-index: 0; overflow: hidden; background: #05070b; }
-/* Mirrored, and zoomed so a face a metre or so away sits comfortably inside the outline. */
-/* ...and lifted, so the middle of the picture is the middle of the outline (37% down the screen). */
-.enrol-view .enrol-camera { width: 100%; height: 100%; border-radius: 0; object-fit: cover; transform: translateY(-13%) scale(-1.8, 1.8); }
+/* Mirrored like a mirror (turn your head left and the picture turns left), zoomed so a face a metre or
+   so away sits comfortably inside the outline, and lifted so the middle of the picture is the middle of
+   the outline (37% down the screen). Only the <video> flips: the outline and direction cue over it are
+   drawn in screen terms, and frames for analysis are drawn from the unflipped video. --camera-flip is
+   -1 (mirror) unless the camera already sends a mirror image (body.camera-source-mirrored: 1). */
+.enrol-view .enrol-camera { width: 100%; height: 100%; border-radius: 0; object-fit: cover; transform: translateY(-13%) scale(calc(1.8 * var(--camera-flip, -1)), 1.8); }
+body.camera-source-mirrored { --camera-flip: 1; }
 .enrol-view::after { content: ''; position: absolute; inset: 62% 0 0; background: linear-gradient(#05070b00, #05070bf2 55%); }
 .enrol-outline, .enrol-outline svg { position: absolute; inset: 0; width: 100%; height: 100%; }
 #enrolment .enrol-shade { fill: #05070bb3; stroke: none; }
@@ -90,9 +94,33 @@ body.enrolling #recognition-confirm, body.enrolling #notification { display: non
 #enrolment .enrol-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .enrol-progress { display: flex; align-items: center; gap: 1em; }
 .enrol-pips { display: flex; gap: .6em; }
-.enrol-pip { width: 3.4em; height: .7em; border-radius: 99em; background: #ffffff33; transition: background-color .2s; }
-.enrol-pip.on { background: var(--enrol-good); }
-.enrol-pip.next { background: #ffffff80; }
+/* One tick per pose (Straight, Your left, Your right, Straight): the one being asked for is bright and
+   fills green as the head comes round (--reach); done ones turn green with a tick. */
+.enrol-pip { position: relative; overflow: hidden; display: flex; align-items: center; gap: .4em; padding: .4em 1em; border-radius: 99em; background: #ffffff1a; color: #aab3c4; font-size: 1.45em; font-weight: 700; white-space: nowrap; transition: background-color .2s, color .2s; }
+.enrol-pip-fill { position: absolute; inset: 0; background: #4ade8059; transform-origin: left; transform: scaleX(var(--reach, 0)); transition: transform .3s ease-out; }
+.enrol-pip-label, .enrol-pip-tick { position: relative; }
+.enrol-pip-tick { display: none; }
+.enrol-pip.next { background: #ffffff33; color: #fff; box-shadow: inset 0 -.22em 0 var(--enrol-accent); }
+.enrol-pip.on { background: var(--enrol-good); color: #062611; }
+.enrol-pip.on .enrol-pip-fill { display: none; }
+.enrol-pip.on .enrol-pip-tick { display: inline; }
+
+/* Direction cue over the camera (modules/enrolment-overlay.js CUE): a big arrow from beside the face
+   out to a target on the side the person should turn to (their own left is the screen's left), whose
+   ring fills as the head turns (--reach, 0 to 1). Never mirrored, so the label reads normally. */
+.enrol-cue, .enrol-cue svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.enrol-cue-side { display: none; }
+.enrol-cue[data-active="true"][data-arrow="left"] .enrol-cue-left, .enrol-cue[data-active="true"][data-arrow="right"] .enrol-cue-right { display: inline; }
+#enrolment .enrol-cue-arrow { stroke: var(--enrol-accent); stroke-width: 30; stroke-linecap: round; stroke-linejoin: round; filter: drop-shadow(0 0 6px #000c); }
+.enrol-cue-left .enrol-cue-arrow { animation: enrol-nudge-left 1.4s ease-in-out infinite; }
+.enrol-cue-right .enrol-cue-arrow { animation: enrol-nudge-right 1.4s ease-in-out infinite; }
+#enrolment .enrol-cue[data-wrong="true"] .enrol-cue-arrow { stroke: #fff; }
+#enrolment .enrol-cue-track { fill: #05070bb3; stroke: #ffffff4d; stroke-width: 16; }
+#enrolment .enrol-cue-fill { stroke: var(--enrol-good); stroke-width: 16; stroke-dasharray: 100; stroke-dashoffset: calc(100 - var(--reach, 0) * 100); transition: stroke-dashoffset .3s ease-out; }
+#enrolment .enrol-cue-dot { fill: var(--enrol-accent); stroke: none; }
+#enrolment .enrol-cue-label { fill: #fff; stroke: #05070b; stroke-width: 10; paint-order: stroke; font-size: 58px; font-weight: 800; font-family: inherit; }
+@keyframes enrol-nudge-left { 50% { transform: translateX(-28px); } }
+@keyframes enrol-nudge-right { 50% { transform: translateX(28px); } }
 
 /* Focus is one bold white border, nothing else around it (no halo, no glow). */
 .enrol-button:focus { outline: .2em solid #fff; outline-offset: .14em; background: var(--enrol-accent); color: #17120a; transform: scale(1.06); }
@@ -111,7 +139,7 @@ body.enrolling #recognition-confirm, body.enrolling #notification { display: non
 .enrol-glyph svg { width: 9em; height: 9em; stroke-width: 1.1; }
 .enrol-disc-off .enrol-glyph svg { stroke: var(--enrol-muted); }
 .enrol-disc-off { box-shadow: inset 0 0 0 .3em #ffffff14; }
-.enrol-camera { width: 100%; height: 100%; border-radius: 50%; object-fit: cover; transform: scaleX(-1); background: #0b0e14; }
+.enrol-camera { width: 100%; height: 100%; border-radius: 50%; object-fit: cover; transform: scaleX(var(--camera-flip, -1)); background: #0b0e14; }
 .enrol-initial { font-size: 11em; font-weight: 750; color: var(--enrol-accent); line-height: 1; }
 .enrol-ring { position: absolute; inset: -1.9em; pointer-events: none; }
 .enrol-ring svg { position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg); }
