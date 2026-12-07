@@ -10,10 +10,13 @@ test('wake leads: a misheard wake phrase is offered dropped; never a question wo
     assert.deepEqual(wakeLeads('Hey naughty, turn off the lights in the lounge'), ['turn off the lights in the lounge']);
     assert.deepEqual(wakeLeads('Hey Nadia lights off in the lounge'), ['lights off in the lounge']);
     // Unmarked and unknown: every reading, so Assist must agree on them (lib/home-assist.js).
-    assert.deepEqual(wakeLeads('Hey no dear lights off'), ['lights off', 'dear lights off', 'no dear lights off']);
+    assert.deepEqual(wakeLeads('Hey no dear lights off'), ['lights off', 'no dear lights off'], 'never a lone "no" dropped');
     assert.deepEqual(wakeLeads('Hey kitchen lights off'), ['lights off', 'kitchen lights off']);
     assert.deepEqual(wakeLeads('Hey the kitchen lights off'), ['the kitchen lights off']);
     assert.deepEqual(wakeLeads('Hey Nodie, who switched the lights off'), ['who switched the lights off']);
+    assert.deepEqual(wakeLeads('Hey no, turn off the lights in the lounge'), [], 'a lone "no" is an answer');
+    assert.deepEqual(wakeLeads('Hey Nodie. Bedroom. Lights off'), ['Bedroom. Lights off'], 'the lead stops at its first full stop');
+    assert.deepEqual(wakeLeads('Hey Nod.ie, lights off'), ['lights off']);
     for (const text of ["Hey, no dear, don't turn off the lights", 'Hey nobody, never switch off the lamp', 'turn off the lights', '', null]) assert.deepEqual(wakeLeads(text), [], String(text));
 });
 

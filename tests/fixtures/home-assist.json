@@ -1,5 +1,5 @@
 {
-  "_note": "Home Assistant Assist responses in the shapes Home Assistant returns them: preview is the WebSocket result of conversation/agent/homeassistant/debug for the sentence, process the body of POST /api/conversation/process. Synthetic devices and rooms.",
+  "_note": "Synthesised, not captured from a real Home Assistant: written in the shapes Home Assistant core returns (conversation/http.py websocket_hass_agent_debug and ConversationProcessView; default_agent.py async_debug_recognize). preview is the WebSocket result of conversation/agent/homeassistant/debug, process the body of POST /api/conversation/process. Synthetic devices and rooms.",
   "states": [
     { "entity_id": "light.sofa", "state": "on", "attributes": { "friendly_name": "Sofa" }, "area": "Living Room" },
     { "entity_id": "light.corner", "state": "on", "attributes": { "friendly_name": "Corner" }, "area": "Living Room" },

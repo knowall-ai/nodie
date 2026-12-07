@@ -148,8 +148,12 @@ test('the intent check refusing, or Home Assistant acting on something not check
     const surprise = assistant({ process: () => ({ response: { response_type: 'action_done', speech: { plain: { speech: 'Done' } }, data: { success: [{ type: 'entity', id: 'light.sofa' }, { type: 'entity', id: 'media_player.tv' }], failed: [] } } }) });
     assert.match((await surprise.ask('turn off the lights in the lounge')).say, /can't confirm what changed/);
     assert.ok(surprise.logs.some(l => l.code === 'mismatch'));
+    // An error after it started, or no answer at all: it may have changed, so never "nothing changed".
     const failed = assistant({ process: () => ({ response: { response_type: 'error', speech: { plain: { speech: 'Oops' } }, data: { code: 'failed_to_handle' } } }) });
-    assert.match((await failed.ask('turn off the lights in the lounge')).say, /didn't do that/);
+    assert.match((await failed.ask('turn off the lights in the lounge')).say, /couldn't confirm whether the Sofa and Corner changed/);
+    const lost = assistant({ process: () => { throw new Error('dropped'); } });
+    assert.match((await lost.ask('turn off the lights in the lounge')).say, /couldn't confirm whether/);
+    assert.ok(lost.logs.some(l => l.code === 'failed' && l.outcome === 'lost'));
 });
 
 test('a woken turn: a misheard lead is tried only when the words as heard do not match, and only when the readings agree', async () => {
@@ -189,10 +193,15 @@ test('decide: the rule table', () => {
     assert.equal(d([e('cover')], 'HassTurnOff', { how: 'wake', wakeScore: null }).code, 'unsure-wake');
     assert.equal(d([e('light')], 'HassTurnOff', { risk: () => 'essential' }).code, 'essential');
     assert.equal(d([], 'HassTurnOff').kind, 'fallback');
+    assert.equal(d([e('cover')], 'HassSetPosition', { how: 'named' }).kind, 'confirm', 'a position can open it');
+    assert.equal(d([e('climate')], 'HassClimateSetTemperature', { value: 21 }).kind, 'act');
+    assert.equal(d([e('climate')], 'HassClimateSetTemperature', { value: 60 }).code, 'value');
+    assert.equal(d([e('climate')], 'HassClimateSetTemperature').code, 'value', 'no readable temperature');
     assert.equal(d(Array.from({ length: 11 }, (_, i) => e('light', { id: `light.l${i}` })), 'HassTurnOff').code, 'too-many');
     assert.equal(d([e('switch', { id: 'switch.a' }), e('switch', { id: 'switch.b' })], 'HassTurnOff').code, 'switches');
     assert.equal(d([e('switch', { id: 'switch.a', attributes: { device_class: 'outlet' } }), e('switch', { id: 'switch.b', attributes: { device_class: 'outlet' } })], 'HassTurnOff').kind, 'act');
-    assert.ok(YES.test('yes please') && YES.test('Yeah, go ahead.') && !YES.test("yes, but don't") && !YES.test('no'));
+    assert.ok(YES.test('yes please') && YES.test('Yeah, go ahead.') && YES.test('Yes, Nodie.') && !YES.test("yes, but don't") && !YES.test('no'));
+    for (const qualified of ['yes, but only in ten minutes', 'yes, the back door', 'yes and the lights', 'sure, later']) assert.ok(!YES.test(qualified), qualified);
 });
 
 test('readPreview: no match, too many targets, odd ids and numeric values', () => {
@@ -226,4 +235,16 @@ test('production-shaped: the real intent check (the kit\'s model call) allows th
     const trace = logs.find(l => l.event === 'home-assistant.intent-check');
     assert.deepEqual([trace.action, trace.source, trace.code, trace.status, trace.count], ['turn_off', 'push-to-talk', 'room', 'allowed', 2]);
     assert.doesNotMatch(JSON.stringify(logs), /lounge|sofa|corner|living/i);
+});
+
+test('queries: an excluded entity stays private; a sentence trigger (an owner automation) is never run', async () => {
+    const home = fakeHome();
+    const skill = new HomeAssistantSkill({ load: () => ({ url: 'http://127.0.0.1:8123', token: TOKEN, exclude: ['climate.*'] }), fetchImpl: home.fetchImpl, WebSocketImpl: home.FakeSocket, sleep: async () => {} });
+    assert.equal(await skill.assist('what is the temperature in the lounge', { how: 'push-to-talk', turn: {} }), null);
+    assert.equal(home.sent.processed.length, 0);
+    // The debug command reports a matched sentence trigger as { match: true, source: 'trigger' } with no intent.
+    const { readPreview } = require('../../lib/home-assist');
+    assert.equal(readPreview({ results: [{ match: true, source: 'trigger', sentence_template: 'party time' }] }).match, false);
+    // The closest intent with unmatched entities is not a match.
+    assert.equal(readPreview({ results: [{ intent: { name: 'HassTurnOff' }, slots: {}, targets: {}, match: false }] }).match, false);
 });
