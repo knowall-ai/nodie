@@ -29,21 +29,21 @@
     const CURIOSITY = { off: 'Never', observe: 'Test mode', low: 'Rarely', normal: 'Sometimes', high: 'Often' };
     const RETENTION = { 7: 'a week', 30: 'a month', 0: 'until cleared' };
     const NEEDS_ATTENTION = ['update-recommended', 'security-review'];
-    const recognition = info => !info ? '' : !info.enabled ? 'Off' : info.count ? `On · ${plural(info.count, 'person', 'people')}` : 'On';
+    const ONLY = { faces: 'Faces only', voices: 'Voices only' };
+    const recognition = info => !info ? '' : !info.enabled ? 'Off' : `${ONLY[info.only] || 'On'}${info.count ? ` · ${plural(info.count, 'person', 'people')}` : ''}`;
 
     /**
      * The value shown beside each row of the section list, keyed by section (`sec-<key>` in
      * settings.html) or group. Missing data gives an empty string, never a guess.
-     * @param {{faceOn?:boolean, voices?:{enabled:boolean,count:number}, faces?:{enabled:boolean,count:number},
+     * @param {{faceOn?:boolean, theme?:string, people?:{enabled:boolean,count:number},
      *   curiosity?:string, journal?:{enabled:boolean,retentionDays:number}, updates?:number, alerts?:number}} data
      */
     function listStatus(data = {}) {
         const updates = data.updates ? `${plural(data.updates, 'update')}` : '';
         const health = data.alerts ? `${plural(data.alerts, 'thing')} to look at` : '';
         return {
-            appearance: data.faceOn === undefined ? '' : data.faceOn ? 'Face on' : 'Hidden',
-            voices: recognition(data.voices),
-            faces: recognition(data.faces),
+            appearance: data.faceOn === undefined ? '' : !data.faceOn ? 'Hidden' : data.theme ? `Face on · ${data.theme}` : 'Face on',
+            people: recognition(data.people),
             questions: CURIOSITY[data.curiosity] || '',
             privacy: !data.journal ? '' : data.journal.enabled ? `Log on · ${RETENTION[data.journal.retentionDays] || plural(data.journal.retentionDays, 'day')}` : 'Log off',
             memory: data.memory === undefined ? '' : data.memory === null ? "Can't reach" : `${data.memory.toLocaleString()} ${data.memory === 1 ? 'memory' : 'memories'}`,
@@ -99,6 +99,10 @@
         applied: ['ok', 'The voice service has been given your connections.'],
         invalid: ['warn', "Something here doesn't look right. Check each field."],
         'missing-secret': ['warn', 'Fill in every field, including the key or password.'],
+        'address-changed': ['warn', 'The address has changed, so enter the key or password again. A saved one is only used for the address it was saved with.'],
+        'not-allowed': ['warn', "Nodie won't make that call: it only reads."],
+        'rpc-error': ['warn', 'The node answered with an error. Check that it has finished starting.'],
+        failed: ['warn', "That didn't work. Try again."],
         'no-keyring': ['warn', "This computer has no keyring Nodie can use, so keys and passwords can't be saved here."],
         locked: ['warn', "The saved key can't be unlocked on this computer. Enter it again."],
         'remote-host': ['warn', 'That address is not on your home network. Nodie only connects to computers at home.'],
@@ -120,8 +124,9 @@
         const [tone, text] = RESULTS[result.code] || ['warn', "That didn't work. Try again."];
         const parts = [text];
         if (result.warning === 'remote') parts.push('This address is outside your home network.');
-        if (result.code === 'applied') parts.push('Restart the voice service to apply them.');
-        else if (result.restart) parts.push('Then choose “Send to the voice service” and restart the voice service to apply it.');
+        if (result.restartService) parts.push('Restart the voice service to apply them.');
+        else if (result.send) parts.push('Then choose “Send to the voice service” and restart the voice service to apply it.');
+        else if (result.restartNodie) parts.push('Restart Nodie to start using it.');
         return { tone, text: parts.join(' ') };
     }
 
@@ -325,9 +330,52 @@
         return `${person.name} — ${parts.join(', ') || 'nothing matched yet'}`;
     }
 
+    /**
+     * People: one row per person (a matched face and voice), then each face or voice that is not
+     * matched to anyone yet. Pure: settings.js draws the rows and offers what can be done.
+     * @param {{people?:Array, faces?:Array, voices?:Array, counts?:object}} data  people from the
+     *   person links; faces and voices are every learned profile (named or not); counts maps a
+     *   person's id to how many memories are linked to them (missing when memory is unavailable)
+     * @returns {Array<{type:'person'|'face'|'voice', id:string, name:string|null, face:boolean, voice:boolean,
+     *   faceIds:string[], voiceIds:string[], memory:object|null, memories:number|null, lastSeen:number}>}
+     */
+    function peopleRows({ people = [], faces = [], voices = [], counts = {} } = {}) {
+        const faceById = new Map(faces.map(p => [p.id, p])), voiceById = new Map(voices.map(p => [p.id, p]));
+        const linked = new Set(), rows = [];
+        for (const person of people) {
+            const faceIds = (person.faces || []).filter(id => faceById.has(id)), voiceIds = (person.voices || []).filter(id => voiceById.has(id));
+            [...faceIds, ...voiceIds].forEach(id => linked.add(id));
+            if (!faceIds.length && !voiceIds.length) continue;
+            const seen = [...faceIds.map(id => faceById.get(id)), ...voiceIds.map(id => voiceById.get(id))].map(p => p.lastSeen || 0);
+            const memories = Number.isSafeInteger(counts?.[person.id]) && counts[person.id] >= 0 ? counts[person.id] : null;
+            rows.push({ type: 'person', id: person.id, name: person.name, face: faceIds.length > 0, voice: voiceIds.length > 0, faceIds, voiceIds, memory: person.memory || null, memories: person.memory ? memories : null, lastSeen: Math.max(...seen) });
+        }
+        const loose = (profiles, type) => profiles.filter(p => !linked.has(p.id)).map(p => ({ type, id: p.id, name: p.name || null, face: type === 'face', voice: type === 'voice', faceIds: type === 'face' ? [p.id] : [], voiceIds: type === 'voice' ? [p.id] : [], memory: null, memories: null, lastSeen: p.lastSeen || 0 }));
+        // Named people first, alphabetically; then what is not matched yet, most recent first.
+        rows.sort((a, b) => a.name.localeCompare(b.name));
+        return [...rows, ...[...loose(faces, 'face'), ...loose(voices, 'voice')].sort((a, b) => b.lastSeen - a.lastSeen)];
+    }
+    /** "12 memories"; nothing when the count is unknown (memory offline or not linked). */
+    const memoryCount = row => Number.isSafeInteger(row?.memories) ? plural(row.memories, 'memory', 'memories') : '';
+    /** What the row says in words (the screen reader's label; the ticks are drawn separately). */
+    function personSummary(row) {
+        if (row.type !== 'person') return `${row.name || 'Someone new'}: ${row.type} only, not matched to anyone yet`;
+        const has = row.face && row.voice ? 'face and voice learned' : row.face ? 'face learned, no voice yet' : 'voice learned, no face yet';
+        const memories = memoryCount(row);
+        return `${row.name}: ${has}${memories ? `, ${memories}` : ''}`;
+    }
+    /** The line under the switch: what is on, in words. */
+    function peopleStatus({ faces, voices } = {}) {
+        if (!faces || !voices) return '';
+        if (faces.enabled && voices.enabled) return 'On. Nodie recognises voices, and faces while the camera is on.';
+        if (faces.enabled) return 'Faces only. Turn this on to recognise voices too.';
+        if (voices.enabled) return 'Voices only. Turn this on to recognise faces too.';
+        return "Off. Nodie isn't recognising anyone. Setting up a face and voice turns this on.";
+    }
+
     const EVENTS = { appeared: 'came into view', 'out-of-view': 'left the view', observed: 'noticed', recognised: 'might be here', 'name-confirmed': 'name confirmed' };
     /** "Today at 17:00 — Ben: came into view (not sure)" */
     const journalLine = (event, now = Date.now()) => `${capital(when(event.at, now))} — ${event.subject}: ${EVENTS[event.kind] || event.kind}${event.uncertain ? ' (not sure)' : ''}`;
 
-    return { when, ago, plural, capital, listStatus, connectionStatus, connectionsSummary, connectionResult, updatesWaiting, updates, partName, updateCard, updatePlan, updateResult, updateFailure, health, avatarStatus, personName, personLine, linkedLine, journalLine };
+    return { when, ago, plural, capital, listStatus, connectionStatus, connectionsSummary, connectionResult, updatesWaiting, updates, partName, updateCard, updatePlan, updateResult, updateFailure, health, avatarStatus, personName, personLine, linkedLine, peopleRows, memoryCount, personSummary, peopleStatus, journalLine };
 });

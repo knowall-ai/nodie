@@ -1,0 +1,18 @@
+/*
+ * Christmas theme (lib/themes.js): a Santa hat (headwear), falling snow, or a snowy evening scene.
+ * Loaded only while the theme shows; paths are relative to this file.
+ */
+body[data-theme="christmas"] #theme-particles .particle {
+    border-radius: 50%;
+    background: radial-gradient(circle, #fff 0 30%, rgba(255, 255, 255, 0.55) 48%, rgba(255, 255, 255, 0) 70%);
+}
+
+/* "Snowy evening by the tree": a dim, out-of-focus room, in place of the full-screen backdrop
+   (including Sofa's, which it outranks). Its snow is outside the window, so none falls in the
+   room, and the ambient aurora (ambient-backdrop.css) does not draw over it. */
+:root body.fullscreen[data-theme="christmas"][data-theme-background="scene"] {
+    background: linear-gradient(rgba(7, 8, 11, 0.35), rgba(7, 8, 11, 0.15)), url('../assets/christmas/evening.jpg') center / cover no-repeat #07080b;
+}
+body[data-theme="christmas"][data-theme-background="scene"] #theme-particles { display: none; }
+body.fullscreen[data-theme="christmas"][data-theme-background="scene"]::before,
+body.fullscreen[data-theme="christmas"][data-theme-background="scene"]::after { display: none; }

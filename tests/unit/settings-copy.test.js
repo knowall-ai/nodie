@@ -26,21 +26,24 @@ test('plurals are written out, never "profile(s)"', () => {
 
 test('section list status: what is on, how many people, what needs attention', () => {
     const status = copy.listStatus({
-        faceOn: true, voices: { enabled: true, count: 3 }, faces: { enabled: false, count: 2 }, curiosity: 'low',
+        faceOn: true, people: { enabled: true, count: 3 }, curiosity: 'low',
         journal: { enabled: true, retentionDays: 7 }, updates: 2, alerts: 1, memory: 1234
     });
-    assert.deepEqual(status, { appearance: 'Face on', voices: 'On · 3 people', faces: 'Off', questions: 'Rarely', privacy: 'Log on · a week', memory: '1,234 memories', connections: '', updates: '2 updates', health: '1 thing to look at', advanced: '2 updates' });
+    assert.deepEqual(status, { appearance: 'Face on', people: 'On · 3 people', questions: 'Rarely', privacy: 'Log on · a week', memory: '1,234 memories', connections: '', updates: '2 updates', health: '1 thing to look at', advanced: '2 updates' });
     assert.equal(copy.listStatus({ memory: 1 }).memory, '1 memory');
     assert.equal(copy.listStatus({ memory: null }).memory, "Can't reach", 'memory unreachable');
     assert.equal(copy.listStatus({ faceOn: false }).appearance, 'Hidden');
-    assert.equal(copy.listStatus({ voices: { enabled: true, count: 1 } }).voices, 'On · 1 person');
-    assert.equal(copy.listStatus({ voices: { enabled: true, count: 0 } }).voices, 'On');
+    assert.equal(copy.listStatus({ people: { enabled: true, count: 1 } }).people, 'On · 1 person');
+    assert.equal(copy.listStatus({ people: { enabled: true, count: 0 } }).people, 'On');
+    assert.equal(copy.listStatus({ people: { enabled: false, count: 2 } }).people, 'Off');
+    assert.equal(copy.listStatus({ people: { enabled: true, only: 'voices', count: 2 } }).people, 'Voices only · 2 people');
+    assert.equal(copy.listStatus({ people: { enabled: true, only: 'faces', count: 0 } }).people, 'Faces only');
     assert.equal(copy.listStatus({ journal: { enabled: false, retentionDays: 30 } }).privacy, 'Log off');
     assert.equal(copy.listStatus({ journal: { enabled: true, retentionDays: 0 } }).privacy, 'Log on · until cleared');
     assert.equal(copy.listStatus({ journal: { enabled: true, retentionDays: 30 } }).privacy, 'Log on · a month');
     assert.equal(copy.listStatus({ updates: 1 }).advanced, '1 update');
     assert.equal(copy.listStatus({ alerts: 2 }).advanced, '2 things to look at', 'health shows on Advanced when there are no updates');
-    assert.deepEqual(Object.values(copy.listStatus({})), ['', '', '', '', '', '', '', '', '', ''], 'nothing is guessed before the data has loaded');
+    assert.deepEqual(Object.values(copy.listStatus({})), ['', '', '', '', '', '', '', '', ''], 'nothing is guessed before the data has loaded');
     assert.deepEqual(['off', 'observe', 'low', 'normal', 'high'].map(curiosity => copy.listStatus({ curiosity }).questions), ['Never', 'Test mode', 'Rarely', 'Sometimes', 'Often']);
 });
 
@@ -192,6 +195,45 @@ test('settings.html uses the plain wording: no internal names reach the family',
     const html = require('node:fs').readFileSync('settings.html', 'utf8').replace(/<!--[^]*?-->/g, '');
     const text = html.replace(/<script[^]*?<\/script>/g, '').replace(/<[^>]+>/g, ' ');
     for (const jargon of [/Unmute/, /Reverie/, /MuseTalk/i, /\bprofiles?\b/i, /\bjournal\b/i, /container/i, /WebSocket/i, /bounded audio/i, /lip-sync/i, /Nod\.ie may/]) assert.doesNotMatch(text.replace('Nod.ie Settings', '').replace(/Nod\.ie\s+Settings/, ''), jargon);
-    assert.match(text, /Learned voices are kept on this computer\./, 'says what is stored, not what is sent');
+    assert.match(text, /She keeps a few numbers that describe each face and voice: no photos and no recordings, only on this computer\./, 'says what is stored, and where');
     assert.doesNotMatch(html, /Refresh/, 'there are no Refresh buttons: sections reload when opened');
+});
+
+const id = n => `${String(n).repeat(8)}-0000-4000-8000-000000000000`;
+test('People: a matched face and voice is one row, with ticks and a memory count', () => {
+    const faces = [{ id: id(1), name: 'Alex', lastSeen: 5 }, { id: id(2), name: null, lastSeen: 9 }];
+    const voices = [{ id: id(3), name: 'Alex', lastSeen: 6 }, { id: id(4), name: 'Sam', lastSeen: 7 }, { id: id(5), name: 'Jo', lastSeen: 8 }];
+    const people = [
+        { id: id(6), name: 'Sam', faces: [], voices: [id(4)], memory: null },
+        { id: id(7), name: 'Alex', faces: [id(1)], voices: [id(3)], memory: { id: 12, name: 'Alex' } },
+        { id: id(8), name: 'Gone', faces: [id(9)], voices: [], memory: null }
+    ];
+    const rows = copy.peopleRows({ people, faces, voices, counts: { [id(7)]: 12, [id(6)]: 4 } });
+    assert.deepEqual(rows.map(r => [r.type, r.name, r.face, r.voice]), [
+        ['person', 'Alex', true, true], ['person', 'Sam', false, true],
+        ['face', null, true, false], ['voice', 'Jo', false, true]
+    ], 'people A-Z, then unmatched faces and voices, most recent first; a person whose profiles are gone is left out');
+    assert.equal(rows[0].memories, 12);
+    assert.equal(rows[1].memories, null, 'a count is only shown for someone linked to a memory');
+    assert.equal(rows[0].lastSeen, 6);
+    assert.deepEqual(rows[0].faceIds, [id(1)]);
+    assert.equal(copy.memoryCount(rows[0]), '12 memories');
+    assert.equal(copy.memoryCount({ memories: 1 }), '1 memory');
+    assert.equal(copy.memoryCount({ memories: null }), '', 'unknown shows nothing, never "0"');
+    assert.equal(copy.memoryCount({ memories: 0 }), '0 memories', 'a real zero from a connected memory is a fact');
+    assert.equal(copy.personSummary(rows[0]), 'Alex: face and voice learned, 12 memories');
+    assert.equal(copy.personSummary(rows[1]), 'Sam: voice learned, no face yet');
+    assert.equal(copy.personSummary(rows[2]), 'Someone new: face only, not matched to anyone yet');
+    assert.deepEqual(copy.peopleRows({}), []);
+    // Memory offline: no counts at all.
+    assert.equal(copy.peopleRows({ people, faces, voices }).find(r => r.name === 'Alex').memories, null);
+    assert.equal(copy.peopleRows({ people, faces, voices, counts: { [id(7)]: -1 } }).find(r => r.name === 'Alex').memories, null, 'nonsense counts are ignored');
+});
+
+test('People: the switch line says what is on in plain words', () => {
+    assert.match(copy.peopleStatus({ faces: { enabled: false }, voices: { enabled: false } }), /^Off\. .*Setting up a face and voice turns this on\.$/);
+    assert.match(copy.peopleStatus({ faces: { enabled: true }, voices: { enabled: true } }), /^On\./);
+    assert.equal(copy.peopleStatus({ faces: { enabled: true }, voices: { enabled: false } }), 'Faces only. Turn this on to recognise voices too.');
+    assert.equal(copy.peopleStatus({ faces: { enabled: false }, voices: { enabled: true } }), 'Voices only. Turn this on to recognise faces too.');
+    assert.equal(copy.peopleStatus({}), '', 'nothing before the data has loaded');
 });
