@@ -45,6 +45,11 @@ contextBridge.exposeInMainWorld('nodie', {
     windowAction: action => ipcRenderer.invoke('window-action',action),
     onWindowMode: callback => subscribe('window-mode',callback),
     onPresence: callback => subscribe('presence', callback),
+    // On screen in a conversation (lib/attention.js): 'on-screen' | 'window' | 'off', for the Unmute audio gate.
+    attention: () => ipcRenderer.invoke('attention-get'),
+    onAttention: callback => subscribe('attention', callback),
+    onVoiceForget: callback => subscribe('voice-forget', callback),
+    attentionReplied: () => ipcRenderer.send('attention-replied'),
     // A Frigate door snapshot to show for a few seconds ({image: Uint8Array, place, ms}); never stored by the page.
     onDoorSnapshot: callback => subscribe('door-snapshot', callback),
     presence: () => ipcRenderer.invoke('presence-get'),
@@ -89,12 +94,12 @@ contextBridge.exposeInMainWorld('nodie', {
     youtubeRemove: id => ipcRenderer.invoke('youtube-remove', id),
     youtubeEnable: (id, enabled) => ipcRenderer.invoke('youtube-enable', id, enabled),
     voiceHealth: () => ipcRenderer.invoke('voice-health'),
-    sofaVoiceCommand: text => ipcRenderer.invoke('sofa-voice-command', text),
+    sofaVoiceCommand: (text, heard) => ipcRenderer.invoke('sofa-voice-command', text, heard),
     // "Nodie, open/close your settings" from her window: main opens the panel and returns the real outcome.
     settingsVoiceCommand: text => ipcRenderer.invoke('settings-voice-command', text),
     sofaScreenAvailable: () => ipcRenderer.invoke('sofa-screen-available'),
     // Photos (Immich): main finds them and keeps the ids and key; the page gets a session token and image bytes only.
-    photoVoiceCommand: text => ipcRenderer.invoke('photo-voice-command', text),
+    photoVoiceCommand: (text, heard) => ipcRenderer.invoke('photo-voice-command', text, heard),
     photosAvailable: () => ipcRenderer.invoke('photos-available'),
     photoSlide: (session, index) => ipcRenderer.invoke('photo-slide', session, index),
     photosStop: session => ipcRenderer.invoke('photos-stop', session),

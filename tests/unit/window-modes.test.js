@@ -18,7 +18,7 @@ function desktop(launchMode = 'compact', platform = 'linux') {
     const settingsWindow = { setParentWindow(win) { this.parent = win; } };
     const context = vm.createContext({
         launchMode, mainWindow: null, pointerTracker: null, windowMode: null, settingsWindow,
-        presenceGate: new PresenceGate(), followWindow, syncWindowPresence: () => {},
+        presenceGate: new PresenceGate(), followWindow, syncWindowPresence: () => {}, attentionSoon: () => {}, sendAttention: () => {},
         process: { platform, env: {} }, app: {}, logger: {}, dragTimer: null,
         stopDrag() {}, store: { get() {}, set(key, value) { saved.push([key, value]); } }, showSettings() {},
         globalShortcut: { register: (key, fn) => keys.set(key, fn), unregister: key => keys.delete(key) },

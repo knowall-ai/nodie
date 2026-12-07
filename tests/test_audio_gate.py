@@ -262,6 +262,248 @@ class GateDecisionTests(unittest.TestCase):
         self.assertFalse(self.end('what is this', media=True)[0])
 
 
+class AttentionTests(unittest.TestCase):
+    """On screen in a conversation (lib/attention.js via session.update nodie_attention): no name needed."""
+    def setUp(self):
+        self.clock = Clock()
+        self.gate = AudioGate(clock=self.clock)
+
+    def end(self, text, media=False, **kw):
+        speak(self.gate, self.clock, text, **kw)
+        return self.gate.end_turn(text, media)
+
+    def test_on_screen_un_named_speech_is_addressed_and_protected(self):
+        self.gate.set_attention('on-screen')
+        accept, _ = self.end('so then he told her everything about the trip')
+        self.assertTrue(accept)
+        self.assertEqual(self.gate.pending['reason'], 'on-screen')
+        self.assertFalse(self.gate.silence_allowed())
+        self.assertEqual(self.gate.address_kind(), 'on-screen')
+        messages = gate_module.turn_context([{'role': 'system', 'content': 'P'}], False, 'on-screen')
+        self.assertIn('do not ask whether it was meant for you', messages[0]['content'])
+
+    def test_away_or_corner_needs_her_name(self):
+        for value in ('off', 'nonsense'):
+            self.gate.set_attention(value)
+            accept, metrics = self.end('so then he told her everything about the trip')
+            self.assertFalse(accept, value)
+            self.assertEqual(metrics['reason'], 'unaddressed-idle')
+
+    def test_on_screen_with_media_playing_is_not_addressed(self):
+        self.gate.set_attention('on-screen')
+        self.assertEqual(self.end('he never came back', media=True)[1]['reason'], 'media-unaddressed')
+
+    def test_window_follow_up_lasts_twenty_seconds(self):
+        self.gate.set_attention('window')
+        self.assertFalse(self.end('so then he told her everything about the trip')[0], 'no reply yet')
+        self.assertTrue(self.end('Nodie, what is the capital of France')[0])
+        self.gate.assistant_finished('Paris.')
+        self.gate.reply_played()
+        self.clock.t += 5
+        self.assertTrue(self.end('and what about the capital city of Spain then')[0])
+        self.assertEqual(self.gate.pending['reason'], 'on-screen')
+        self.gate.assistant_finished('Madrid.')
+        self.gate.reply_played()
+        self.clock.t += gate_module.ON_SCREEN_FOLLOW_UP_SEC + 1
+        self.assertEqual(self.end('so then he told her everything about the trip')[1]['reason'], 'unaddressed-idle')
+
+    def test_on_screen_never_clarifies(self):
+        self.gate.set_attention('on-screen')
+        self.end('what about that one')
+        self.assertFalse(self.gate.may_clarify())
+        make, calls = stream_of('Was that for me?', 'The blue one.')
+        out = collect(gate_module.guard_reply(make, [{'role': 'system', 'content': 'P'}], '',
+                                              allow_silence=self.gate.silence_allowed(), allow_clarify=self.gate.may_clarify()))
+        self.assertEqual(''.join(out), 'The blue one.')
+        self.assertIn('do not ask whether it was for you', calls[1][0]['content'])
+
+    def test_follow_up_window_never_clarifies(self):
+        self.gate.set_attention('window')
+        self.end('Nodie, what is the capital of France')
+        self.gate.assistant_finished('Paris.')
+        self.gate.reply_played()
+        self.clock.t += 3
+        self.end('and that one')
+        self.assertFalse(self.gate.may_clarify())
+
+    def test_off_screen_clarifies_only_when_aimed_and_once_in_a_few_minutes(self):
+        self.end('what about that one')
+        self.assertTrue(self.gate.may_clarify())
+        self.gate.assistant_finished('Was that for me?')
+        self.clock.t += 30
+        self.end('what about this one')
+        self.assertFalse(self.gate.may_clarify(), 'not twice within the cooldown')
+        self.gate.silenced()
+        self.clock.t += gate_module.CLARIFY_COOLDOWN_SEC
+        self.end('hmm right')
+        self.assertFalse(self.gate.may_clarify(), 'not clearly aimed at her')
+        self.gate.silenced()
+        self.clock.t += 20
+        self.end('can you show the other one')
+        self.assertTrue(self.gate.may_clarify())
+
+    def test_real_transcripts_soundalikes_and_for_you(self):
+        for text in ('Hey Navy, remember that the bins go out on Tuesday', 'Nogi, turn the lights on in the lounge',
+                     'Hey Nogi, how many films do we have?', 'Nody, what time is it', 'Nadie, open YouTube'):
+            self.assertTrue(gate_module.addressed(text), text)
+        for text in ('the navy sailed at dawn', 'Navy is my favourite colour', 'Naughty boy', 'my friend Nadia is coming round'):
+            self.assertFalse(gate_module.addressed(text), text)
+        # "That was not for me" is never spoken: it is silence.
+        make, _ = stream_of('That was not for me.')
+        silent = []
+        self.assertEqual(collect(gate_module.guard_reply(make, [], '', on_silent=lambda: silent.append(1))), [])
+        self.assertEqual(silent, [1])
+        # A legitimate answer that starts like one is spoken in full, never regenerated.
+        for answer in ("That wasn't for me to decide, but rain is likely.", "It wasn't for me to say, honestly."):
+            make, calls = stream_of(answer)
+            self.assertEqual(''.join(collect(gate_module.guard_reply(make, [], '', allow_silence=False))), answer)
+            self.assertEqual(len(calls), 1, answer)
+        for bare in ("That wasn't for me.", 'That was not for me', 'Sorry, that was not meant for me.'):
+            self.assertTrue(gate_module.is_refusal(bare), bare)
+            make, calls = stream_of(bare, 'The blue one.')
+            self.assertEqual(''.join(collect(gate_module.guard_reply(make, [], '', allow_silence=False))), 'The blue one.')
+        self.assertFalse(gate_module.is_refusal("That wasn't for me to decide"))
+        make, _ = stream_of('It is sunny today.')
+        self.assertEqual(''.join(collect(gate_module.guard_reply(make, [], ''))), 'It is sunny today.')
+        # A turn she kept silent on, then "It is for you. Can you ...": addressed.
+        self.end('the lights in the lounge')
+        self.gate.silenced()
+        self.clock.t += 2
+        self.assertTrue(self.end('It is for you. Can you turn the lights on in the lounge?')[0])
+        self.assertEqual(self.gate.pending['reason'], 'confirmed')
+        self.assertFalse(self.gate.silence_allowed())
+        self.assertFalse(self.gate.may_clarify(), 'she does not ask again')
+        self.assertEqual(self.gate.address_kind(), 'confirmed')
+
+    def test_follow_up_is_judged_at_speech_onset(self):
+        self.gate.set_attention('window')
+        self.end('Nodie, what is the capital of France')
+        self.gate.assistant_finished('Paris.')
+        self.gate.reply_played()
+        self.clock.t += 15
+        # Starts 15 s after her reply and lasts about 6 s: still addressed (the turn's start counts).
+        self.assertTrue(self.end(' '.join(['and what about the capital city of Spain then'] * 2), spacing=0.3)[0])
+        self.assertEqual(self.gate.pending['reason'], 'on-screen')
+
+    def test_silenced_request_is_held_only_for_the_confirmation_window(self):
+        self.end('turn the lights on in the lounge')
+        self.gate.silenced()
+        self.gate.remember_silenced('turn the lights on in the lounge')
+        self.clock.t += 2
+        self.end('It is for you')
+        self.assertEqual(self.gate.pending['reason'], 'confirmed')
+        self.assertEqual(self.gate.confirmed_text, 'turn the lights on in the lounge')
+        self.gate.assistant_finished('Done.')
+        # Too late, or any other turn first: the request is gone.
+        self.end('turn the lights on in the lounge')
+        self.gate.silenced()
+        self.gate.remember_silenced('turn the lights on in the lounge')
+        self.clock.t += gate_module.CLARIFY_ANSWER_SEC + 5
+        self.end('it is for you')
+        self.assertIsNone(self.gate.confirmed_text)
+        self.assertIsNone(self.gate.silenced_text)
+
+    def test_follow_up_starts_when_playback_drains_not_when_tts_finishes(self):
+        self.gate.set_attention('window')
+        self.end('Nodie, tell me about the history of the castle')
+        self.gate.assistant_finished('A long answer.')
+        # TTS finished, but her page is still playing 25 s of audio: no window yet, and none from then.
+        self.clock.t += 25
+        self.gate.reply_played()
+        self.clock.t += 15
+        self.assertTrue(self.end('and who built the tower then')[0], '15 s after it was heard')
+        self.assertEqual(self.gate.pending['reason'], 'on-screen')
+        # A turn with no relayed playback (a silent outcome, an older page) opens nothing.
+        self.gate.assistant_finished('Done.')
+        self.clock.t += 50
+        self.assertEqual(self.end('so then he told her everything about the trip')[1]['reason'], 'unaddressed-idle')
+        # A report while someone is speaking over her is stale: nothing changes.
+        done = self.gate.assistant_done_at
+        self.gate.user_word('and', 0.0)
+        self.gate.reply_played()
+        self.assertEqual(self.gate.assistant_done_at, done)
+
+    def test_confirmation_window_after_was_that_for_me_starts_when_it_was_heard(self):
+        self.end('what about that one')
+        self.gate.assistant_finished('Was that for me?')
+        self.clock.t += 6
+        self.gate.reply_played()  # her page played it late (buffered audio)
+        self.clock.t += gate_module.CLARIFY_ANSWER_SEC - 1
+        self.end('yes it was')
+        self.assertEqual(self.gate.pending['reason'], 'confirmed')
+
+    def test_forget_closes_the_answer_window_after_was_that_for_me(self):
+        for forget in (lambda g: g.forget(), lambda g: (g.set_attention('window'), g.set_attention('off'))):
+            gate = AudioGate(clock=self.clock)
+            speak(gate, self.clock, 'what about that one')
+            gate.end_turn('what about that one', False)
+            gate.assistant_finished('Was that for me?')
+            forget(gate)
+            self.assertTrue(gate.clarified, 'the ask cooldown is kept')
+            self.clock.t += 2
+            speak(gate, self.clock, 'Yes')
+            gate.end_turn('Yes', False)
+            self.assertNotEqual((gate.pending or {}).get('reason'), 'confirmed')
+
+    def test_silenced_words_and_windows_are_forgotten(self):
+        for forget in (lambda g: g.forget(), lambda g: g.set_attention('off')):
+            gate = AudioGate(clock=self.clock)
+            gate.set_attention('window')
+            speak(gate, self.clock, 'Nodie, what time is it')
+            gate.end_turn('Nodie, what time is it', False)
+            gate.assistant_finished('Ten.')
+            gate.reply_played()
+            speak(gate, self.clock, 'turn the lights on in the lounge')
+            gate.end_turn('turn the lights on in the lounge', False)
+            gate.silenced()
+            gate.remember_silenced('turn the lights on in the lounge')
+            forget(gate)
+            self.assertIsNone(gate.silenced_text)
+            self.assertIsNone(gate.silenced_at)
+            self.assertIsNone(gate.attention_replied_at)
+            gate.set_attention('window')
+            self.clock.t += 2
+            speak(gate, self.clock, 'It is for you')
+            gate.end_turn('It is for you', False)
+            self.assertNotEqual((gate.pending or {}).get('reason'), 'confirmed')
+            self.assertIsNone(gate.confirmed_text)
+
+    def test_confirmation_is_a_whole_short_phrase(self):
+        # The same table as tests/unit/attention.test.js CONFIRM_CASES.
+        for text, expected in [["Yes", True], ["yeah.", True], ["Yep!", True], ["Yes it was", True], ["It was", True], ["It is for you", True], ["it's for you", True], ["That was for you", True], ["I was talking to you", True], ["Yes, Nodie", True], ["Nodie, it is for you", True], ["Hey Nodie, yes it was", True], ["Yes please", True], ["It’s for you.", True], ["It's raining outside", False], ["I bought a gift for you", False], ["No, it wasn't for you", False], ["It's not for you", False], ["it is not for you", False], ["No", False], ["Never mind", False], ["Yes, it's for you. Don't make them too bright.", True], ["It is for you. Can you turn the lights on in the lounge?", True], ["Yes, what is my wallet balance?", False], ["yes it was the one I meant the other day", False], ["Nodie, turn the lights on", False], ["what time is it", False], ["Nodie, it wasn't for you", False], ["", False]]:
+            self.assertEqual(gate_module.confirms_for_you(text), expected, text)
+        for text in ("It's raining outside", 'I bought a gift for you'):
+            gate = AudioGate(clock=self.clock)
+            speak(gate, self.clock, 'turn the lights on in the lounge')
+            gate.end_turn('turn the lights on in the lounge', False)
+            gate.silenced()
+            gate.remember_silenced('turn the lights on in the lounge')
+            self.clock.t += 2
+            speak(gate, self.clock, text)
+            gate.end_turn(text, False)
+            self.assertNotEqual((gate.pending or {}).get('reason'), 'confirmed', text)
+            self.assertIsNone(gate.confirmed_text, text)
+
+    def test_negated_confirmation_is_not_one(self):
+        for text in ("No, it wasn't for you", "It's not for you", 'it is not for you', 'No', 'Never mind', "It isn't for you"):
+            self.assertFalse(gate_module.confirms_for_you(text), text)
+            gate = AudioGate(clock=self.clock)
+            speak(gate, self.clock, 'turn the lights on in the lounge')
+            gate.end_turn('turn the lights on in the lounge', False)
+            gate.silenced()
+            self.clock.t += 2
+            speak(gate, self.clock, text)
+            gate.end_turn(text, False)
+            self.assertNotEqual((gate.pending or {}).get('reason'), 'confirmed', text)
+        for text in ('It is for you', 'Yes', "Yes, it's for you"):
+            self.assertTrue(gate_module.confirms_for_you(text), text)
+
+    def test_session_flag_wiring_tolerates_older_clients(self):
+        self.gate.set_attention('on-screen')
+        self.gate.set_attention(None)
+        self.assertEqual(self.gate.attention, 'off')
+
+
 class InterruptionTests(unittest.TestCase):
     def setUp(self):
         self.clock = Clock()
@@ -1000,6 +1242,68 @@ class GeneratedHandlerTests(unittest.TestCase):
         words = self.run_async(self.handler._generate_response_task(LLM(), [{'role': 'system', 'content': 'P'}], []))
         self.assertEqual(''.join(words), gate_module.REPEAT_FALLBACK)
 
+    def test_confirmation_after_a_silenced_request_answers_that_request(self):
+        self.words('turn the lights on in the lounge')
+        self.end_turn()
+        self.drain()
+        self.handler.chatbot.chat_history.append({'role': 'assistant', 'content': ''})
+
+        class LLM:
+            def chat_completion(self, messages):
+                async def gen():
+                    yield '<silent>'
+                return gen()
+        self.run_async(self.handler._generate_response_task(LLM(), [{'role': 'system', 'content': 'P'}], []))
+        history = self.handler.chatbot.chat_history
+        self.assertNotIn('lights', json.dumps(history), 'dropped from the conversation')
+        self.drain()
+        self.words('it is for you')
+        self.end_turn()
+        users = [m['content'] for m in self.handler.chatbot.chat_history if m['role'] == 'user' and m['content']]
+        self.assertEqual(users[-2:], ['turn the lights on in the lounge', 'it is for you'])
+        self.assertEqual(self.handler._nodie_gate.reason, 'confirmed')
+        self.assertIsNone(self.handler._nodie_gate.silenced_text, 'held only until the next turn')
+
+    def test_named_or_push_to_talk_confirmation_still_answers_the_silenced_request(self):
+        for answer, ptt in (('Nodie, it is for you', False), ('yes', True)):
+            self.setUp()
+            self.words('turn the lights on in the lounge')
+            self.end_turn()
+            self.drain()
+            self.handler.chatbot.chat_history.append({'role': 'assistant', 'content': ''})
+
+            class LLM:
+                def chat_completion(self, messages):
+                    async def gen():
+                        yield '<silent>'
+                    return gen()
+            self.run_async(self.handler._generate_response_task(LLM(), [{'role': 'system', 'content': 'P'}], []))
+            self.drain()
+            if ptt:
+                self.run_async(self.handler.update_session(types.SimpleNamespace(voice=None, nodie_push_to_talk=True)))
+            self.words(answer)
+            self.end_turn()
+            users = [m['content'] for m in self.handler.chatbot.chat_history if m['role'] == 'user' and m['content']]
+            self.assertEqual(users[-2:], ['turn the lights on in the lounge', answer], answer)
+            self.assertEqual(self.handler._nodie_gate.reason, 'push-to-talk' if ptt else 'addressed')
+
+    def test_spoken_control_acknowledgement_opens_the_backend_window_before_the_suppressed_reply_ends(self):
+        gate = self.handler._nodie_gate
+        self.run_async(self.handler.update_session(types.SimpleNamespace(voice=None, nodie_push_to_talk=None, nodie_attention='window')))
+        self.words('Nodie open Netflix')
+        self.end_turn()
+        # Her page played its own "Opening Netflix" to the end before the backend's (suppressed) reply finished.
+        self.run_async(self.handler.update_session(types.SimpleNamespace(voice=None, nodie_push_to_talk=None, nodie_replied=True)))
+        self.assertIsNotNone(gate.attention_replied_at, 'the page is the source of truth: no backend gate needed')
+        gate.assistant_finished('')
+        self.assertIsNotNone(gate.attention_replied_at)
+        self.assertTrue(gate._attention_addresses(gate.clock()))
+        # A report while someone is talking over her is stale: ignored.
+        gate.attention_replied_at = None
+        self.words('and the other')
+        self.run_async(self.handler.update_session(types.SimpleNamespace(voice=None, nodie_push_to_talk=None, nodie_replied=True)))
+        self.assertIsNone(gate.attention_replied_at)
+
     def test_silent_reply_speaks_nothing_and_drops_the_user_turn(self):
         self.words('do you think he told her everything')
         self.end_turn()
@@ -1035,6 +1339,25 @@ class GeneratedHandlerTests(unittest.TestCase):
         self.run_async(self.handler._generate_response_task(LLM(), [{'role': 'system', 'content': 'P'}], []))
         self.assertEqual(self.handler.chatbot.chat_history[-2:], [{'role': 'assistant', 'content': 'Hello.'}, {'role': 'user', 'content': ''}])
         self.assertEqual([e for e in self.drain() if e['type'] == 'nodie.turn'], [])
+
+    def test_attention_session_flag(self):
+        self.assertIn('nodie_attention: Literal["on-screen", "window", "off"] | None = None', self.events)
+        self.run_async(self.handler.update_session(types.SimpleNamespace(voice=None, nodie_push_to_talk=None, nodie_attention='on-screen')))
+        self.words('so then he told her everything about the trip')
+        self.end_turn()
+        self.assertEqual(self.handler.generated, 1)
+
+    def test_replied_and_forget_session_flags(self):
+        self.assertIn('nodie_replied: bool | None = None', self.events)
+        self.assertIn('nodie_forget: bool | None = None', self.events)
+        gate = self.handler._nodie_gate
+        self.run_async(self.handler.update_session(types.SimpleNamespace(voice=None, nodie_push_to_talk=None, nodie_attention='window')))
+        self.run_async(self.handler.update_session(types.SimpleNamespace(voice=None, nodie_push_to_talk=None, nodie_replied=True)))
+        self.assertIsNotNone(gate.attention_replied_at)
+        gate.silenced_text, gate.silenced_at = 'turn the lights on', 1.0
+        self.run_async(self.handler.update_session(types.SimpleNamespace(voice=None, nodie_push_to_talk=None, nodie_forget=True)))
+        self.assertIsNone(gate.silenced_text)
+        self.assertIsNone(gate.attention_replied_at)
 
     def test_push_to_talk_session_flag(self):
         self.run_async(self.handler.update_session(types.SimpleNamespace(voice=None, nodie_push_to_talk=True)))
