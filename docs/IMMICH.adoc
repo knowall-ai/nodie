@@ -1,0 +1,67 @@
+== Immich family photos
+
+Nod.ie can show a full-screen slideshow of family photos from an https://immich.app[Immich] server on the TV. Access is read-only. Ask her by name:
+
+* "Nodie, show photos from last Christmas"
+* "Nodie, show me pictures of the beach in Cornwall"
+* "Nodie, show photos of Gran from last summer" (only for people you enable, below)
+* "Nodie, stop the photos"
+
+Use the remote's Left and Right buttons to move between photos, and Back to close the slideshow. Photos also change on their own every few seconds. While the slideshow is showing, her ambient backdrop pauses. The slideshow closes when she goes off screen.
+
+=== How it works
+
+The Electron main process does all the Immich work. It checks that the request starts with her name, as Sofa screen commands do, then reads the date from the request ("last Christmas", "the summer of 2019", "June last year", "the 4th of July", "2019 and 2020", "yesterday"). Any other words become an Immich smart search (CLIP), such as "the beach in Cornwall"; joining words such as "and" or "of" on their own never do. If she can't read the date (two dates, "two years ago"), she says so rather than guess. She won't leave someone out ("but not Gran"), and a name she doesn't know beside a family member ("Gran and Bob") is answered, not searched for. Without a verb, the request must start with the photo word and say which photos ("Nodie, photos from last summer"), so "Nodie, the photos you showed were lovely" starts nothing. Main then searches only your family albums and keeps the list of matching photos in memory. Her window receives one picture at a time as image data, which it shows from a `blob:` URL and releases when the slide changes. Nothing is cached to disk. The API key never reaches her window, the Unmute container, the model or the logs.
+
+This works the same in both voice modes. In Unmute mode her window passes each real transcript to main, the same way Sofa screen commands are handled, and she speaks the result herself (for example, "Here are 24 photos from Christmas 2025."). In local voice mode the same check runs before the model. The model never controls the slideshow and never sees the photos.
+
+=== Setup
+
+. In Immich, open *Account Settings → API Keys* and create a new key. Give it only these permissions: `asset.read`, `asset.view`, `album.read` and `person.read`. Leave `person.read` out if you do not want to search by name. Nod.ie checks the key before using it (`GET /api/api-keys/me`). She refuses a key that has `all` or any permission that can change, download or share things. She also refuses a key whose permissions Immich does not report ("I can't confirm the photo library key is read-only").
+. Decide which albums the TV may show. Only these albums can be searched. Photos that are archived, in the locked folder, hidden or in the trash are never shown, and neither are videos.
+. Set it up in *Settings → Connections → Immich photos*: the address, the key, the family albums and the people, one per line. The key is kept in the keyring. Or create the private config file instead:
++
+[source,bash]
+----
+install -d -m 700 ~/.config/nodie
+install -m 600 /dev/null ~/.config/nodie/immich.json
+# Edit it to contain, for example:
+# {
+#   "url": "http://<immich-host>:2283",
+#   "apiKey": "<read-only key>",
+#   "albums": ["<Family album name or id>", "<Another album>"],
+#   "people": ["<Person name as named in Immich>"]
+# }
+----
++
+Optional fields, kept in this file even when the rest is set up in Settings: `smartSearch` (default `true`; set `false` to allow searches by date and person only), `slideSeconds` (4 to 60, default 8), and `allowUnverifiedKey` (default `false`). Set `allowUnverifiedKey` to `true` only for an old Immich that cannot report a key's permissions, and only after checking yourself that the key is read-only. To keep the file somewhere else, set `IMMICH_CONFIG_PATH` in `.env`. Nod.ie ignores the file unless only its owner can read it.
+. Restart Nod.ie. No change to the Unmute backend is needed, because the key stays on this machine.
+
+=== Privacy on a shared TV
+
+* *Family albums only.* A search covers only the albums you list. Before showing any results, Nod.ie checks with Immich that the first photo really is in one of those albums. If it is not (for example, an old Immich server that ignores the album filter), she shows nothing. She checks each photo again just before showing it, in case it has since been archived, hidden, trashed or removed from the album.
+* *People.* Nod.ie searches for people by name only if you list them under `people`. If someone asks for a person Immich knows but you have not listed, she refuses ("I can only look for people who are switched on for photos on the TV.").
+* *Home network only.* The Immich address must be on this machine or the home network (loopback, 10/8, 172.16/12, 192.168/16, fd00::/8, `.local` names). A name counts as local only when every address it resolves to is private. Set `NODIE_ALLOW_REMOTE_CONNECTIONS=1` to allow other addresses; even then, a server outside the home network is reached only over `https`, so the key and photos never cross the internet in the clear. Only her own window can ask for photos. Requests use the integration kit (docs/INTEGRATIONS.adoc): the connection is pinned to the addresses that were checked, redirects are refused, there are time limits (5 s for searches, 10 s for images), and bodies are capped while streaming: 4 MB of JSON, and 8 MB per image. Each image's declared type and its own first bytes must both be JPEG, PNG or WebP.
+* *What is said and logged.* Her spoken replies contain only counts and the words you used, never album names, file names, people's names from Immich or places. Captions (date and place) appear on screen only, as plain text. Logs record status codes only (`photos.voice`, `photos.slide`), never queries, names or IDs.
+* *Read-only.* Nod.ie makes only `GET` requests and the two search requests (`POST /api/search/metadata`, `POST /api/search/smart`). She cannot change, delete, share or download originals, so there is nothing for the turn-intent check to approve.
+
+=== Settings → Connections
+
+Immich has a manifest, `unmute-service/connections/immich.cjs`. Its *Settings → Connections* row checks the connection live. The row reads *Connected*, *Not set up*, *Can't reach*, or *Needs fixing*. *Needs fixing* means one of these: the key can do more than read, Immich did not say what the key may do, Immich refused the key, the file is not private, there are no family albums, or the address is not on the home network. The form edits the address, the key, the family albums and the people. *Test* and *Save* make the same read-only checks: Immich must report the key's permissions, they must all be read permissions, and at least one of the listed family albums must exist. *Save* keeps nothing unless these pass, so a key that can do more than read is never stored. (`allowUnverifiedKey` in the file lets *Save* through when an old Immich cannot report permissions.) An address outside the home network is accepted only with `NODIE_ALLOW_REMOTE_CONNECTIONS=1` and an `https://` address. A connection saved in Settings is used before the private file. There is no voice-service bridge, so the key never reaches the Unmute container.
+
+=== Troubleshooting
+
+[cols="1,3"]
+|===
+| She says | Meaning
+
+| "Photos aren't set up on this TV yet." | No config file. Without it, photo requests go to the model, which says it can't show photos.
+| "The photo library key can do more than look…" | The key has more permissions than reading. Create a new key with only the read permissions above.
+| "I didn't catch the date…" | She heard two dates, or a date she can't read ("two years ago"). Ask for one date, such as "last Christmas" or "the summer of 2019".
+| "I can't leave anyone out of a slideshow…" | The request asked to leave someone out ("but not Gran"). Ask for who you want to see instead.
+| "I can't confirm the photo library key is read-only…" | Immich did not report the key's permissions. Update Immich. On an old Immich, see `allowUnverifiedKey` above.
+| "No family albums are switched on for the TV yet." | `albums` is empty, or none of the listed names or IDs exist in Immich.
+| "Photo search by description isn't switched on…" | Immich smart search (machine learning) is turned off. Searching by date still works.
+| "The photo library isn't on the home network…" | The address is not local. See the privacy notes above.
+| "I couldn't reach the photo library just now." | Immich timed out, could not be reached, or sent back something too large or invalid.
+|===

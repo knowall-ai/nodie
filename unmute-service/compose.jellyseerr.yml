@@ -1,0 +1,11 @@
+# Optional Jellyseerr request skill. Apply after compose.override.yml (which mounts node_modules,
+# the integration kit and the generated private MCP config). Run prepare-jellyseerr.cjs (or
+# prepare-memory.cjs) first so generated/mcp.json includes it.
+services:
+  unmute-backend:
+    extra_hosts:
+      # Reach a Jellyseerr published on the Docker host (http://host.docker.internal:5055).
+      - host.docker.internal:host-gateway
+    volumes:
+      - ${NODIE_UNMUTE_DIR:?}/jellyseerr-core.cjs:/app/nodie/jellyseerr-core.cjs:ro
+      - ${NODIE_UNMUTE_DIR:?}/jellyseerr-mcp.cjs:/app/nodie/jellyseerr-mcp.cjs:ro

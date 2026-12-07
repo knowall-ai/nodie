@@ -36,7 +36,11 @@ include::UNMUTE.adoc[]
 
 include::HOME-ASSISTANT.adoc[]
 
+include::FRIGATE.adoc[]
+
 include::WEATHER.adoc[]
+
+include::JELLYSEERR.adoc[]
 
 include::GOOGLE.adoc[]
 

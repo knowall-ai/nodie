@@ -284,6 +284,18 @@ function start() {
     handle('journal-retention',days=>journal.configure(days),true);
     handle('journal-clear',async()=>{journalVision.cancel(true);sceneDelta.reset();curiosityCandidate=null;await curiosityLedger.clear();return journal.clear();},true);
     app.on('before-quit',()=>journalVision.cancel());
+    // Frigate door announcements (docs/FRIGATE.adoc): opt-in via ~/.config/nodie/frigate.json. The
+    // snapshot is shown in her window only while she is on screen and kept in memory for "who is it?".
+    const frigate = new (require('./lib/frigate').FrigateWatcher)({
+        announce: doorAnnounce, logger, vision,
+        load: () => require('./unmute-service/frigate-core.cjs').loadConfig(env.getConfig('FRIGATE_CONFIG_PATH') || undefined),
+        here: () => !presenceGate.away && Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible()),
+        show: ({ image, place, ms }) => mainWindow?.webContents.send('door-snapshot', { image, place, ms }),
+        allowRemote: remoteConnections
+    });
+    try { frigate.start(); } catch { logger.write('warn', 'frigate.config', { code: 'start-failed' }); }
+    app.on('before-quit', () => frigate.stop());
+    voice.door = frigate;
     handle('vision-analyse', presenceGate.guard('vision-analyse', OFF_SCREEN.vision, image => vision.analyse(image)));
     handle('vision-cancel', () => vision.cancel());
     app.on('before-quit', () => vision.cancel());
@@ -307,6 +319,12 @@ function start() {
     // address and executes it here. The backend container never sees the Sofa socket.
     handle('sofa-voice-command', async text => {
         if (typeof text !== 'string' || text.length > 1000) return { handled: false };
+        // "Who is it?" just after a Frigate announcement: the held snapshot goes to the local vision model only.
+        const door = await frigate.describeVisitor(text);
+        if (door) {
+            try { return { handled: true, status: door.status, say: door.say, audio: new Uint8Array(await require('./lib/announcement-tts').synthesize(door.say, 6000, { config: (key, fallback) => config()[key] ?? env.getConfig(key, fallback) })) }; }
+            catch { return { handled: true, status: door.status, say: door.say }; }
+        }
         // Why a window transcript did not change the screen, as codes only (no text): not-addressed, not-command, echo, fell-through.
         const result = await sofaScreen.voiceCommand(text, { report: (status, code) => logger.write('info', 'sofa.voice', { status, ...(code ? { code: String(code) } : {}) }) });
         if (!result.handled || !result.say) return result;
@@ -316,6 +334,42 @@ function start() {
     // Whether Sofa Launcher's control socket is there and trusted (the same owner and permission check as
     // every request), so the Unmute prompt can say screen changes are made for her. Checked each session.
     handle('sofa-screen-available', () => sofaScreen.available());
+    // Photos from Immich (read-only, docs/IMMICH.adoc). Main holds the key, the search and the slideshow's
+    // asset ids (memory only); her page gets a session token and one slide's image bytes at a time.
+    const immichLib = require('./lib/immich');
+    // A connection saved in Settings is used before the private setup file (as for Jellyfin).
+    const immichConfig = () => {
+        const own = savedConfig('immich');
+        if (own) { try { return { state: 'ok', config: immichLib.validConfig(own) }; } catch { return { state: 'invalid' }; } }
+        return immichLib.loadConfig(env.getConfig('IMMICH_CONFIG_PATH') || immichLib.DEFAULT_CONFIG_PATH);
+    };
+    const toWindow = (channel, value) => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(channel, value); };
+    const photos = new immichLib.PhotoLibrary({
+        logger,
+        // The kit's network policy: local network only unless NODIE_ALLOW_REMOTE_CONNECTIONS=1.
+        immich: new immichLib.Immich({ config: immichConfig, allowRemote: remoteConnections }),
+        // Shown only in her own window while she is on screen and visible.
+        away: () => presenceGate.away || !mainWindow || mainWindow.isDestroyed() || !mainWindow.isVisible(),
+        onShow: show => toWindow('photos-show', show),
+        onStop: () => toWindow('photos-stop')
+    });
+    async function photoCommand(text, options = {}) {
+        if (typeof text !== 'string' || text.length > 1000) return { handled: false };
+        return photos.voiceCommand(text, options);
+    }
+    // Unmute mode: her window forwards each real transcript, as for Sofa commands; main parses and gates it.
+    // Photo channels answer her own window only: photo-slide returns image bytes.
+    handleAvatar('photo-voice-command', async text => {
+        const result = await photoCommand(text);
+        if (!result.handled || !result.say) return result;
+        try { return { ...result, audio: new Uint8Array(await require('./lib/announcement-tts').synthesize(result.say, 6000, { config: (key, fallback) => config()[key] ?? env.getConfig(key, fallback) })) }; }
+        catch { return result; }
+    });
+    handleAvatar('photos-available', () => photos.configured());
+    handleAvatar('photo-slide', (session, index) => photos.slide(session, index));
+    handleAvatar('photos-stop', session => typeof session === 'string' && photos.stop(session));
+    // Local voice: the same parser runs before the model (lib/local-voice.js).
+    voice.photos = photoCommand;
     handle('now-playing', () => require('./lib/now-playing').readNowPlaying());
     // Unmute mode: text-free per-turn metrics from the backend audio gate (outcome, reason, flags, counts).
     handle('turn-metrics', metrics => {
@@ -338,6 +392,8 @@ function start() {
         logger.write('info', `presence.${value}`, { code: reason });
         // Times the absence exactly, so a flap is not "While you were away:" (lib/announcements.js).
         announcements.presenceChanged(value);
+        // Away or hidden drops a held door snapshot at once (lib/frigate.js), not at the next poll.
+        frigate.presenceChanged();
         if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('presence', value);
     };
     const voiceService = new (require('./lib/voice-service').VoiceService)({
@@ -374,6 +430,9 @@ function start() {
         speak: (text, options) => require('./lib/audio-out').speak(text, { ...options, synthesize: (chunk, timeout) => require('./lib/announcement-tts').synthesize(chunk, timeout, { config: (key, fallback) => config()[key] ?? env.getConfig(key, fallback) }) })
     });
     voiceService.start().then(file => console.info(`Nod.ie voice service: ${file}`)).catch(() => logger.write('error', 'voice-service.failed', { code: 'start-failed' }));
+    // The photo slideshow ends when she goes off screen; its ids are forgotten (lib/immich.js).
+    const presenceChanged = presenceGate.onChange;
+    presenceGate.onChange = (value, reason) => { presenceChanged(value, reason); if (value === 'away') photos.stop(); };
     handle('voice-turn', presenceGate.guard('voice-turn', OFF_SCREEN.voiceTurn, async audio => {
         // While the enrolment guide is open, speech is only read as a name: no model turn, no history.
         try { return await voice.converse(audio, { transcribeOnly: Boolean(enrolment.session) }); }
@@ -439,6 +498,8 @@ function start() {
         youtubeHealth:()=>youtube.health(),
         voiceServiceRunning:()=>Boolean(voiceService.server),
         getConfig:env.getConfig,
+        // 'live' status checks the app runs itself (unmute-service/connections/*.cjs status.probe 'live').
+        live:{immich:signal=>photos.immich.probe(signal)},
         // Written by unmute-service/prepare-*.cjs and by connectionStore.apply(); only its server names are read.
         mcpFile:unmuteMcpFile,
         saved:id=>connectionStore.saved(id),pendingApply:id=>connectionStore.pendingApply(id),check:id=>connectionStore.check(id)

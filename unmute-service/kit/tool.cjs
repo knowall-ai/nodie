@@ -5,6 +5,11 @@
  * defineTool declares what a tool is (name, description, input schema) and its policy:
  *   effect: 'read' | 'write'     a write tool needs a fresh genuine turn and declares `intent`:
  *     { instruction, proposal(args, ctx) }  the host runs intentGatedWrite before the handler, or
+ *     { instruction, prepare(args, ctx) }   the same gate, when the target must be looked up first so
+ *                                           the check can name it: prepare resolves to { done: result }
+ *                                           (finish without writing: not found, already done, not
+ *                                           confirmed) or { proposal, data }; the gate is asked about
+ *                                           `proposal` and the handler gets `data` as ctx.prepared, or
  *     { custom: 'why' }                     the integration must resolve its target first and runs
  *                                           the same check itself (Home Assistant: ctx.authorize)
  *   sensitivity: 'public' | 'household' | 'private'
@@ -64,9 +69,11 @@ function defineTool(spec) {
     if (!SENSITIVITY.includes(sensitivity)) throw new TypeError(`${name}: sensitivity must be public, household or private`);
     if (handler !== undefined && typeof handler !== 'function') throw new TypeError(`${name}: handler must be a function`);
     if (effect === 'write') {
-        const gated = intent && typeof intent.instruction === 'string' && intent.instruction.trim() && typeof intent.proposal === 'function';
+        const gated = intent && typeof intent.instruction === 'string' && intent.instruction.trim() && (typeof intent.proposal === 'function' || typeof intent.prepare === 'function');
         const custom = intent && typeof intent.custom === 'string' && intent.custom.trim();
-        if (!gated && !custom) throw new TypeError(`${name}: a write tool declares intent { instruction, proposal } or { custom: 'why' }`);
+        if (!gated && !custom) throw new TypeError(`${name}: a write tool declares intent { instruction, proposal | prepare } or { custom: 'why' }`);
+        // One source for what the gate is asked about: with both, prepare would silently win.
+        if (intent && intent.proposal !== undefined && intent.prepare !== undefined) throw new TypeError(`${name}: intent declares proposal or prepare, not both`);
     } else if (intent) throw new TypeError(`${name}: only write tools declare intent`);
     if (rateLimit !== undefined && !(Number.isInteger(rateLimit?.max) && rateLimit.max > 0 && Number.isInteger(rateLimit?.perMs) && rateLimit.perMs > 0)) throw new TypeError(`${name}: rateLimit is { max, perMs }`);
     return Object.freeze({ name, description, inputSchema, effect, sensitivity, ...(handler ? { handler } : {}), ...(normalise ? { normalise } : {}), ...(maxChars ? { maxChars } : {}), ...(intent ? { intent } : {}), ...(rateLimit ? { rateLimit } : {}) });
@@ -220,8 +227,19 @@ function createToolHost({ id, tools, source, context, call, trust, maxChars = 24
                 const args = (tool.normalise || (a => normaliseArgs(tool.inputSchema, a)))(rawArgs ?? {});
                 if (!validateArgs(tool.inputSchema, args)) return wrap({ status: 'invalid', reason: 'Invalid arguments.' }, tool);
                 if (tool.effect === 'write' && !tool.intent.custom) {
-                    // The host runs the gate, so a write handler cannot leave it out.
-                    const gate = await intentGatedWrite({ turn: ctx.turn, instruction: tool.intent.instruction, proposal: tool.intent.proposal(args, ctx), settings: intent.settings || {}, deadline: dl, ...(intent.check ? { check: intent.check } : {}), ...(intent.fetchImpl ? { fetchImpl: intent.fetchImpl } : {}), write: () => allowance() ? tool.handler(args, ctx) : limited });
+                    // The host runs the gate, so a write handler cannot leave it out. prepare() may look the
+                    // target up first (reads only), and may finish without writing; it cannot skip the gate. The rate allowance
+                    // is taken only once the gate allows the write, just before the handler.
+                    let proposal;
+                    if (tool.intent.prepare) {
+                        const prepared = await tool.intent.prepare(args, ctx);
+                        if (!prepared || typeof prepared !== 'object' || Array.isArray(prepared)) return wrap(failed(tool, 'The change could not be prepared.'), tool);
+                        if (Object.hasOwn(prepared, 'done')) return wrap(prepared.done, tool);
+                        if (!prepared.proposal || typeof prepared.proposal !== 'object') return wrap(failed(tool, 'The change could not be prepared.'), tool);
+                        proposal = prepared.proposal;
+                        ctx.prepared = prepared.data;
+                    } else proposal = tool.intent.proposal(args, ctx);
+                    const gate = await intentGatedWrite({ turn: ctx.turn, instruction: tool.intent.instruction, proposal, settings: intent.settings || {}, deadline: dl, ...(intent.check ? { check: intent.check } : {}), ...(intent.fetchImpl ? { fetchImpl: intent.fetchImpl } : {}), write: () => allowance() ? tool.handler(args, ctx) : limited });
                     if (!gate.allowed) return wrap(INTENT_FAILURES.has(gate.code) ? { status: 'not-checked', code: gate.code, reason: NOT_CHECKED } : { status: 'not-authorized', code: gate.code, reason: 'The request could not be confirmed as yours, so nothing was changed.' }, tool);
                     return wrap(gate.result, tool);
                 }
