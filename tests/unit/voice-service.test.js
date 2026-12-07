@@ -238,7 +238,7 @@ test('ask → answer: not a screen command, so the local voice pipeline answers 
     try {
         const r = await client(s.file, [header('ask'), ...audio(0.8), END]);
         assert.deepEqual(r.final, { type: 'result', transcript: 'what is the weather tomorrow', reply: 'Sunny and mild tomorrow.', spoken: true });
-        assert.deepEqual(s.calls.converse[0], { audioIn: null, options: { text: 'what is the weather tomorrow', persist: false, speak: false, pushToTalk: true, controls: false, history: [] } });
+        assert.deepEqual(s.calls.converse[0], { audioIn: null, options: { text: 'what is the weather tomorrow', persist: false, speak: false, pushToTalk: true, controls: false, history: [], commandTried: true } });
         assert.deepEqual(s.calls.debug, [['Heard', 'what is the weather tomorrow'], ['Said', 'Sunny and mild tomorrow.']]);
     } finally { await s.svc.close(); }
 });
