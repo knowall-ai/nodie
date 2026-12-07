@@ -100,3 +100,14 @@ test('a frame with no usable face reports the reason (debug only); a recognised 
     assert.equal((await faces.analyse(image)).reason, undefined);
     assert.match(read('main.js'), /`No usable face: \$\{result\.reason\|\|'no face detected'\}`/);
 });
+
+test('the reasoned line goes through the repeat limiter: a repeat waits 30 s, a changed reason passes at once', () => {
+    assert.match(read('main.js'), /faceDebug\(result\.state==='ready'\?[^\n]*?`No usable face: \$\{result\.reason/);
+    const { repeatLimiter } = require('../../lib/repeat-limiter');
+    let time = 0; const out = [], log = repeatLimiter(text => out.push(text), { now: () => time });
+    log('No usable face: too small (31 px face, needs 64 in 1920x1080)'); time = 5000;
+    log('No usable face: too small (31 px face, needs 64 in 1920x1080)');
+    log('No usable face: blurry (70 px face, sharpness 22 < 40 in 1920x1080)'); time = 40000;
+    log('No usable face: blurry (70 px face, sharpness 22 < 40 in 1920x1080)');
+    assert.deepEqual(out, ['No usable face: too small (31 px face, needs 64 in 1920x1080)', 'No usable face: blurry (70 px face, sharpness 22 < 40 in 1920x1080)', 'No usable face: blurry (70 px face, sharpness 22 < 40 in 1920x1080)']);
+});
