@@ -331,7 +331,12 @@ class HomeAssistant {
         // Send everything at once, then verify all targets in one shared window; never act after the deadline.
         const abort = new AbortController(), timer = setTimeout(() => abort.abort(), Math.max(0, left()));
         try {
-            const sent = await Promise.all(plans.map(plan => this.api(`/api/services/${plan.domain}/${plan.service}`, { method: 'POST', body: { entity_id: plan.e.id, ...plan.data }, timeoutMs: Math.max(1, Math.min(this.requestTimeoutMs, left())), signal: abort.signal }).then(() => null, error => error)));
+            // Audio must not start above the ceiling: lower a louder player first (same authorised request).
+            const cap = this.volumeCap();
+            const lowered = new Set(), lowerFailed = new Map();
+            if (['play', 'turn_on'].includes(action)) await Promise.all(plans.filter(p => p.e.domain === 'media_player' && p.e.attributes?.volume_level > cap / 100 + 0.005).map(plan => this.api('/api/services/media_player/volume_set', { method: 'POST', body: { entity_id: plan.e.id, volume_level: cap / 100 }, timeoutMs: Math.max(1, Math.min(this.requestTimeoutMs, left())), signal: abort.signal }).then(() => lowered.add(plan), error => lowerFailed.set(plan, error))));
+            plans.forEach(plan => { if (lowered.has(plan)) plan.capped = true; });
+            const sent = await Promise.all(plans.map(plan => lowerFailed.has(plan) ? Promise.resolve(lowerFailed.get(plan)) : this.api(`/api/services/${plan.domain}/${plan.service}`, { method: 'POST', body: { entity_id: plan.e.id, ...plan.data }, timeoutMs: Math.max(1, Math.min(this.requestTimeoutMs, left())), signal: abort.signal }).then(() => null, error => error)));
             const results = new Map();
             plans.forEach((plan, i) => {
                 const error = sent[i];
