@@ -9,16 +9,8 @@ const { StdioServerTransport } = require('@modelcontextprotocol/sdk/server/stdio
 const { ListToolsRequestSchema, CallToolRequestSchema } = require('@modelcontextprotocol/sdk/types.js');
 const core = require('./home-assistant.cjs');
 
-const MAX_TURN_AGE_MS = 30000; // measured from when the utterance was first published
-/** The authorising turn comes from the backend's own chat history, never from tool arguments. */
-function currentTurn(env = process.env, now = Date.now()) {
-    try {
-        const turn = JSON.parse(env.NODIE_HA_TURN || 'null');
-        if (!turn || typeof turn.utterance !== 'string' || !Number.isFinite(turn.at)) return null;
-        const age = now - turn.at * 1000;
-        return age >= -5000 && age <= MAX_TURN_AGE_MS ? turn : null;
-    } catch { return null; }
-}
+// The authorising turn comes from the backend's own chat history, never from tool arguments.
+const { currentTurn } = require('./turn-intent.cjs');
 function createHomeAssistantServer({ env = process.env, fetchImpl = fetch, now = () => Date.now(), sleep } = {}) {
     const server = new Server({ name: 'nodie-home-assistant', version: '1.0.0' }, { capabilities: { tools: {} } });
     server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: core.tools }));

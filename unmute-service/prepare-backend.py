@@ -113,7 +113,7 @@ def private_logs(source):
 
 (output / 'unmute_handler.py').write_text(private_logs(handler))
 manager = (args.unmute_root / 'unmute/mcp/mcp_manager.py').read_text()
-# The bridge can spend 5 s connecting + 2.5 s looking up + 7 s confirming a save.
+# The bridge can spend 3.5 s on the intent check + 5 s connecting + 2.5 s looking up + 7 s confirming a save.
 # Keep its outer deadline above that budget, and retain uncertainty if the child dies.
 manager_tree = ast.parse(manager)
 manager_class = next(n for n in manager_tree.body if isinstance(n, ast.ClassDef) and any(isinstance(m, ast.AsyncFunctionDef) and m.name == 'execute_tool' for m in n.body))
@@ -170,3 +170,4 @@ import subprocess, sys
 subprocess.run([sys.executable,str(Path(__file__).with_name("prepare-curiosity.py"))],check=True)
 subprocess.run([sys.executable,str(Path(__file__).with_name("prepare-interruption.py"))],check=True)
 subprocess.run([sys.executable,str(Path(__file__).with_name("prepare-now-playing.py"))],check=True)
+subprocess.run([sys.executable,str(Path(__file__).with_name("prepare-audio-gate.py"))],check=True)

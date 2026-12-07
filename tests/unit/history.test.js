@@ -4,13 +4,13 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
-const { ConversationHistory } = require('../../lib/conversation-history');
+const { ConversationHistory, MAX_TURNS } = require('../../lib/conversation-history');
 async function fixture(t) { const dir = privateTempDir(path.join(os.tmpdir(), 'nodie-history-')); t.after(() => fs.rm(dir, { recursive: true, force: true })); return path.join(dir, 'history.json'); }
-test('history survives new instances, retains six turns and uses private file permissions', async t => {
+test('history survives new instances, retains 20 exchanges and uses private file permissions', async t => {
     const file = await fixture(t); const store = new ConversationHistory(file); const initial = await store.load();
-    for (let i = 0; i < 8; i++) await store.append(initial.epoch, 'question ' + i, 'answer ' + i);
+    for (let i = 0; i < 25; i++) await store.append(initial.epoch, 'question ' + i, 'answer ' + i);
     const restored = await new ConversationHistory(file).load();
-    assert.equal(restored.turns.length, 12); assert.equal(restored.turns[0].content, 'question 2');
+    assert.equal(restored.turns.length, MAX_TURNS); assert.equal(restored.turns[0].content, 'question 5');
     assertPrivateFile(file);
 });
 test('concurrent writers retain both turns and clearing invalidates in-flight writes', async t => {

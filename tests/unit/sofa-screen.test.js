@@ -281,13 +281,16 @@ test('Sofa refusals in Unmute mode are spoken honestly', async () => {
 const values = { LOCAL_STT_URL: 'http://stt', LOCAL_TTS_URL: 'http://tts', OLLAMA_URL: 'http://llm', LOCAL_LLM_MODEL: 'test-model' };
 const config = (key, fallback) => values[key] || fallback;
 const wav = () => { const b = Buffer.alloc(44); b.write('RIFF'); return new Response(b); };
-function localTurn({ transcript, call, sofaScreen, sofaIntent, finalReply = 'Which screen change did you mean?', ...options }) {
+// `answering`: the turn answers her question just asked (a fresh LocalVoice per turn has no lastReply).
+function localTurn({ transcript, call, sofaScreen, sofaIntent, finalReply = 'Which screen change did you mean?', answering = false, ...options }) {
     const chats = [];
-    return { chats, voice: new LocalVoice({ ...options, config, sofaScreen, sofaIntent, fetchImpl: async (url, options) => {
+    const turn = { chats, voice: new LocalVoice({ ...options, config, sofaScreen, sofaIntent, fetchImpl: async (url, options) => {
         if (url.includes('transcriptions')) return Response.json({ text: transcript });
         if (url.includes('/api/chat')) { const body = JSON.parse(options.body); chats.push(body); return Response.json(chats.length === 1 ? { message: { tool_calls: [{ function: { name: 'sofa_screen', arguments: call } }] } } : { message: { content: finalReply } }); }
         return wav();
     } }) };
+    if (answering) turn.voice.lastReply = { at: Date.now(), asked: true, opens: true, clarifying: false };
+    return turn;
 }
 const fakeScreen = (available = true) => { const executed = []; return { executed, available: async () => available, execute: async args => { executed.push(args); return args.action === 'list' ? { status: 'ok', tiles: [{ name: 'Netflix', type: 'app', running: false }] } : { status: 'done', say: 'Opening Netflix.' }; } }; };
 
@@ -310,7 +313,7 @@ test('local mode: sofa_screen is offered only with a Sofa client and speaks the 
 test('local mode: intent refusal or intent-check failure changes nothing (fail closed)', async () => {
     for (const sofaIntent of [async () => false, async () => { throw new Error('model down'); }, async () => 'yes']) {
         const screen = fakeScreen();
-        const { voice, chats } = localTurn({ transcript: 'They were saying open Netflix on the telly', call: { action: 'open', target: 'Netflix' }, sofaScreen: screen, sofaIntent });
+        const { voice, chats } = localTurn({ transcript: 'Can you open Netflix on the telly', call: { action: 'open', target: 'Netflix' }, sofaScreen: screen, sofaIntent });
         const result = await voice.converse(new Uint8Array(200));
         assert.equal(screen.executed.length, 0);
         assert.equal(result.reply, 'Which screen change did you mean?');
@@ -538,7 +541,7 @@ test('search while the TV is playing asks first; only a yes within 15 s sends it
         const call = { action: 'search', target: 'YouTube', query: 'peppa pig' };
         const first = localTurn({ transcript: 'Nodie, search YouTube for peppa pig', call, sofaScreen: local, sofaIntent: async () => true });
         assert.equal((await first.voice.converse(new Uint8Array(200))).reply, 'Search YouTube for peppa pig?');
-        const second = localTurn({ transcript: 'Yes', call, sofaScreen: local, sofaIntent: async () => true });
+        const second = localTurn({ transcript: 'Yes', call, sofaScreen: local, sofaIntent: async () => true, answering: true });
         assert.equal((await second.voice.converse(new Uint8Array(200))).reply, 'Searching YouTube for peppa pig.');
         assert.deepEqual(sent().at(-1), { v: 1, cmd: 'search', appId: 'youtube', query: 'peppa pig' });
     } finally { await sofa.close(); }
@@ -552,7 +555,7 @@ test('search confirmation in local mode needs a real yes: no, no don\'t, unrelat
         const sent = () => sofa.requests.filter(r => r.cmd === 'search');
         const screen = new SofaScreen({ file: sofa.file, now: () => now, nowPlaying: async () => playing });
         const call = { action: 'search', target: 'YouTube', query: 'peppa pig' };
-        const turn = async transcript => (await localTurn({ transcript, call, sofaScreen: screen, sofaIntent: async () => true }).voice.converse(new Uint8Array(200))).reply;
+        const turn = async transcript => (await localTurn({ transcript, call, sofaScreen: screen, sofaIntent: async () => true, answering: !/^Nodie/.test(transcript) }).voice.converse(new Uint8Array(200))).reply;
         for (const answer of ['No', "No, don't", 'What time is it in Tokyo?']) {
             assert.equal(await turn('Nodie, search YouTube for peppa pig'), 'Search YouTube for peppa pig?');
             assert.equal(await turn(answer), "Okay, I won't search.", answer);
@@ -733,11 +736,11 @@ test('watch history: while something is playing, ask "Put X back on?"; only a ye
         const local = new SofaScreen({ file: sofa.file, now: () => now, nowPlaying: async () => playing });
         const ask = localTurn({ transcript: 'Nodie, put the last one back on', call: { action: 'resume', which: 'last' }, sofaScreen: local, sofaIntent: async () => true });
         assert.equal((await ask.voice.converse(new Uint8Array(200))).reply, 'Put Volcanoes of Iceland explained back on?');
-        const no = localTurn({ transcript: 'No', call: { action: 'resume', which: 'last' }, sofaScreen: local, sofaIntent: async () => true });
+        const no = localTurn({ transcript: 'No', call: { action: 'resume', which: 'last' }, sofaScreen: local, sofaIntent: async () => true, answering: true });
         assert.equal((await no.voice.converse(new Uint8Array(200))).reply, "Okay, I'll leave it.");
         const again = localTurn({ transcript: 'Nodie, put the last one back on', call: { action: 'resume', which: 'last' }, sofaScreen: local, sofaIntent: async () => true });
         assert.equal((await again.voice.converse(new Uint8Array(200))).reply, 'Put Volcanoes of Iceland explained back on?');
-        const yes = localTurn({ transcript: 'Yes', call: { action: 'resume', which: 'that' }, sofaScreen: local, sofaIntent: async () => true });
+        const yes = localTurn({ transcript: 'Yes', call: { action: 'resume', which: 'that' }, sofaScreen: local, sofaIntent: async () => true, answering: true });
         assert.equal((await yes.voice.converse(new Uint8Array(200))).reply, 'Putting Volcanoes of Iceland explained back on.');
         assert.equal(sentOf(sofa, 'resume').length, 2);
     } finally { await sofa.close(); }
@@ -878,15 +881,18 @@ test('watch history in local mode: "what was I watching?" needs her name, playin
         const playing = async () => ({ state: 'reported', media: [{ state: 'playing', title: 'x' }] });
         let checked = 0;
         const quiet = async () => ({ state: 'unavailable' });
-        for (const nowPlaying of [playing, quiet]) {
-            const refused = localTurn({ transcript: 'what was I watching', call: { action: 'recent' }, sofaScreen: screen, sofaIntent: async () => { checked++; return false; }, nowPlaying, finalReply: 'Did you want me to check?' });
-            assert.equal((await refused.voice.converse(new Uint8Array(200))).reply, 'Did you want me to check?');
-            assert.match(refused.chats[1].messages.at(-1).content, /Nothing was read out/);
-        }
+        // While something plays, the audio gate drops the un-named question before any model call.
+        const gated = localTurn({ transcript: 'what was I watching', call: { action: 'recent' }, sofaScreen: screen, sofaIntent: async () => { checked++; return false; }, nowPlaying: playing, finalReply: 'Did you want me to check?' });
+        const gatedResult = await gated.voice.converse(new Uint8Array(200));
+        assert.equal(gatedResult.reply, ''); assert.equal(gatedResult.gated, 'media-unaddressed'); assert.equal(gated.chats.length, 0);
+        // Nothing playing: it reaches the model, but the intent check still refuses to read it out.
+        const refused = localTurn({ transcript: 'what was I watching', call: { action: 'recent' }, sofaScreen: screen, sofaIntent: async () => { checked++; return false; }, nowPlaying: quiet, finalReply: 'Did you want me to check?' });
+        assert.equal((await refused.voice.converse(new Uint8Array(200))).reply, 'Did you want me to check?');
+        assert.match(refused.chats[1].messages.at(-1).content, /Nothing was read out/);
         assert.equal(sentOf(sofa, 'recent').length, 0);
         const allowed = localTurn({ transcript: 'Nodie, what was I watching', call: { action: 'recent' }, sofaScreen: screen, sofaIntent: async () => { checked++; return true; }, nowPlaying: playing });
         assert.match((await allowed.voice.converse(new Uint8Array(200))).reply, /Volcanoes/);
-        assert.equal(checked, 3);
+        assert.equal(checked, 2);
     } finally { await sofa.close(); }
 });
 

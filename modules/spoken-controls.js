@@ -29,6 +29,7 @@ function addressedIntent(text) {
 class SpokenControls {
     constructor(renderer){this.renderer=renderer;this.text='';this.pendingControl=false;}
     async event(data){
+        if(data.type==='nodie.turn'&&['gated','silent'].includes(data.outcome)){this.text='';this.pendingControl=false;return false;}
         if(data.type==='conversation.item.input_audio_transcription.delta')this.text=(this.text+' '+(data.delta||'')).trim().slice(-1000);
         if(data.type==='conversation.item.input_audio_transcription.completed'){const text=data.transcript||this.text;this.text='';this.pendingControl=await this.accept(text);return this.pendingControl;}
         if(data.type==='response.created'){const text=this.text;this.text='';const handled=this.pendingControl;this.pendingControl=false;return handled || this.accept(text);}

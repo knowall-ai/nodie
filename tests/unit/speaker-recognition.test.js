@@ -66,6 +66,7 @@ test('voice integration supplies named context without vectors and only exposes 
         return new Response(wav);
     } });
     voice.proposeSpeakerName=async(o,text)=>{assert.equal(o,observation);assert.equal(text,'My name is Ben.');return {status:'pending'};};
+    voice.lastReply = { at: Date.now(), asked: true, opens: true, clarifying: false }; // she just asked their name
     const reply = await voice.converse(new Uint8Array(200)); assert.equal(named, 0); assert.equal(reply.reply, 'Nice to meet you, Ben.'); assert.equal(reply.speakers.state, 'ready');
 });
 test('merging retains both voices under the chosen person and invalidates old observations', async t => {

@@ -77,7 +77,7 @@ Routine microphone state is shown by its button, without repeated status popups.
 
 The streaming backend can use a narrow stdio bridge exposing `reverie.search_memories` and `reverie.save_memory`.
 It launches the installed Reverie package with allowlisted Neo4j connection variables, restricts searches to five records and one relationship hop, and bounds the returned reference data.
-Writes are limited to named facts; deletion and arbitrary database queries are not exposed.
+Writes are limited to named facts and require the current utterance to ask Nod.ie by name to remember them (a fail-closed check of the real transcript); deletion and arbitrary database queries are not exposed.
 Qwen chooses search terms from the conversation; use names or relevant keywords rather than assuming a failed literal search proves nothing is stored.
 
 Run `node unmute-service/prepare-memory.cjs /absolute/path/to/Nod.ie/config.js neo4j` to reuse the existing configured connection. If desktop Settings has moved the password into the keyring (see MEMORY.adoc), prefix the command with `NEO4J_PASSWORD=...` for that run.
@@ -91,7 +91,7 @@ The generated handler and MCP-manager overrides omit variable data from diagnost
 A memory outage must be reported as unavailable, not as proof that no memories exist.
 Speaker observations and local transcripts are described below; saved transcripts are not automatically replayed into model context.
 
-The bridge also exposes `reverie.save_memory`; see the memory chapter for limits, persistence confirmation and failure behavior.
+The bridge (`reverie-bridge.cjs`) also exposes `reverie.save_memory`; see the memory chapter for authorisation, limits, persistence confirmation and failure behavior.
 The TTS startup stages only the selected demo voice files into a dedicated runtime directory. Restricting Hugging Face downloads alone is insufficient: its snapshot may already contain other cached voices, which the old TTS loader would also load onto the GPU.
 
 Decoded audio carries a response generation. Interruptions invalidate queued output, and the decoder clears partial PCM buffers at generation changes while retaining its continuous Opus state. Late frames cannot restart animation, microphone ducking or playback in a later response.
