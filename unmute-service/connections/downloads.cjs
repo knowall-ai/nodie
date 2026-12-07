@@ -2,7 +2,7 @@
 const { defineConnection } = require('./helpers.cjs');
 
 module.exports = defineConnection({
-    id: 'downloads',
+    id: 'downloads', order: 40,
     bridge: {
         server: 'downloads', entry: 'downloads-readonly.cjs', compose: 'compose.downloads.yml',
         tools: () => require('../downloads-core.cjs').DEFINITIONS.map(tool => tool.name),

@@ -38,10 +38,10 @@ An integration gives Nod.ie tools she can call (and, later, events that make her
 |The fail-closed real-turn check for anything that changes something. The turn comes from the backend's own chat history, never from tool arguments. The check itself goes through `safeFetch` (capped reply, pinned).
 
 |`defineTool`, `createToolHost`, `createMcpServer`, `serveStdio`
-|One tool definition serves both voice modes. Each tool declares `effect`, `sensitivity` and, for writes, `intent`. The input schema must use the subset the host enforces (string with `minLength`, `maxLength`, `enum`, `pattern`; integer or number with `minimum`, `maximum`, `enum`; boolean), so an unsupported schema fails at definition. The host applies a per-call deadline below Unmute's 10 second tool limit, normalises and validates arguments, refuses write tools without a fresh genuine turn, runs the intent gate, serves only the sensitivity levels it allows (default `public` and `household`), applies `rateLimit: { max, perMs }`, and wraps every result in the envelope.
+|One tool definition serves both voice modes. Each tool declares `effect`, `sensitivity` and, for writes, `intent`. The input schema must use the subset the host enforces (string with `minLength`, `maxLength`, `enum`, `pattern`; integer or number with `minimum`, `maximum`, `enum`; boolean), so an unsupported schema fails at definition. The host applies a per-call deadline below Unmute's 10 second tool limit, normalises and validates arguments, refuses write tools without a fresh genuine turn, runs the intent gate, serves only the sensitivity levels it allows (default `public` and `household`), applies `rateLimit: { max, perMs }`, and wraps every result in the envelope. The rate allowance is taken only when the handler is about to run: after argument validation and, for a gated write, after the gate allowed it. A refused, invalid or turn-less attempt never uses up the limit, so the limit counts changes actually sent.
 
 |`memoryRateStore`, `fileRateStore`
-|Where rate limits are counted. A bridge is a new process for every call, so a bridge with a rate-limited tool passes `fileRateStore(file)`. It fails closed.
+|Where rate limits are counted. A bridge is a new process for every call, so a bridge with a rate-limited tool passes `fileRateStore(file)`. Its folder is created 700 when missing. An existing folder that is a link, belongs to someone else, or is writable by group or others is refused, and so is one whose parent anyone can write to without the sticky bit (as /tmp has). Reads and writes are locked across processes. It fails closed.
 
 |`createPoller`
 |A background poller for event sources: one run at a time, each inside its own deadline, exponential back-off after failures, and `health()` in codes only for Settings.
@@ -135,9 +135,9 @@ Local voice uses the same host in-process: `host.localTools` is the Ollama tool 
 
 The bridge needs its file mounted in the backend container: a `compose.printer.yml` beside it with `- ${NODIE_UNMUTE_DIR:?}/printer-mcp.cjs:/app/nodie/printer-mcp.cjs:ro` (and `printer-core.cjs`; the kit is already mounted). Everything else, from the `mcp.json` entry to keeping its results whole and local voice, comes from its manifest (below). Add a paragraph to `SYSTEM-PROMPT.md`, run the prepare steps, then recreate the backend container.
 
-=== Registering it: one manifest, one line
+=== Registering it: one manifest file
 
-Each connection is described once, in `unmute-service/connections/<id>.cjs`, and listed with one line in `unmute-service/connections/index.cjs`. A new connection is that file, that line, and the files it names (its bridge, compose file and doc). Nothing else keeps a list of integrations. These are all read from the manifests:
+Each connection is described once, in `unmute-service/connections/<id>.cjs`. The registry (`connections/index.cjs`) loads every plain file in that folder named `<id>.cjs` (lowercase letters, digits and dashes), checking the name before it loads anything, so a dotfile, folder, link or copy such as `jellyfin.bak.cjs` is never run. There is no hand-kept list. Settings shows them by each manifest's `order` (lower first), then by id. A new connection is that file and the files it names (its bridge, compose file and doc), plus one alphabetical line in the README's list of skills. Parallel integration PRs therefore do not edit the same lines. Nothing else keeps a list of integrations. These are all read from the manifests:
 
 * Settings → Connections: its row, words and form;
 * the Settings editor (`KINDS`) and the connection store's server names;
@@ -160,8 +160,14 @@ module.exports = defineConnection({
     ],
     // Settings → Connections: "Set up" when the voice service has the bridge, or the private file is valid.
     status: { probe: 'tool', localFile: ctx => require('node:path').join(ctx.configDir, 'printer.json'), validate: data => Boolean(data?.url) },
+    order: 130,
     // Words of its own for Settings, only where the shared ones do not fit.
-    copy: { notSetUp: 'Not set up yet.' },
+    copy: {
+        notSetUp: 'Not set up yet.',
+        // Its own sentences for Test and Save (not the status line). A code listed here may also be thrown
+        // by settings.test: the store keeps it instead of reporting `failed`.
+        results: { 'out-of-paper': 'It answered, but it is out of paper.' }
+    },
     bridge: {
         server: 'printer', entry: 'printer-mcp.cjs', compose: 'compose.printer.yml',
         tools: () => require('../printer-core.cjs').DEFINITIONS.map(tool => tool.name),
@@ -177,7 +183,17 @@ module.exports = defineConnection({
 
 Nothing generated is committed. `prepare-backend.py` and the tool benchmark run `node unmute-service/connections/build.cjs` for the data-only list they need. `tests/unit/connection-manifests.test.js` fails if a bridge file is missing or not mounted, or if a manifest file is not in the registry.
 
-Every section but `id` is optional. A connection can start as a status row only, and gain a bridge, a local skill or a Settings form later. A Settings form is a `settings` section: a read-only `test`, and optionally `normalise`, `setupFile`, `extras`, `remote`, `allowHosts` and `testBeforeSave`. Add `bridge.serverEntry(config, host, { allowRemote })` if Settings should write the bridge entry itself.
+[[who-asked]]
+*Who asked.* In local voice, a skill's `call(name, args, ctx)` also receives two flags about the speaker. Both are derived from the audio, never from the model or tool arguments:
+
+* `ctx.addressed`: the turn used her name, or came from push-to-talk (the audio gate's own reason). This is a direct request to her.
+* `ctx.recognised`: every voice in the recording matched an enrolled person confidently. A sole recognised speaker counts; one unknown or uncertain voice alongside makes it false. Recognition is not authentication, and a recognised voice is not an address: someone may be talking to somebody else.
+
+Use them to hold back private answers (payments in `named` mode accepts either). Never treat `recognised` as a request to change something; writes go through the intent check below. The Unmute bridge receives neither flag, only `{ turn }`, so a bridge that needs them can check the turn's words for her name (`lib/audio-gate.js` `addressed`).
+
+Every section but `id` is optional. A connection can start as a status row only, and gain a bridge, a local skill or a Settings form later. A Settings form is a `settings` section: a read-only `test`, and optionally `normalise`, `setupFile`, `extras`, `remote`, `allowHosts` and `testBeforeSave`. Test and Save reach an address outside the home network over https only, even with `NODIE_ALLOW_REMOTE_CONNECTIONS=1`: a plain-http public address is refused (`insecure-remote`) before anything is sent. A manifest could opt out with `httpsForRemote: false`; none should. With `testBeforeSave: true`, Save runs the test first and keeps nothing when it fails. Use it whenever the test checks something the owner must fix, such as a key that can do more than read.
+
+*Result words.* `modules/settings-copy.js` has neutral sentences for the shared result codes. A sentence that only fits one connection (a macaroon, `rpcwhitelist`) goes in that connection's `copy.results`, so it never shows for another connection. These are Test and Save words only: the status line uses `copy.details`, then the shared sentence. Add `bridge.serverEntry(config, host, { allowRemote })` if Settings should write the bridge entry itself.
 
 *Fields* use the kit's one vocabulary (`kit/config.cjs`), shared with `validateFields`:
 

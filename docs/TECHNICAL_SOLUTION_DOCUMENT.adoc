@@ -42,6 +42,8 @@ include::JELLYSEERR.adoc[]
 
 include::GOOGLE.adoc[]
 
+include::PAYMENTS.adoc[]
+
 include::INTEGRATIONS.adoc[]
 
 include::SOFA-SCREEN.adoc[]

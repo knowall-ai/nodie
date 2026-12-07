@@ -187,6 +187,7 @@ async function safeFetch(input, options = {}) {
             // Checked earlier by the kit, for this very host: connect to what that check approved.
             const approval = approvalOf(checked);
             if (!approval || approval.host !== url.hostname.replace(/^\[|\]$/g, '').toLowerCase()) throw new KitError('bad-check');
+            if (approval.httpsOnly && url.protocol !== 'https:') throw new KitError('insecure-remote');
             connectLookup = approval.lookup;
         } else {
             const race = new Promise((_, reject) => { if (controller.signal.aborted) reject(controller.signal.reason); else controller.signal.addEventListener('abort', () => reject(controller.signal.reason), { once: true }); });

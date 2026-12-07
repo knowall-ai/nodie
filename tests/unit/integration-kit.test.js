@@ -310,6 +310,59 @@ test('a write tool may look its target up in intent.prepare: it can finish early
     assert.deepEqual(asked, [{ title: 'REFUSED' }, { title: 'DUNE' }]); assert.deepEqual(wrote, [{ id: 4 }]);
 });
 
+test('fileRateStore refuses a folder that is not private to this user', { skip: process.platform === 'win32' || process.getuid?.() === 0 }, () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nodie-rate-dir-'));
+    const rule = { max: 5, perMs: 60000 };
+    try {
+        // Created 700 when missing.
+        const fresh = path.join(dir, 'fresh');
+        assert.equal(kit.fileRateStore(path.join(fresh, 'rate.json')).take('t', rule), true);
+        assert.equal(fs.statSync(fresh).mode & 0o777, 0o700);
+        // An existing folder anyone can write to is refused, not used as it is.
+        const open = path.join(dir, 'open');
+        fs.mkdirSync(open); fs.chmodSync(open, 0o777);
+        assert.equal(kit.fileRateStore(path.join(open, 'rate.json')).take('t', rule), false);
+        assert.ok(!fs.existsSync(path.join(open, 'rate.json')));
+        fs.chmodSync(open, 0o770);
+        assert.equal(kit.fileRateStore(path.join(open, 'rate.json')).take('t', rule), false, 'group-writable');
+        // A private folder inside a parent anyone can write to (and swap it in) is refused, unless
+        // the parent has the sticky bit, as /tmp does.
+        const shared = path.join(dir, 'shared'), inside = path.join(shared, 'nodie');
+        fs.mkdirSync(inside, { recursive: true, mode: 0o700 }); fs.chmodSync(inside, 0o700); fs.chmodSync(shared, 0o777);
+        assert.equal(kit.fileRateStore(path.join(inside, 'rate.json')).take('t', rule), false, 'world-writable parent');
+        fs.chmodSync(shared, 0o1777);
+        assert.equal(kit.fileRateStore(path.join(inside, 'rate.json')).take('t', rule), true, 'sticky parent');
+        fs.chmodSync(shared, 0o755);
+        // A link standing in for the folder is refused.
+        fs.symlinkSync(fresh, path.join(dir, 'link'));
+        assert.equal(kit.fileRateStore(path.join(dir, 'link', 'rate.json')).take('t', rule), false);
+        // Someone else's folder: the system's /tmp is owned by root (and sticky, world-writable).
+        if (fs.existsSync('/tmp') && fs.statSync('/tmp').uid !== process.getuid()) assert.equal(kit.fileRateStore('/tmp/nodie-rate-test-not-created.json').take('t', rule), false);
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('rate limits count changes sent: refused, invalid and no-turn attempts never use the allowance', async () => {
+    const schema = { type: 'object', properties: { n: { type: 'integer', minimum: 1, maximum: 5 } }, additionalProperties: false };
+    let sent = 0, reads = 0;
+    const check = async ({ proposal }) => proposal.n !== 4;   // the gate refuses n = 4
+    const host = kit.createToolHost({ id: 'demo', intent: { check, settings: { url: 'http://ollama', model: 'm' } }, tools: [
+        kit.defineTool({ name: 'send_n', description: 'd', inputSchema: schema, effect: 'write', sensitivity: 'household', rateLimit: { max: 1, perMs: 60000 },
+            intent: { instruction: 'Allow only a direct request.', proposal: args => ({ n: args.n }) }, handler: async () => { sent++; return { status: 'sent' }; } }),
+        kit.defineTool({ name: 'read_n', description: 'd', inputSchema: schema, effect: 'read', sensitivity: 'public', rateLimit: { max: 1, perMs: 60000 }, handler: async () => { reads++; return { status: 'ok' }; } })
+    ] });
+    const turn = { utterance: 'Nodie, send it' };
+    assert.equal((await host.call('send_n', { n: 2 })).status, 'not-authorized', 'no turn');
+    assert.equal((await host.call('send_n', { n: 9 }, { turn })).status, 'invalid');
+    for (let i = 0; i < 3; i++) assert.equal((await host.call('send_n', { n: 4 }, { turn })).status, 'not-authorized', 'the gate refused');
+    assert.equal(sent, 0);
+    assert.equal((await host.call('send_n', { n: 2 }, { turn })).status, 'sent', 'a genuine change after refused attempts still goes');
+    const again = await host.call('send_n', { n: 3 }, { turn });
+    assert.equal(again.status, 'rate-limited'); assert.equal(sent, 1); assert.match(again.note, /not/i);
+    assert.equal((await host.call('read_n', { n: 9 })).status, 'invalid');
+    assert.equal((await host.call('read_n', { n: 1 })).status, 'ok', 'an invalid read did not use the allowance');
+    assert.equal((await host.call('read_n', { n: 1 })).status, 'rate-limited'); assert.equal(reads, 1);
+});
+
 test('defineTool refuses schemas the host could not enforce; validateArgs checks patterns and numeric enums', () => {
     const tool = properties => kit.defineTool({ name: 'x_y', description: 'd', effect: 'read', sensitivity: 'public', inputSchema: { type: 'object', properties, additionalProperties: false } });
     assert.throws(() => tool({ ids: { type: 'array' } }), /type must be/);
