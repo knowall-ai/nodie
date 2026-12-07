@@ -226,4 +226,7 @@ test('avatar controls: her camera sends frames to face recognition only; the per
 test('the camera button shows a red live dot whenever the camera is open', () => {
     const css = fs.readFileSync('renderer.css', 'utf8');
     assert.match(css, /#control-camera\[data-on="true"\]::before \{[^}]*content: '';[^}]*background: #e5322d;/);
+    // Above the voice ring: the dot lives in the controls layer, stacked over the ring's canvas.
+    const z = selector => Number(css.match(new RegExp(selector + ' \\{[^}]*z-index: (\\d+)'))[1]);
+    assert.ok(z('#avatar-controls') > z('#waveform'));
 });
