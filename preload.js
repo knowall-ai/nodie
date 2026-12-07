@@ -42,6 +42,8 @@ contextBridge.exposeInMainWorld('nodie', {
     windowAction: action => ipcRenderer.invoke('window-action',action),
     onWindowMode: callback => subscribe('window-mode',callback),
     onPresence: callback => subscribe('presence', callback),
+    // A Frigate door snapshot to show for a few seconds ({image: Uint8Array, place, ms}); never stored by the page.
+    onDoorSnapshot: callback => subscribe('door-snapshot', callback),
     presence: () => ipcRenderer.invoke('presence-get'),
     onSofaAppearance: callback => subscribe('sofa-appearance',callback),
     transcriptSession: () => ipcRenderer.invoke('transcript-session'),

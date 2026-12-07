@@ -65,6 +65,10 @@ function start() {
             if (code === 'unavailable' && Notification.isSupported()) new Notification({ title: 'Nod.ie', body: 'Announcement unavailable: speech backend could not be reached.' }).show();
         }
     });
+    // doorDedupe is shared by every source that announces someone at the door (a Frigate person event
+    // uses doorAnnounce(text, 'front-door') too): the first in a 30 s window speaks, the rest stay silent.
+    const doorDedupe = new (require('./lib/door-dedupe').DoorDedupe)();
+    const doorAnnounce = (text, key) => (key && !doorDedupe.claim(key) ? false : announcements.offer(text));
     // On screen or not: the launcher (--presence) and her own window (followWindow). Held here so a
     // window reload while away keeps the mic off; presenceGate.mayCapture(source) is the
     // main-process gate and presenceGate.guard() drops audio/frames from the page while away (see
@@ -194,6 +198,18 @@ function start() {
     handle('journal-retention',days=>journal.configure(days),true);
     handle('journal-clear',async()=>{journalVision.cancel(true);sceneDelta.reset();curiosityCandidate=null;await curiosityLedger.clear();return journal.clear();},true);
     app.on('before-quit',()=>journalVision.cancel());
+    // Frigate door announcements (docs/FRIGATE.adoc): opt-in via ~/.config/nodie/frigate.json. The
+    // snapshot is shown in her window only while she is on screen and kept in memory for "who is it?".
+    const frigate = new (require('./lib/frigate').FrigateWatcher)({
+        announce: doorAnnounce, logger, vision,
+        here: () => !presenceGate.away && Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible()),
+        show: ({ image, place, ms }) => mainWindow?.webContents.send('door-snapshot', { image, place, ms }),
+        hostCheck: url => { const { endpointRefusal, allowRemoteAi } = require('./lib/ai-endpoints'); return endpointRefusal(url, { allowRemote: allowRemoteAi(env.getConfig) }); }
+    });
+    void frigate.start().catch(() => logger.write('warn', 'frigate.config', { code: 'start-failed' }));
+    app.on('before-quit', () => frigate.stop());
+    voice.door = frigate;
+    voice.frigate = require('./lib/frigate').createFrigateSkill();
     handle('vision-analyse', presenceGate.guard('vision-analyse', OFF_SCREEN.vision, image => vision.analyse(image)));
     handle('vision-cancel', () => vision.cancel());
     app.on('before-quit', () => vision.cancel());
@@ -207,6 +223,12 @@ function start() {
     // address and executes it here. The backend container never sees the Sofa socket.
     handle('sofa-voice-command', async text => {
         if (typeof text !== 'string' || text.length > 1000) return { handled: false };
+        // "Who is it?" just after a Frigate announcement: the held snapshot goes to the local vision model only.
+        const door = await frigate.describeVisitor(text);
+        if (door) {
+            try { return { handled: true, status: door.status, say: door.say, audio: new Uint8Array(await require('./lib/announcement-tts').synthesize(door.say, 6000, { config: (key, fallback) => config()[key] ?? env.getConfig(key, fallback) })) }; }
+            catch { return { handled: true, status: door.status, say: door.say }; }
+        }
         // Why a window transcript did not change the screen, as codes only (no text): not-addressed, not-command, echo, fell-through.
         const result = await sofaScreen.voiceCommand(text, { report: (status, code) => logger.write('info', 'sofa.voice', { status, ...(code ? { code: String(code) } : {}) }) });
         if (!result.handled || !result.say) return result;

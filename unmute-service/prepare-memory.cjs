@@ -32,6 +32,9 @@ else if (weather.state !== 'missing') console.log(`Weather skill skipped: ~/.con
 // Home Assistant skill: optional; omitted (with its token) whenever the private config is absent.
 const homeAssistant = require('./prepare-home-assistant.cjs').homeAssistantMcpServer();
 if (homeAssistant) mcpServers.homeassistant = homeAssistant;
+// Frigate door history: optional; omitted (with any token) whenever ~/.config/nodie/frigate.json is absent.
+const frigate = require('./prepare-frigate.cjs').frigateMcpServer();
+if (frigate) mcpServers.frigate = frigate;
 fs.writeFileSync(output, JSON.stringify({ mcpServers }), { mode: 0o600 });
 fs.chmodSync(output, 0o600);
 console.log('Private Reverie configuration prepared.');

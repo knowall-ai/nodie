@@ -478,3 +478,15 @@ body.fullscreen #app-version:not([hidden]) {
     display: block; position: fixed; right: 1.6vw; bottom: 1.4vw; z-index: 5; pointer-events: none;
     font: 500 max(11px, .62vw)/1 system-ui, sans-serif; color: #fff; opacity: .35; letter-spacing: .02em;
 }
+
+/* Frigate door picture (modules/door-snapshot.js): display only, never intercepts input. */
+#door-snapshot {
+    position: fixed; right: 12px; bottom: 12px; margin: 0; z-index: 900; pointer-events: none;
+    max-width: min(46vw, 520px); background: rgba(10, 14, 22, 0.88); border-radius: 12px; padding: 6px;
+    box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45); animation: door-snapshot-in 200ms ease-out;
+}
+#door-snapshot img { display: block; width: 100%; height: auto; max-height: 60vh; object-fit: contain; border-radius: 8px; }
+#door-snapshot figcaption { color: #f2f4f8; font-size: 14px; text-align: center; padding: 4px 0 0; text-transform: capitalize; }
+@keyframes door-snapshot-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; } }
+/* Compact window: use most of it so the picture is still recognisable. */
+@media (max-width: 500px) { #door-snapshot { left: 4vw; right: 4vw; bottom: 4vw; max-width: none; } }
