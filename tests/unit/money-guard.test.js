@@ -143,6 +143,15 @@ test('every retained person registry is checked: an older memory connection\'s m
     assert.deepEqual(rig.state.logged, [['money-revoked', { count: 2 }]]);
 });
 
+test('if the registries cannot be listed, the voice change is refused (nothing changes)', async t => {
+    const rig = await setup(t);
+    fs.writeFileSync(path.join(rig.dir, 'links'), 'not a folder');   // readdir fails with ENOTDIR
+    let ran = false;
+    await assert.rejects(rig.identityChange(async () => { ran = true; return rig.voices.redo([rig.owner.id], [vv(9)]); }), /could not be checked/);
+    assert.equal(ran, false);
+    assert.equal((await rig.samNow()).money, true);
+});
+
 test('turning it back on (desktop) clears the note; People shows the note until then', async t => {
     const rig = await setup(t);
     await rig.identityChange(() => rig.voices.redo([rig.owner.id], [vv(9)]));
