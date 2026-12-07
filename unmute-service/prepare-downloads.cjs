@@ -1,0 +1,28 @@
+/** Private MCP server entry for the downloads skill, merged into generated/mcp.json by prepare-memory.cjs. */
+const { loadConfig, staticRefusal } = require('./downloads-core.cjs');
+
+/**
+ * Returns {} when DOWNLOADS_CONFIG_PATH is unset, so the skill is strictly opt-in.
+ * Loopback URLs are rewritten to the Docker host gateway (compose.downloads.yml adds
+ * host.docker.internal:host-gateway); override with DOWNLOADS_DOCKER_HOST, e.g. a container name.
+ * A URL that is not on the local network is refused unless NODIE_ALLOW_REMOTE_AI=1 is set.
+ */
+function downloadsMcpServers(getConfig) {
+    const file = getConfig('DOWNLOADS_CONFIG_PATH');
+    if (!file) return {};
+    let config;
+    try { config = loadConfig(file); }
+    catch (error) { throw new Error(`Downloads credentials at DOWNLOADS_CONFIG_PATH could not be used (${error.code || 'unreadable'}; need a chmod-600 JSON file with sonarr/radarr and/or transmission); fix or unset it. mcp.json was not changed.`); }
+    const allowRemote = ['1', 'true', 'yes'].includes(String(getConfig('NODIE_ALLOW_REMOTE_AI') || '').toLowerCase());
+    const host = getConfig('DOWNLOADS_DOCKER_HOST', 'host.docker.internal');
+    const rewritten = {};
+    for (const [name, entry] of Object.entries(config)) {
+        if (!allowRemote && staticRefusal(entry.url)) throw new Error(`The ${name} URL is not on the local network (set NODIE_ALLOW_REMOTE_AI=1 to allow it). mcp.json was not changed.`);
+        const url = new URL(entry.url);
+        if (['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)) url.hostname = host;
+        rewritten[name] = { ...entry, url: url.toString().replace(/\/$/, '') };
+    }
+    const env = { DOWNLOADS_CONFIG: JSON.stringify(rewritten), ...(allowRemote ? { NODIE_ALLOW_REMOTE_AI: '1' } : {}) };
+    return { downloads: { command: 'node', args: ['/app/nodie/downloads-readonly.cjs'], env } };
+}
+module.exports = { downloadsMcpServers };
