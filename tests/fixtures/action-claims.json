@@ -383,6 +383,18 @@
       "Check whether the lounge lamp is off."
     ],
     [
+      "Turn all the lights on",
+      "Not all the lights are on."
+    ],
+    [
+      "Turn all the lights on",
+      "I doubt the lights are on."
+    ],
+    [
+      "Turn the lounge lights on",
+      "Maybe the lounge lights are on already."
+    ],
+    [
       "Can you show the heating status please",
       "The heating is on."
     ],
