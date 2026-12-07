@@ -16,7 +16,7 @@ const SECURITY_WORDS = ['door', 'gate', 'garage', 'lock', 'unlock', 'latch', 'st
 // Lights/fans/media/climate cannot open anything themselves; refuse only actuator-like names there.
 const ACTUATOR_WORDS = ['lock', 'unlock', 'latch', 'strike', 'bolt', 'opener', 'barrier', 'alarm', 'disarm', 'arm', 'siren', 'security', 'relay', 'intercom', 'buzzer', 'release'];
 // Equipment that must keep running or recording.
-const ESSENTIAL_WORDS = ['camera', 'cctv', 'detect', 'detection', 'recording', 'record', 'fridge', 'freezer', 'router', 'modem', 'nas', 'server', 'network', 'pump', 'sump', 'boiler', 'medical', 'oxygen', 'aquarium'];
+const ESSENTIAL_WORDS = ['camera', 'cctv', 'detect', 'detection', 'recording', 'record', 'fridge', 'freezer', 'router', 'modem', 'nas', 'server', 'network', 'pump', 'sump', 'boiler', 'medical', 'oxygen', 'aquarium', 'frost', 'antifreeze', 'immersion'];
 // Removed before substring matching so ordinary words are not refused (outdoor lights, clock).
 const BENIGN_PARTS = ['outdoor', 'indoor', 'clock', 'block', 'gateway', 'pumpkin', 'warm', 'farm', 'charm', 'harm'];
 const SAFE_COVER_CLASSES = new Set(['blind', 'curtain', 'shade', 'shutter', 'awning']);

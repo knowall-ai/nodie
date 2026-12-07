@@ -500,3 +500,23 @@ test('group helpers hold one kind of device; impossible temperature ranges are e
     const result = await p.ha.control({ action: 'set_temperature', target: 'heating', value: 20 }, { authorize: allow });
     assert.equal(result.status, 'invalid'); assert.match(result.reason, /no usable temperature range/);
 });
+
+test('frost protection, antifreeze and immersion heaters are essential and refused', async () => {
+    for (const state of [S('climate.hot_water', 'heat', { friendly_name: 'Frost protection', hvac_modes: ['off', 'heat'] }), S('switch.pipe_antifreeze', 'on', { friendly_name: 'Pipe heater' }), S('switch.shelly_1', 'on', { friendly_name: 'Immersion heater' })]) {
+        const p = probe([state]);
+        assert.equal((await ha.runTool(p.ha, 'control_home_device', { action: 'turn_off', target: state.entity_id }, { authorize: allow })).status, 'refused', state.entity_id);
+        assert.deepEqual(p.calls, []);
+    }
+});
+
+test('prepare-memory gets the Home Assistant entry only from a private config', () => {
+    const { homeAssistantMcpServer } = require('../../unmute-service/prepare-home-assistant.cjs');
+    const dir = privateTempDir(path.join(os.tmpdir(), 'nodie-ha-entry-'));
+    try {
+        const configPath = path.join(dir, 'home-assistant.json');
+        assert.equal(homeAssistantMcpServer({ configPath }), null);
+        fs.writeFileSync(configPath, JSON.stringify({ url: 'http://127.0.0.1:8123', token: TOKEN }), { mode: 0o600 });
+        const entry = homeAssistantMcpServer({ configPath });
+        assert.deepEqual(entry.args, ['/app/nodie/home-assistant-mcp.cjs']); assert.equal(entry.env.HA_URL, 'http://host.docker.internal:8123');
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});

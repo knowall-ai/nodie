@@ -27,7 +27,7 @@ The core adapter, `unmute-service/home-assistant.cjs`, discovers areas, devices 
 * *Security and essential devices are refused.* Names are folded first: accents, fullwidth letters and common Cyrillic and Greek look-alikes are converted, and common symbol substitutions (`@`, `$`, `0`, `1`, `3`, `5`) are read as letters. The entity id, the full friendly name and the name squashed together are then checked as whole words and as parts of compounds such as `frontdoor` or `sidedoorrelay`. These are always refused:
 ** locks, alarm panels, valves, sirens, scripts, automations and `group.*` entities
 ** devices whose class is door, garage, gate, lock, opening, window, safety or tamper
-** any domain: names suggesting cameras or detection, recording, fridges and freezers, network equipment, servers, pumps, boilers or medical equipment
+** any domain: names suggesting cameras or detection, recording, fridges and freezers, network equipment, servers, pumps, boilers, frost protection, antifreeze, immersion heaters or medical equipment
 ** switches, covers and scenes: names suggesting a door, gate, garage, lock, latch, strike, bolt, entrance or entry, window, hatch, opener, barrier, alarm, intercom, buzzer, release or shed
 ** lights, fans, media players and climate: only names suggesting an actuator are refused (lock, latch, strike, bolt, opener, barrier, alarm, siren, relay, intercom, buzzer, release). A light named "Garage door" is therefore controllable; a door or gate relay exposed as a light is not protected by its name, so add it to `exclude`.
 ** covers that are not a blind, curtain, shade, shutter or awning
