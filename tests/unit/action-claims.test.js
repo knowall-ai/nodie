@@ -137,12 +137,12 @@ test('a read-only or failed skill call does not count as acting: a claim after i
     const search = voiceWith(toolThenSay('search_media', 'Playing it now.'), { jellyfin: skill('search_media', { status: 'ok', results: [{ name: 'Bluey' }] }) });
     assert.equal((await turn(search.voice, 'Nodie, play Bluey')).reply, NOT_DONE);
     const failed = voiceWith(toolThenSay('control_home_device', "I've turned the lights off."), { homeAssistant: skill('control_home_device', { status: 'failed' }) });
-    assert.equal((await turn(failed.voice, 'Nodie, turn the kitchen lights off')).reply, NOT_DONE);
+    assert.equal((await turn(failed.voice, 'Nodie, turn the kitchen lights off for me')).reply, NOT_DONE);
 });
 
 test('a confirmed change from a write tool lets the reply stand', async () => {
     const done = voiceWith(toolThenSay('control_home_device', "I've turned the lights off."), { homeAssistant: skill('control_home_device', { status: 'confirmed' }) });
-    const result = await turn(done.voice, 'Nodie, turn the kitchen lights off');
+    const result = await turn(done.voice, 'Nodie, turn the kitchen lights off for me');
     assert.equal(result.reply, "I've turned the lights off.");
     assert.deepEqual(done.runs, []);
 });

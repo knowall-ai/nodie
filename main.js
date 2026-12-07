@@ -61,8 +61,8 @@ function start() {
     // Model calls Nod.ie makes to Ollama herself (vision, recognition intent), for its in-flight guard.
     const llmCalls = require('./lib/lip-sync-residency').trackedFetch();
     // In Unmute mode LOCAL_LLM_MODEL may be unset; the voice service then answers with LLM_MODEL from Ollama.
-    // THINK_MODE is a stored setting (Settings → Advanced → Thinking); config() is read when a turn runs.
-    const voiceConfig = (key, fallback = null) => key === 'THINK_MODE' ? config().THINK_MODE : key === 'LOCAL_LLM_MODEL' ? env.getConfig(key) || env.LLM_MODEL || fallback : env.getConfig(key, fallback);
+    // THINK_MODE (Settings → Advanced → Thinking) and NODIE_ROOM (this TV's room) are stored settings; config() is read when a turn runs.
+    const voiceConfig = (key, fallback = null) => key === 'THINK_MODE' ? config().THINK_MODE : key === 'NODIE_ROOM' ? config().NODIE_ROOM || fallback : key === 'LOCAL_LLM_MODEL' ? env.getConfig(key) || env.LLM_MODEL || fallback : env.getConfig(key, fallback);
     // What every connection's local skill is built from (its manifest's local.create): the same
     // configuration, saved connections and remote switches as Settings and the bridges.
     // people(): the person links (Settings → People), read when a skill asks who may hear money (lib/lightning.js).

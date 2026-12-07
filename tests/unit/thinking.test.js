@@ -111,7 +111,7 @@ const say = reply => Response.json({ message: { tool_calls: [{ function: { name:
 
 test('local Automatic: a home-device request thinks first; the reasoning is never spoken, saved or logged', async () => {
     const calls = [];
-    const t = localVoice({ utterance: 'Nodie, turn off the kitchen lights', extra: { homeAssistant: homeAssistant(calls) }, chat: (body, n) => {
+    const t = localVoice({ utterance: 'Nodie, turn off the kitchen lights for me', extra: { homeAssistant: homeAssistant(calls) }, chat: (body, n) => {
         if (n === 1) {
             assert.equal(body.think, true); assert.equal(body.options.num_predict, thinking.THINK_NUM_PREDICT);
             return Response.json({ message: { thinking: 'SECRET reasoning about lights', tool_calls: [{ function: { name: 'control_home_device', arguments: { target: 'kitchen lights', action: 'turn_off' } } }] } });
@@ -147,14 +147,14 @@ test('local Automatic: a fast answer that called the tool is kept, with no retry
 });
 
 test('local thinking over its budget falls back to the fast answer; a cancelled turn still cancels', async () => {
-    const t = localVoice({ utterance: 'Nodie, turn off the kitchen lights', extra: { homeAssistant: homeAssistant() }, chat: body => {
+    const t = localVoice({ utterance: 'Nodie, turn off the kitchen lights for me', extra: { homeAssistant: homeAssistant() }, chat: body => {
         if (body.think) throw new DOMException('The operation timed out.', 'TimeoutError');
         return say('Which light do you mean?');
     } });
     assert.equal((await t.voice.converse(new Uint8Array(200))).reply, 'Which light do you mean?');
     assert.deepEqual(t.requests.map(r => r.think), [true, false]); assert.equal(t.think().thought, 'none'); assert.equal(t.think().thinkCode, 'error', 'a timeout that is not the thinking budget is an error');
 
-    const slow = localVoice({ utterance: 'Nodie, turn off the kitchen lights', extra: { homeAssistant: homeAssistant() }, chat: (body, _n, options) => body.think
+    const slow = localVoice({ utterance: 'Nodie, turn off the kitchen lights for me', extra: { homeAssistant: homeAssistant() }, chat: (body, _n, options) => body.think
         ? new Promise((_resolve, reject) => options.signal.addEventListener('abort', () => reject(options.signal.reason), { once: true }))
         : say('Which light do you mean?') });
     const started = Date.now();
@@ -162,7 +162,7 @@ test('local thinking over its budget falls back to the fast answer; a cancelled 
     assert.ok(Date.now() - started < thinking.THINK_BUDGET_MS + 2500, 'the thinking budget ends the pass');
     assert.equal(slow.think().thinkCode, 'budget');
 
-    const c = localVoice({ utterance: 'Nodie, turn off the kitchen lights', extra: { homeAssistant: homeAssistant() }, chat: (_body, _n, options) => new Promise((_resolve, reject) => options.signal.addEventListener('abort', () => reject(options.signal.reason), { once: true })) });
+    const c = localVoice({ utterance: 'Nodie, turn off the kitchen lights for me', extra: { homeAssistant: homeAssistant() }, chat: (_body, _n, options) => new Promise((_resolve, reject) => options.signal.addEventListener('abort', () => reject(options.signal.reason), { once: true })) });
     const pending = c.voice.converse(new Uint8Array(200));
     await new Promise(resolve => setTimeout(resolve, 20));
     c.voice.cancel();

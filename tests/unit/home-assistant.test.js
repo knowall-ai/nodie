@@ -259,7 +259,7 @@ test('local voice offers the tools only when configured and feeds verified resul
     let chats = 0;
     const values = { LOCAL_STT_URL: 'http://stt', LOCAL_TTS_URL: 'http://tts', OLLAMA_URL: 'http://llm', LOCAL_LLM_MODEL: 'test-model' };
     const voice = new LocalVoice({ config: (k, d) => values[k] || d, homeAssistant: skill, fetchImpl: async (url, options) => {
-        if (url.includes('transcriptions')) return Response.json({ text: 'Nodie, turn off the kitchen ceiling light' });
+        if (url.includes('transcriptions')) return Response.json({ text: 'Nodie, turn off the kitchen ceiling light for me' });
         if (url.includes('/api/chat')) {
             const body = JSON.parse(options.body); chats++;
             if (chats === 1) { assert.ok(body.tools.some(t => t.function.name === 'control_home_device')); return Response.json({ message: { tool_calls: [{ function: { name: 'control_home_device', arguments: { action: 'turn_off', target: 'kitchen ceiling light' } } }] } }); }
@@ -270,7 +270,7 @@ test('local voice offers the tools only when configured and feeds verified resul
         return new Response(wav);
     } });
     assert.equal((await voice.converse(new Uint8Array(200))).reply, 'The kitchen light is off.');
-    assert.equal(intents[0].turn.utterance, 'Nodie, turn off the kitchen ceiling light'); assert.equal(intents[0].url, 'http://llm');
+    assert.equal(intents[0].turn.utterance, 'Nodie, turn off the kitchen ceiling light for me'); assert.equal(intents[0].url, 'http://llm');
     assert.equal(fake.states.get('light.kitchen_ceiling').state, 'off');
 });
 
@@ -555,7 +555,7 @@ function pushVoice(reply = 'The lounge light is on.') {
 
 test('a push ask is addressed: the model is told so, no name rule refuses it, and the intent check gets turn.how push-to-talk', async () => {
     const t = pushVoice();
-    const result = await t.ask('Turn the lounge lights on.', { pushToTalk: true, controls: false });
+    const result = await t.ask('Turn the lounge lights on for me.', { pushToTalk: true, controls: false });
     assert.equal(result.reply, 'The lounge light is on.');
     const system = t.chats[0].messages[0].content;
     assert.match(system, /pressing to talk to you, so it is for you: answer it, and carry out a clear request as one addressed directly to you/);
@@ -563,13 +563,13 @@ test('a push ask is addressed: the model is told so, no name rule refuses it, an
     assert.doesNotMatch(system, /If the name is absent/, 'no name requirement on a push turn');
     assert.equal(t.intents.length, 1);
     assert.equal(t.intents[0].turn.how, 'push-to-talk');
-    assert.equal(t.intents[0].turn.utterance, 'Turn the lounge lights on.');
+    assert.equal(t.intents[0].turn.utterance, 'Turn the lounge lights on for me.');
     assert.equal(t.fake.states.get('light.lounge_ceiling').state, 'on');
 });
 
 test('a woken turn is addressed: the wake word is named in the context and the intent check gets turn.how wake', async () => {
     const t = pushVoice();
-    await t.ask('turn the lounge lights on', { pushToTalk: true, woken: true, controls: false });
+    await t.ask('turn the lounge lights on for me', { pushToTalk: true, woken: true, controls: false });
     const system = t.chats[0].messages[0].content;
     assert.match(system, /came straight after your wake word, so it is for you/);
     assert.doesNotMatch(system, /If the name is absent/);
