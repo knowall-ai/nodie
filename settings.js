@@ -136,6 +136,7 @@ async function load() {
     for (const option of themes.options()) el(option.alias).value = config[option.key];
     themeOptionRows();
     loadRooms(config.NODIE_ROOM || '').catch(() => {});
+    loadMicrophones(config.MICROPHONE_DEVICE || '').catch(() => {});
     for (const [id, key] of Object.entries({ assistantName: 'ASSISTANT_NAME', unmuteBackendUrl: 'UNMUTE_BACKEND_URL', voiceModel: 'VOICE_MODEL', globalHotkey: 'GLOBAL_HOTKEY' })) el(id).value = config[key] || '';
     publish('config', config);
     curiosityNote();
@@ -423,7 +424,7 @@ el('cancel').onclick = () => window.close();
 el('save').onclick = async () => {
     el('settings-error').textContent = '';
     el('save').disabled = true;
-    try { await api.saveSettings({ ANNOUNCEMENTS_ENABLED: el('announcementsEnabled').checked, ANNOUNCEMENTS_AWAY: el('announcementsAway').value, MEDIA_ANNOUNCEMENTS_ENABLED: el('mediaAnnouncementsEnabled').checked, YOUTUBE_ANNOUNCEMENTS_ENABLED: el('youtubeAnnouncementsEnabled').checked, YOUTUBE_SKIP_SHORTS: el('youtubeSkipShorts').checked, CURIOSITY_LEVEL: el('curiosityLevel').value, THINK_MODE: el('thinkMode').value, WAKE_WORD: el('wakeWord').value, AVATAR_ENABLED: el('avatarEnabled').checked, AVATAR_IDLE_ENABLED: el('avatarIdleEnabled').checked, THEME: el('theme').value, ...Object.fromEntries(themes.options().map(option => [option.key, el(option.alias).value])), NODIE_ROOM: el('room').value, ASSISTANT_NAME: el('assistantName').value, UNMUTE_BACKEND_URL: el('unmuteBackendUrl').value, VOICE_MODEL: el('voiceModel').value, GLOBAL_HOTKEY: el('globalHotkey').value }); window.close(); }
+    try { await api.saveSettings({ ANNOUNCEMENTS_ENABLED: el('announcementsEnabled').checked, ANNOUNCEMENTS_AWAY: el('announcementsAway').value, MEDIA_ANNOUNCEMENTS_ENABLED: el('mediaAnnouncementsEnabled').checked, YOUTUBE_ANNOUNCEMENTS_ENABLED: el('youtubeAnnouncementsEnabled').checked, YOUTUBE_SKIP_SHORTS: el('youtubeSkipShorts').checked, CURIOSITY_LEVEL: el('curiosityLevel').value, THINK_MODE: el('thinkMode').value, WAKE_WORD: el('wakeWord').value, MICROPHONE_DEVICE: el('microphoneDevice').value, AVATAR_ENABLED: el('avatarEnabled').checked, AVATAR_IDLE_ENABLED: el('avatarIdleEnabled').checked, THEME: el('theme').value, ...Object.fromEntries(themes.options().map(option => [option.key, el(option.alias).value])), NODIE_ROOM: el('room').value, ASSISTANT_NAME: el('assistantName').value, UNMUTE_BACKEND_URL: el('unmuteBackendUrl').value, VOICE_MODEL: el('voiceModel').value, GLOBAL_HOTKEY: el('globalHotkey').value }); window.close(); }
     catch (err) { error(err); }
     finally { el('save').disabled = false; }
 };
@@ -472,6 +473,43 @@ async function loadRooms(current) {
         : !found.rooms.length ? 'Home Assistant has no rooms with lights Nodie can change.' : '';
     note.hidden = !note.textContent;
 }
+
+/*
+ * Microphone: Automatic or one of the microphones. Their names need the microphone permission, so when
+ * none is named yet the default microphone is opened once, only here with Settings open, and closed at once.
+ */
+const microphone = { devices: [], asked: false, loaded: false, sofa: false };
+// Under Sofa Launcher (main.js's launch mode, the same presentation the TV layout uses) Sofa provides the echo-cancelled microphone.
+// The microphone actually capturing (reported by the avatar window through main): undefined when unknown.
+api.microphoneInUse?.().then(value => { microphone.inUse = value ?? null; if (microphone.loaded) showMicrophones(); }).catch(() => {});
+api.onMicrophoneInUse?.(value => { microphone.inUse = value ?? null; if (microphone.loaded) showMicrophones(); });
+api.settingsPresentation?.().then(presentation => { microphone.sofa = Boolean(presentation?.sofa); if (microphone.loaded) showMicrophones(); }).catch(() => {});
+async function loadMicrophones(current) {
+    const media = navigator.mediaDevices, mic = window.NodieMicrophone;
+    if (!media?.enumerateDevices || !mic) return;
+    let devices = await mic.list(media);
+    if (devices.length && !devices.some(device => device.label) && !microphone.asked && !document.hidden) {
+        microphone.asked = true;
+        let stream;
+        try { stream = await media.getUserMedia({ audio: true, video: false }); devices = await mic.list(media); }
+        catch { /* Not allowed now: the picker says names appear later. */ }
+        finally { stream?.getTracks().forEach(track => track.stop()); }
+    }
+    microphone.devices = devices; microphone.loaded = true;
+    showMicrophones(current);
+}
+function showMicrophones(current = el('microphoneDevice').value) {
+    const select = el('microphoneDevice'), view = window.NodieMicrophone.describe(microphone.devices, current, { sofa: microphone.sofa, inUse: microphone.inUse });
+    select.replaceChildren(...view.options.map(option => make('option', { value: option.value, textContent: option.text })));
+    select.value = view.value;
+    el('microphone-status').textContent = view.status;
+    // Highlighted only when the chosen microphone has gone and the default stands in.
+    el('microphone-status').classList.toggle('note', view.missing);
+}
+el('microphoneDevice').addEventListener('change', () => { if (microphone.loaded) showMicrophones(); });
+navigator.mediaDevices?.addEventListener?.('devicechange', () => { if (microphone.loaded) loadMicrophones(el('microphoneDevice').value).catch(() => {}); });
+// Settings may load before its window is shown: the names are asked for once it is on screen.
+document.addEventListener('visibilitychange', () => { if (!document.hidden && microphone.loaded && !microphone.asked) loadMicrophones(el('microphoneDevice').value).catch(() => {}); });
 
 /*
  * People: one list of everyone Nodie knows. A person is a face and a voice matched together

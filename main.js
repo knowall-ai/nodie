@@ -606,6 +606,26 @@ function start() {
             throw error;
         }
     }, true);
+    // The microphone the avatar window is capturing from (modules/microphone.js), for Settings' "In use" line.
+    let microphoneInUse = null;
+    const microphoneValue = value => value && typeof value === 'object' && typeof value.deviceId === 'string' && value.deviceId.length <= 512 && typeof value.label === 'string' && value.label.length <= 256
+        ? { deviceId: value.deviceId, label: value.label.replace(/[\p{Cc}\p{Cf}]/gu, '') } : null;
+    const setMicrophoneInUse = value => {
+        microphoneInUse = microphoneValue(value);
+        if (settingsWindow && !settingsWindow.isDestroyed()) settingsWindow.webContents.send('microphone-in-use', microphoneInUse);
+    };
+    let microphoneReporter = null;
+    ipcMain.on('microphone-in-use', (event, value) => {
+        if (!trusted(event) || event.sender !== mainWindow?.webContents || !isLocalFrame(event, 'index.html')) return;
+        if (microphoneReporter !== event.sender) {
+            // A reload or close drops the page's streams without it reporting: nothing is in use until it says so.
+            const reporter = microphoneReporter = event.sender;
+            const clear = () => { if (microphoneReporter === reporter) setMicrophoneInUse(null); };
+            reporter.on('did-start-loading', clear); reporter.once('destroyed', clear);
+        }
+        setMicrophoneInUse(value);
+    });
+    handle('microphone-in-use-get', () => microphoneInUse, true);
     ipcMain.on('overlay-hit-regions', (event, value) => {
         if (!trusted(event) || event.sender !== mainWindow?.webContents) return;
         try { pointerTracker?.setRegions(value); } catch { logger.write('warn', 'overlay.invalid-hit-regions'); }
@@ -712,11 +732,15 @@ function start() {
     }
     app.whenReady().then(() => {
         if (process.argv.includes('--keep-awake')) keepAwake();
+        // Settings → Microphone may list the microphones (their names need the permission) and, only when
+        // none is named yet, open the default one for a moment: audio only, never the camera.
+        const settingsAudio = (contents, types) => contents === settingsWindow?.webContents && contents.getURL() === pathToFileURL(path.join(__dirname, 'settings.html')).href && types.length > 0 && types.every(type => type === 'audio');
         session.defaultSession.setPermissionRequestHandler((contents, permission, callback, details) => {
             // Backstop for the presence gate: no microphone or camera while Nod.ie is off screen.
-            callback(contents === mainWindow?.webContents && contents.getURL() === pathToFileURL(path.join(__dirname, 'index.html')).href && permission === 'media' && presenceGate.mayCapture('permission'));
+            const avatar = contents === mainWindow?.webContents && contents.getURL() === pathToFileURL(path.join(__dirname, 'index.html')).href;
+            callback((avatar || settingsAudio(contents, details?.mediaTypes || [])) && permission === 'media' && presenceGate.mayCapture('permission'));
         });
-        session.defaultSession.setPermissionCheckHandler((contents, permission, _origin, details) => contents === mainWindow?.webContents && permission === 'media' && contents.getURL() === pathToFileURL(path.join(__dirname, 'index.html')).href && !presenceGate.away);
+        session.defaultSession.setPermissionCheckHandler((contents, permission, _origin, details) => ((contents === mainWindow?.webContents && contents.getURL() === pathToFileURL(path.join(__dirname, 'index.html')).href) || settingsAudio(contents, [details?.mediaType])) && permission === 'media' && !presenceGate.away);
         if (!startInBackground) createMainWindow();
         if (launchMode === 'tv') followSofaAppearance();
         const trayIcon = path.join(__dirname, 'assets/icons/tray.png');

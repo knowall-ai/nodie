@@ -30,7 +30,8 @@ class LocalVoiceSession {
         const generation = ++this.generation;
         this.state = 'starting'; this.status('');
         try {
-            const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, channelCount: 1 }, video: false });
+            const audio = { echoCancellation: true, channelCount: 1 };
+            const stream = await (globalThis.NodieMicrophone ? globalThis.NodieMicrophone.open(audio) : navigator.mediaDevices.getUserMedia({ audio, video: false }));
             if (generation !== this.generation || this.renderer.presence?.away) { stream.getTracks().forEach(t => t.stop()); if (generation === this.generation) { this.state = 'idle'; this.listeningEnabled = false; } return; }
             this.stream = stream;
             this.context = new AudioContext();

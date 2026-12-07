@@ -146,6 +146,10 @@ contextBridge.exposeInMainWorld('nodie', {
     onConfigChanged: (fn) => subscribe('config-changed', fn),
     onQuit: (fn) => subscribe('app-will-quit', fn),
     setHitRegions: value => ipcRenderer.send('overlay-hit-regions', value),
+    // The microphone actually capturing (avatar window reports, Settings reads; modules/microphone.js).
+    reportMicrophone: value => ipcRenderer.send('microphone-in-use', value),
+    microphoneInUse: () => ipcRenderer.invoke('microphone-in-use-get'),
+    onMicrophoneInUse: fn => subscribe('microphone-in-use', fn),
     beginDrag: () => ipcRenderer.send('begin-drag'),
     endDrag: () => ipcRenderer.invoke('end-drag'),
     getDiagnostics: () => ipcRenderer.invoke('diagnostics-status'),
