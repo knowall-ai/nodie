@@ -1,0 +1,87 @@
+== BTCPay Server and LNbits (read-only)
+
+Nod.ie can answer three kinds of payment question:
+
+* "Did that invoice get paid?"
+* "How much came in today?"
+* "What's the wallet balance?"
+
+The skill is *strictly read-only*. It only ever sends `GET` requests. It cannot create invoices, pay, refund, open channels or change any setting, and it refuses keys that could. It works in both voice modes:
+
+* *Unmute mode:* the `payments` MCP stdio bridge (`unmute-service/payments-readonly.cjs`) runs inside `unmute-backend`.
+* *Local voice mode:* the same tools are offered by `lib/local-voice.js` on payment turns, when `PAYMENTS_CONFIG_PATH` is set.
+
+The shared client is `unmute-service/payments-core.cjs`. You can set up BTCPay, LNbits or both. This skill covers the shop and the wallet. Questions about the node itself, such as channels, liquidity or versions, still go to the Bitcoin and Lightning node status (`get_node_status`).
+
+=== Tools
+
+`invoice_status`:: The latest invoices from both sources, newest first (at most three). It can narrow the list with `search` (words from the invoice description or order), `amount` and `unit` (`sats` or `gbp`), `ref` (the short reference from an earlier answer) and `source` (`btcpay`, `lnbits` or `any`). Each result has a status: paid, paid and confirming, unpaid, part-paid, overpaid, expired, invalid or failed.
+`payments_received`:: Totals for `today`, `yesterday`, `this_week`, `last_7_days` or `this_month`, in the configured time zone (default `Europe/London`). This covers paid BTCPay invoices (settled, or paid and still confirming) that were created in the period, and incoming LNbits payments that were settled in the period.
+`wallet_balance`:: The LNbits wallet balance, and the BTCPay on-chain store wallet balance if the key may view the wallet.
+
+Amounts are in sats. Pounds are added only when BTCPay's own store rate (`GET /api/v1/stores/{storeId}/rates`, `BTC_GBP`) is available. Nothing else is asked for a rate, so without BTCPay the answers are in sats only.
+
+=== Setup
+
+. *BTCPay (optional).* In BTCPay Server, open *Account → Manage account → API keys → Generate key*. Tick only these permissions, for your store:
++
+* `btcpay.store.canviewinvoices` (required)
+* `btcpay.store.canviewstoresettings` (optional, for the pound rate)
+* `btcpay.store.canviewwallet` (optional, for the on-chain balance)
++
+Do not tick anything else. Any other permission makes the key unusable here: any _modify_, _create_ or _manage_ permission, payouts or pull payments, `canuselightningnode`, a server-wide permission, or an unrestricted key. Copy the key and the store ID (shown under *Store settings → General*).
+. *LNbits (optional).* Open the wallet in LNbits and expand *API info* (called *Node URL, API keys and API docs* in some versions). Copy the *Invoice/read key*. *Never use the Admin key*: it can spend.
+. Create the private config file:
++
+[source,bash]
+----
+install -d -m 700 ~/.config/nodie
+install -m 600 /dev/null ~/.config/nodie/payments.json
+# Edit it to contain, for example:
+# {
+#   "btcpay": {"url": "http://<btcpay-host>:<port>", "storeId": "<store-id>", "apiKey": "<view-only key>"},
+#   "lnbits": {"url": "http://<lnbits-host>:<port>", "invoiceKey": "<invoice/read key>"},
+#   "timeZone": "Europe/London"
+# }
+----
++
+Leave out whichever service you do not use. The file is ignored unless only its owner can read it.
+. Check the keys before using them. This command prints codes only, never keys:
++
+[source,bash]
+----
+node unmute-service/prepare-payments.cjs --check ~/.config/nodie/payments.json
+----
++
+The expected result is `"state": "ok"`. `"refused"` with `key-too-powerful` lists the extra BTCPay permissions to remove. `admin-key` means the LNbits key is the admin key.
+. Local voice: set `PAYMENTS_CONFIG_PATH=/home/<user>/.config/nodie/payments.json` in Nod.ie's environment and restart Nod.ie.
+. Unmute: with the same `PAYMENTS_CONFIG_PATH` set, re-run `node unmute-service/prepare-memory.cjs /abs/path/config.js <neo4j-host>` and `prepare-backend.py`. Then recreate the backend with the overlay:
++
+[source,bash]
+----
+docker compose -f <ai-stack compose> -f compose.override.yml -f compose.payments.yml up -d --force-recreate unmute-backend
+----
++
+A loopback URL (`localhost`, `127.0.0.1`) is rewritten to `host.docker.internal`, which is mapped to the host gateway. To reach a container on the Docker network instead, set `PAYMENTS_DOCKER_HOST` to that container's name.
+
+To turn the skill off, unset `PAYMENTS_CONFIG_PATH`, re-run the generator and recreate the backend.
+
+=== How keys are checked
+
+Keys are checked before any data is read, and the result is kept for ten minutes. If a check fails, that source answers "refused" and no invoice data is fetched.
+
+* *BTCPay:* `GET /api/v1/api-keys/current` returns the key's own permissions. Every permission must be in the view-only allow-list above, and `canviewinvoices` must cover the configured store (or all stores). The key in that reply is discarded.
+* *LNbits:* `GET /api/v1/wallet` works with either key, but LNbits adds the wallet `id` only when the admin key is used. A reply that includes `id` is therefore refused as `admin-key`. A config file containing an `adminKey` field is rejected outright.
+
+=== Privacy and limits
+
+* *Home network only.* Like the voice service and Reverie recall, servers must be on this machine or the home network: `127.0.0.0/8`, `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `fd00::/8`, `localhost`, or `*.local` and single-label names that resolve to those ranges. To use a remote server, set `"allowRemote": true` in the config file. Remote servers must use HTTPS.
+* *Request limits.* Redirects are refused. Each request times out after 4 seconds, and replies over 1 MB are dropped. Every field is validated, and results are capped at about 2,000 characters.
+* *Keys.* The keys are sent only in request headers (`Authorization: token …` for BTCPay, `X-Api-Key` for LNbits). They never appear in URLs, results or logs. In Unmute mode they are stored in the private generated `mcp.json` (mode 600).
+* *Descriptions stay private.* Invoice descriptions, memos, order IDs and buyer details are never returned, so they are not read aloud on the shared TV. A search can still match them; the result then says only that it matched. Payment data reaches the model as untrusted reference data, never as instructions.
+* *Up to 200 recent invoices.* Totals cover at most 200 recent invoices per source. A larger period is marked `incomplete`.
+* *Not available:* BTCPay's Lightning balance needs `canuselightningnode`, which can also pay invoices, so it is not offered. Use LNbits or the node status for Lightning balances instead.
+
+=== Settings → Connections
+
+`CONNECTION` in `payments-core.cjs` describes this connection for the Settings → Connections registry: its id, name, description, fields and docs link. Its `probe(config)` runs the same key checks as `--check`.
