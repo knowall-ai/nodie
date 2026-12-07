@@ -93,6 +93,9 @@ function start() {
             if (code === 'unavailable' && Notification.isSupported()) new Notification({ title: 'Nod.ie', body: 'Announcement unavailable: speech backend could not be reached.' }).show();
         }
     });
+    // Optional calendar morning summary: off unless calendar.json sets morningSummary; spoken through
+    // the announcements queue (so it waits for her to be on screen). Codes only are logged.
+    new (require('./lib/calendar').MorningSummary)({ skill: voice.calendar, offer: text => announcements.offer(text), logger }).start();
     // New episodes and films from Sonarr/Radarr (lib/media-announcements.js): off by default; listens only
     // while Settings → Announcements → New episodes and films is on and MEDIA_WEBHOOK_SECRET is set.
     // Lines go through announcements.offer(), so the switch above, dedupe and the off-screen banner or hold all apply.
