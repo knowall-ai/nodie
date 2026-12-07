@@ -40,10 +40,12 @@
             if (back) return s.nested ? { type: 'list-back' } : { type: 'close' };
             if (key === 'ArrowUp' || key === 'ArrowDown') return { type: 'list-move', delta: key === 'ArrowUp' ? -1 : 1 };
             if (key === 'ArrowRight' || ok) return { type: 'enter-section' };
-            if (key === 'ArrowLeft') return { type: 'ignore' };
+            // Left goes back, as Back does: up from a group's list, or out of settings.
+            if (key === 'ArrowLeft') return s.nested ? { type: 'list-back' } : { type: 'close' };
             return { type: 'native' };
         }
-        // Pane. Back is the only way out of a section: Left and Right never leave it.
+        // Pane. Back leaves a section; so does Left, but only where Left has nothing else to do
+        // (a switch turning off, a caret moving, a control to the left all keep it).
         const vertical = key === 'ArrowUp' || key === 'ArrowDown', direction = key === 'ArrowUp' ? 'up' : 'down';
         if (s.kind === 'text') {
             // Typing (including Sofa's on-screen keyboard, which sends real key presses) is native.
@@ -68,6 +70,9 @@
         }
         // Past the first or last control: what lies above or below still scrolls into view.
         if (vertical && s.paneCanScroll?.[direction]) return { type: 'pane-scroll', delta: key === 'ArrowUp' ? -1 : 1 };
+        // Nothing to the left: back to the list. A text field with an unsaved change keeps it
+        // (Back puts it back first; Left must not throw it away).
+        if (key === 'ArrowLeft' && !(s.kind === 'text' && s.dirty)) return { type: 'to-list' };
         return { type: 'ignore' };
     }
     /** Clamp a list index, without wrapping (a TV list stops at its ends). */

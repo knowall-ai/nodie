@@ -1,0 +1,33 @@
+{
+  "note": "Spoken questions the server-health topic must (ask) and must not (ignore) recognise. Used by tests/unit/server-health.test.js and tests/test_server_context.py so the JS and Python patterns stay in step.",
+  "ask": [
+    "System health",
+    "What's the system health?",
+    "What is the system health?",
+    "whats the system health",
+    "How is the system health?",
+    "How's the system?",
+    "How is the system?",
+    "How's the system doing today?",
+    "Is the system OK?",
+    "Give me a system health check",
+    "Check the system status",
+    "What's the health of the system?",
+    "Server health",
+    "What's the server health?",
+    "Check the server health",
+    "How's the server health looking?"
+  ],
+  "ignore": [
+    "My system health is great",
+    "Check my system health",
+    "How is my system?",
+    "The immune system health matters",
+    "The nervous system status is fine",
+    "Operating system status",
+    "The solar system has eight planets",
+    "How is the system of government working in France",
+    "Is the health of my laptop OK?",
+    "How's the system on my laptop?"
+  ]
+}

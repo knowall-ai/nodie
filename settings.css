@@ -31,6 +31,8 @@ h3 { margin: 0 0 5px; font-size: 14px; font-weight: 650; }
 p { color: var(--muted); }
 .setting-row { display: flex; align-items: center; justify-content: space-between; gap: 24px; margin-bottom: 16px; padding-bottom: 16px; border-bottom: 1px solid var(--line); }
 .setting-row:last-child { margin: 0; padding: 0; border: 0; }
+/* A row hidden for now (a theme's options while another theme shows): display:flex would show it anyway. */
+.setting-row[hidden] { display: none; }
 .setting-label { flex: 1; min-width: 0; }
 .setting-label p { margin: 0; font-size: 12px; }
 input, select, button { font: inherit; }

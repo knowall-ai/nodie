@@ -182,7 +182,7 @@ test('wiring: markup, Settings, the TV layout\'s Back, and the preload bridge', 
     assert.match(js, /if \(!tvLayout\(\) \|\| memoryNamesAsked\) return true;\s*if \(!await ui\.confirm\("Show memory names on the TV\?[^"]*", 'Show names', 'Keep hidden'\)\) return false;\s*try \{ await api\.memoryNamesOnTv\(\);/);
     assert.match(js, /ui\.paneBack = \(\) => \{\s*if \(memoryExplorer\.depth === 0 \|\| !el\('sec-memory'\)\.contains\(document\.activeElement\)\) return false;\s*return memoryExplorer\.back\(\);/);
     // The TV layout asks the section first, then leaves it (additive: toList is unchanged).
-    assert.match(tv, /function paneBack\(\) \{ if \(!ui\.paneBack\?\.\(\)\) toList\(\); \}/);
+    assert.match(tv, /function paneBack\(\) \{ if \(!closeConnection\(\) && !ui\.paneBack\?\.\(\)\) toList\(\); \}/);
     assert.match(tv, /case 'to-list': paneBack\(\); break;/);
     for (const name of ['memoryList', 'memoryEntity', 'memoryRelated', 'memoryNamesOnTv']) assert.match(preload, new RegExp(`${name}:`));
     // No writes from Settings: no forget/delete for memories.

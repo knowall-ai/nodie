@@ -200,18 +200,34 @@ html.tv .memory-stat span { margin-top: .4rem; font-size: 1.2rem; color: var(--t
 html.tv .memory-breakdown p { margin: .5rem 0; font-size: 1.3rem; color: var(--tv-muted); }
 html.tv .memory-breakdown b { color: var(--tv-ink); }
 
-/* Connections: read-only rows; the section scrolls with Up/Down (no controls on the TV). */
-html.tv .connections { list-style: none; margin: .8rem 0 0; padding: 0; display: flex; flex-direction: column; gap: .2rem; }
-html.tv .connection { padding: 1rem 0; background: none; border: 0; border-top: 1px solid var(--tv-line); border-radius: 0; }
-html.tv .connection-head { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
-html.tv .connection-head h3 { margin: 0; font-size: 1.55rem; }
+/* Connections: one line per connection (name, status chip, chevron) so the list fits on screen;
+ * OK opens one and only it shows, with its details and controls (modules/settings-tv.js). */
+html.tv .connections { list-style: none; margin: .3rem 0 0; padding: 0; display: flex; flex-direction: column; gap: 0; }
+html.tv .connection { padding: 0; background: none; border: 0; border-radius: 0; }
+html.tv .connection:not(.tv-open) > :not(.tv-connection-open) { display: none !important; }
+html.tv .connections.tv-has-open > .connection:not(.tv-open) { display: none; }
+html.tv .connection.tv-open > :not(.tv-connection-open) { margin-left: 1.3rem; margin-right: .2rem; }
+/* The section's introduction is for the list; an opened connection starts at the top. */
+html.tv #sec-connections.tv-connection-opened > :not(#connections-list) { display: none; }
+html.tv #sec-connections > p:first-of-type { display: none; }
+html.tv .tv-connection-open {
+    all: unset; box-sizing: border-box; width: 100%; display: flex; align-items: center; gap: .8rem;
+    padding: .13rem 1.3rem; border-radius: .7rem; cursor: pointer; line-height: 1.25; color: var(--tv-ink);
+}
+html.tv .tv-connection-open::after { content: '›'; font-size: 1.7rem; line-height: 1; color: var(--tv-muted); }
+html.tv .connection.tv-open .tv-connection-open::after { content: '‹'; }
+html.tv .tv-connection-open:focus { background: var(--tv-accent); color: #140b02; outline: none; }
+html.tv .tv-connection-open:focus::after { color: inherit; }
+html.tv .tv-connection-open:focus .connection-pill { background: rgba(0, 0, 0, .18); color: #140b02; }
+html.tv .connection-head { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+html.tv .connection-head h3 { margin: 0; min-width: 0; font-size: 1.45rem; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 html.tv .connection p { margin: .3rem 0 0; }
 html.tv .connection-desc { color: var(--tv-ink); }
 html.tv .connection-line { color: var(--tv-muted); }
 html.tv .connection-line:empty { display: none; }
 html.tv .connection-how { font-size: 1.15rem; color: var(--tv-muted); }
 html.tv .connection-how code { font: inherit; color: var(--tv-ink); }
-html.tv .connection-pill { flex-shrink: 0; display: inline-flex; align-items: center; gap: .5rem; padding: .2rem .8rem; border-radius: 99rem; font-size: 1.15rem; font-weight: 650; white-space: nowrap; background: rgba(255, 255, 255, .08); color: var(--tv-muted); }
+html.tv .connection-pill { flex-shrink: 0; display: inline-flex; align-items: center; gap: .5rem; padding: 0 .7rem; border-radius: 99rem; font-size: 1.25rem; line-height: 1.5; font-weight: 650; white-space: nowrap; background: rgba(255, 255, 255, .08); color: var(--tv-muted); }
 html.tv .connection-pill::before { content: ''; width: .7rem; height: .7rem; border-radius: 50%; background: currentColor; }
 html.tv .connection-pill[data-tone='ok'] { color: #7fd66a; }
 html.tv .connection-pill[data-tone='warn'] { color: #ff9a7a; }
