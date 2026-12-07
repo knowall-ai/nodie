@@ -49,10 +49,79 @@
             questions: CURIOSITY[data.curiosity] || '',
             privacy: !data.journal ? '' : data.journal.enabled ? `Log on · ${RETENTION[data.journal.retentionDays] || plural(data.journal.retentionDays, 'day')}` : 'Log off',
             memory: data.memory === undefined ? '' : data.memory === null ? "Can't reach" : `${data.memory.toLocaleString()} ${data.memory === 1 ? 'memory' : 'memories'}`,
+            connections: connectionsSummary(data.connections),
             google: GOOGLE[data.google] || '',
             updates, health,
             advanced: updates || health
         };
+    }
+
+    /* Connections (lib/connections.js): fixed status codes in, plain words out. Nothing here can
+       show an address, a key or a host name: the codes carry none. */
+    const CONNECTION_LABELS = { connected: 'Connected', 'set-up': 'Set up', 'not-set-up': 'Not set up', unreachable: "Can't reach", 'needs-fixing': 'Needs fixing', stale: 'Out of date', unknown: "Can't check from here", coming: 'Coming soon', checking: 'Checking…' };
+    const CONNECTION_TONES = { connected: 'ok', 'set-up': 'ok', 'not-set-up': 'off', unreachable: 'warn', 'needs-fixing': 'warn', stale: 'warn', unknown: 'unknown', coming: 'off', checking: 'unknown' };
+    const FEEDS = ['server-health', 'bitcoin'];
+    const DETAIL_LINES = {
+        timeout: "It didn't answer in time.",
+        'not-ready': "It answered, but says it isn't ready yet.",
+        'no-health': "Something answered at that address, but it didn't say whether it's ready.",
+        'bad-address': "The voice service address doesn't look right.",
+        'not-private': 'Its setup file can be read by other people on this computer. Make it private (chmod 600).',
+        invalid: "Its setup file can't be read. Set it up again.",
+        'not-applied': "Its setup file is here, but the voice service hasn't been given it. Run the setup step again, then restart the voice service.",
+        'no-server-config': "The voice service keeps this setup itself, and Nodie can't see it from here.",
+        'voice-off': "Sofa Launcher is here, but the service for its microphone button isn't running. Restart Nodie.",
+        'local-partial': "Some of the voice parts on this computer aren't answering.",
+        'bad-address-media': 'The address it should listen on (MEDIA_WEBHOOK_HOST or MEDIA_WEBHOOK_PORT in .env) is not allowed.',
+        'cant-listen': "It can't start listening on this computer. Nodie tries again every minute."
+    };
+    /** Lines for the announcement rows (New episodes and films, New YouTube videos). */
+    const ANNOUNCE_LINES = {
+        'media-announcements': {
+            heard: 'Listening, and Sonarr or Radarr has been in touch.',
+            waiting: 'Listening. Nothing has arrived from Sonarr or Radarr yet.',
+            off: 'Switched off in Settings → Announcements.',
+            'needs-secret': 'Add MEDIA_WEBHOOK_SECRET (at least 16 characters) to .env, then restart Nodie.'
+        },
+        youtube: {
+            heard: 'YouTube answered the last check.',
+            'some-failed': "YouTube answered the last check, but some channels didn't.",
+            waiting: "Following channels. Nodie hasn't checked them yet.",
+            off: 'Switched off in Settings → Announcements.',
+            'no-channels': "Switched on, but you aren't following any channels yet."
+        }
+    };
+    const duration = minutes => minutes < 60 ? plural(minutes, 'minute') : minutes < 2880 ? plural(Math.round(minutes / 60), 'hour') : plural(Math.round(minutes / 1440), 'day');
+    /** { label, tone: ok|warn|off|unknown, line } for one connection's status. */
+    function connectionStatus(item = {}) {
+        const state = CONNECTION_LABELS[item.state] ? item.state : 'unknown', id = item.id, feed = FEEDS.includes(id);
+        let label = CONNECTION_LABELS[state], line;
+        const announce = ANNOUNCE_LINES[id]?.[item.detail];
+        if (item.detail === 'off') label = 'Switched off';
+        if (announce) line = announce;
+        else if (id === 'media-announcements' && item.detail === 'bad-address') line = DETAIL_LINES['bad-address-media'];
+        else if (id === 'youtube' && state === 'unreachable') line = "YouTube didn't answer the last check. Nodie tries again later.";
+        else if (state === 'connected') {
+            if (feed) label = 'Up to date';
+            line = feed ? 'Updated in the last few minutes.' : id === 'sofa' ? 'Nodie can change what is on the TV and hears its microphone button.' : item.place === 'here' ? 'Running on this computer.' : 'Answering now.';
+        } else if (state === 'set-up') line = item.place === 'here' ? "Its setup is on this computer. Nodie can't test it from Settings." : "Set up on this server. Nodie can't test it from Settings.";
+        else if (state === 'not-set-up') {
+            if (item.detail === 'no-socket') label = 'Not found';
+            line = item.detail === 'no-socket' ? "Sofa Launcher isn't running on this computer." : id === 'bitcoin' ? "Nodie hasn't seen a node on this computer." : id === 'server-health' ? 'Nothing has sent a server status yet.' : 'Not set up yet.';
+        } else if (state === 'stale') line = Number.isInteger(item.minutes) ? `Last updated ${duration(item.minutes)} ago, so the job that sends it may have stopped.` : 'Not updated recently.';
+        else if (state === 'unreachable') line = DETAIL_LINES[item.detail] || "It isn't answering. It may be switched off.";
+        else if (state === 'coming') line = 'Not available yet.';
+        else if (state === 'checking') line = '';
+        else line = DETAIL_LINES[item.detail] || (state === 'unknown' ? "Nodie couldn't check this." : 'Something is wrong with its setup.');
+        return { label, tone: CONNECTION_TONES[state], line };
+    }
+    /** The value beside "Connections" in the TV list: what needs looking at, else how many work. */
+    function connectionsSummary(items) {
+        if (!Array.isArray(items)) return '';
+        const attention = items.filter(item => ['unreachable', 'needs-fixing', 'stale'].includes(item.state)).length;
+        if (attention) return `${plural(attention, 'thing')} to look at`;
+        const working = items.filter(item => ['connected', 'set-up'].includes(item.state)).length;
+        return working ? `${working} set up` : '';
     }
 
     /** How many containers in a security status need the owner's attention. */
@@ -312,5 +381,5 @@
         }
     }
 
-    return { when, ago, plural, capital, listStatus, mediaStatus, updatesWaiting, updates, partName, updateCard, updatePlan, updateResult, updateFailure, health, avatarStatus, personName, personLine, linkedLine, peopleRows, memoryCount, personSummary, peopleStatus, journalLine };
+    return { when, ago, plural, capital, listStatus, connectionStatus, connectionsSummary, mediaStatus, updatesWaiting, updates, partName, updateCard, updatePlan, updateResult, updateFailure, health, avatarStatus, personName, personLine, linkedLine, peopleRows, memoryCount, personSummary, peopleStatus, journalLine };
 });
