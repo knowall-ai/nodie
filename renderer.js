@@ -847,7 +847,15 @@ ${window.VolumeNote}`;
             this.state.avatarEnabled = config.AVATAR_ENABLED;
             this.setupTheme(config);
             if (config.VOICE_MODE === 'local' && window.nodie) this.localVoice = new window.LocalVoiceSession(this);
-            else if (config.LIP_SYNC_CONFIGURED && window.nodie?.renderLipSegment) this.streamingLips = new window.StreamingLipSync(this);
+            else if (config.LIP_SYNC_CONFIGURED && window.nodie?.renderLipSegment) {
+                this.streamingLips = new window.StreamingLipSync(this);
+                // MuseTalk is loaded on demand: until it is, speech plays at once and her face keeps its idle animation.
+                if (window.nodie.lipSyncState) {
+                    this.streamingLips.setAvailable(false);
+                    window.nodie.onLipSyncState(state => this.streamingLips?.setAvailable(state?.available === true));
+                    window.nodie.lipSyncState().then(state => this.streamingLips?.setAvailable(state?.available === true)).catch(() => {});
+                }
+            }
         } catch (error) { this.showNotification(error.message, 'error'); }
         if (window.nodie) {
             window.nodie.onToggleMute(() => this.toggleMute());
@@ -882,10 +890,14 @@ ${window.VolumeNote}`;
         }
         // While this window's mic is live (Unmute capture, or a local voice turn) and it is on screen, Sofa's voice service answers in-conversation.
         if (isElectron && window.nodie.reportConversation) {
-            let reported;
+            let reported, reportedTurn;
             this.conversationTimer = setInterval(() => {
                 const active = this.localVoice ? this.localVoice.state !== 'idle' : Boolean(this.state.audioCapture && !this.state.isMuted);
                 if (active !== reported) { reported = active; window.nodie.reportConversation(active); }
+                // A turn in flight (main sees local voice turns itself): speech heard in the last 10 s, a reply
+                // being made or still playing. Lip sync waits for it before reloading the chat model.
+                const turn = !this.localVoice && Boolean(this.isAssistantSpeaking || this.streamingLips?.sources.size || Date.now() - (this.lastUserSpeech || 0) < 10000);
+                if (turn !== reportedTurn) { reportedTurn = turn; window.nodie.reportVoiceActivity?.(turn); }
             }, 500);
         }
         // Initialize connections

@@ -1,0 +1,333 @@
+// Lip sync on demand (lib/lip-sync-residency.js): presence transitions, hysteresis, the order of
+// Ollama and MuseTalk on the GPU, the in-flight guard, failures, and the Ollama/MuseTalk clients.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { LipSyncResidency, lipSyncWanted, ollamaResidency, museTalkService, trackedFetch } = require('../../lib/lip-sync-residency');
+
+const flush = async () => { for (let i = 0; i < 20; i++) await new Promise(resolve => setImmediate(resolve)); };
+function clock() {
+    let now = 0, id = 0; const timers = new Map();
+    return {
+        now: () => now,
+        setTimeout: (fn, ms) => { timers.set(++id, { at: now + ms, fn }); return id; },
+        clearTimeout: timer => timers.delete(timer),
+        pending: () => timers.size,
+        async advance(ms) {
+            const end = now + ms;
+            await flush();
+            for (;;) {
+                const due = [...timers.entries()].filter(([, t]) => t.at <= end).sort((a, b) => a[1].at - b[1].at)[0];
+                if (!due) break;
+                timers.delete(due[0]); now = due[1].at; due[1].fn(); await flush();
+            }
+            now = end; await flush();
+        }
+    };
+}
+
+function rig({ mode = 'screen', here = true, corner = false, avatarEnabled = true, managed = true, loaded = false, loadFails = 0 } = {}) {
+    const world = { mode, here, corner, avatarEnabled, busy: false };
+    const steps = [], logs = [], seen = [];
+    const timers = clock();
+    const svc = { loaded, managed, reachable: true, loadFails, loadMs: 10000, unloadMs: 1000 };
+    const service = {
+        health: async () => { if (!svc.reachable) throw new Error('down'); return { status: svc.loaded ? 'ready' : 'unloaded', ...(svc.managed ? { residency: 'on-demand' } : {}) }; },
+        load: async () => { steps.push('musetalk.load'); await new Promise(r => timers.setTimeout(r, svc.loadMs)); if (svc.loadFails-- > 0) throw new Error('oom'); svc.loaded = true; return {}; },
+        unload: async () => { steps.push('musetalk.unload'); await new Promise(r => timers.setTimeout(r, svc.unloadMs)); svc.loaded = false; return {}; }
+    };
+    // svc.ollama: queue of outcomes for the next unloads ('unloaded' by default, 'pending' or 'throw').
+    svc.ollama = [];
+    const llm = { unload: async () => { steps.push('ollama.unload'); const outcome = svc.ollama.shift() || 'unloaded'; if (outcome === 'throw') throw new Error('down'); return { count: 1, status: outcome }; }, warm: async () => { steps.push('ollama.warm'); } };
+    const residency = new LipSyncResidency({
+        want: () => lipSyncWanted({ configured: true, ...world }), service, llm, busy: () => world.busy, timers,
+        log: (level, event, fields) => logs.push({ level, event, ...fields }),
+        onAvailable: value => { seen.push(value); steps.push(`available.${value}`); }
+    });
+    return { world, steps, logs, seen, timers, svc, residency };
+}
+
+test('lipSyncWanted: on screen and full size only, unless always; off, face off and unconfigured never', () => {
+    const base = { mode: 'screen', configured: true, avatarEnabled: true, here: true, corner: false };
+    assert.deepEqual(lipSyncWanted(base), { wanted: true, code: 'on-screen' });
+    assert.equal(lipSyncWanted({ ...base, here: false }).code, 'away');
+    assert.equal(lipSyncWanted({ ...base, here: false }).immediate, false, 'presence uses the hysteresis delay');
+    assert.equal(lipSyncWanted({ ...base, corner: true }).code, 'corner');
+    assert.equal(lipSyncWanted({ ...base, here: false, mode: 'always' }).wanted, true);
+    assert.equal(lipSyncWanted({ ...base, corner: true, mode: 'always' }).wanted, true);
+    for (const [patch, code] of [[{ mode: 'off' }, 'setting-off'], [{ avatarEnabled: false }, 'face-off'], [{ configured: false }, 'not-configured']]) {
+        const w = lipSyncWanted({ ...base, ...patch });
+        assert.equal(w.wanted, false); assert.equal(w.code, code); assert.equal(w.immediate, true, `${code} unloads at once`);
+    }
+});
+
+test('on screen: unloads the chat model, loads MuseTalk, then warms the chat model; logs durations', async () => {
+    const h = rig();
+    h.residency.start();
+    await h.timers.advance(10000);
+    assert.deepEqual(h.steps, ['ollama.unload', 'musetalk.load', 'available.true', 'ollama.warm']);
+    const load = h.logs.find(l => l.event === 'lipsync.load');
+    assert.equal(load.status, 'ready'); assert.equal(load.durationMs, 10000);
+    assert.ok(h.logs.some(l => l.event === 'ollama.unload' && l.code === 'lipsync-load'));
+    assert.ok(h.logs.some(l => l.event === 'ollama.reload' && l.code === 'lipsync-loaded'));
+    h.residency.stop();
+});
+
+test('away: nothing for 60 s, then MuseTalk unloads first and the chat model reloads into the freed GPU', async () => {
+    const h = rig({ loaded: true });
+    h.residency.start(); await h.timers.advance(0);
+    assert.deepEqual(h.steps, ['available.true'], 'already loaded: no GPU shuffling');
+    h.steps.length = 0;
+    h.world.here = false; h.residency.evaluate();
+    await h.timers.advance(59000);
+    assert.deepEqual(h.steps, [], 'hysteresis: still loaded after 59 s');
+    await h.timers.advance(2000);
+    assert.deepEqual(h.steps, ['available.false', 'musetalk.unload', 'ollama.unload', 'ollama.warm']);
+    const unload = h.logs.find(l => l.event === 'lipsync.unload');
+    assert.equal(unload.status, 'unloaded'); assert.equal(unload.durationMs, 1000);
+    assert.ok(h.logs.some(l => l.event === 'ollama.reload' && l.code === 'lipsync-unload'));
+    h.residency.stop();
+});
+
+test('flicking to another app and back within 60 s keeps MuseTalk loaded (no thrash)', async () => {
+    const h = rig({ loaded: true });
+    h.residency.start(); await h.timers.advance(0); h.steps.length = 0;
+    for (let i = 0; i < 5; i++) {
+        h.world.here = false; h.residency.evaluate(); await h.timers.advance(30000);
+        h.world.here = true; h.residency.evaluate(); await h.timers.advance(1000);
+    }
+    await h.timers.advance(120000);
+    assert.deepEqual(h.steps, []);
+    h.residency.stop();
+});
+
+test('Sofa corner counts as not needed; back to full screen loads at once', async () => {
+    const h = rig({ loaded: true });
+    h.residency.start(); await h.timers.advance(0); h.steps.length = 0;
+    h.world.corner = true; h.residency.evaluate(); await h.timers.advance(61000 + 1000);
+    assert.deepEqual(h.steps, ['available.false', 'musetalk.unload', 'ollama.unload', 'ollama.warm']);
+    h.steps.length = 0;
+    h.world.corner = false; h.residency.evaluate(); await h.timers.advance(0);
+    assert.deepEqual(h.steps, ['ollama.unload', 'musetalk.load'], 'loading starts immediately');
+    await h.timers.advance(10000);
+    assert.deepEqual(h.steps, ['ollama.unload', 'musetalk.load', 'available.true', 'ollama.warm']);
+    h.residency.stop();
+});
+
+test('Settings: Off and face off unload at once; Always stays loaded while away', async () => {
+    const h = rig({ loaded: true, mode: 'always', here: false });
+    h.residency.start(); await h.timers.advance(120000);
+    assert.equal(h.residency.available, true); assert.ok(!h.steps.includes('musetalk.unload'));
+    h.world.mode = 'off'; h.residency.evaluate(); await h.timers.advance(1000);
+    assert.ok(h.steps.includes('musetalk.unload'), 'Off unloads without waiting 60 s');
+    const g = rig({ loaded: true });
+    g.residency.start(); await g.timers.advance(0);
+    g.world.avatarEnabled = false; g.residency.evaluate(); await g.timers.advance(1000);
+    assert.ok(g.steps.includes('musetalk.unload'));
+    h.residency.stop(); g.residency.stop();
+});
+
+test('in-flight guard: the chat model is not unloaded while a turn runs; after the bound it goes ahead', async () => {
+    const h = rig();
+    h.world.busy = true;
+    h.residency.start(); await h.timers.advance(20000);
+    assert.deepEqual(h.steps, [], 'waits while busy');
+    h.world.busy = false; await h.timers.advance(500);
+    assert.equal(h.steps[0], 'ollama.unload');
+    assert.ok(h.logs.some(l => l.event === 'lipsync.wait-idle' && l.status === 'idle' && l.stage === 'load'));
+
+    const g = rig({ loaded: true });
+    g.residency.start(); await g.timers.advance(0); g.steps.length = 0;
+    g.world.busy = true; g.world.here = false; g.residency.evaluate();
+    await g.timers.advance(61000 + 1000);
+    assert.deepEqual(g.steps, ['available.false', 'musetalk.unload'], 'MuseTalk goes, the chat model waits for the turn');
+    await g.timers.advance(45000);
+    assert.deepEqual(g.steps.slice(2), ['ollama.unload', 'ollama.warm'], 'bounded: Ollama itself defers the unload past an in-flight request');
+    assert.ok(g.logs.some(l => l.event === 'lipsync.wait-idle' && l.status === 'timeout'));
+    h.residency.stop(); g.residency.stop();
+});
+
+test('coming back while unloading skips the chat-model reload and loads again', async () => {
+    const h = rig({ loaded: true });
+    h.residency.start(); await h.timers.advance(0); h.steps.length = 0;
+    h.world.here = false; h.residency.evaluate(); await h.timers.advance(60000);
+    assert.deepEqual(h.steps, ['available.false', 'musetalk.unload']);
+    h.world.here = true; h.residency.evaluate();
+    await h.timers.advance(11000);
+    assert.deepEqual(h.steps, ['available.false', 'musetalk.unload', 'ollama.unload', 'musetalk.load', 'available.true', 'ollama.warm']);
+    h.residency.stop();
+});
+
+test('a failed load (out of memory) gives the chat model the GPU back and retries with backoff', async () => {
+    const h = rig({ loadFails: 1 });
+    h.residency.start(); await h.timers.advance(10000);
+    assert.deepEqual(h.steps, ['ollama.unload', 'musetalk.load', 'ollama.warm']);
+    assert.equal(h.residency.available, false);
+    assert.ok(h.logs.some(l => l.event === 'lipsync.load' && l.status === 'failed' && l.level === 'warn'));
+    await h.timers.advance(29000);
+    assert.equal(h.steps.length, 3, 'no retry before 30 s');
+    await h.timers.advance(12000);
+    assert.equal(h.residency.available, true, 'retried and loaded');
+    h.residency.stop();
+});
+
+test('an older MuseTalk without on-demand loading is followed, and Ollama is never touched', async () => {
+    const h = rig({ managed: false, loaded: true });
+    h.residency.start(); await h.timers.advance(0);
+    assert.equal(h.residency.available, true);
+    h.world.here = false; h.residency.evaluate(); await h.timers.advance(120000);
+    assert.equal(h.residency.available, false);
+    assert.ok(!h.steps.some(step => step.startsWith('ollama') || step.startsWith('musetalk')));
+    h.residency.stop();
+});
+
+test('the poll catches a MuseTalk restart (loaded again while she is away) and unloads it', async () => {
+    const h = rig({ loaded: false, here: false });
+    h.residency.start(); await h.timers.advance(61000);
+    h.steps.length = 0;
+    h.svc.loaded = true; // container restarted and preloaded
+    await h.timers.advance(30000 + 60000 + 2000);
+    assert.ok(h.steps.includes('musetalk.unload'));
+    h.residency.stop();
+});
+
+test('an unreachable service leaves lip sync unavailable (speech goes on) and retries', async () => {
+    const h = rig();
+    h.svc.reachable = false;
+    h.residency.start(); await h.timers.advance(1000);
+    assert.equal(h.residency.available, false);
+    assert.ok(!h.steps.includes('ollama.unload'), 'nothing is unloaded for a service that is down');
+    h.svc.reachable = true; await h.timers.advance(40000);
+    assert.equal(h.residency.available, true);
+    h.residency.stop();
+});
+
+test('ollamaResidency: unloads only the configured models, waits until /api/ps drops them, then warms', async () => {
+    const calls = []; let ps = [{ name: 'nodie-qwen3.5:9b' }, { name: 'other:7b' }], polls = 0;
+    const fetchImpl = async (url, options = {}) => {
+        const body = options.body ? JSON.parse(options.body) : null;
+        calls.push([new URL(url).pathname, body]);
+        if (url.endsWith('/api/ps')) { if (++polls >= 3) ps = ps.filter(m => m.name !== 'nodie-qwen3.5:9b'); return { ok: true, json: async () => ({ models: ps }) }; }
+        return { ok: true, json: async () => ({ done: true }) };
+    };
+    const timers = clock();
+    const llm = ollamaResidency({ url: 'http://127.0.0.1:11434', models: () => ['nodie-qwen3.5:9b'], fetchImpl, timers });
+    const unloading = llm.unload();
+    await timers.advance(2000);
+    assert.deepEqual(await unloading, { count: 1, status: 'unloaded' });
+    assert.deepEqual(calls.filter(([path]) => path === '/api/generate'), [['/api/generate', { model: 'nodie-qwen3.5:9b', keep_alive: 0 }]], 'other models are left alone');
+    await llm.warm();
+    assert.deepEqual(calls.at(-1), ['/api/generate', { model: 'nodie-qwen3.5:9b', keep_alive: '30m', stream: false }]);
+    // An untagged model name matches Ollama's ':latest'.
+    const bare = ollamaResidency({ url: 'http://127.0.0.1:11434', models: () => ['llama3'], fetchImpl: async () => ({ ok: true, json: async () => ({ models: [{ name: 'llama3:latest' }] }) }) });
+    assert.deepEqual(await bare.loaded(), ['llama3:latest']);
+    assert.throws(() => ollamaResidency({ url: 'file:///x', models: () => [] }), /Invalid Ollama endpoint/);
+});
+
+test('museTalkService and trackedFetch', async () => {
+    const calls = [];
+    const svc = museTalkService({ url: 'http://127.0.0.1:8768/', fetchImpl: async (url, options) => { calls.push([url, options.method]); return { ok: true, json: async () => ({ status: 'ready' }) }; } });
+    await svc.health(); await svc.load(); await svc.unload();
+    assert.deepEqual(calls, [['http://127.0.0.1:8768/health', 'GET'], ['http://127.0.0.1:8768/load', 'POST'], ['http://127.0.0.1:8768/unload', 'POST']]);
+    await assert.rejects(museTalkService({ url: 'http://x', fetchImpl: async () => ({ ok: false, status: 503 }) }).load(), /503/);
+    assert.throws(() => museTalkService({ url: 'http://user:pw@x' }), /Invalid/);
+    let release; const tracked = trackedFetch(() => new Promise(resolve => { release = resolve; }));
+    const call = tracked('http://x'); assert.equal(tracked.active(), 1);
+    release({ ok: true }); await call; assert.equal(tracked.active(), 0);
+});
+
+test('nothing moves before start(): presence changes during the Ollama endpoint check are picked up at start', async () => {
+    const h = rig();
+    h.residency.evaluate(); await h.timers.advance(20000);
+    assert.deepEqual(h.steps, []);
+    h.residency.start(); await h.timers.advance(10000);
+    assert.deepEqual(h.steps, ['ollama.unload', 'musetalk.load', 'available.true', 'ollama.warm']);
+    h.residency.stop();
+});
+
+test('chatModels: every effective model is unloaded; only the active voice mode\'s model is warmed', async () => {
+    const { chatModels } = require('../../lib/lip-sync-residency');
+    const config = values => key => values[key];
+    let m = chatModels({ getConfig: config({ KYUTAI_LLM_MODEL: 'qwen:9b', LOCAL_LLM_MODEL: 'llama3', LOCAL_VISION_MODEL: 'llava:7b' }), llmModel: 'qwen:9b', voiceMode: 'unmute' });
+    assert.deepEqual(m.all, ['qwen:9b', 'llama3:latest', 'llava:7b']); assert.equal(m.warm, 'qwen:9b');
+    m = chatModels({ getConfig: config({ KYUTAI_LLM_MODEL: 'qwen:9b', LOCAL_LLM_MODEL: 'llama3' }), llmModel: 'qwen:9b', voiceMode: 'local' });
+    assert.deepEqual(m.all, ['qwen:9b', 'llama3:latest'], 'deduplicated'); assert.equal(m.warm, 'llama3:latest');
+    m = chatModels({ getConfig: config({}), llmModel: undefined, voiceMode: 'unmute' });
+    assert.deepEqual(m.all, ['nodie-qwen3.5:9b']);
+    // The client unloads them all and warms only the active one.
+    const posts = []; let ps = [{ name: 'qwen:9b' }, { name: 'llama3:latest' }];
+    const fetchImpl = async (url, options = {}) => {
+        if (url.endsWith('/api/ps')) return { ok: true, json: async () => ({ models: ps }) };
+        const body = JSON.parse(options.body); posts.push(body);
+        if (body.keep_alive === 0) ps = ps.filter(x => x.name !== body.model);
+        return { ok: true, json: async () => ({ done: true }) };
+    };
+    const models = chatModels({ getConfig: config({ KYUTAI_LLM_MODEL: 'qwen:9b', LOCAL_LLM_MODEL: 'llama3' }), llmModel: 'qwen:9b', voiceMode: 'local' });
+    const llm = ollamaResidency({ url: 'http://127.0.0.1:11434', models: () => models.all, warmModel: () => models.warm, fetchImpl });
+    assert.deepEqual(await llm.unload(), { count: 2, status: 'unloaded' });
+    await llm.warm();
+    assert.deepEqual(posts, [{ model: 'qwen:9b', keep_alive: 0 }, { model: 'llama3:latest', keep_alive: 0 }, { model: 'llama3:latest', keep_alive: '30m', stream: false }]);
+});
+
+test('MuseTalk loads only once the chat model is confirmed gone; pending or failed unloads retry with backoff', async () => {
+    for (const outcome of ['pending', 'throw']) {
+        const h = rig();
+        h.svc.ollama.push(outcome);
+        h.residency.start(); await h.timers.advance(20000);
+        assert.deepEqual(h.steps, ['ollama.unload'], `${outcome}: MuseTalk is not loaded and nothing is warmed`);
+        assert.equal(h.residency.available, false);
+        assert.ok(h.logs.some(l => l.event === 'lipsync.load' && l.status === 'deferred'));
+        await h.timers.advance(10000 + 10000);
+        assert.deepEqual(h.steps, ['ollama.unload', 'ollama.unload', 'musetalk.load', 'available.true', 'ollama.warm'], `${outcome}: retried after 30 s`);
+        h.residency.stop();
+    }
+});
+
+test('after MuseTalk unloads, the chat model is warmed only once its old copy is confirmed gone', async () => {
+    const h = rig({ loaded: true });
+    h.residency.start(); await h.timers.advance(0); h.steps.length = 0;
+    h.svc.ollama.push('pending');
+    h.world.here = false; h.residency.evaluate(); await h.timers.advance(61000 + 1000);
+    assert.deepEqual(h.steps, ['available.false', 'musetalk.unload', 'ollama.unload'], 'no warm-up onto the old allocation');
+    await h.timers.advance(30000);
+    assert.deepEqual(h.steps, ['available.false', 'musetalk.unload', 'ollama.unload', 'ollama.unload', 'ollama.warm'], 'retried, then warmed');
+    assert.equal(h.residency.llmReloadPending, false);
+    await h.timers.advance(300000);
+    assert.equal(h.steps.filter(s => s === 'ollama.warm').length, 1, 'no further reloads once done');
+    h.residency.stop();
+});
+
+test('web app: Always on unless LIP_SYNC_MODE=off; the server reports state and refuses renders while unloaded', async () => {
+    const { webLipSync } = require('../../lib/lip-sync-residency');
+    const http = require('node:http');
+    const make = (values, calls) => webLipSync({ getConfig: key => values[key], fetchImpl: async (url, options = {}) => {
+        const path = new URL(url).pathname; calls.push(`${options.method || 'GET'} ${path}`);
+        if (path === '/health') return { ok: true, json: async () => ({ status: calls.includes('POST /load') ? 'ready' : 'unloaded', residency: 'on-demand' }) };
+        if (path === '/api/ps') return { ok: true, json: async () => ({ models: [] }) };
+        return { ok: true, json: async () => ({ done: true }) };
+    } });
+    assert.equal(webLipSync({ getConfig: () => undefined }), null, 'not configured: nothing');
+    let calls = [];
+    const always = make({ LOCAL_LIP_SYNC_URL: 'http://127.0.0.1:8768', OLLAMA_URL: 'http://127.0.0.1:11434' }, calls);
+    for (let i = 0; i < 50 && !always.available; i++) await new Promise(r => setTimeout(r, 10));
+    assert.equal(always.available, true, 'no presence in the browser: loaded straight away');
+    assert.ok(calls.includes('POST /load'));
+    always.stop();
+    calls = [];
+    const off = make({ LOCAL_LIP_SYNC_URL: 'http://127.0.0.1:8768', LIP_SYNC_MODE: 'off' }, calls);
+    await new Promise(r => setTimeout(r, 100));
+    assert.equal(off.available, false); assert.ok(!calls.includes('POST /load'), 'Off never loads it');
+    off.stop();
+    // The server: /lip/state for the bridge, and no render attempt while unavailable.
+    const lipSync = { available: false, stop() {} };
+    const server = require('../../lib/web-server').createServer({ config: { VOICE_MODE: 'unmute', getConfig: key => ({ LOCAL_LIP_SYNC_URL: 'http://127.0.0.1:1' })[key] }, lipSync });
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    const port = server.address().port, origin = `http://127.0.0.1:${port}`;
+    const post = (path, body = '') => new Promise((resolve, reject) => { const req = http.request({ host: '127.0.0.1', port, path, method: 'POST', headers: { Origin: origin, 'Content-Type': 'audio/wav' } }, res => { let text = ''; res.on('data', c => text += c); res.on('end', () => resolve({ status: res.statusCode, text })); }); req.on('error', reject); req.end(body); });
+    assert.deepEqual(JSON.parse((await post('/lip/state')).text), { available: false });
+    assert.equal((await post('/lip/segment', Buffer.alloc(100))).status, 503);
+    lipSync.available = true;
+    assert.deepEqual(JSON.parse((await post('/lip/state')).text), { available: true });
+    await new Promise(resolve => server.close(resolve));
+    const bridge = require('node:fs').readFileSync('browser-bridge.js', 'utf8');
+    assert.match(bridge, /lipSyncState: \(\) => post\('\/lip\/state'\)/); assert.match(bridge, /onLipSyncState:/);
+});
