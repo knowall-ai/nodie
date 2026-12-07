@@ -1944,6 +1944,12 @@ test('stripWoken: a misheard wake lead is removed on a woken turn; a real "no" a
         assert.equal(stripWoken(`Hey ${negative} go home`, { words: at(['Hey', 0.3, 0.5], [negative, 0.5, 0.85], ['go', 1.1, 1.3], ['home', 1.3, 1.6]), spanEnd: 0.9 }), `${negative} go home`, negative);
         assert.equal(stripWoken(`${negative}, go home`, { words: at([`${negative},`, 0.4, 0.85], ['go', 1.1, 1.3], ['home', 1.3, 1.6]), spanEnd: 0.9 }), `${negative}, go home`, negative);
     }
+    // "no" before anything but a second half of her name is a real "no", timed or not (never "on the lights" or "Yes?").
+    for (const heard of ['no turn on the lights', 'No TV', 'no, Disney', 'no thanks']) {
+        assert.equal(stripWoken(heard), heard, heard);
+        const tokens = heard.split(' ');
+        assert.equal(stripWoken(heard, { words: tokens.map((word, i) => ({ word, start: 0.3 + i * 0.2, end: 0.45 + i * 0.2 })), spanEnd: 0.9 }), heard, `${heard} (timed)`);
+    }
     // "no dear" (two name words split at the "d") is still her name, timed or not.
     assert.equal(stripWoken('no dear, go home', { words: at(['no', 0.3, 0.5], ['dear,', 0.5, 0.85], ['go', 1.1, 1.3], ['home', 1.3, 1.6]), spanEnd: 0.9 }), 'go home');
 });
