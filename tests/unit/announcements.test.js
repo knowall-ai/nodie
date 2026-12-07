@@ -572,13 +572,17 @@ test('give-back and played are accepted only from her own window, not Settings',
     const source = fs.readFileSync('main.js', 'utf8');
     const wrapper = source.slice(source.indexOf('    const handle = (channel, callback, only = false)'), source.indexOf("    handle('settings-presentation'"));
     const handlers = new Map(), avatar = {}, settings = {};
-    const context = { ipcMain: { handle: (channel, fn) => handlers.set(channel, fn) }, trusted: () => true, mainWindow: { webContents: avatar }, settingsWindow: { webContents: settings } };
+    const context = { ipcMain: { handle: (channel, fn) => handlers.set(channel, fn) }, trusted: () => true, mainWindow: { webContents: avatar }, settingsWindow: { webContents: settings },
+        // Like main's isLocalFrame: the top frame showing that file.
+        isLocalFrame: (event, file) => event.frame === `top:${file}` };
     vm.runInNewContext(wrapper.slice(0, wrapper.indexOf('    });\n') + 8) + `
         handle('announcement-give-back', (id, reason) => ['gave', id, reason], 'avatar');
         handle('announcement-waiting', () => 2, true);`, context);
     assert.match(source, /handle\('announcement-played', id => announcements\.played\(id\), 'avatar'\)/);
-    assert.deepEqual([...handlers.get('announcement-give-back')({ sender: avatar }, 7, 'away')], ['gave', 7, 'away']);
-    assert.throws(() => handlers.get('announcement-give-back')({ sender: settings }, 7, 'away'), /Untrusted/);
-    assert.equal(handlers.get('announcement-waiting')({ sender: settings }), 2);
-    assert.throws(() => handlers.get('announcement-waiting')({ sender: avatar }), /Untrusted/);
+    assert.deepEqual([...handlers.get('announcement-give-back')({ sender: avatar, frame: 'top:index.html' }, 7, 'away')], ['gave', 7, 'away']);
+    assert.throws(() => handlers.get('announcement-give-back')({ sender: settings, frame: 'top:settings.html' }, 7, 'away'), /Untrusted/);
+    // Her window, but not her page's top frame (a subframe, or another page loaded in it): refused.
+    for (const frame of ['sub:index.html', 'top:settings.html']) assert.throws(() => handlers.get('announcement-give-back')({ sender: avatar, frame }, 7, 'away'), /Untrusted/);
+    assert.equal(handlers.get('announcement-waiting')({ sender: settings, frame: 'top:settings.html' }), 2);
+    assert.throws(() => handlers.get('announcement-waiting')({ sender: avatar, frame: 'top:index.html' }), /Untrusted/);
 });

@@ -7,7 +7,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { SofaScreen, notifyText, NOTIFY_MAX } = require('../../lib/sofa-screen');
-const { Announcements, BANNER_BURST, BANNER_REFILL_MS } = require('../../lib/announcements');
+const { Announcements, BANNER_BURST, BANNER_REFILL_MS, ABSENT_MS } = require('../../lib/announcements');
 const schema = require('../../lib/config-schema');
 // Never touch a real Sofa socket from the developer's session.
 process.env.XDG_RUNTIME_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'sofa-runtime-'));
@@ -161,7 +161,7 @@ function budgeted({ reply = () => Promise.resolve({ ok: true }), mode = 'popup' 
         synthesize: async text => { spoken.push(text); return new Uint8Array(44); },
         banner: text => { if (mode !== 'popup') return null; sent.push(text); return reply(text); },
         onBanner: code => banners.push(code),
-        timers: { setTimeout: (fn, ms) => { const timer = { fn, at: time + ms }; timers.push(timer); return timer; }, clearTimeout() {} }
+        timers: { setTimeout: (fn, ms) => { const timer = { fn, at: time + ms }; timers.push(timer); return timer; }, clearTimeout: timer => { const index = timers.indexOf(timer); if (index !== -1) timers.splice(index, 1); } }
     });
     const flush = async () => { for (let i = 0; i < 10; i++) await new Promise(resolve => setImmediate(resolve)); };
     const tick = async ms => {
@@ -178,13 +178,17 @@ test('going away offers what is already waiting as pop-ups, oldest first, within
     h.q.offer('one'); h.at(5000); h.q.offer('two');
     await h.flush(); assert.deepEqual(h.sent, [], 'on screen: no pop-ups');
     h.at(6000); h.away(); await h.flush();
+    assert.deepEqual(h.sent, [], 'not until the absence is real (three seconds)');
+    assert.equal(ABSENT_MS, 3000); assert.equal(h.timers[0].at, 9000);
+    await h.tick(2999); assert.deepEqual(h.sent, []);
+    await h.tick(1);
     assert.equal(BANNER_BURST, 2); assert.equal(BANNER_REFILL_MS, 15000);
     assert.deepEqual(h.sent, ['one', 'two'], 'oldest first, a burst of two');
     // A third while away: the budget is spent, so it waits for a token instead of being refused by Sofa.
     h.at(10000); h.q.offer('three'); await h.flush();
     assert.deepEqual(h.sent, ['one', 'two']); assert.equal(h.timers.length, 1);
-    assert.equal(h.timers[0].at, 21000, 'when the next token is back');
-    await h.tick(10999); assert.deepEqual(h.sent, ['one', 'two']);
+    assert.equal(h.timers[0].at, 24000, 'when the next token is back');
+    await h.tick(13999); assert.deepEqual(h.sent, ['one', 'two']);
     await h.tick(1);
     assert.deepEqual(h.sent, ['one', 'two', 'three']);
     assert.equal(h.q.waiting(), 0); assert.deepEqual(h.banners, ['shown', 'shown', 'shown']);
@@ -213,4 +217,39 @@ test('"Wait until I\'m back" sends nothing when she goes away and keeps the budg
     const h = budgeted({ mode: 'wait' });
     h.q.offer('one'); h.at(5000); h.q.offer('two'); h.away(); await h.flush();
     assert.deepEqual(h.sent, []); assert.equal(h.q.waiting(), 2); assert.equal(h.q.tokens, BANNER_BURST);
+});
+
+test('a presence flap never puts up a pop-up for what was already waiting', async () => {
+    const h = budgeted();
+    h.q.offer('one'); h.at(5000); h.q.offer('two');
+    h.at(6000); h.away(); await h.flush();
+    h.at(6001); h.here(); await h.flush();
+    assert.equal(h.timers.length, 0, 'the timer is cleared on return');
+    await h.tick(60000); assert.deepEqual(h.sent, []);
+    // A one-millisecond flap, then her return: still spoken normally (no lead-in after a flap).
+    const again = budgeted();
+    again.q.offer('one'); again.at(5000); again.q.offer('two');
+    again.at(6000); again.away(); again.at(6001); again.here(); await again.flush();
+    await again.q.take(false); again.at(7000); await again.q.take(false);
+    assert.deepEqual(again.spoken, ['one', 'two']); assert.deepEqual(again.sent, []);
+});
+
+test('one that arrives while she is away still goes at once', async () => {
+    const h = budgeted(); h.away();
+    h.at(1); h.q.offer('Someone is at the door'); await h.flush();
+    assert.deepEqual(h.sent, ['Someone is at the door']);
+});
+
+test('the refill timer is cleared on return and by dispose()', async () => {
+    const h = budgeted(); h.away();
+    for (let i = 0; i < 3; i++) { h.at(i * 5000); h.q.offer(`message ${i}`); await h.flush(); }
+    assert.equal(h.timers.length, 1, 'waiting for a token');
+    h.here(); assert.equal(h.timers.length, 0);
+    const d = budgeted(); d.away();
+    for (let i = 0; i < 3; i++) { d.at(i * 5000); d.q.offer(`message ${i}`); await d.flush(); }
+    assert.equal(d.timers.length, 1);
+    d.q.dispose(); assert.equal(d.timers.length, 0);
+    await d.q.drainBanners(); await d.tick(60000);
+    assert.deepEqual(d.sent, ['message 0', 'message 1'], 'nothing more after dispose');
+    assert.match(fs.readFileSync('main.js', 'utf8'), /app\.on\('before-quit', \(\) => announcements\.dispose\(\)\)/);
 });
