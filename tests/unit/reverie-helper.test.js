@@ -6,7 +6,11 @@ const { connectReverie, closeReverieHelpers, helperCount } = require('../../lib/
 
 const fake = path.join(__dirname, '../fixtures/fake-reverie-server.mjs');
 // Running, not just not yet reaped: an exited helper whose new parent has not reaped it is a zombie ('Z').
-const alive = pid => { try { process.kill(pid, 0); } catch { return false; } try { return !/^\d+ \(.*\) Z/.test(require('node:fs').readFileSync(`/proc/${pid}/stat`, 'utf8')); } catch { return false; } };
+const alive = pid => {
+    try { process.kill(pid, 0); } catch { return false; }
+    // Where /proc exists (Linux), a zombie (exited, not yet reaped by its new parent) counts as gone.
+    try { return !/^\d+ \(.*\) Z/.test(require('node:fs').readFileSync(`/proc/${pid}/stat`, 'utf8')); } catch { return true; }
+};
 const until = async (test, ms = 5000) => { const end = Date.now() + ms; while (Date.now() < end) { if (test()) return true; await new Promise(r => setTimeout(r, 50)); } return test(); };
 
 test('a clean quit leaves no Reverie helper running', async () => {
@@ -30,7 +34,7 @@ test('the helper exits within a few seconds when Nodie dies abruptly (SIGKILL, n
     assert.ok(await until(() => !alive(pid), 5000), 'helper gone within 5 s of its parent');
 });
 
-test('the helper also exits when its parent is gone but its stdin stays open (parent-pid watch)', async t => {
+test('the helper also exits when its parent is gone but its stdin stays open (parent-pid watch)', { skip: process.platform === 'win32' && 'needs a FIFO (mkfifo)' }, async t => {
     // The helper's stdin is a FIFO whose writing end this test holds, so its parent exiting closes nothing it reads:
     // only the parent-pid watch can notice. The parent exits at once, before the helper has even started: the pid it
     // was given (NODIE_PARENT_PID) still identifies it.
