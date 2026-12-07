@@ -4,7 +4,8 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const ha = require('../../unmute-service/home-assistant.cjs');
 const http = require('node:http');
-const { room, intent } = require('../../tools/ha-intent-probe.cjs');
+const { room, intent, wording, wordings } = require('../../tools/ha-intent-probe.cjs');
+const core = require('../../unmute-service/home-assistant.cjs');
 
 /** A Home Assistant with every entity in the Lounge; records each request. */
 function fake(rows, areas) {
@@ -66,4 +67,23 @@ test('the intent probe sends the real intent-check request per variant and print
         ['Lounge Lamp (light)', 'name', true], ['Lounge Lamp (light)', 'name', true], ['Lounge Lamp (light)', 'name', false],
         ['Lounge Lamp (light, Living Room)', 'mixed', true], ['Lounge Lamp (light, Living Room)', 'mixed', true]]);
     assert.match(lines[8], /^production: roomless, name, all\s+allowed:\d+ms$/);
+});
+
+test('the wording probe changes one thing at a time and keeps the controls', async () => {
+    const w = wordings();
+    assert.equal(w['current (master)'].instruction, core.intentInstruction);
+    const before = w['before #216 (0331d66, c4465da)'].instruction;
+    assert.doesNotMatch(before, /kind and room|untrustedRequest|matchedBy/, 'only the sentences #216 and #218 added are removed');
+    assert.equal(core.intentInstruction.startsWith(before.replace(/ The supplied conversation.*$/, '')), true);
+    assert.match(w['current, clause (a) includes push-to-talk'].instruction, /pressed to talk to her/);
+    assert.match(w['before #216, clause (a) includes push-to-talk'].instruction, /pressed to talk to her/);
+    assert.match(w['current, push-to-talk note first'].instruction, /^Trusted fact from the app/);
+    const calls = [], lines = [];
+    // A fake checker that allows only push-to-talk requests for turn_off with no negation: the controls must come out right.
+    const check = async ({ instruction, turn, proposal }) => { calls.push({ instruction, turn }); return turn.how === 'push-to-talk' && proposal.proposedAction.action === 'turn_off' && /^Turn the/.test(turn.utterance); };
+    await wording('http://127.0.0.1:1', 'qwen3.5:9b', 1, { check, print: line => lines.push(line) });
+    assert.equal(lines.length, 36, 'six wordings by six cases');
+    assert.ok(lines.filter(l => !/current, push-to-talk note first/.test(l)).every(l => / ok$/.test(l)), lines.join('\n'));
+    assert.ok(calls.filter(c => /^Trusted fact/.test(c.instruction)).every(c => c.turn.how === undefined), 'the note is not added twice');
+    assert.match(lines.find(l => /note first.*no name, no push-to-talk/.test(l)), /n\/a skipped/);
 });
