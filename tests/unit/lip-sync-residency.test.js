@@ -503,3 +503,29 @@ test('MuseTalk already loaded but the chat model not loaded (keep_alive expired)
     assert.ok(!h.logs.some(l => l.event === 'lipsync.verify' || l.event === 'lipsync.yielded'), 'absent is not unverified');
     h.residency.stop();
 });
+
+test('fit check: every model that will be unloaded (chat and vision) counts as reclaimable; only the active model is required', async () => {
+    const { chatModels } = require('../../lib/lip-sync-residency');
+    const MiB = 2 ** 20;
+    const ps = { models: [{ name: 'nodie-qwen3.5:9b', size: 3321 * MiB, size_vram: 3321 * MiB }, { name: 'llava:7b', size: 2000 * MiB, size_vram: 2000 * MiB }, { name: 'unrelated:1b', size: 900 * MiB, size_vram: 900 * MiB }] };
+    const models = chatModels({ getConfig: key => ({ LOCAL_VISION_MODEL: 'llava:7b' })[key], llmModel: 'nodie-qwen3.5:9b', voiceMode: 'unmute' });
+    const llm = ollamaResidency({ url: 'http://127.0.0.1:11434', models: () => models.all, warmModel: () => models.warm, fetchImpl: async () => ({ ok: true, json: async () => ps }) });
+    assert.equal(await llm.reclaimableMiB(), 5321, 'chat + vision, not the unrelated model');
+    // Free 3600: chat only 6921 < 8845 (skipped before); chat + vision 8921 >= 8845 (fits).
+    const h = rig();
+    h.svc.gpuFree = 3600;
+    h.svc.placement = () => ({ sizeMiB: 3321, vramMiB: 3321 });
+    h.residency.llm.reclaimableMiB = async () => 5321;
+    h.residency.start(); await h.timers.advance(10000);
+    assert.ok(h.steps.includes('musetalk.load'), 'fits once the vision model is counted');
+    assert.ok(!h.logs.some(l => l.code === 'no-room'));
+    h.residency.stop();
+    const g = rig();
+    g.svc.gpuFree = 3600;
+    g.svc.placement = () => ({ sizeMiB: 3321, vramMiB: 3321 });
+    g.residency.llm.reclaimableMiB = async () => 3321; // only the chat model resident
+    g.residency.start(); await g.timers.advance(10000);
+    assert.ok(!g.steps.includes('musetalk.load'));
+    assert.equal(g.logs.find(l => l.event === 'lipsync.load').count, 8845 - 6921);
+    g.residency.stop();
+});
