@@ -275,8 +275,9 @@ function start() {
             try { credentials = await voice.memoryCredentials(); } catch { return 'not-configured'; }
             return credentials ? endpointRefusal(credentials.NEO4J_URI) : null;
         },
-        // Partial captions while listening (push and transcribe only) re-run transcription about every 1.2 s: off unless NODIE_VOICE_PARTIALS=1.
-        partials: ['1', 'true', 'yes'].includes(String(env.getConfig('NODIE_VOICE_PARTIALS') || '').toLowerCase()),
+        // Partial captions while listening (push and transcribe only), so Sofa's voice bar shows what she hears:
+        // on unless NODIE_VOICE_PARTIALS=0.
+        partials: require('./lib/voice-service').partialsEnabled(env.getConfig('NODIE_VOICE_PARTIALS')),
         voice, sofaScreen, logger, debug,
         // Busy while a local voice turn runs, or while she is here with her window on screen and its mic live.
         // Away, hidden or minimised is never a conversation, even if her mic was left on.
