@@ -509,7 +509,7 @@ test('search in local mode: non-Latin model text, emoji, reordered words and non
     } finally { await sofa.close(); }
 });
 
-test('search while the TV is playing asks first; only a yes within 8 s sends it (both modes)', async () => {
+test('search while the TV is playing asks first; only a yes within 15 s sends it (both modes)', async () => {
     let now = 0;
     const playing = { state: 'reported', media: [{ state: 'playing', title: 'Some show' }] };
     const sofa = await searchSofa();
@@ -520,10 +520,16 @@ test('search while the TV is playing asks first; only a yes within 8 s sends it 
         assert.equal(sent().length, 0);
         assert.equal((await screen.voiceCommand('yes please')).say, 'Searching YouTube for bluey.');
         assert.deepEqual(sent(), [{ v: 1, cmd: 'search', appId: 'youtube', query: 'bluey' }]);
+        await screen.voiceCommand('Nodie, search YouTube for cats');
+        assert.deepEqual(await screen.voiceCommand("no, don't"), { handled: false });
+        assert.equal(sent().length, 1);
         await screen.voiceCommand('Nodie, search Netflix for bluey');
         now += 9000;
-        assert.deepEqual(await screen.voiceCommand('yes'), { handled: false }, 'too late');
-        assert.equal(sent().length, 1);
+        assert.equal((await screen.voiceCommand('yes')).status, 'done', 'search confirmations allow time for the question to be spoken');
+        await screen.voiceCommand('Nodie, search Prime for bluey');
+        now += 16000;
+        assert.deepEqual(await screen.voiceCommand('yes'), { handled: true, status: 'expired', say: 'That search timed out. Say it again?' });
+        assert.equal(sent().length, 2);
         // Nod.ie's own audio playing does not count.
         const self = new SofaScreen({ file: sofa.file, nowPlaying: async () => ({ media: [{ state: 'playing', isYou: true }] }) });
         assert.equal((await self.voiceCommand('Nodie, search YouTube for cats')).status, 'done');
@@ -535,5 +541,53 @@ test('search while the TV is playing asks first; only a yes within 8 s sends it 
         const second = localTurn({ transcript: 'Yes', call, sofaScreen: local, sofaIntent: async () => true });
         assert.equal((await second.voice.converse(new Uint8Array(200))).reply, 'Searching YouTube for peppa pig.');
         assert.deepEqual(sent().at(-1), { v: 1, cmd: 'search', appId: 'youtube', query: 'peppa pig' });
+    } finally { await sofa.close(); }
+});
+
+test('search confirmation in local mode needs a real yes: no, no don\'t, unrelated talk and a late yes send nothing', async () => {
+    let now = 0;
+    const playing = { media: [{ state: 'playing' }] };
+    const sofa = await searchSofa();
+    try {
+        const sent = () => sofa.requests.filter(r => r.cmd === 'search');
+        const screen = new SofaScreen({ file: sofa.file, now: () => now, nowPlaying: async () => playing });
+        const call = { action: 'search', target: 'YouTube', query: 'peppa pig' };
+        const turn = async transcript => (await localTurn({ transcript, call, sofaScreen: screen, sofaIntent: async () => true }).voice.converse(new Uint8Array(200))).reply;
+        for (const answer of ['No', "No, don't", 'What time is it in Tokyo?']) {
+            assert.equal(await turn('Nodie, search YouTube for peppa pig'), 'Search YouTube for peppa pig?');
+            assert.equal(await turn(answer), "Okay, I won't search.", answer);
+            assert.equal(await turn('Yes'), "I didn't catch what to search for.", 'the question is gone after a non-yes');
+        }
+        assert.equal(await turn('Nodie, search YouTube for peppa pig'), 'Search YouTube for peppa pig?');
+        now += 16000;
+        assert.equal(await turn('Yes'), 'That search timed out. Say it again?');
+        assert.equal(sent().length, 0);
+        assert.equal(await turn('Nodie, search YouTube for peppa pig'), 'Search YouTube for peppa pig?');
+        assert.equal(await turn('Nodie, search YouTube for peppa pig please'), 'Searching YouTube for peppa pig.', 'a fresh addressed request for the same search confirms');
+        assert.equal(sent().length, 1);
+    } finally { await sofa.close(); }
+});
+
+test('search: only words are sent and read back; parsing and the setting follow the review', async () => {
+    const { cleanQuery, searchSettingEnabled } = require('../../lib/sofa-screen');
+    assert.equal(cleanQuery('cats 🔞'), 'cats');
+    assert.equal(cleanQuery("what's new, cats & dogs!"), "what's new cats dogs");
+    const zalgo = cleanQuery('z\u0351\u0352\u0353\u0354ap');
+    assert.equal(zalgo.replace(/\p{M}/gu, ''), 'zap');
+    assert.equal([...zalgo].length, 5, 'stacked combining marks are trimmed to two');
+    assert.equal(cleanQuery('नमस्ते'), 'नमस्ते', 'ordinary vowel signs survive');
+    assert.equal(cleanQuery('café'), 'café', 'NFC');
+    assert.equal(cleanQuery("'quoted'"), 'quoted');
+    for (const value of ['false', 'FALSE', '0', 'no', 'Off', ' off ']) assert.equal(searchSettingEnabled(value), false, value);
+    for (const value of [undefined, null, '', 'true', '1', 'yes', 'on']) assert.equal(searchSettingEnabled(value), true, String(value));
+    for (const text of ['Nodie, find what is on Netflix', "Nodie, find what's new on Netflix", 'Nodie, find cats on YouTube and dogs on Netflix', 'Nodie, search YouTube for cats and Netflix for dogs'])
+        assert.notEqual(parseCommand(text)?.action, 'search', text);
+    assert.deepEqual(parseCommand("Nodie, search YouTube for the prime minister's speech"), { action: 'search', target: 'youtube', query: "the prime minister's speech", weak: true });
+    assert.deepEqual(parseCommand('Nodie, search YouTube for Netflix trailers'), { action: 'search', target: 'youtube', query: 'netflix trailers', weak: true });
+    const sofa = await searchSofa();
+    try {
+        const screen = new SofaScreen({ file: sofa.file });
+        assert.equal((await screen.voiceCommand('Nodie, search YouTube for cats 🔞')).say, 'Searching YouTube for cats.');
+        assert.deepEqual(sofa.requests.filter(r => r.cmd === 'search'), [{ v: 1, cmd: 'search', appId: 'youtube', query: 'cats' }]);
     } finally { await sofa.close(); }
 });
