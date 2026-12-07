@@ -23,3 +23,9 @@ The script generates only the bundled avatar. It is not exposed through IPC or H
 Model input is area-downsampled to avoid aliasing fine hair detail. Closed-eye regions use rendered eye detail with a smooth colour correction so the original iris does not remain visible through a blink. An optional `--gpu` path caps the PyTorch allocator at 12% of device memory; check free VRAM first and leave the default CPU path available. The verified RTX 3090 run peaked around 1058 MiB for idle rendering. No animation model remains resident afterward.
 
 Run `python3 scripts/check-idle-motion.py` after encoding. It verifies clip frame counts, 25 fps, 768×768 resolution bounded changes across both eight-frame neutral boundaries, and a stationary neck/torso during blinks. Inspect the rendered motion as well: the numeric check does not establish perceived smoothness on the desktop.
+
+=== Christmas hat
+
+The optional Christmas look (Settings → Appearance) layers a separately generated hat picture, `assets/christmas/hat.webp`, above the face. Like the shirt wordmark it does not change the portrait, the idle clips or the MuseTalk input, so no avatar is re-prepared on the lip-sync server. During the look-left, look-right and tilt clips the hat follows a head track measured offline: phase correlation of two upper-hair patches against the neutral portrait gives a shift and roll for each 25 fps frame (at most about 1.2% of the avatar width and under 1 degree). The track is embedded in `modules/christmas-mode.js` and applied with `requestVideoFrameCallback` as transform changes only; blink clips, speech (which animates only the lower face) and reduced motion leave the hat at rest. A soft contact shadow, `assets/christmas/hat-shadow.webp`, moves with it inside the face circle.
+
+After re-rendering any idle clip, run `python3 scripts/track-christmas-hat.py` and replace `HAT_TRACKS` with its output. Check a glance at TV size: the brim should stay seated on the hair.
