@@ -24,7 +24,7 @@ Yes, when the optional local MuseTalk service is configured. It generates her mo
 
 The three Lucide controls form a compact arc around the bottom-left edge: microphone, camera, then speaker. The microphone button starts recording; clicking again sends the recording. Clicking it while she is replying interrupts that reply and starts a new recording. The speaker button mutes or unmutes actual audio output, including neural speech video; the choice survives a reload on that interface. These controls are separate from the avatar drag surface.
 
-The bottom camera button is visibly off and unavailable because camera capture and vision are not yet connected. Clicking it explains this without requesting camera permission. Llama 3.1 8B is text-only. Family face recognition and speaker identification require separate integration and opt-in enrolment; neither is active in this release.
+The camera button opens an opt-in live preview; it starts off on each launch. In Unmute mode Nod.ie can answer questions about selected snapshots; in local voice mode the camera is a preview only. Face and voice recognition are off by default. To teach her who someone is, say "Nodie, learn who I am" or choose _Learn my face and voice_ under Settings → Voices; the guide asks for consent before capturing anything. See the camera chapter.
 
 The avatar is quiet while idle. Routine status indicators use brief state names such as "Listening", "Thinking" and "Speaking", without persistent "click to" instructions.
 

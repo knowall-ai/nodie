@@ -1,5 +1,7 @@
 # Nod.ie Architecture Guide
 
+> **Historical.** This guide describes the early Unmute-only design. Several files it names (`renderer-common.js`, `renderer-electron.js`, `renderer-web.js`) no longer exist, and the app now uses a preload bridge with context isolation. The current design is in [docs/SOLUTION_DESIGN.adoc](docs/SOLUTION_DESIGN.adoc) and the other chapters of [docs/TECHNICAL_SOLUTION_DOCUMENT.adoc](docs/TECHNICAL_SOLUTION_DOCUMENT.adoc).
+
 This document explains how Nod.ie is built, its components, and how they work together to create a low-latency voice assistant.
 
 ## Overview

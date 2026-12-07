@@ -2,7 +2,7 @@
 
 Nod.ie runs a small voice service so that Sofa Launcher can use her voice from its Home screen without opening her window. Pressing the mic button on Sofa's Home screen and saying "open Netflix" works even when Nod.ie is hidden. Sofa's on-screen keyboard uses the same service for dictation.
 
-* `ask`: Sofa streams the user's speech. Nod.ie transcribes it. A screen command (open, picture-in-picture, close picture-in-picture, home, search YouTube, Netflix or Prime, or watch history: "what was I watching?", "put the second one back on") runs through Sofa's own control socket, as for her other screen commands. Anything else is answered by her local voice pipeline, which can use weather, now playing, server health, Jellyfin and Home Assistant where they are configured. Nod.ie speaks the reply herself. Sofa shows only a listening ring and a caption.
+* `ask`: Sofa streams the user's speech. Nod.ie transcribes it. A screen command (open, picture-in-picture, close picture-in-picture, home, search YouTube, Netflix or Prime, or watch history: "what was I watching?", "put the second one back on") runs through Sofa's own control socket, as for her other screen commands (see the TV screen control chapter). Anything else is answered by her local voice pipeline, which can use weather, now playing, server health, Jellyfin and Home Assistant where they are configured. Nod.ie speaks the reply herself. Sofa shows only a listening ring and a caption.
 * `transcribe`: Sofa streams speech and gets the text back for its keyboard. There are no actions and no speech.
 * `ping`: checks that the service is up, whether it is busy and Nod.ie's presence.
 * `presence`: tells Nod.ie whether she is on screen (`away` or `here`), without spawning a `--presence` launch.

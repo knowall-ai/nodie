@@ -20,6 +20,29 @@ Open http://127.0.0.1:8095 on the same computer. In local mode, click the avatar
 
 The optional CPU voice uses Kokoro and two inference threads. Run `bash scripts/setup-cpu-voice.sh`, then `bash scripts/start-voice-service.sh`; configure `LOCAL_TTS_URL=http://127.0.0.1:8104`. No large speech services are started automatically. Voice quality and latency depend on the selected services and available resources.
 
+## What Nod.ie can do
+
+- **Conversation** in two voice modes: Unmute realtime streaming, or local push-to-talk/continuous listening with Whisper, Ollama and local speech synthesis. See [Unmute](docs/UNMUTE.adoc) and [installation](docs/INSTALLATION.adoc).
+- **Memory** through Reverie: recall in both modes, bounded confirmed saves in Unmute mode, a read-only overview in Settings → Advanced → Memory, and a desktop-only memory connection with the password in the OS keyring. See [memory](docs/MEMORY.adoc).
+- **Camera and recognition** (opt-in): snapshot questions in Unmute mode, local face and voice recognition, and a guided enrolment that learns a face and voice with the remote alone. See [camera and recognition](docs/VISION.adoc).
+- **Skills**: Met Office weather ([weather](docs/WEATHER.adoc)), Home Assistant devices ([Home Assistant](docs/HOME-ASSISTANT.adoc)), the Jellyfin library, Sofa now playing, server health, Docker and Bitcoin/Lightning node status (read only).
+- **TV**: `--tv` mode for Sofa Launcher, TV Settings driven by the remote, screen control (open apps and cameras, picture-in-picture, home, search YouTube/Netflix/Prime, watch history and resume; see [TV screen control](docs/SOFA-SCREEN.adoc)), and a voice service for Sofa's Home-screen mic ([Sofa voice service](docs/SOFA-VOICE.adoc)).
+- **Updates and diagnostics**: container update monitoring and health alerts (below).
+
+### Things to say
+
+Controls need her name at the start of the sentence; ordinary questions do not. From Sofa's Home-screen mic button the name is optional, but microphone and speaker controls are not available there.
+
+| Say | What happens |
+|---|---|
+| "Nodie, mute yourself" / "Nodie, stop listening" | Speaker mute / microphone off |
+| "Nodie, go full screen" / "Nodie, exit full screen" / "Nodie, hide yourself" | Window controls (compact mode) |
+| "Nodie, open settings" / "Nodie, open the faces settings" | Opens Settings, optionally at Voices or Faces |
+| "Nodie, learn who I am" / "learn my face" / "learn my voice" | Starts the guided enrolment; it asks for consent first |
+| "Nodie, open Netflix" / "Nodie, go home" / "Nodie, search YouTube for bluey" | Sofa screen control |
+| "Nodie, what was I watching on YouTube?" / "Nodie, put it back on" | Sofa watch history |
+| "Will it rain tomorrow?" / "Nodie, turn the lounge lights off" | Weather / Home Assistant, where configured |
+
 ## Announcements from local apps
 
 Start Nod.ie normally first, then let Sofa Launcher or another local app announce text:
@@ -53,14 +76,14 @@ Like `--say`, it forwards to the running instance without opening, showing or fo
 - An `away` that arrives during start-up, before the microphone has opened, keeps it closed; `here` then opens it.
 - While away, only `here` reopens the microphone or camera. Curiosity holds back, `--say` still speaks but never listens, and the page's media permission requests are refused. Switching the mic or camera while away (button, mute shortcut) changes what `here` turns back on, not the device.
 - **One gate for new features.** Anything that would open Nod.ie's own microphone or camera (enrolment, curiosity, ...) asks first and does nothing on `false`: `presenceGate.mayCapture('<source>')` in the main process, or `NodieRenderer.mayCapture('mic' | 'camera', '<source>')` in the page. See `lib/presence.js`.
-
+- Guided enrolment obeys the gate: `away` closes an open guide and its camera and microphone, and the guide will not start while she is off screen (Settings shows "Nodie is off screen. Open her from the launcher first, then try again.").
 - The Sofa voice service (`ask`, `transcribe`; see [docs/SOFA-VOICE.adoc](docs/SOFA-VOICE.adoc)) is not gated: Sofa supplies the audio from its own push-to-talk mic and Nod.ie's devices stay closed. While away she is never `in-conversation`.
 - Sofa can also send presence over Nod.ie's voice socket without spawning a launch: `{"v":1,"type":"presence","value":"away"|"here"}` on `$XDG_RUNTIME_DIR/nodie/voice.sock` applies it the same way (no window shown, repeats are no-ops), and `ping` reports it. See [docs/SOFA-VOICE.adoc](docs/SOFA-VOICE.adoc).
 - `--background` starts her away (no window); `--background --presence=here` starts her windowless but here. Showing her (a plain launch, the tray, Ctrl+Shift+A) sets here. `--presence` without `--background` still never starts her.
 
-Sofa Launcher will send these when Nod.ie leaves or returns to the screen (foreground, or either window of a screen-in-screen pair); that side ships once this is installed on the TV.
+Sofa Launcher sends `away` and `here` when Nod.ie leaves or returns to the screen (foreground, or either window of a screen-in-screen pair), over the voice socket, and re-asserts the value every 30 seconds.
 
-Local voice mode uses the configured `LOCAL_TTS_URL` service. Unmute mode connects directly to moshi at `KYUTAI_TTS_URL` (default `ws://127.0.0.1:8089`), using the selected `VOICE_MODEL`. The TTS port must be reachable from the Nod.ie host. A loopback binding on the speech server is accessible only from that server; remote clients such as warmachine/batman need a reachable `KYUTAI_TTS_URL` (for example via an SSH tunnel or private network). Otherwise `--say` falls back to the visible **Announcement unavailable** notice even when conversation works. The Unmute conversation backend on port 8767 does not provide this standalone TTS endpoint. Follow-up: add a bounded TTS proxy to unmute-backend so clients can reuse that connection; this needs a backend route and deployment change, rather than a client URL substitution. No service is started automatically. See [installation](docs/INSTALLATION.adoc).
+Local voice mode uses the configured `LOCAL_TTS_URL` service. Unmute mode connects directly to moshi at `KYUTAI_TTS_URL` (default `ws://127.0.0.1:8089`), using the selected `VOICE_MODEL`. The TTS port must be reachable from the Nod.ie host. A loopback binding on the speech server is accessible only from that server; other computers need a reachable `KYUTAI_TTS_URL` (for example via an SSH tunnel or private network). Otherwise `--say` falls back to the visible **Announcement unavailable** notice even when conversation works. The Unmute conversation backend on port 8767 does not provide this standalone TTS endpoint, and there is no TTS proxy in unmute-backend yet. No service is started automatically. See [installation](docs/INSTALLATION.adoc).
 
 ## Updates and security
 
@@ -80,6 +103,6 @@ Health/activity monitoring samples container state and host resource pressure ev
 
 Canonical documentation is in [`docs/*.adoc`](docs/TECHNICAL_SOLUTION_DOCUMENT.adoc). Install the gems in `docs/Gemfile`, then run `npm run docs` to build the branded technical solution PDF. Generated PDFs are not committed.
 
-See [contributing](CONTRIBUTE.md), [testing](docs/TESTING.adoc), [memory](docs/MEMORY.adoc), and [troubleshooting](docs/TROUBLESHOOTING.adoc). Older Markdown design notes describe historical implementations.
+See [contributing](CONTRIBUTE.md), [installation](docs/INSTALLATION.adoc), [testing](docs/TESTING.adoc), [memory](docs/MEMORY.adoc), [Sofa voice service](docs/SOFA-VOICE.adoc) and [troubleshooting](docs/TROUBLESHOOTING.adoc). Older Markdown design notes describe historical implementations.
 
 Public repository: https://github.com/KnowAll-AI/Nod.ie. Licensed under [MIT](LICENSE).
