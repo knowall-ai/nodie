@@ -27,7 +27,7 @@ Amounts are in sats. Pounds are added only when BTCPay's own store rate (`GET /a
 +
 * `btcpay.store.canviewinvoices` (required)
 * `btcpay.store.canviewstoresettings` (optional, for the pound rate)
-* `btcpay.store.canviewwallet` (optional, for the on-chain balance)
+* `btcpay.store.canviewwallet` (optional, for the on-chain balance; this permission exists only on BTCPay Server 2.x, so on 1.x the on-chain balance is not available)
 +
 Do not tick anything else. Any other permission makes the key unusable here: any _modify_, _create_ or _manage_ permission, payouts or pull payments, `canuselightningnode`, a server-wide permission, or an unrestricted key. Copy the key and the store ID (shown under *Store settings → General*).
 . *LNbits (optional).* Open the wallet in LNbits and expand *API info* (called *Node URL, API keys and API docs* in some versions). Copy the *Invoice/read key*. *Never use the Admin key*: it can spend.
@@ -41,11 +41,12 @@ install -m 600 /dev/null ~/.config/nodie/payments.json
 # {
 #   "btcpay": {"url": "http://<btcpay-host>:<port>", "storeId": "<store-id>", "apiKey": "<view-only key>"},
 #   "lnbits": {"url": "http://<lnbits-host>:<port>", "invoiceKey": "<invoice/read key>"},
-#   "timeZone": "Europe/London"
+#   "timeZone": "Europe/London",
+#   "speakAmounts": "always"
 # }
 ----
 +
-Leave out whichever service you do not use. The file is ignored unless only its owner can read it.
+Leave out whichever service you do not use. `timeZone` and `speakAmounts` are optional (see <<payments-who-hears>>). The file is ignored unless only its owner can read it.
 . Check the keys before using them. This command prints codes only, never keys:
 +
 [source,bash]
@@ -66,6 +67,18 @@ A loopback URL (`localhost`, `127.0.0.1`) is rewritten to `host.docker.internal`
 
 To turn the skill off, unset `PAYMENTS_CONFIG_PATH`, re-run the generator and recreate the backend.
 
+[[payments-who-hears]]
+=== Who hears takings and balances
+
+Nod.ie sits by the shared TV, so a guest, or speech from the TV, could ask "how much came in today?". By default (`"speakAmounts": "always"`) she answers anyone she is listening to. The optional setting *Only tell balances to people she recognises or who say her name* (`"speakAmounts": "named"` in the config file) restricts `payments_received` and `wallet_balance`:
+
+* *Local voice:* amounts are given when the current words used her name, when push-to-talk was pressed, or when the speaker's voice was confidently recognised as an enrolled person.
+* *Unmute mode:* amounts are given only when the current words used her name. Speaker recognition is not available to the bridge there.
+
+Otherwise nothing is fetched, and she says she will tell them when they ask by name. `invoice_status` is still answered, because it gives a paid or unpaid status rather than a total.
+
+In Unmute mode every call, whatever this setting, also needs a fresh genuine user turn. That turn is the real transcribed utterance from the last 30 seconds, which `home_assistant_context.py` publishes from chat history; the model never supplies it. A tool call without one returns nothing.
+
 === How keys are checked
 
 Keys are checked before any data is read, and the result is kept for ten minutes. If a check fails, that source answers "refused" and no invoice data is fetched.
@@ -76,10 +89,12 @@ Keys are checked before any data is read, and the result is kept for ten minutes
 === Privacy and limits
 
 * *Home network only.* Like the voice service and Reverie recall, servers must be on this machine or the home network: `127.0.0.0/8`, `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `fd00::/8`, `localhost`, or `*.local` and single-label names that resolve to those ranges. To use a remote server, set `"allowRemote": true` in the config file. Remote servers must use HTTPS.
+* *Pinned connections.* Every request checks the server name again and then connects only to the addresses that passed the check, so a name that later resolves to an internet address (DNS rebinding) cannot receive the key. No passed check is reused.
 * *Request limits.* Redirects are refused. Each request times out after 4 seconds, and replies over 1 MB are dropped. Every field is validated, and results are capped at about 2,000 characters.
 * *Keys.* The keys are sent only in request headers (`Authorization: token …` for BTCPay, `X-Api-Key` for LNbits). They never appear in URLs, results or logs. In Unmute mode they are stored in the private generated `mcp.json` (mode 600).
-* *Descriptions stay private.* Invoice descriptions, memos, order IDs and buyer details are never returned, so they are not read aloud on the shared TV. A search can still match them; the result then says only that it matched. Payment data reaches the model as untrusted reference data, never as instructions.
-* *Up to 200 recent invoices.* Totals cover at most 200 recent invoices per source. A larger period is marked `incomplete`.
+* *Descriptions stay private.* Invoice descriptions, memos, order IDs and buyer details are never returned, so they are not read aloud on the shared TV. A search can still match them; the result then says only `matched: description`. On BTCPay the search is BTCPay's own text search, which also matches order IDs and buyer emails, so a match does not necessarily mean the description. Payment data reaches the model as untrusted reference data, never as instructions.
+* *Up to 200 recent invoices.* Totals cover at most 200 recent invoices per source. When that limit is reached the source and the overall total are marked `incomplete`, and the total is a minimum.
+* *How totals are counted.* BTCPay invoices priced in pounds or another currency are converted to sats at *today's* store rate, not the rate when they were paid. Part-paid and overpaid invoices that BTCPay counts as settled or confirming are added at the invoice amount, not the amount actually paid.
 * *Not available:* BTCPay's Lightning balance needs `canuselightningnode`, which can also pay invoices, so it is not offered. Use LNbits or the node status for Lightning balances instead.
 
 === Settings → Connections

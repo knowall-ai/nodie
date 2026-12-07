@@ -17,6 +17,9 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const dns = require('node:dns/promises');
+const net = require('node:net');
+const http = require('node:http');
+const https = require('node:https');
 // The home-network check shared with the voice service; loaded on first request so prepare scripts
 // that only read the config work from a copy of unmute-service alone (compose.payments.yml mounts it).
 const hostCheck = () => require('../lib/ai-endpoints.js');
@@ -54,7 +57,9 @@ function validTimeZone(value) {
 /** Validate a credentials object; throws a generic error that never echoes a key. */
 function validConfig(raw) {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new PaymentsError('invalid-config');
-    const out = { timeZone: validTimeZone(raw.timeZone), allowRemote: raw.allowRemote === true };
+    // speakAmounts "named": takings and balances only for someone who said her name or was recognised.
+    if (raw.speakAmounts != null && !['always', 'named'].includes(raw.speakAmounts)) throw new PaymentsError('invalid-config');
+    const out = { timeZone: validTimeZone(raw.timeZone), allowRemote: raw.allowRemote === true, speakAmounts: raw.speakAmounts || 'always' };
     if (raw.btcpay != null) {
         const b = raw.btcpay;
         if (typeof b !== 'object' || typeof b.apiKey !== 'string' || !BTCPAY_KEY.test(b.apiKey) || typeof b.storeId !== 'string' || !STORE_ID.test(b.storeId)) throw new PaymentsError('invalid-config');
@@ -94,17 +99,57 @@ function configFromEnv(env = process.env) {
  * Local network only (the same check as the voice service and Reverie recall), unless the owner set
  * allowRemote, and then only over HTTPS. host.docker.internal is the bridge's own rewrite of a
  * loopback URL and is allowed only when it resolves to a private address.
+ *
+ * Returns { refusal } or { refusal: null, lookup }: lookup pins the connection to the addresses that
+ * were just checked (as lib/doorbell.js checkedEndpoint does), so a name that resolves privately for
+ * the check and publicly a moment later (DNS rebinding) cannot send a key off the home network.
+ * lookup is null for IP literals and localhost, where there is nothing to rebind.
  */
-async function hostRefusal(value, { allowRemote = false, lookup = host => dns.lookup(host, { all: true }) } = {}) {
+async function checkedHost(value, { allowRemote = false, lookup = host => dns.lookup(host, { all: true }) } = {}) {
     let url;
-    try { url = new URL(value); } catch { return 'bad-url'; }
+    try { url = new URL(value); } catch { return { refusal: 'bad-url' }; }
+    let addresses = null;
+    const capture = async host => (addresses = await lookup(host));
+    let refusal;
     if (url.hostname === 'host.docker.internal') {
-        try { const list = await lookup(url.hostname); return Array.isArray(list) && list.length && list.every(e => hostCheck().privateIp(e.address)) ? null : 'remote-host'; }
-        catch { return 'dns-failed'; }
+        try { const list = await capture(url.hostname); refusal = Array.isArray(list) && list.length && list.every(e => hostCheck().privateIp(e.address)) ? null : 'remote-host'; }
+        catch { refusal = 'dns-failed'; }
+    } else {
+        refusal = await hostCheck().endpointRefusal(value, { lookup: capture });
+        // A remote opt-in skips the address check, but the connection is still pinned to one lookup.
+        if (refusal === 'remote-host' && allowRemote) {
+            if (url.protocol !== 'https:') return { refusal: 'remote-needs-https' };
+            const host = url.hostname.replace(/^\[|\]$/g, '');
+            if (!net.isIP(host)) { try { await capture(host); } catch { return { refusal: 'dns-failed' }; } }
+            refusal = null;
+        }
     }
-    const refusal = await hostCheck().endpointRefusal(value, { lookup });
-    if (refusal === 'remote-host' && allowRemote) return url.protocol === 'https:' ? null : 'remote-needs-https';
-    return refusal;
+    if (refusal) return { refusal };
+    if (!Array.isArray(addresses) || !addresses.length) return { refusal: null, lookup: null };
+    const list = addresses.map(a => ({ address: a.address, family: a.family || (net.isIPv6(a.address) ? 6 : 4) }));
+    return { refusal: null, lookup: (_host, options, callback) => { const cb = typeof options === 'function' ? options : callback; (options && options.all) ? cb(null, list) : cb(null, list[0].address, list[0].family); } };
+}
+const hostRefusal = async (value, options) => (await checkedHost(value, options)).refusal;
+
+/**
+ * The real transport: one node:http(s) GET, connected through the pinned lookup. It never follows
+ * redirects (a 3xx is returned as a status and treated as an error) and stops reading past maxBytes.
+ */
+function nodeTransport(url, { headers, signal, lookup, maxBytes }) {
+    return new Promise((resolve, reject) => {
+        const target = new URL(url);
+        const request = (target.protocol === 'https:' ? https : http).request(target, { method: 'GET', headers, signal, ...(lookup ? { lookup } : {}) }, response => {
+            const declared = Number(response.headers['content-length']);
+            if (declared > maxBytes) { response.destroy(); return reject(new PaymentsError('oversized')); }
+            const chunks = [];
+            let size = 0;
+            response.on('data', chunk => { size += chunk.length; if (size > maxBytes) { response.destroy(); reject(new PaymentsError('oversized')); } else chunks.push(chunk); });
+            response.on('end', () => resolve({ status: response.statusCode, body: Buffer.concat(chunks).toString('utf8') }));
+            response.on('error', reject);
+        });
+        request.on('error', reject);
+        request.end();
+    });
 }
 
 // ---- value validation -------------------------------------------------------------------------
@@ -167,7 +212,9 @@ function spokenTime(seconds, timeZone, now = Date.now()) {
     const sameDay = new Intl.DateTimeFormat('en-GB', { timeZone, dateStyle: 'short' });
     const time = new Intl.DateTimeFormat('en-GB', { timeZone, hour: '2-digit', minute: '2-digit' }).format(ms);
     if (sameDay.format(ms) === sameDay.format(now)) return `today ${time}`;
-    if (sameDay.format(ms) === sameDay.format(now - 86400000)) return `yesterday ${time}`;
+    // Calendar yesterday in the zone, not now minus 24 hours (a clock-change day is 23 or 25 hours long).
+    const p = zoneParts(now, timeZone), y = new Date(Date.UTC(p.y, p.m - 1, p.d - 1)), q = zoneParts(ms, timeZone);
+    if (q.y === y.getUTCFullYear() && q.m === y.getUTCMonth() + 1 && q.d === y.getUTCDate()) return `yesterday ${time}`;
     return new Intl.DateTimeFormat('en-GB', { timeZone, weekday: 'short', day: 'numeric', month: 'short' }).format(ms) + ' ' + time;
 }
 
@@ -179,6 +226,7 @@ const TOOLS = [
     { name: 'wallet_balance', description: 'Current balance of our LNbits wallet and BTCPay on-chain store wallet, in sats and pounds when a rate is available. Read-only.', inputSchema: { type: 'object', properties: { source: SOURCE }, additionalProperties: false } }
 ];
 const TOOL_NAMES = new Set(TOOLS.map(t => t.name));
+const AMOUNT_TOOLS = new Set(['payments_received', 'wallet_balance']);
 
 /** Tolerate small-model habits before strict validation: drop null/blank fields, accept "5000" for an amount. */
 function normaliseArgs(args) {
@@ -231,44 +279,26 @@ const REASONS = {
 };
 const NO_GUESS = 'Do not guess amounts, balances or whether anything was paid.';
 
-function createPayments({ config, fetchImpl = fetch, timeoutMs = 4000, lookup, now = () => Date.now() } = {}) {
+function createPayments({ config, transport = nodeTransport, timeoutMs = 4000, lookup, now = () => Date.now() } = {}) {
     const settings = typeof config === 'function' ? config : () => config;
-    const probes = new Map(), rates = new Map(), hosts = new Map();
+    const probes = new Map(), rates = new Map();
 
-    async function checkHost(cfg, url) {
-        const origin = new URL(url).origin + '|' + cfg.allowRemote;
-        const hit = hosts.get(origin);
-        if (hit && now() - hit.at < PROBE_TTL_MS) { if (hit.refusal) throw new PaymentsError(hit.refusal); return; }
-        const refusal = await hostRefusal(url, { allowRemote: cfg.allowRemote, ...(lookup ? { lookup } : {}) });
-        hosts.set(origin, { at: now(), refusal });
-        if (refusal) throw new PaymentsError(refusal);
-    }
-    /** The only network call: GET, no redirects, timeout, size cap, JSON. */
+    /**
+     * The only network call: GET, no redirects, timeout, size cap, JSON. The host is checked on every
+     * request and the connection pinned to the addresses that passed; no verdict is cached.
+     */
     async function get(cfg, url, headers, signal) {
-        await checkHost(cfg, url);
+        const checked = await checkedHost(url, { allowRemote: cfg.allowRemote, ...(lookup ? { lookup } : {}) });
+        if (checked.refusal) throw new PaymentsError(checked.refusal);
         const timeout = AbortSignal.timeout(timeoutMs);
         let response;
-        try { response = await fetchImpl(url, { method: 'GET', headers: { Accept: 'application/json', ...headers }, redirect: 'error', signal: signal ? AbortSignal.any([signal, timeout]) : timeout }); }
-        catch { if (signal?.aborted) throw signal.reason; throw new PaymentsError('unreachable'); }
+        try { response = await transport(url, { headers: { Accept: 'application/json', ...headers }, signal: signal ? AbortSignal.any([signal, timeout]) : timeout, lookup: checked.lookup, maxBytes: MAX_BODY }); }
+        catch (error) { if (signal?.aborted) throw signal.reason; throw new PaymentsError(error?.code === 'oversized' ? 'oversized' : 'unreachable'); }
         if (response.status === 401 || response.status === 403) throw new PaymentsError('auth');
         if (response.status === 404) throw new PaymentsError('not-found');
-        if (!response.ok) throw new PaymentsError('http');
-        const length = Number(response.headers?.get?.('content-length'));
-        if (length > MAX_BODY) throw new PaymentsError('oversized');
-        let body = '';
-        if (response.body?.getReader) {
-            const reader = response.body.getReader(), decoder = new TextDecoder();
-            let size = 0;
-            for (;;) {
-                const { done, value } = await reader.read();
-                if (done) break;
-                size += value.byteLength;
-                if (size > MAX_BODY) { reader.cancel().catch(() => {}); throw new PaymentsError('oversized'); }
-                body += decoder.decode(value, { stream: true });
-            }
-            body += decoder.decode();
-        } else { body = await response.text(); if (body.length > MAX_BODY) throw new PaymentsError('oversized'); }
-        try { return JSON.parse(body); } catch { throw new PaymentsError('invalid-response'); }
+        if (!(response.status >= 200 && response.status < 300)) throw new PaymentsError('http');
+        if (typeof response.body !== 'string' || response.body.length > MAX_BODY) throw new PaymentsError('oversized');
+        try { return JSON.parse(response.body); } catch { throw new PaymentsError('invalid-response'); }
     }
 
     // ---- BTCPay ----
@@ -461,7 +491,8 @@ function createPayments({ config, fetchImpl = fetch, timeoutMs = 4000, lookup, n
                 out[name] = { state: 'ok', count: r.paid.length, sats, ...(fx.GBP ? { gbp: money(sats / 1e8 * fx.GBP) } : {}), ...(Object.keys(fiat).length ? { invoicedIn: fiat } : {}), ...(r.full ? { incomplete: true } : {}) };
             }
             if (Object.values(found).every(r => r.state !== 'ok')) out.status = 'unavailable';
-            out.total = { count, sats: totalSats, ...(fx.GBP ? { gbp: money(totalSats / 1e8 * fx.GBP) } : {}) };
+            const incomplete = Object.values(out).some(v => v && typeof v === 'object' && v.incomplete);
+            out.total = { count, sats: totalSats, ...(fx.GBP ? { gbp: money(totalSats / 1e8 * fx.GBP) } : {}), ...(incomplete ? { incomplete: true, note: 'At least this much: only the latest 200 payments per source were counted.' } : {}) };
             if (unpriced) out.note = `${unpriced} fiat invoice(s) could not be converted to sats; see invoicedIn.`;
             if (out.btcpay?.count != null) out.btcpayNote = 'BTCPay counts invoices created in the period that are now paid.';
             return out;
@@ -495,11 +526,17 @@ function createPayments({ config, fetchImpl = fetch, timeoutMs = 4000, lookup, n
     };
 
     /** Run one tool. Always resolves to a bounded, untrusted-framed object; never throws (except on abort) or leaks a key. */
-    async function call(name, args, { signal } = {}) {
+    /**
+     * addressed comes from the caller (the turn said her name, push-to-talk, or a recognised speaker),
+     * never from the model. With speakAmounts "named", takings and balances need it; nothing is fetched otherwise.
+     */
+    async function call(name, args, { signal, addressed = false } = {}) {
         args = normaliseArgs(args);
         if (!TOOL_NAMES.has(name) || !validArgs(name, args)) return bounded({ status: 'invalid', reason: 'Unsupported payments request.', note: NO_GUESS });
         try {
-            const result = await handlers[name](settings(), args, signal);
+            const cfg = settings();
+            if (cfg.speakAmounts === 'named' && AMOUNT_TOOLS.has(name) && addressed !== true) return bounded({ status: 'withheld', reason: 'Takings and balances are only given when someone asks by name or is recognised.', note: 'Say you will tell them when they ask you by name. Do not guess amounts.' });
+            const result = await handlers[name](cfg, args, signal);
             return bounded(result.status === 'ok' ? result : { ...result, note: NO_GUESS });
         } catch (error) {
             if (signal?.aborted) throw error;
@@ -542,9 +579,10 @@ const CONNECTION = Object.freeze({
         { key: 'btcpay.apiKey', label: 'BTCPay API key (view permissions only)', type: 'secret', optional: true },
         { key: 'lnbits.url', label: 'LNbits address', type: 'url', optional: true },
         { key: 'lnbits.invoiceKey', label: 'LNbits invoice/read key (never the admin key)', type: 'secret', optional: true },
-        { key: 'timeZone', label: 'Time zone for "today"', type: 'text', optional: true }
+        { key: 'timeZone', label: 'Time zone for "today"', type: 'text', optional: true },
+        { key: 'speakAmounts', label: 'Only tell balances to people she recognises or who say her name', type: 'choice', choices: ['always', 'named'], default: 'always', optional: true }
     ]),
     probe: (config, options = {}) => createPayments({ config: () => validConfig(config), ...options }).probe(options)
 });
 
-module.exports = { DEFAULT_CONFIG_PATH, TOOLS, TRUST, MAX_OUTPUT, MAX_BODY, ALLOWED_BTCPAY, CONNECTION, PaymentsError, createPayments, loadConfig, configFromEnv, validConfig, validArgs, normaliseArgs, hostRefusal, btcToSats, periodRange, bounded };
+module.exports = { nodeTransport, checkedHost, DEFAULT_CONFIG_PATH, TOOLS, TRUST, MAX_OUTPUT, MAX_BODY, ALLOWED_BTCPAY, CONNECTION, PaymentsError, createPayments, loadConfig, configFromEnv, validConfig, validArgs, normaliseArgs, hostRefusal, btcToSats, periodRange, bounded };

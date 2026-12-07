@@ -52,7 +52,16 @@ function service({ permissions = [`btcpay.store.canviewinvoices:${STORE}`, `btcp
     };
     return { impl, calls };
 }
-const client = (svc, extra = {}) => createPayments({ config: cfg, fetchImpl: svc.impl, now: () => NOW, ...extra });
+// Unit tests drive the core through this fetch-like adapter; the real node:http(s) transport is tested at the end.
+const transportOf = impl => async (url, { headers, signal, lookup, maxBytes }) => {
+    const response = await impl(url, { method: 'GET', headers, signal, lookup });
+    if (Number(response.headers.get('content-length')) > maxBytes) throw Object.assign(new Error('oversized'), { code: 'oversized' });
+    const body = await response.text();
+    if (Buffer.byteLength(body) > maxBytes) throw Object.assign(new Error('oversized'), { code: 'oversized' });
+    return { status: response.status, body };
+};
+const turnEnv = (utterance, at = Date.now()) => ({ NODIE_HA_TURN: JSON.stringify({ utterance, at: at / 1000 }) });
+const client = (svc, extra = {}) => createPayments({ config: cfg, transport: transportOf(svc.impl), now: () => NOW, ...extra });
 function privateConfig(t, content, mode = 0o600) {
     const dir = privateTempDir(path.join(os.tmpdir(), 'nodie-payments-'));
     t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -103,7 +112,7 @@ test('happy path: invoices, takings and balance in sats and pounds, using only G
     assert.deepEqual(balance.lnbits, { state: 'ok', kind: 'Lightning wallet', sats: 2_500_000, gbp: 1250 });
     assert.deepEqual(balance.btcpay, { state: 'ok', kind: 'on-chain store wallet', sats: 1_000_000, gbp: 500, unconfirmedSats: 10_000 });
     for (const { url, options } of svc.calls) {
-        assert.equal(options.method, 'GET'); assert.equal(options.redirect, 'error'); assert.ok(options.signal);
+        assert.equal(options.method, 'GET'); assert.ok(options.signal);
         noKeys(url.toString(), 'no key in any URL');
         const auth = url.origin === BTCPAY ? options.headers.Authorization : options.headers['X-Api-Key'];
         assert.equal(auth, url.origin === BTCPAY ? `token ${BKEY}` : LKEY);
@@ -119,7 +128,7 @@ test('without a BTCPay rate the answers are sats only', async () => {
     assert.ok(!svc.calls.some(c => c.url.pathname.endsWith('/rates')), 'no rate request without canviewstoresettings');
     const balance = await client(svc).call('wallet_balance', { source: 'btcpay' });
     assert.equal(balance.btcpay.state, 'unavailable'); assert.match(balance.btcpay.reason, /not allowed/);
-    const ln = await createPayments({ config: validConfig({ lnbits: { url: LNBITS, invoiceKey: LKEY } }), fetchImpl: svc.impl, now: () => NOW }).call('wallet_balance', {});
+    const ln = await createPayments({ config: validConfig({ lnbits: { url: LNBITS, invoiceKey: LKEY } }), transport: transportOf(svc.impl), now: () => NOW }).call('wallet_balance', {});
     assert.deepEqual(ln.lnbits, { state: 'ok', kind: 'Lightning wallet', sats: 2_500_000 });
 });
 
@@ -155,7 +164,7 @@ test('auth failures, timeouts and oversized or hostile replies give honest codes
     assert.deepEqual(a.lnbits, { state: 'unavailable', reason: 'The key was rejected.' });
     const hang = { impl: (url, options) => new Promise((_, reject) => options.signal.addEventListener('abort', () => reject(new Error('aborted')))) };
     const started = Date.now();
-    const slow = await createPayments({ config: cfg, fetchImpl: hang.impl, timeoutMs: 50 }).call('wallet_balance', {});
+    const slow = await createPayments({ config: cfg, transport: transportOf(hang.impl), timeoutMs: 50 }).call('wallet_balance', {});
     assert.ok(Date.now() - started < 2000);
     assert.equal(slow.lnbits.state, 'unavailable'); assert.equal(slow.btcpay.state, 'unavailable');
     const big = service({ override: { '/api/v1/payments': () => new Response('[' + '"x",'.repeat(400_000) + '"x"]') } });
@@ -196,16 +205,16 @@ test('servers off the home network are refused unless allowRemote is set, and th
     const svc = service();
     const lookup = async host => host === 'btcpay.example.com' ? [{ address: '203.0.113.9' }] : [{ address: '192.168.50.10' }];
     const remote = validConfig({ btcpay: { url: 'http://btcpay.example.com', apiKey: BKEY, storeId: STORE }, lnbits: { url: 'http://203.0.113.7:5000', invoiceKey: LKEY } });
-    const r = await createPayments({ config: remote, fetchImpl: svc.impl, lookup }).call('wallet_balance', {});
+    const r = await createPayments({ config: remote, transport: transportOf(svc.impl), lookup }).call('wallet_balance', {});
     assert.equal(r.btcpay.state, 'refused'); assert.equal(r.lnbits.state, 'refused'); assert.match(r.lnbits.reason, /home network/);
     assert.equal(svc.calls.length, 0, 'nothing is sent to a remote host');
-    const http = await createPayments({ config: validConfig({ allowRemote: true, lnbits: { url: 'http://203.0.113.7:5000', invoiceKey: LKEY } }), fetchImpl: svc.impl, lookup }).call('wallet_balance', {});
+    const http = await createPayments({ config: validConfig({ allowRemote: true, lnbits: { url: 'http://203.0.113.7:5000', invoiceKey: LKEY } }), transport: transportOf(svc.impl), lookup }).call('wallet_balance', {});
     assert.match(http.lnbits.reason, /HTTPS/);
-    const https = await createPayments({ config: validConfig({ allowRemote: true, lnbits: { url: 'https://203.0.113.7', invoiceKey: LKEY } }), fetchImpl: svc.impl, lookup }).call('wallet_balance', {});
+    const https = await createPayments({ config: validConfig({ allowRemote: true, lnbits: { url: 'https://203.0.113.7', invoiceKey: LKEY } }), transport: transportOf(svc.impl), lookup }).call('wallet_balance', {});
     assert.equal(https.lnbits.state, 'ok');
-    const docker = await createPayments({ config: validConfig({ lnbits: { url: 'http://host.docker.internal:5000', invoiceKey: LKEY } }), fetchImpl: svc.impl, lookup: async () => [{ address: '172.17.0.1' }] }).call('wallet_balance', {});
+    const docker = await createPayments({ config: validConfig({ lnbits: { url: 'http://host.docker.internal:5000', invoiceKey: LKEY } }), transport: transportOf(svc.impl), lookup: async () => [{ address: '172.17.0.1' }] }).call('wallet_balance', {});
     assert.equal(docker.lnbits.state, 'ok');
-    const named = await createPayments({ config: validConfig({ lnbits: { url: 'http://lnbits:5000', invoiceKey: LKEY } }), fetchImpl: svc.impl, lookup: async () => [{ address: '8.8.8.8' }] }).call('wallet_balance', {});
+    const named = await createPayments({ config: validConfig({ lnbits: { url: 'http://lnbits:5000', invoiceKey: LKEY } }), transport: transportOf(svc.impl), lookup: async () => [{ address: '8.8.8.8' }] }).call('wallet_balance', {});
     assert.equal(named.lnbits.state, 'refused', 'a single-label name resolving to a public address is refused');
 });
 
@@ -222,7 +231,7 @@ test('periods follow the household time zone, including across the clock change'
 test('the MCP bridge lists the read-only tools and returns bounded JSON', async () => {
     const { Client } = require('@modelcontextprotocol/sdk/client/index.js');
     const { InMemoryTransport } = require('@modelcontextprotocol/sdk/inMemory.js');
-    const server = createPaymentsServer(client(service()));
+    const server = createPaymentsServer(client(service()), { env: turnEnv('Nodie, how much came in today?') });
     const mcp = new Client({ name: 'test', version: '1' });
     const [a, b] = InMemoryTransport.createLinkedPair();
     await server.connect(b); await mcp.connect(a);
@@ -270,7 +279,7 @@ test('local voice fetches payments up front on a payment question instead of the
     const config = (key, fallback) => values[key] || fallback;
     const wav = Buffer.alloc(44); wav.write('RIFF');
     let heard = 'How many sats came in today?', node = 0, offered, toolMessage;
-    const voice = new LocalVoice({ config, nodeSnapshot: async () => { node++; return {}; }, dockerStatus: async () => ({}), nowPlaying: async () => ({ state: 'idle' }), serverHealth: async () => ({}), fetchImpl: async (url, options) => {
+    const voice = new LocalVoice({ config, payments: createPaymentsSkill({ config, transport: transportOf(svc.impl) }), nodeSnapshot: async () => { node++; return {}; }, dockerStatus: async () => ({}), nowPlaying: async () => ({ state: 'idle' }), serverHealth: async () => ({}), fetchImpl: async (url, options) => {
         if (url.includes('transcriptions')) return Response.json({ text: heard });
         if (url.startsWith(LNBITS)) return svc.impl(url, options);
         if (url.includes('/api/chat')) {
@@ -291,4 +300,99 @@ test('local voice fetches payments up front on a payment question instead of the
     await voice.converse(new Uint8Array(200));
     assert.equal(node, 1, 'node questions still get the node snapshot');
     assert.ok(!offered.includes('invoice_status'), 'payment tools are not offered on other turns');
+});
+
+test('the real transport pins each request to the checked address, re-checks every time, refuses redirects and caps the body', async t => {
+    const http = require('node:http');
+    const seen = [];
+    const server = http.createServer((req, res) => {
+        seen.push({ method: req.method, url: req.url, key: req.headers['x-api-key'] });
+        if (req.url === '/api/v1/wallet') return res.end(JSON.stringify({ name: 'Shop', balance: 2_000_000 }));
+        if (req.url.startsWith('/api/v1/payments')) { res.writeHead(302, { Location: 'http://203.0.113.9/api/v1/payments' }); return res.end(); }
+        res.end();
+    });
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    t.after(() => server.close());
+    const port = server.address().port;
+    // "lnbits" resolves privately for the first check, then publicly (DNS rebinding).
+    let lookups = 0;
+    const lookup = async () => (++lookups === 1 ? [{ address: '127.0.0.1', family: 4 }] : [{ address: '8.8.8.8', family: 4 }]);
+    const payments = createPayments({ config: validConfig({ lnbits: { url: `http://lnbits:${port}`, invoiceKey: LKEY } }), lookup });
+    const first = await payments.call('wallet_balance', {});
+    assert.deepEqual(first.lnbits, { state: 'ok', kind: 'Lightning wallet', sats: 2000 }, 'connected through the pinned 127.0.0.1, not a fresh DNS lookup of "lnbits"');
+    assert.equal(lookups, 1, 'the connection itself did not resolve the name again');
+    assert.deepEqual(seen, [{ method: 'GET', url: '/api/v1/wallet', key: LKEY }]);
+    const second = await payments.call('wallet_balance', {});
+    assert.equal(second.lnbits.state, 'refused', 'a passed check is not reused: the public answer is refused');
+    assert.equal(seen.length, 1, 'nothing was sent after the name turned public');
+
+    let local = 0;
+    const steady = createPayments({ config: validConfig({ lnbits: { url: `http://lnbits:${port}`, invoiceKey: LKEY } }), lookup: async () => { local++; return [{ address: '127.0.0.1', family: 4 }]; } });
+    const redirected = await steady.call('invoice_status', { source: 'lnbits' });
+    assert.equal(redirected.lnbits.state, 'unavailable', 'a redirect is not followed');
+    assert.ok(!seen.some(r => r.url !== '/api/v1/wallet' && !r.url.startsWith('/api/v1/payments')));
+    assert.equal(local, 2, 'one check per request (wallet key check, then the payment list)');
+
+    const big = http.createServer((req, res) => { res.write('['); for (let i = 0; i < 300; i++) res.write('"' + 'x'.repeat(4096) + '",'); res.end('"x"]'); });
+    await new Promise(resolve => big.listen(0, '127.0.0.1', resolve));
+    t.after(() => big.close());
+    const capped = await createPayments({ config: validConfig({ lnbits: { url: `http://127.0.0.1:${big.address().port}`, invoiceKey: LKEY } }) }).call('wallet_balance', {});
+    assert.deepEqual(capped.lnbits, { state: 'unavailable', reason: 'The payment server sent too much data.' });
+});
+
+test('the Unmute bridge answers only for a fresh genuine user turn', async () => {
+    const { Client } = require('@modelcontextprotocol/sdk/client/index.js');
+    const { InMemoryTransport } = require('@modelcontextprotocol/sdk/inMemory.js');
+    for (const [env, ok] of [[{}, false], [turnEnv('How much came in today?', Date.now() - 120_000), false], [{ NODIE_HA_TURN: 'not json' }, false], [turnEnv('How much came in today?'), true]]) {
+        const svc = service();
+        const server = createPaymentsServer(client(svc), { env });
+        const mcp = new Client({ name: 'test', version: '1' });
+        const [a, b] = InMemoryTransport.createLinkedPair();
+        await server.connect(b); await mcp.connect(a);
+        try {
+            const result = JSON.parse((await mcp.callTool({ name: 'payments_received', arguments: { period: 'today' } })).content[0].text);
+            assert.equal(result.status, ok ? 'ok' : 'unavailable', JSON.stringify(env));
+            if (!ok) assert.equal(svc.calls.length, 0, 'nothing is fetched without a real turn');
+        } finally { await mcp.close(); await server.close(); }
+    }
+});
+
+test('speakAmounts "named" gives takings and balances only to someone who said her name or was recognised', async () => {
+    const named = validConfig({ ...{ btcpay: { url: BTCPAY, apiKey: BKEY, storeId: STORE }, lnbits: { url: LNBITS, invoiceKey: LKEY } }, speakAmounts: 'named' });
+    assert.equal(cfg.speakAmounts, 'always', 'off by default');
+    assert.throws(() => validConfig({ lnbits: { url: LNBITS, invoiceKey: LKEY }, speakAmounts: 'sometimes' }), e => e.code === 'invalid-config');
+    const svc = service();
+    const payments = createPayments({ config: named, transport: transportOf(svc.impl), now: () => NOW });
+    for (const name of ['payments_received', 'wallet_balance']) {
+        const withheld = await payments.call(name, name === 'payments_received' ? { period: 'today' } : {});
+        assert.equal(withheld.status, 'withheld', name); assert.match(withheld.note, /by name/);
+    }
+    assert.equal(svc.calls.length, 0, 'nothing fetched when withheld');
+    assert.equal((await payments.call('wallet_balance', {}, { addressed: true })).status, 'ok');
+    assert.equal((await payments.call('invoice_status', {})).status, 'ok', 'invoice status is still answered');
+    // The bridge decides "addressed" from the real turn's words, never from the model.
+    const { Client } = require('@modelcontextprotocol/sdk/client/index.js');
+    const { InMemoryTransport } = require('@modelcontextprotocol/sdk/inMemory.js');
+    for (const [utterance, status] of [["What's the wallet balance?", 'withheld'], ["Nodie, what's the wallet balance?", 'ok']]) {
+        const server = createPaymentsServer(payments, { env: turnEnv(utterance) });
+        const mcp = new Client({ name: 'test', version: '1' });
+        const [a, b] = InMemoryTransport.createLinkedPair();
+        await server.connect(b); await mcp.connect(a);
+        try { assert.equal(JSON.parse((await mcp.callTool({ name: 'wallet_balance', arguments: { addressed: true } })).content[0].text).status, 'invalid', 'the model cannot pass addressed');
+            assert.equal(JSON.parse((await mcp.callTool({ name: 'wallet_balance', arguments: {} })).content[0].text).status, status, utterance); }
+        finally { await mcp.close(); await server.close(); }
+    }
+});
+
+test('"yesterday" is the calendar day before, even just after the spring clock change; capped totals say so', async () => {
+    const now = Date.UTC(2026, 2, 29, 23, 30); // Mon 30 Mar 00:30 BST, the night after the clocks went forward
+    const svc = service({ invoices: [
+        { id: 'InvSaturdayLate000000001', status: 'Settled', amount: '0.0001', currency: 'BTC', createdTime: sec(Date.UTC(2026, 2, 28, 23, 0)) },
+        { id: 'InvSundayNoon00000000002', status: 'Settled', amount: '0.0001', currency: 'BTC', createdTime: sec(Date.UTC(2026, 2, 29, 12, 0)) }
+    ] });
+    const result = await createPayments({ config: validConfig({ btcpay: { url: BTCPAY, apiKey: BKEY, storeId: STORE } }), transport: transportOf(svc.impl), now: () => now }).call('invoice_status', {});
+    assert.deepEqual(result.invoices.map(i => i.created), ['yesterday 13:00', 'Sat 28 Mar 23:00']);
+    const many = service({ invoices: Array.from({ length: 200 }, (_, i) => ({ id: `Inv${String(i).padStart(22, '0')}`, status: 'Settled', amount: '0.00001', currency: 'BTC', createdTime: sec(NOW) - 60 - i })) });
+    const total = await client(many).call('payments_received', { period: 'today', source: 'btcpay' });
+    assert.equal(total.btcpay.incomplete, true); assert.equal(total.total.incomplete, true); assert.match(total.total.note, /At least/);
 });
