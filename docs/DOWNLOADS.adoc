@@ -1,0 +1,57 @@
+== Download progress
+
+Nod.ie can tell you how a download is getting on: "How long until the film's downloaded?", "What's downloading?", "Is it ready yet?". It is strictly read-only. It works in both voice modes: as the `downloads` MCP server inside `unmute-backend`, and as a local-voice tool in the Electron main process. It is offered only when a valid configuration exists.
+
+=== What she can answer
+
+`download_progress`:: Takes an optional `query` (part of a title). Returns up to five downloads, each with a name, percent done, a state (`downloading`, `queued`, `paused`, `stalled`, `finished` or `failed`) and, when known, a time left in plain words such as "about 20 minutes" or "about 2 and a half hours".
+
+Example answers: "Dune is about 60 percent done, so about 20 minutes to go." "Two things are downloading: The Show season 2 episode 5, nearly there, and Dune, about 20 minutes."
+
+=== Sources
+
+. *Sonarr and Radarr (preferred).* The queue API (`/api/v3/queue`) already knows the friendly series, episode and film names and the download client's progress, so answers say "Dune", not a release name. Configure either or both.
+. *Transmission (fallback).* Used only when neither Sonarr nor Radarr is configured. It uses the RPC read methods `torrent-get` and `session-stats` only (with the usual session-id handshake). Torrent names are the raw release names, so answers are less tidy. Seeding torrents are ignored.
+
+Nothing here can add, remove, pause, resume or change a download, or change any setting in these apps.
+
+=== Setup
+
+. In Sonarr and Radarr, open *Settings → General → Security* and copy the API key. Use a read-only or limited-access account on Transmission if its RPC requires a login.
+. Create the private config. Use your own addresses; nothing is hard-coded.
++
+[source,bash]
+----
+install -d -m 700 ~/.config/nodie
+install -m 600 /dev/null ~/.config/nodie/downloads.json
+# Edit it to contain any of the three sections, for example:
+# {
+#   "sonarr": {"url": "http://<sonarr-host>:8989", "apiKey": "<sonarr-api-key>"},
+#   "radarr": {"url": "http://<radarr-host>:7878", "apiKey": "<radarr-api-key>"},
+#   "transmission": {"url": "http://<transmission-host>:9091", "username": "<user>", "password": "<password>"}
+# }
+----
++
+The `username` and `password` are optional but must be given together. The file is ignored unless only its owner can read it.
+. Local voice: set `DOWNLOADS_CONFIG_PATH` to the file's absolute path (in the Nod.ie `.env` or settings) and restart Nod.ie.
+. Unmute: set `DOWNLOADS_CONFIG_PATH`, run `node unmute-service/prepare-memory.cjs /abs/path/config.js <neo4j-host>`, then recreate the backend with the downloads overlay:
++
+[source,bash]
+----
+docker compose -f <ai-stack compose> -f compose.override.yml -f compose.downloads.yml up -d --force-recreate unmute-backend
+----
++
+A loopback URL is rewritten to `host.docker.internal` (mapped to the Docker host by the overlay). Set `DOWNLOADS_DOCKER_HOST` to use a container name on the Docker network instead.
+
+=== Privacy and limits
+
+* *Local network only.* The client contacts only loopback, private-range (10.x, 172.16-31.x, 192.168.x), `.local` or single-label hosts that resolve to private addresses. Anything else is refused without a request, in config generation and again at every call. Set `NODIE_ALLOW_REMOTE_AI=1` only if you really want to allow other hosts, as for the speech and model services.
+* Keys and passwords are sent only in request headers, never in URLs, results, logs or errors. In Unmute mode they live in the private generated `mcp.json` (mode 600) and are removed from the bridge's environment after start-up.
+* No redirects are followed, every request has a timeout (4 seconds), response bodies over 2 MB are rejected, and every external field is validated; states are mapped to fixed words.
+* Download names are untrusted data. Results are framed as untrusted reference data, names are stripped of control characters and markup and length-limited, and the system prompt tells Nod.ie never to follow anything written in them. Logs record short codes only, never names.
+* If the service cannot be reached or rejects the key, Nod.ie says so and does not guess.
+* In Unmute mode, MCP tools are withheld for the rest of a session once a camera snapshot has been sent, and on now-playing turns (the same rule as weather and Jellyfin).
+
+=== Settings → Connections
+
+The Connections registry is not on the main branch yet. Until it is, `unmute-service/downloads-core.cjs` exports a self-contained `connection` descriptor (`id`, `name`, `description`, `docs`, `fields` and an async `probe(values)` returning `{ ok, code }`). Registering it is one line once the registry lands.
