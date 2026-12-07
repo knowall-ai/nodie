@@ -1030,3 +1030,64 @@ test('Unmute prompt: with Sofa available she is told screen changes are made for
     assert.match(fs.readFileSync('SYSTEM-PROMPT.md', 'utf8'), /no note below says screen changes are made for you/);
     assert.match(fs.readFileSync('preload.js', 'utf8'), /sofaScreenAvailable: \(\) => ipcRenderer\.invoke\('sofa-screen-available'\)/);
 });
+
+// ---- "Hey Nodie, pause" / "play": media control for the app in front ---------------------------
+test('parseMedia: whole-utterance play/pause only, with her name or a wake/button press; never mid-sentence', () => {
+    const { parseMedia } = require('../../lib/sofa-screen');
+    const cases = [
+        ['Hey Nodie, pause.', false, 'pause'], ['Nodie, pause the film please', false, 'pause'], ['Hey Noddy play.', false, 'play'],
+        ['pause', true, 'pause'], ['Pause it.', true, 'pause'], ['stop', true, 'pause'], ['resume', true, 'play'], ['play', true, 'play'],
+        ['carry on', true, 'play'], ['unpause', true, 'play'], ['keep watching', true, 'play'], ['can you pause the tv please', true, 'pause'],
+        // No wake word, no button, no name: never.
+        ['pause', false, null], ['play', false, null], ['Somebody pause the film please', false, null],
+        // Inside a longer sentence, even when addressed.
+        ['let me pause here', true, null], ['I want to pause for a moment and think', true, null], ['pause and open Netflix', true, null],
+        ["don't pause", true, null], ['press play on the next one', true, null], ['play Netflix', true, null], ['"pause"', true, null],
+        ['Nodie, let me pause here', false, null], ['Hey naughty, pause', false, null],
+        // Watch-history follow-ups and music stay with parseCommand and the model.
+        ['play it', true, null], ['play that', true, null], ['play this', true, null], ['resume it', true, null], ['resume that', true, null],
+        ['resume the film', true, null], ['continue the show', true, null], ['play the music', true, null], ['stop the music', true, null],
+        ['play the game', true, null], ['pause the song', true, null]
+    ];
+    for (const [text, addressed, expected] of cases) assert.deepEqual(parseMedia(text, { addressed }), expected && { action: expected }, `${text} (addressed ${addressed})`);
+    // "Play Netflix" is still an open command, not media; "play it" is still a watch-history resume.
+    assert.equal(parseCommand('play Netflix', { addressed: true }).action, 'open');
+    for (const text of ['play it', 'resume that', 'resume the film', 'continue the show']) assert.equal(parseCommand(text, { addressed: true })?.action, 'resume', text);
+});
+
+test('media requests: exact Sofa contract lines, honest lines when Sofa refuses', async () => {
+    const sofa = await fakeSofa(message => message.cmd === 'media' && message.action === 'play' ? { ok: false, error: 'no_base', message: 'nothing in front' } : { ok: true });
+    const logs = [];
+    const screen = new SofaScreen({ file: sofa.file, logger: { write: (level, event, fields) => logs.push({ event, ...fields }) } });
+    try {
+        assert.deepEqual(await screen.media('pause'), { status: 'done', say: 'Paused.' });
+        assert.deepEqual(await screen.media('play'), { status: 'error', code: 'no_base', say: 'Nothing is playing.' });
+        assert.equal((await screen.media('rewind')).status, 'error');
+        assert.deepEqual(sofa.requests, [
+            { v: 1, cmd: 'media', action: 'pause' }, { v: 1, cmd: 'media', action: 'play' }
+        ]);
+        assert.equal(screen.wakeMic, undefined, 'Sofa owns the wake microphone and its indicator');
+        assert.deepEqual(logs.map(l => [l.event, l.code || l.stage]), [['sofa.media', 'pause'], ['sofa.media-failed', 'no_base']]);
+    } finally { await sofa.close(); }
+    const old = await fakeSofa(() => ({ ok: false, error: 'invalid', message: 'Unknown command' }));
+    try {
+        const screen = new SofaScreen({ file: old.file });
+        assert.deepEqual(await screen.media('pause'), { status: 'error', code: 'needs-update', say: 'That needs a newer Sofa.' });
+    } finally { await old.close(); }
+});
+
+test('followUpPending: a read-out watch-history list, a question or an offer waits for the next utterance', () => {
+    let clock = 1000;
+    const screen = new SofaScreen({ file: null, now: () => clock });
+    assert.equal(screen.followUpPending(), false);
+    screen.remember([{ id: 'a', title: 'Bluey' }]);
+    assert.equal(screen.followUpPending(), true);
+    clock += 10 * 60 * 1000;
+    assert.equal(screen.followUpPending(), false, 'the list is forgotten after two minutes');
+    screen.clarification = { offer: { action: 'open', target: 'netflix' }, at: clock };
+    assert.equal(screen.followUpPending(), true);
+    clock += 60000;
+    assert.equal(screen.followUpPending(), false);
+    screen.pendingResume = { item: { id: 'a' }, at: clock };
+    assert.equal(screen.followUpPending(), true);
+});

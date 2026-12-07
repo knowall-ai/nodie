@@ -35,6 +35,10 @@ Run `bash scripts/setup-cpu-voice.sh` to install the pinned Python runtime and v
 
 Run `bash scripts/start-web-service.sh` for a browser server that survives closing the launching terminal. These transient user services last for the current user session; they do not install a boot service. Stop them with `systemctl --user stop nodie-web nodie-voice`. Restart the browser server after changing `.env`.
 
+=== Optional "Hey Nodie" wake word (TV)
+
+Run `bash scripts/setup-wake-word.sh` to install the local wake word detector (Vosk and its small English model, both Apache-2.0, checked against pinned versions and a SHA-256 sum). Then choose *Sofa home screen only* or *All apps* in Settings → Privacy → "Hey Nodie" wake word. It is off by default. Sofa streams its echo-cancelled microphone to Nod.ie for it; see the wake word chapter for privacy and the Sofa version it needs.
+
 == Optional speaker recognition (home testing)
 
 Install Python 3 with venv support and FFmpeg, then from the repository root:

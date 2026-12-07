@@ -1,11 +1,22 @@
 /*
- * Christmas theme (lib/themes.js): a Santa hat (headwear), falling snow, or a snowy evening scene.
+ * Christmas theme (lib/themes.js): a Santa hat (headwear) and, full screen, one of three backgrounds:
+ * a snowy night outside with snow falling over it (default), falling snow over the usual backdrop,
+ * or a snowy evening indoors by the tree.
  * Loaded only while the theme shows; paths are relative to this file.
  */
-body[data-theme="christmas"] #theme-particles .particle {
-    border-radius: 50%;
-    background: radial-gradient(circle, #fff 0 30%, rgba(255, 255, 255, 0.55) 48%, rgba(255, 255, 255, 0) 70%);
+/* "Snowy night": moonlit snowy hills, pines and a lit cottage, in place of the full-screen backdrop
+   (Sofa's too, which it outranks), with the falling snow over it. The picture is darkened behind
+   her and towards the bottom so the face, controls and captions stand out from the bright snow.
+   The ambient aurora (ambient-backdrop.css) is off: the sky is the picture's own, and two
+   screen-sized animated layers fewer leaves more of the GPU for lip sync. */
+:root body.fullscreen[data-theme="christmas"][data-theme-background="snow"] {
+    background:
+        radial-gradient(ellipse 34% 48% at 50% 47%, rgba(4, 8, 18, 0.42), rgba(4, 8, 18, 0) 100%),
+        linear-gradient(rgba(4, 8, 18, 0.2), rgba(4, 8, 18, 0) 30%, rgba(4, 8, 18, 0.1) 62%, rgba(4, 8, 18, 0.62)),
+        url('../assets/christmas/night.webp') center / cover no-repeat #070b16;
 }
+body.fullscreen[data-theme="christmas"][data-theme-background="snow"]::before,
+body.fullscreen[data-theme="christmas"][data-theme-background="snow"]::after { display: none; }
 
 /* "Snowy evening by the tree": a dim, out-of-focus room, in place of the full-screen backdrop
    (including Sofa's, which it outranks). Its snow is outside the window, so none falls in the
