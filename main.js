@@ -15,6 +15,8 @@ const { parsePresence, PresenceGate, followWindow } = require('./lib/presence');
 launch(app, process.argv, start);
 function start() {
     const store = new Store();
+    // The Christmas look (off/on/auto) became the Theme setting: move a saved value across once.
+    try { require('./lib/themes').migrateStore(store); } catch (error) { console.error('Theme setting migration failed:', error.message); }
     const memorySettingsLib=require('./lib/memory-settings');
     const memorySettings=new memorySettingsLib.MemorySettings({store,safeStorage,legacy:new memorySettingsLib.LegacySetupFile({file:()=>env.getConfig('REVERIE_CONFIG_PATH'),server:()=>env.getConfig('REVERIE_CONFIG_SERVER')})});
     // Snapshot the target for this launch; saved changes apply after restart.
@@ -65,6 +67,44 @@ function start() {
             if (code === 'unavailable' && Notification.isSupported()) new Notification({ title: 'Nod.ie', body: 'Announcement unavailable: speech backend could not be reached.' }).show();
         }
     });
+    // New episodes and films from Sonarr/Radarr (lib/media-announcements.js): off by default; listens only
+    // while Settings → Announcements → New episodes and films is on and MEDIA_WEBHOOK_SECRET is set.
+    // Lines go through announcements.offer(), so the switch above, dedupe and the off-screen banner or hold all apply.
+    const media = require('./lib/media-announcements');
+    const mediaLog = (event, fields) => logger.write('info', event, fields);
+    const spokenMedia = new media.SpokenDelivery({ announcements, log: mediaLog });
+    const mediaHook = new media.MediaWebhook({
+        enabled: () => config().MEDIA_ANNOUNCEMENTS_ENABLED,
+        secret: () => env.getConfig('MEDIA_WEBHOOK_SECRET'),
+        host: () => env.getConfig('MEDIA_WEBHOOK_HOST'),
+        port: () => env.getConfig('MEDIA_WEBHOOK_PORT'),
+        deliver: item => spokenMedia.deliver(item),
+        // A Sonarr/Radarr "Test" is spoken only while Settings is open (someone is setting it up).
+        wantsTest: () => Boolean(settingsWindow && !settingsWindow.isDestroyed()),
+        // Turning the setting off also drops lines not yet handed to the queue.
+        onStop: () => spokenMedia.clear(),
+        log: mediaLog
+    });
+    void mediaHook.reconcile().catch(() => logger.write('error', 'media.listen-failed', { code: 'start-failed' }));
+    app.on('before-quit', () => { void mediaHook.stop('off'); });
+    // New YouTube videos (lib/youtube-announcements.js): off by default; reads each followed channel's
+    // public feed about every 30 minutes. The channel list is kept in the settings store (not secret).
+    const youtube = new (require('./lib/youtube-announcements').YouTubeAnnouncer)({
+        enabled: () => config().YOUTUBE_ANNOUNCEMENTS_ENABLED,
+        skipShorts: () => config().YOUTUBE_SKIP_SHORTS,
+        store,
+        deliver: item => spokenMedia.deliver(item),
+        log: (event, fields) => logger.write('info', event, fields)
+    });
+    youtube.reconcile();
+    app.on('before-quit', () => youtube.stop());
+    // Doorbell and parcel announcements from Home Assistant (lib/doorbell.js, docs/HOME-ASSISTANT.adoc).
+    // doorDedupe is shared by every source that announces someone at the door (a Frigate person event
+    // uses doorAnnounce(text, 'front-door', { urgent: true }) too): the first in a 30 s window speaks, the rest stay silent.
+    const doorDedupe = new (require('./lib/door-dedupe').DoorDedupe)();
+    const doorAnnounce = require('./lib/door-dedupe').createDoorAnnouncer(announcements, doorDedupe);
+    const doorbell = new (require('./lib/doorbell').DoorbellWatcher)({ announce: doorAnnounce, logger, allowRemote: () => require('./lib/ai-endpoints').allowRemoteAi(env.getConfig) });
+    app.on('before-quit', () => doorbell.stop());
     // On screen or not: the launcher (--presence) and her own window (followWindow). Held here so a
     // window reload while away keeps the mic off; presenceGate.mayCapture(source) is the
     // main-process gate and presenceGate.guard() drops audio/frames from the page while away (see
@@ -157,9 +197,10 @@ function start() {
     handle('google-cancel', () => google.cancelSignIn(), true);
     handle('google-sign-out', () => google.signOut(), true);
     handle('google-subscriptions', () => google.subscriptions(), true);
-    // Named apart from the YouTube announcer's own channel handlers (feat/youtube-announcements).
+    // Named apart from the YouTube announcer's own channel handlers (lib/youtube-announcements.js).
     handle('google-followed-channels', () => followedChannels.list(), true);
-    handle('google-follow-channels', (shown, ticked) => followedChannels.choose(shown, ticked), true);
+    // The announcer starts or stops polling straight away (as youtube-remove / youtube-enable do).
+    handle('google-follow-channels', (shown, ticked) => { const list = followedChannels.choose(shown, ticked); youtube.reconcile(); return list; }, true);
     app.on('before-quit', () => google.cancelSignIn({ quiet: true }));
     handle('app-version', () => app.getVersion());
     handle('open-settings', section => { showSettings(section ?? null); return { status: 'opened' }; });
@@ -228,6 +269,13 @@ function start() {
     handle('announcement-played', id => announcements.played(id), 'avatar');
     app.on('before-quit', () => announcements.dispose());
     handle('announcement-waiting', () => announcements.waiting(), true);
+    handle('media-announcements-status', () => mediaHook.status(), true);
+    // Settings only: the followed YouTube channels. Errors carry a plain-English message for the page.
+    const youtubeCall = action => { try { return action(); } catch (error) { throw new Error(error.message || 'Not changed'); } };
+    handle('youtube-channels', () => youtube.list(), true);
+    handle('youtube-add', async input => { try { return await youtube.add(input); } catch (error) { logger.write('warn', 'youtube.add-failed', { code: error.code || 'unknown' }); throw new Error(error.message || 'Not added'); } }, true);
+    handle('youtube-remove', id => youtubeCall(() => { const list = youtube.remove(id); youtube.reconcile(); return list; }), true);
+    handle('youtube-enable', (id, enabled) => youtubeCall(() => { const list = youtube.setEnabled(id, enabled); youtube.reconcile(); return list; }), true);
     handle('voice-health', () => voice.health());
     // Unmute mode: the renderer forwards each real speech transcript; main parses, gates on direct
     // address and executes it here. The backend container never sees the Sofa socket.
@@ -287,8 +335,9 @@ function start() {
             try { credentials = await voice.memoryCredentials(); } catch { return 'not-configured'; }
             return credentials ? endpointRefusal(credentials.NEO4J_URI) : null;
         },
-        // Partial captions while listening (push and transcribe only) re-run transcription about every 1.2 s: off unless NODIE_VOICE_PARTIALS=1.
-        partials: ['1', 'true', 'yes'].includes(String(env.getConfig('NODIE_VOICE_PARTIALS') || '').toLowerCase()),
+        // Partial captions while listening (push and transcribe only), so Sofa's voice bar shows what she hears:
+        // on unless NODIE_VOICE_PARTIALS=0.
+        partials: require('./lib/voice-service').partialsEnabled(env.getConfig('NODIE_VOICE_PARTIALS')),
         voice, sofaScreen, logger, debug,
         // Busy while a local voice turn runs, or while she is here with her window on screen and its mic live.
         // Away, hidden or minimised is never a conversation, even if her mic was left on.
@@ -417,6 +466,8 @@ function start() {
             store.set(Object.fromEntries(Object.keys(settings).map(key => [aliases[key], next[key]])));
             stage = 'apply';
             shortcuts();
+            if ('MEDIA_ANNOUNCEMENTS_ENABLED' in settings) void mediaHook.reconcile().catch(() => {});
+            if ('YOUTUBE_ANNOUNCEMENTS_ENABLED' in settings) youtube.reconcile();
             mainWindow?.webContents.send('config-changed', next);
             logger.write('info', 'settings.saved', { count: Object.keys(settings).length });
             return next;
@@ -543,6 +594,7 @@ function start() {
         shortcuts();
         monitor = new SecurityMonitor({ stateDir: path.join(app.getPath('userData'), 'security'), onChange: status => { if (settingsWindow && !settingsWindow.isDestroyed()) settingsWindow.webContents.send('security-status-changed', status); }, notify: count => { if (Notification.isSupported()) { const notice = new Notification({ title: 'Nod.ie: updates recommended', body: `${count} container update recommendation(s). Open Settings to review before applying.` }); notice.on('click', () => showSettings()); notice.show(); } } });
         diagnostics.start();
+        doorbell.start();
         monitor.start().catch(() => logger.write('error', 'updates.monitor-failed'));
         logger.write('info', 'desktop.started');
     }).catch(error => { logger.write('error', 'desktop.start-failed', { code: error.code || 'unknown' }); app.quit(); });

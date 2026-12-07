@@ -367,7 +367,7 @@ test('a 403 because the YouTube Data API is off says so', async () => {
     }
 });
 
-// The announcer (#147, lib/media-announcements.js) speaks stored names as they are: they must be
+// The announcer (lib/media-announcements.js) speaks stored names as they are: they must be
 // cleaned the same way before they are stored.
 const TITLES = ['Chan *One* <b>x</b> `tick` ', 'Ｆｕｌｌ ｗｉｄｔｈ', 'Show⁦X⁩', 'Line\nbreak\tand\u0000nul', 'Privateuse', 'bidi ‮evil‬', 'a_b#c|d\\e{f}[g]~h^i$j', 'x'.repeat(120), `${'word '.repeat(30)}end`, 'Tidy, ends (', '', '   ', 'Ada‍Lovelace', 'Café ☕ Club'];
 test('channel names are cleaned exactly as the announcer cleans titles', () => {
@@ -381,8 +381,8 @@ test('channel names are cleaned exactly as the announcer cleans titles', () => {
     new FollowedChannels({ store, now: () => 1 }).choose([{ id: channelId(1), title: 'Chan *One* <b>x</b> `tick` ' }], [channelId(1)]);
     assert.equal(data.youtubeChannels[0].name, 'Chan One x tick');
 });
-const announcer = path.join(__dirname, '../../lib/media-announcements.js');
-test('parity with the announcer cleanTitle (once #147 is on this branch)', { skip: !fs.existsSync(announcer) && 'lib/media-announcements.js not here yet' }, () => {
-    const theirs = require(announcer).cleanTitle;
+test('Google channel names use the announcer cleanTitle itself', () => {
+    const theirs = require('../../lib/media-announcements').cleanTitle;
+    assert.equal(cleanTitle, theirs, 'imported, not a copy');
     for (const title of TITLES) assert.equal(cleanTitle(title), theirs(title), JSON.stringify(title));
 });

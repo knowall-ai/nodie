@@ -198,3 +198,6 @@ dialog.choice h2 { margin: 0 0 10px; line-height: 1.35; }
 .google-channel-list { max-height: 340px; overflow: auto; margin-bottom: 12px; }
 .google-followed { font-weight: 600; color: var(--ink); }
 .google-account [hidden] { display: none !important; }
+.youtube-channels { list-style: none; margin: 6px 0 10px; padding: 0; }
+.youtube-channels:empty { display: none; }
+.youtube-channel button { margin-left: 10px; }
