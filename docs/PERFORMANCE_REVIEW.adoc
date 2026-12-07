@@ -65,3 +65,23 @@ The streaming renderer now skips jobs unlikely to finish before their audio ends
 A controlled headless Chromium comparison used fourteen 640 ms clips and synthetic render delays, without GPU inference. At 450 ms per render, displayed frame callbacks were 220 before and 218 after. At 720 ms per render, callbacks increased from 64 to 128, while p95 frame gaps fell from 383 to 300 ms; the worst gap increased from 650 to 767 ms because unrecoverably late clips are skipped. With the first render failing, the old path displayed zero frames for the whole reply; the revised path recovered and displayed 200. These are controlled playback measurements, not physical desktop frame-rate guarantees. Offscreen preloading was tested and removed because it worsened normal playback. GPU throughput remains a limit under concurrent workloads.
 
 A real request through the voice model's OpenAI-compatible endpoint, with an attached JPEG of the bundled portrait, correctly identified the shirt color and Bitcoin logo in 1.45 seconds. This verifies multimodal delivery; it does not establish real-room object-recognition accuracy.
+
+[[snow]]
+== Snow
+
+The Christmas theme's falling snow runs on the TV beside MuseTalk lip sync, so it must cost little CPU and GPU. Her window redraws the waveform ring on every display frame. Each of those main-thread frames restyles every running CSS animation, even when the compositor runs the animation itself. The first version used two animated spans per flake (96 for 48 flakes), so it paid that cost about 60 times a second on the thread that also decodes audio and lip-sync frames.
+
+`modules/snowfall.js` now draws the flakes on one canvas from a worker (`OffscreenCanvas`), 30 times a second. The canvas is 960 pixels wide whatever the screen and is stretched to fit; the flakes are soft, so 4K looks the same. Each flake's place is a pure function of time, so nothing accumulates. The theme manager runs the drawing only while CSS shows the canvas (full screen, here, not in Sofa's corner, page visible); otherwise the worker requests no frames. Under reduced motion it draws one still frame. The Snowy night picture is a 1920×1080 WebP of 88 KB. It turns off the ambient aurora, which removes two screen-sized animated layers.
+
+Controlled comparison: headless Edge at 1920×1080 on an Intel Iris Xe (hardware GPU via ANGLE/GL), 48 flakes, and a page that redraws a canvas ring every frame like the waveform. Each figure is the mean of three 8-second runs. *Renderer + GPU CPU* is the CPU time of the renderer and GPU processes, where 100% is one core. Run-to-run noise in that column is about ±7 points.
+
+[cols="2,1,1,1",options="header"]
+|===
+|Variant |Main thread busy |Style recalculation |Renderer + GPU CPU
+|No snow (baseline) |5.0% |0 ms/s |52%
+|CSS spans (previous) |40.1% |229 ms/s |91%
+|Worker canvas (now) |5.0% |0 ms/s |64%
+|Worker canvas, reduced motion |5.6% |0 ms/s |55% (baseline 58%)
+|===
+
+With software compositing (SwiftShader, no GPU), the CSS spans cost 29.2% of the main thread against 6.9% for the canvas (7.0% baseline). Total CPU there was 73% against 82% (25% baseline): without a GPU, stretching a full-screen canvas is done on the CPU. In the full app page, style recalculation with the Snowy night background fell from 159 ms/s to under 1 ms/s. These are headless measurements on a laptop, not frame rates measured on the TV.

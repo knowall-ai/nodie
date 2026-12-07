@@ -9,10 +9,12 @@
  * falls on her hair. Both are decorative: no pointer input, and the face, idle clips and lip sync
  * beneath are unchanged. The theme manager sizes the pictures from the theme's box.
  *
- * Particles (#theme-particles) fall and sway using transform animations only. They show only
- * while full screen; not while away (body.away), not in Sofa's screen-in-screen corner
- * (body.tv-corner), and only when the system does not ask for reduced motion. A hidden container
- * (display: none) runs no animations. The theme's stylesheet draws each .particle.
+ * Particles (#theme-particles) are one canvas, drawn by modules/snowfall.js in a worker, so the
+ * main thread does no work per frame. Here CSS decides when it shows: only while full screen; not
+ * while away (body.away: her window hidden, minimised or off screen), not in Sofa's
+ * screen-in-screen corner (body.tv-corner) and not while the page is hidden (body.page-hidden, web
+ * mode). The theme manager runs the drawing only while the canvas shows; under reduced motion it
+ * draws one still frame.
  */
 #theme-headwear {
     position: absolute; top: 50%; left: 50%; width: 250px; height: 250px;
@@ -32,26 +34,6 @@ body.fullscreen #theme-headwear {
 #theme-headwear-shadow { z-index: 15; }
 .theme-headwear-motion img { position: absolute; pointer-events: none; user-select: none; }
 
-#theme-particles { display: none; position: fixed; inset: 0; overflow: hidden; pointer-events: none; z-index: 1; }
-@media (prefers-reduced-motion: no-preference) {
-    body.fullscreen #theme-particles { display: block; }
-}
-body.away #theme-particles, body.tv-corner #theme-particles { display: none; }
-#theme-particles .particle-fall {
-    position: absolute; top: calc(var(--size) * -3); width: var(--size); height: var(--size);
-    animation-name: theme-fall; animation-timing-function: linear; animation-iteration-count: infinite;
-    will-change: transform;
-}
-#theme-particles .particle {
-    display: block; width: 100%; height: 100%;
-    animation-name: theme-sway; animation-timing-function: ease-in-out; animation-iteration-count: infinite; animation-direction: alternate;
-    will-change: transform;
-}
-@keyframes theme-fall {
-    from { transform: translate3d(0, 0, 0); }
-    to { transform: translate3d(0, 106vh, 0); }
-}
-@keyframes theme-sway {
-    from { transform: translate3d(calc(var(--sway) * -0.5), 0, 0); }
-    to { transform: translate3d(calc(var(--sway) * 0.5), 0, 0); }
-}
+#theme-particles { display: none; position: fixed; inset: 0; width: 100vw; height: 100vh; pointer-events: none; z-index: 1; }
+body.fullscreen #theme-particles { display: block; }
+body.away #theme-particles, body.tv-corner #theme-particles, body.page-hidden #theme-particles { display: none; }
