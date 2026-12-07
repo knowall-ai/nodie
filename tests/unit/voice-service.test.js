@@ -1123,3 +1123,27 @@ test('partial cost limits: at least 0.6 s of new audio between partials, and non
         assert.ok(final >= 11.9, 'the final transcript covers all the audio');
     } finally { await s.svc.close(); }
 });
+
+test('no partial once the line has gone quiet (300 ms); aborted partials are logged too', async () => {
+    const sizes = [];
+    const s = await service({ service: { partials: true, timeouts: { partialMs: 20, partialMinNewMs: 0 } }, fakes: { transcribe: async wav => { sizes.push(seconds(wav)); return 'so far'; } } });
+    try {
+        // 0.6 s of speech, then 0.8 s of quiet in 0.2 s frames (under the 1 s endpoint), then end.
+        const frames = [header('transcribe'), ...pcm([0.6, 4000, 200, 60])];
+        for (let i = 0; i < 4; i++) frames.push(...pcm([0.2, 0]));
+        frames.push(END);
+        await client(s.file, frames, { pause: 80 });
+        const partials = sizes.slice(0, -1);
+        assert.ok(partials.length >= 1, 'a partial while speaking');
+        assert.ok(partials.every(value => value <= 0.6 + 0.3 + 1e-9), `no partial over trailing quiet: ${partials}`);
+    } finally { await s.svc.close(); }
+    // A partial still running when listening ends is aborted and logged with status aborted and its duration.
+    const slow = await service({ service: { partials: true, timeouts: { partialMs: 20, partialMinNewMs: 0 } }, fakes: { transcribe: (wav, { signal }) => new Promise((resolve, reject) => { const t = setTimeout(() => resolve('final'), 150); signal?.addEventListener('abort', () => { clearTimeout(t); reject(Error('aborted')); }); }) } });
+    try {
+        const r = await client(slow.file, [header('transcribe'), ...pcm([0.6, 4000, 200, 60]), END], { pause: 60 });
+        assert.equal(r.final.type, 'result');
+        const logged = slow.calls.logs.filter(l => l.event === 'voice-service.partial');
+        assert.ok(logged.some(l => l.status === 'aborted' && typeof l.durationMs === 'number'), JSON.stringify(logged));
+        assert.ok(logged.every(l => Object.keys(l).every(k => ['event', 'level', 'status', 'durationMs', 'at'].includes(k))), 'codes and durations only');
+    } finally { await slow.svc.close(); }
+});

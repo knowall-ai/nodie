@@ -313,3 +313,21 @@ test('a listen address that is not there yet is retried', async () => {
     assert.equal(pending.length, 1);
     await h.webhook.stop('off');
 });
+
+test('media lines are ordinary announcements: a doorbell (urgent) goes ahead of them and may evict one', () => {
+    let time = 100000;
+    const announcements = new Announcements({ enabled: () => true, now: () => time, away: () => false, log: () => {}, synthesize: async () => new Uint8Array(44) });
+    const offered = [];
+    const original = announcements.offer.bind(announcements);
+    announcements.offer = (text, options) => { offered.push(options); return original(text, options); };
+    const delivery = new media.SpokenDelivery({ announcements, timers: { setTimeout: () => 0, clearTimeout() {} } });
+    delivery.deliver({ source: 'radarr', kind: 'film', count: 1, text: 'An Example Film (2024) is ready to watch.' });
+    assert.deepEqual(offered, [undefined], 'SpokenDelivery never asks for urgent');
+    assert.equal(announcements.queue[0].urgent, undefined);
+    announcements.offer('Someone is at the front door.', { urgent: true });
+    assert.deepEqual(announcements.queue.map(item => Boolean(item.urgent)), [true, false]);
+    // admitIn() still matches offer()'s five-second limit for ordinary lines.
+    assert.ok(announcements.admitIn() > 0);
+    time += announcements.admitIn();
+    assert.equal(announcements.admitIn(), 0);
+});
