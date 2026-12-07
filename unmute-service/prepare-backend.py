@@ -89,12 +89,12 @@ for old, new in scene_patches:
         raise SystemExit('Unsupported Unmute scene integration: review upstream source.')
     handler = handler.replace(old, new)
 
-# Home Assistant, weather, Jellyfin and Jellyseerr results are already bounded and framed as untrusted
+# Home Assistant, weather, Jellyfin, Jellyseerr and download-progress results are already bounded and framed as untrusted
 # data; keep them intact like Reverie results. Condensing cut them to 97 characters, which
 # dropped the forecast summary and every Jellyfin title after the first.
 old = 'condensed_result = tool_result if tool_name in {"reverie.search_memories", "reverie.save_memory"} else'
 assert handler.count(old) == 1
-handler = handler.replace(old, 'condensed_result = tool_result if tool_name in {"reverie.search_memories", "reverie.save_memory"} or tool_name.startswith(("homeassistant.", "weather.", "jellyfin.", "jellyseerr.")) else')
+handler = handler.replace(old, 'condensed_result = tool_result if tool_name in {"reverie.search_memories", "reverie.save_memory"} or tool_name.startswith(("homeassistant.", "weather.", "jellyfin.", "jellyseerr.", "downloads.")) else')
 
 # This old fork logs transcripts, tool arguments, results and process environments.
 # Retain event locations without logging variable data from those modules.

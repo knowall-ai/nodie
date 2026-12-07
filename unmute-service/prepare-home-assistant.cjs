@@ -29,7 +29,8 @@ function homeAssistantMcpServer({ configPath = DEFAULT_CONFIG, host } = {}) {
     if (['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)) url.hostname = host || 'host.docker.internal';
     else if (host) url.hostname = host;
     return { command: 'node', args: ['/app/nodie/home-assistant-mcp.cjs'], env: {
-        HA_URL: url.toString().replace(/\/$/, ''), HA_TOKEN: config.token, HA_EXCLUDE: JSON.stringify(config.exclude),
+        HA_URL: url.toString().replace(/\/$/, ''), HA_TOKEN: config.token, HA_EXCLUDE: JSON.stringify(config.exclude), ...(config.music ? { HA_MUSIC: JSON.stringify(config.music) } : {}),
+        ...(['1', 'true', 'yes'].includes(String(process.env.NODIE_ALLOW_REMOTE_AI || '').toLowerCase()) ? { HA_ALLOW_REMOTE: '1' } : {}),
         // Default: expanded by Unmute's MCP manager from the backend's own LLM settings. Empty means
         // every device change is refused (fail closed); override with NODIE_HA_INTENT_LLM_URL/MODEL.
         HA_INTENT_LLM_URL: process.env.NODIE_HA_INTENT_LLM_URL || '${KYUTAI_LLM_URL}', HA_INTENT_LLM_MODEL: process.env.NODIE_HA_INTENT_LLM_MODEL || '${KYUTAI_LLM_MODEL}',
