@@ -4,13 +4,13 @@
  * server logs.
  *
  * save_memory is a durable write reachable from the conversation model, so it is authorised like
- * Home Assistant device control: the backend's own latest genuine user utterance (NODIE_HA_TURN,
+ * Home Assistant device control: the backend's own latest genuine user utterance (params._meta.nodieTurn,
  * published by home_assistant_context.py, never by the model) must address Nod.ie by name and
  * explicitly ask her to remember this note, as judged by a fail-closed LLM check. Television,
  * background speech, tool results, titles, camera text, logs and memories cannot authorise it.
  * Notes written this way are tagged with their source and time.
  */
-const { currentTurn, checkTurnIntent, clean } = require('./turn-intent.cjs');
+const { requestTurn, checkTurnIntent, clean } = require('./turn-intent.cjs');
 const { Server } = require('@modelcontextprotocol/sdk/server/index.js');
 const { StdioServerTransport } = require('@modelcontextprotocol/sdk/server/stdio.js');
 const { Client } = require('@modelcontextprotocol/sdk/client/index.js');
@@ -108,7 +108,7 @@ async function saveMemory(client, args, { now = () => new Date() } = {}) {
 }
 /**
  * Build the actual MCP handler with an injectable upstream for transport-level tests.
- * authorizeSave(args) must resolve to exactly true for a save to proceed; it defaults to refusal.
+ * authorizeSave(args, request) must resolve to exactly true for a save to proceed; it defaults to refusal.
  */
 function createMemoryServer(connect, {searchTimeout = 4000, hybrid = true, authorizeSave = async () => false} = {}) {
     let writing = false, uncertainWrite = false;
@@ -142,7 +142,7 @@ function createMemoryServer(connect, {searchTimeout = 4000, hybrid = true, autho
             writing = true;
             try {
                 let allowed = false;
-                try { allowed = (await authorizeSave(request.params.arguments)) === true; } catch { allowed = false; }
+                try { allowed = (await authorizeSave(request.params.arguments, request)) === true; } catch { allowed = false; }
                 if (!allowed) return { content: [{ type: 'text', text: JSON.stringify(NOT_AUTHORISED) }] };
                 const result = await saveMemory(await connect(), request.params.arguments);
                 if (result.status === 'unknown') uncertainWrite = true;
@@ -190,7 +190,7 @@ async function run() {
     const env = process.env;
     // Defaults to the conversation's own LLM (inherited from the backend), so configurations
     // generated before the gate existed are still checked. Without a checker every save is refused.
-    const authorizeSave = args => checkMemoryIntent({ url: env.MEMORY_INTENT_LLM_URL || env.KYUTAI_LLM_URL, model: env.MEMORY_INTENT_LLM_MODEL || env.KYUTAI_LLM_MODEL, turn: currentTurn(env), args, timeoutMs: 3500, numCtx: Number.parseInt(env.MEMORY_INTENT_NUM_CTX || env.OLLAMA_NUM_CTX, 10) || 8192 });
+    const authorizeSave = (args, request) => checkMemoryIntent({ url: env.MEMORY_INTENT_LLM_URL || env.KYUTAI_LLM_URL, model: env.MEMORY_INTENT_LLM_MODEL || env.KYUTAI_LLM_MODEL, turn: requestTurn(request, env), args, timeoutMs: 3500, numCtx: Number.parseInt(env.MEMORY_INTENT_NUM_CTX || env.OLLAMA_NUM_CTX, 10) || 8192 });
     const server = createMemoryServer(connect, { hybrid: env.REVERIE_EMBEDDINGS !== 'none', authorizeSave });
     const close = () => { transport?.close().finally(() => process.exit(0)); if (!transport) process.exit(0); };
     process.on('SIGTERM', close); process.on('SIGINT', close); process.stdin.on('end', close);

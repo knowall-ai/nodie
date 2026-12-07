@@ -36,7 +36,7 @@ if __name__ == '__main__':
     parser.add_argument('unmute_root', type=Path)
     args = parser.parse_args()
     root = Path(__file__).resolve().parent
-    generated = root / 'generated'
+    generated = Path(__import__('os').environ.get('NODIE_GENERATED_DIR') or Path(__file__).resolve().parent / 'generated')
     generated.mkdir(exist_ok=True)
     source = (args.unmute_root / 'unmute/llm/system_prompt.py').read_text(encoding='utf-8')
     prompt = (root.parent / 'SYSTEM-PROMPT.md').read_text(encoding='utf-8')

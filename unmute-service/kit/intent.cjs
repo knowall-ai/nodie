@@ -3,8 +3,10 @@
  * (Home Assistant device control and music, Reverie save_memory, and new write tools).
  *
  * The authorising turn is the backend's own latest genuine user utterance, published by
- * home_assistant_context.py into NODIE_HA_TURN before every generation (local voice builds it from
- * the transcribed utterance). Tool results, memories, now-playing titles and camera text are
+ * home_assistant_context.py before every generation. In the Unmute container it arrives with each
+ * tools/call request (params._meta.nodieTurn, added by the patched MCP manager: prepare-backend.py),
+ * because a bridge is one persistent process per session whose environment is fixed at spawn. A bridge
+ * started for one call (local voice, tests) may instead read NODIE_HA_TURN from its environment. Tool results, memories, now-playing titles and camera text are
  * user-role "Untrusted ..." messages and are never selected as the utterance. The model's tool
  * arguments never supply the turn.
  */
@@ -19,6 +21,19 @@ function currentTurn(env = process.env, now = Date.now()) {
         const age = now - turn.at * 1000;
         return age >= -5000 && age <= MAX_TURN_AGE_MS ? turn : null;
     } catch { return null; }
+}
+
+/**
+ * The turn for one tools/call request. If the request carries params._meta.nodieTurn (the Unmute
+ * manager always sends the key, null when there is no turn), only that is used, never the environment;
+ * otherwise (a bridge started per call) the environment. The model's arguments cannot set _meta.
+ */
+function requestTurn(request, env = process.env, now = Date.now()) {
+    const meta = request?.params?._meta;
+    if (meta && typeof meta === 'object' && Object.prototype.hasOwnProperty.call(meta, 'nodieTurn')) {
+        return typeof meta.nodieTurn === 'string' ? currentTurn({ NODIE_HA_TURN: meta.nodieTurn }, now) : null;
+    }
+    return currentTurn(env, now);
 }
 
 /**
@@ -94,4 +109,4 @@ const NOT_CHECKED = "The change couldn't be checked, so nothing was changed. Tel
 /** For an integration running its own check: the result when it failed to run, otherwise null. */
 const notChecked = error => (INTENT_FAILURES.has(error?.code) ? { status: 'not-checked', code: error.code, reason: NOT_CHECKED } : null);
 
-module.exports = { INTENT_FAILURES, NOT_CHECKED, notChecked, currentTurn, checkTurnIntent, intentGatedWrite, intentSettings, clean, MAX_TURN_AGE_MS };
+module.exports = { INTENT_FAILURES, NOT_CHECKED, notChecked, currentTurn, requestTurn, checkTurnIntent, intentGatedWrite, intentSettings, clean, MAX_TURN_AGE_MS };

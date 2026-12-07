@@ -4,7 +4,7 @@
  * Nodie's main process for the answer.
  *
  * The bridge never sees the node, the macaroon or the certificate. It forwards the question and the
- * backend's own genuine turn (NODIE_HA_TURN) over a Unix socket in a private folder shared with the
+ * backend's own genuine turn (params._meta.nodieTurn) over a Unix socket in a private folder shared with the
  * container; Nodie fetches from LND and applies the privacy gate there (lib/lightning-endpoint.js).
  * Each Nodie start writes a fresh random token beside the socket; the bridge reads it for every call
  * and sends it as a bearer token. Plain CommonJS with no Electron imports (mounted into the container).

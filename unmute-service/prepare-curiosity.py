@@ -2,7 +2,7 @@
 """Patch only supported generated handler anchors; fail on upstream changes."""
 import ast
 from pathlib import Path
-root = Path(__file__).resolve().parent / 'generated'
+root = Path(__import__('os').environ.get('NODIE_GENERATED_DIR') or Path(__file__).resolve().parent / 'generated')
 events = (root / 'openai_realtime_api_events.py').read_text()
 model = '''class CuriosityEvent(BaseModel):
     model_config = {"extra": "forbid"}

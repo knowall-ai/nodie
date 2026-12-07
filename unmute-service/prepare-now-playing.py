@@ -3,7 +3,7 @@
 proactive curiosity turns, and disable tools on turns that carry it (titles are attacker-influenced)."""
 import ast
 from pathlib import Path
-root = Path(__file__).resolve().parent / 'generated'
+root = Path(__import__('os').environ.get('NODIE_GENERATED_DIR') or Path(__file__).resolve().parent / 'generated')
 tree = ast.parse((root / 'unmute_handler.py').read_text(encoding='utf-8'))
 if any(isinstance(n, ast.Attribute) and n.attr == '_nodie_now_playing' for n in ast.walk(tree)):
     raise SystemExit('Now-playing adapter already prepared; rerun prepare-backend.py instead')

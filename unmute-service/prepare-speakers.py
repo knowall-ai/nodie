@@ -6,7 +6,7 @@ from pathlib import Path
 parser = argparse.ArgumentParser()
 parser.add_argument('unmute_root', type=Path)
 args = parser.parse_args()
-output = Path(__file__).parent / 'generated'
+output = Path(__import__('os').environ.get('NODIE_GENERATED_DIR') or Path(__file__).resolve().parent / 'generated')
 output.mkdir(exist_ok=True)
 def replace_once(source, old, new):
     if source.count(old) != 1:

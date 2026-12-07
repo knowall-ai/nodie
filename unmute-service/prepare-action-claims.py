@@ -38,6 +38,6 @@ def install(source):
 
 
 if __name__ == '__main__':
-    path = Path(__file__).resolve().parent / 'generated' / 'llm_utils.py'
+    path = Path(__import__('os').environ.get('NODIE_GENERATED_DIR') or Path(__file__).resolve().parent / 'generated') / 'llm_utils.py'
     path.write_text(install(path.read_text(encoding='utf-8')), encoding='utf-8')
     print('Prepared honest actions: no "opening it" or "done" without a tool.')

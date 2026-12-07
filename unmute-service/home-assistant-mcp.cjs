@@ -1,7 +1,7 @@
 /**
  * Home Assistant MCP stdio bridge for the Unmute backend, built on the integration kit. Unmute
  * spawns this per tool call with HA_URL/HA_TOKEN from the private generated MCP config. Device
- * changes additionally need the real transcribed turn (NODIE_HA_TURN, set by
+ * changes additionally need the real transcribed turn (sent with each tool call as params._meta.nodieTurn, set by
  * home_assistant_context.py from chat history, never by the model) to pass the fail-closed intent
  * check. No logs, URLs or tokens are emitted.
  */
@@ -33,7 +33,7 @@ function createHomeAssistantServer({ env = process.env, turnEnv = env, fetchImpl
     const host = core.createHomeAssistantHost({ client, authorize });
     // Music tools exist only when the owner configured music players (HA_MUSIC).
     const listed = () => host.tools.filter(tool => env.HA_MUSIC || !core.MUSIC_NAMES.has(tool.name));
-    return kit.createMcpServer(host, { name: 'nodie-home-assistant', tools: listed, turn: () => currentTurn(turnEnv, now()), isError: () => false });
+    return kit.createMcpServer(host, { name: 'nodie-home-assistant', tools: listed, turn: request => kit.requestTurn(request, turnEnv, now()), isError: () => false });
 }
 async function run() {
     // Configuration is read into a snapshot and removed from the environment; the turn stays live.

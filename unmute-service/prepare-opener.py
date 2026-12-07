@@ -106,7 +106,8 @@ def _nodie_opener_ready(self):
     return ast.unparse(tree) + '\n', events
 
 
-def main(root=Path(__file__).resolve().parent / 'generated'):
+def main(root=None):
+    root = root or Path(__import__('os').environ.get('NODIE_GENERATED_DIR') or Path(__file__).resolve().parent / 'generated')
     handler_path = root / 'unmute_handler.py'
     events_path = root / 'openai_realtime_api_events.py'
     handler_source = handler_path.read_text(encoding='utf-8')
