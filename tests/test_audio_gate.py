@@ -468,6 +468,22 @@ class AttentionTests(unittest.TestCase):
             self.assertNotEqual((gate.pending or {}).get('reason'), 'confirmed')
             self.assertIsNone(gate.confirmed_text)
 
+    def test_confirmation_is_a_whole_short_phrase(self):
+        # The same table as tests/unit/attention.test.js CONFIRM_CASES.
+        for text, expected in [["Yes", True], ["yeah.", True], ["Yep!", True], ["Yes it was", True], ["It was", True], ["It is for you", True], ["it's for you", True], ["That was for you", True], ["I was talking to you", True], ["Yes, Nodie", True], ["Nodie, it is for you", True], ["Hey Nodie, yes it was", True], ["Yes please", True], ["It’s for you.", True], ["It's raining outside", False], ["I bought a gift for you", False], ["No, it wasn't for you", False], ["It's not for you", False], ["it is not for you", False], ["No", False], ["Never mind", False], ["Yes, it's for you. Don't make them too bright.", True], ["It is for you. Can you turn the lights on in the lounge?", True], ["Yes, what is my wallet balance?", False], ["yes it was the one I meant the other day", False], ["Nodie, turn the lights on", False], ["what time is it", False], ["Nodie, it wasn't for you", False], ["", False]]:
+            self.assertEqual(gate_module.confirms_for_you(text), expected, text)
+        for text in ("It's raining outside", 'I bought a gift for you'):
+            gate = AudioGate(clock=self.clock)
+            speak(gate, self.clock, 'turn the lights on in the lounge')
+            gate.end_turn('turn the lights on in the lounge', False)
+            gate.silenced()
+            gate.remember_silenced('turn the lights on in the lounge')
+            self.clock.t += 2
+            speak(gate, self.clock, text)
+            gate.end_turn(text, False)
+            self.assertNotEqual((gate.pending or {}).get('reason'), 'confirmed', text)
+            self.assertIsNone(gate.confirmed_text, text)
+
     def test_negated_confirmation_is_not_one(self):
         for text in ("No, it wasn't for you", "It's not for you", 'it is not for you', 'No', 'Never mind', "It isn't for you"):
             self.assertFalse(gate_module.confirms_for_you(text), text)
@@ -479,7 +495,7 @@ class AttentionTests(unittest.TestCase):
             speak(gate, self.clock, text)
             gate.end_turn(text, False)
             self.assertNotEqual((gate.pending or {}).get('reason'), 'confirmed', text)
-        for text in ('It is for you', 'Yes', "Yes, it's for you. Don't make them too bright."):
+        for text in ('It is for you', 'Yes', "Yes, it's for you"):
             self.assertTrue(gate_module.confirms_for_you(text), text)
 
     def test_session_flag_wiring_tolerates_older_clients(self):

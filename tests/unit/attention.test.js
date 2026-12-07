@@ -247,10 +247,10 @@ test('Unmute mode: main passes attention to screen and photo commands; her page 
 });
 
 // ---- Review follow-ups ---------------------------------------------------------------------------
-test('a confirmation ("Yes, what is my wallet balance?") is answered but is not her name: skills never see addressed', async () => {
+test('a confirmation ("Yes. What is my wallet balance?") is answered but is not her name: skills never see addressed', async () => {
     let ctx;
     const payments = { tools: () => [{ type: 'function', function: { name: 'payments.balance', description: 'x', parameters: { type: 'object', properties: {} } } }], handles: name => name === 'payments.balance', call: async (_name, _args, context) => { ctx = context; return { status: 'withheld' }; } };
-    const said = ['what about the money one', 'Yes, what is my wallet balance?'];
+    const said = ['what about the money one', 'Yes. What is my wallet balance?'];
     let turn = 0;
     const t = local({ transcript: () => said[turn++], attention: fixed('off'), payments, reply: body => /wallet/.test(heard(body)) ? 'I can tell you when you ask me by name.' : 'Was that for me?' });
     assert.equal((await t.voice.converse(new Uint8Array(200))).reply, 'Was that for me?');
@@ -268,7 +268,7 @@ test('a confirmation ("Yes, what is my wallet balance?") is answered but is not 
     assert.equal(ctx.addressed, false, 'payments "named" mode keeps withholding amounts');
     assert.equal(ctx.confirmed, true);
     assert.equal(ctx.onScreen, false);
-    assert.equal(localTurnGate({ text: 'Yes, what is my wallet balance?', mediaPlaying: false, now: 10000, silencedAt: 9000 }).reason, 'confirmed');
+    assert.equal(localTurnGate({ text: 'Yes. What is my wallet balance?', mediaPlaying: false, now: 10000, silencedAt: 9000 }).reason, 'confirmed');
 });
 
 const wavOf = ms => { const rate = 16000, data = Math.round(rate * 2 * ms / 1000), b = Buffer.alloc(44 + data); b.write('RIFF'); b.writeUInt32LE(36 + data, 4); b.write('WAVE', 8); b.write('fmt ', 12); b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20); b.writeUInt16LE(1, 22); b.writeUInt32LE(rate, 24); b.writeUInt32LE(rate * 2, 28); b.writeUInt16LE(2, 32); b.writeUInt16LE(16, 34); b.write('data', 36); b.writeUInt32LE(data, 40); return new Uint8Array(b); };
@@ -408,7 +408,7 @@ test('a negated confirmation ("No, it wasn\'t for you") is not one', () => {
         assert.equal(confirmsForYou(text), false, text);
         assert.notEqual(localTurnGate({ text, mediaPlaying: false, now, silencedAt: now - 2000 }).reason, 'confirmed', text);
     }
-    for (const text of ['It is for you', 'Yes', "Yes, it's for you. Don't make them too bright."]) assert.equal(confirmsForYou(text), true, text);
+    for (const text of ['It is for you', 'Yes', "Yes, it's for you"]) assert.equal(confirmsForYou(text), true, text);
 });
 
 test('a confirmed request is routed by its own words: the real Jellyfin topic offers its tools on "It is for you"', async () => {
@@ -540,4 +540,14 @@ test('forgetHeld closes the answer window after "Was that for me?" (local); the 
     systems.length = 0;
     await t.voice.converse(new Uint8Array(200));
     assert.ok(!systems.some(text => /just told you the speech is for you/.test(text)), 'an unrelated "Yes" is not a confirmation');
+});
+
+// A confirmation is a whole short phrase; ordinary speech after a silenced turn never is (audio_gate.py has the same table).
+const CONFIRM_CASES = [["Yes", true], ["yeah.", true], ["Yep!", true], ["Yes it was", true], ["It was", true], ["It is for you", true], ["it's for you", true], ["That was for you", true], ["I was talking to you", true], ["Yes, Nodie", true], ["Nodie, it is for you", true], ["Hey Nodie, yes it was", true], ["Yes please", true], ["It’s for you.", true], ["It's raining outside", false], ["I bought a gift for you", false], ["No, it wasn't for you", false], ["It's not for you", false], ["it is not for you", false], ["No", false], ["Never mind", false], ["Yes, it's for you. Don't make them too bright.", true], ["It is for you. Can you turn the lights on in the lounge?", true], ["Yes, what is my wallet balance?", false], ["yes it was the one I meant the other day", false], ["Nodie, turn the lights on", false], ["what time is it", false], ["Nodie, it wasn't for you", false], ["", false]];
+test('confirmation is a whole-utterance match against a short list', () => {
+    const { confirmsForYou } = require('../../lib/audio-gate');
+    for (const [text, expected] of CONFIRM_CASES) assert.equal(confirmsForYou(text), expected, text);
+    // "It's raining outside" after a silenced turn: not a confirmed turn, the held request stays discarded.
+    const now = 100000;
+    for (const text of ["It's raining outside", 'I bought a gift for you']) assert.notEqual(localTurnGate({ text, mediaPlaying: false, now, silencedAt: now - 2000 }).reason, 'confirmed', text);
 });

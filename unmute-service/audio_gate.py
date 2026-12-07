@@ -106,14 +106,21 @@ REFUSAL = re.compile(r"^\W*(?:sorry\W+)?(?:that|this|it)(?:'s|\s+is|\s+was)(?:n'
 REFUSAL_MAX_WORDS = 10
 REFUSAL_STARTS = frozenset('sorry that this it'.split())
 # "Yes", "It is for you": soon after her "Was that for me?" or a turn she kept silent on, this addresses her.
-FOR_YOU = re.compile(r"^\W*(?:yes|yeah|yep|yup|sure|correct|it was|it is|it's|that was)\b(?!\W+not\b)|(?<!not )\bfor you\b", re.I)
-# A negated confirmation is not one ("No, it wasn't for you"); checked in the first sentence (NOT_FOR_YOU in lib/audio-gate.js).
-NOT_FOR_YOU = re.compile(r"\b(?:no|nope|nah|not|never|nothing|wasn'?t|isn'?t|didn'?t|aren'?t|weren'?t|don'?t|doesn'?t|wasnt|isnt|didnt)\b|n't\b", re.I)
+# The whole answer, or its whole first sentence ("It is for you. Can you ...?"), must be one of these short phrases,
+# after a leading greeting and her name, a trailing name or "please" and punctuation are removed: "It's raining
+# outside" or "I bought a gift for you" never confirm. CONFIRM in lib/audio-gate.js is the same list.
+CONFIRM = re.compile(r"^(?:(?:yes|yeah|yep|yup|sure|correct)(?: (?:it was|it is|it's|that was|i was|i am|i'm)(?: (?:for|talking to|speaking to) you)?)?|(?:it was|it is|it's|that was|that is|that's)(?: for you)?|(?:i was|i am|i'm) (?:talking|speaking) to you|for you)$")
+FOR_YOU = CONFIRM
 
 
 def confirms_for_you(text):
-    text = NAME_LEAD.sub('', text or '', count=1)
-    return bool(FOR_YOU.search(text)) and not NOT_FOR_YOU.search(re.split(r'[.!?]', text)[0])
+    text = NAME_LEAD.sub('', (text or '').replace('\u2019', "'"), count=1)
+    text = next((part for part in re.split(r'[.!?]', text) if part.strip()), '')
+    text = NAME_TAIL.sub('', text).lower()
+    text = re.sub(r"(?:^| )please$", '', re.sub(r"[^a-z']+", ' ', text).strip()).strip()
+    return bool(CONFIRM.match(text))
+
+
 # A reply can only be a clarification if it starts like one; other replies are not held for it.
 CLARIFY_STARTS = frozenset('sorry was were did do are is am oh um hmm so just that wait who'.split())
 YES_NO = re.compile(r"^\W*(?:yes|yeah|yep|yup|no|nope|nah|it was|i was|i am|i'm|sure|correct|right)\b", re.I)
@@ -168,6 +175,7 @@ WH_WORDS = frozenset("what what's whats who who's whos where where's when why ho
 ASKS_FOR = re.compile(r"^\W*(?:please\W+)?(?:can|could|would|will) you\b", re.I)
 # Her name (and a greeting) before a confirmation: "Nodie, it is for you", "Hey Nodie, yes".
 NAME_LEAD = re.compile(r"^\W*(?:(?:hey|hi|ok|okay)\b\W*)?(?:" + NAME.pattern + r")[\s,.!?:;-]*", re.I)
+NAME_TAIL = re.compile(r"\W+(?:" + NAME.pattern + r")\W*$", re.I)
 
 
 def words_of(text):
