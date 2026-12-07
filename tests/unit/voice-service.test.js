@@ -1030,10 +1030,9 @@ test('steady noise or a hum ends by 8 s (never the 15 s cap); speech over noise 
         try {
             const started = Date.now();
             const r = await client(s.file, [header('transcribe'), ...pcm([14, amplitude])]);
-            assert.ok(r.final.code === 'no-speech' || r.final.type === 'result', JSON.stringify(r.final));
-            assert.ok(s.calls.transcribe.length <= 1, 'transcribed at most once');
-            if (s.calls.transcribe.length) assert.ok(seconds(s.calls.transcribe[0].wav) <= 8, `ended by 8 s: ${seconds(s.calls.transcribe[0].wav)}`);
-            else assert.ok(r.statuses.length < 600 || Date.now() - started < 8000);
+            assert.equal(r.final.code, 'no-speech', JSON.stringify(r.final));
+            assert.equal(s.calls.transcribe.length, 0, 'a flat line is never transcribed');
+            assert.ok(Date.now() - started < 8000);
         } finally { await s.svc.close(); }
     }
     // Speech (with syllable gaps) over a 0.01 hum: the hum sets the floor, the speech still counts and is transcribed.
@@ -1046,4 +1045,27 @@ test('steady noise or a hum ends by 8 s (never the 15 s cap); speech over noise 
         assert.equal(r.final.type, 'result');
         assert.ok(seconds(s.calls.transcribe[0].wav) >= 4, 'the speech was kept');
     } finally { await s.svc.close(); }
+});
+
+test('a short request over a steady hum is transcribed at the 8 s stop, not discarded', async () => {
+    // Hum: steady tone at RMS 0.02. Speech: syllables (200 ms on, 60 ms off) at RMS 0.05 on top.
+    const hum = 926, speech = 2317;
+    const audioOver = (startS, lengthS, totalS = 10) => {
+        const n = Math.round(16000 * totalS), buf = Buffer.alloc(n * 2);
+        for (let i = 0; i < n; i++) {
+            const t = i / 16000, ms = (t - startS) * 1000, on = t >= startS && t < startS + lengthS && ms % 260 < 200;
+            buf.writeInt16LE(Math.round(Math.sin(i / 5) * hum + (on ? Math.sin(i / 8) * speech : 0)), i * 2);
+        }
+        const frames = []; for (let at = 0; at < buf.length; at += 32000) frames.push(encodeFrame(KIND.audio, buf.subarray(at, at + 32000)));
+        return frames;
+    };
+    for (const [start, length] of [[0, 0.7], [0, 1.2], [0.3, 0.7], [0.3, 1.2]]) {
+        const s = await service();
+        try {
+            const r = await client(s.file, [header('transcribe'), ...audioOver(start, length)]);
+            assert.equal(r.final.type, 'result', `${length} s from ${start} s: ${JSON.stringify(r.final)}`);
+            assert.equal(s.calls.transcribe.length, 1);
+            assert.ok(seconds(s.calls.transcribe[0].wav) <= 9, 'ended at the 8 s stop');
+        } finally { await s.svc.close(); }
+    }
 });
