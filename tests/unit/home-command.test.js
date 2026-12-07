@@ -223,7 +223,7 @@ test('a woken turn: a misheard wake phrase in front of a whole command is droppe
         assert.deepEqual(parseHomeCommand(text, { woken: true })?.args, off, text);
     }
     assert.equal(parseHomeCommand('Hey, no dear, turn off the lights in the lounge.'), null, 'not woken: the lead is not dropped');
-    for (const text of ["Hey, no dear, don't turn off the lights", 'Hey, no dear, do not turn off the lights', 'Hey nobody, never switch off the lamp', 'Hey why are the lights off', 'Hey Nadia what time is it', 'Hey, no dear, the lights were off in the lounge']) {
+    for (const text of ["Hey, no dear, don't turn off the lights", 'Hey, no dear, do not turn off the lights', 'Hey nobody, never switch off the lamp', 'Hey why are the lights off', 'Hey Nadia what time is it', 'Hey, no dear, the lights were off in the lounge', 'Hey Nodie, who switched the lights off', 'Hey Nodie who turned the lights on in the lounge', 'Hey, I left the lights on', 'Hey Nadia, why are the lights off in the lounge', 'Hey, can you tell me if the lights are on']) {
         assert.equal(parseHomeCommand(text, { woken: true }), null, text);
     }
 });
@@ -250,4 +250,25 @@ test('local voice: a woken device request the parser does not know offers contro
     const none = localVoice({ homeAssistant: { tools: () => [], handles: () => false, call: async () => assert.fail('not called') } });
     await none.push('could you make it a bit darker in the lounge by switching some lights off', { woken: true });
     assert.equal(none.logs.find(l => l.event === 'voice.tools').outcome, 'no-home', 'Home Assistant not set up: visible in the trace');
+});
+
+test('local voice, full converse path: a woken "Hey Nodie, turn off the lights in the lounge." runs control_home_device; a skipped fast path says why (codes only)', async () => {
+    const skill = fakeSkill({ status: 'confirmed' });
+    const v = localVoice({ homeAssistant: skill });
+    const { reply } = await v.voice.converse(null, { text: 'Hey Nodie, turn off the lights in the lounge.', pushToTalk: true, woken: true, persist: false, speak: false, controls: false, history: [], commandTried: true });
+    assert.equal(reply, 'The lights in the lounge are off.');
+    assert.deepEqual(skill.calls.map(c => c.name), ['control_home_device']);
+    assert.deepEqual(skill.calls[0].args, { action: 'turn_off', target: 'lights', area: 'lounge', all: true });
+    assert.ok(!v.logs.some(l => l.event === 'home-fast.skipped'));
+    // No Home Assistant tools (not set up, or its setup could not be read): the skip says so.
+    const none = localVoice({ homeAssistant: { tools: () => [], handles: () => false, call: async () => assert.fail('not called') } });
+    await none.voice.converse(null, { text: 'Hey Nodie, turn off the lights in the lounge.', pushToTalk: true, woken: true, persist: false, speak: false, controls: false, history: [] });
+    assert.deepEqual(none.logs.filter(l => l.event === 'home-fast.skipped').map(({ code, outcome, source }) => ({ code, outcome, source })), [{ code: 'no-tool', outcome: 'parsed', source: 'wake' }]);
+    // Addressed but not a plain command: no-parse; not addressed: logged only when the words were a command.
+    const other = localVoice({ homeAssistant: fakeSkill({ status: 'confirmed' }) });
+    await other.push('could you make it a bit darker in here', { woken: true });
+    assert.equal(other.logs.find(l => l.event === 'home-fast.skipped').code, 'no-parse');
+    await other.voice.converse(null, { text: 'turn off the lights in the lounge', speak: false, persist: false }).catch(() => {});
+    assert.ok(other.logs.some(l => l.event === 'home-fast.skipped' && l.code === 'not-addressed' && l.outcome === 'parsed'));
+    assert.ok(!JSON.stringify(other.logs.filter(l => l.event === 'home-fast.skipped')).match(/lights|lounge|darker/), 'no words');
 });
