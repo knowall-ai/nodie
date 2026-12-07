@@ -19,7 +19,8 @@
 // Regex fragments, case-insensitive, matched as whole words.
 const NAME_PATTERNS = ['nod[.\\-_ ]?ie', 'nodey', 'nodee', 'nody', 'noddy', 'noddie', 'nodi', 'no[ -]dee', 'nordie', 'nordy', 'notey', 'noty', 'notie', 'nodia', 'knowdy', 'nogi', 'nadie'];
 // Real-word soundalikes: her name only at the very start, followed by a command or question (see above).
-const SOUNDALIKE_PATTERNS = ['navy', 'naughty', 'nadia', 'nerdy', 'nodding', 'nod[ -]?e', 'no[ -]?d(?:ee|y)?', 'knotty', 'notty', 'nottie'];
+// "node e" comes before "nod[ -]?e", which would otherwise take only "node" and leave the "e" (lib/voice-service.js).
+const SOUNDALIKE_PATTERNS = ['node[ -]e', 'navy', 'naughty', 'nadia', 'nerdy', 'nodding', 'nod[ -]?e', 'no[ -]?d(?:ee|y)?', 'knotty', 'notty', 'nottie'];
 const SOUNDALIKE_SOURCE = `(?:${SOUNDALIKE_PATTERNS.join('|')})`;
 // Not ordinary phrases, but only plausible as her name at the very start ("Node E, open YouTube").
 const START_PATTERNS = ['node[ -]e'];

@@ -292,7 +292,7 @@ ${window.PhotosNote}`;
             this.unmuteBasePrompt = config.SYSTEM_PROMPT;
             this.messageQueue = Promise.resolve();
             const handler = new window.WebSocketHandler(config, {
-                onConnect: () => { this.curiosity?.reset();this.state.isConnected = true; this.watchAttention(); if(window.RecognitionSession&&window.nodie?.analyseSpeakers){this.recognition ||= new window.RecognitionSession(this);this.recognition.start();} this.updateWSStatus('Connected'); this.checkIfFullyLoaded(); if(this.visionContext)this.visionContext.memoryBlocked=false; this.visionContext?.update(); },
+                onConnect: () => { this.curiosity?.reset();this.state.isConnected = true; this.watchAttention(); if(window.RecognitionSession&&window.nodie?.analyseSpeakers){this.recognition ||= new window.RecognitionSession(this);this.recognition.start();} this.updateWSStatus('Connected'); this.checkIfFullyLoaded(); if(this.visionContext)this.visionContext.memoryBlocked=false; this.visionContext?.update(); this.refreshNowPlaying(); },
                 onClose: () => { this.setAnnouncementUserSpeaking(false); this.transcript?.finish(); this.state.isConnected = false; this.stopMicrophone(); this.stopPlayback(); this.updateWSStatus('Reconnecting...'); },
                 onError: error => this.showNotification(error.message, 'error'),
                 onMessage: data => {
@@ -329,6 +329,12 @@ ${window.PhotosNote}`;
     sendAttention() {
         if (this.localVoice || !this.state.isConnected || !this.state.wsHandler) return;
         this.state.wsHandler.send({ type: 'session.update', session: { allow_recording: false, nodie_attention: ['on-screen', 'window'].includes(this.attentionState) ? this.attentionState : 'off' } });
+    },
+    /** Unmute mode: send Sofa's now-playing report and the local clock now (her unprompted lines use them). */
+    refreshNowPlaying() {
+        if (this.localVoice || !window.NowPlayingRelay) return;
+        this.nowPlaying ||= new window.NowPlayingRelay(this);
+        return this.nowPlaying.refresh()?.catch?.(() => {});
     },
 
     /** Push-to-talk (Unmute mode): the backend audio gate accepts the next utterance even while media plays. */
@@ -567,6 +573,8 @@ ${window.PhotosNote}`;
                 try { this.announcements?.interrupt?.(); } catch {}
             }
             const changed = value === 'away' ? this.presence.setAway() : value === 'here' ? this.presence.setHere() : false;
+            // Back on screen: tell the backend what the TV shows before she greets anyone.
+            if (value === 'here') this.refreshNowPlaying();
             // Full-screen backdrop animation (ambient-backdrop.css, theme particles) stops while she is off screen.
             if (value === 'away' || value === 'here') globalThis.document?.body?.classList.toggle('away', value === 'away');
             console.log(`👀 Presence ${value}${changed ? '' : ' (no change)'}`);

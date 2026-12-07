@@ -38,6 +38,9 @@ class CuriositySession {
             const result = await window.nodie.claimCuriosity(c.token);
             if (generation !== this.generation || this.reason()) {if(result?.event)await window.nodie.curiosityOutcome(result.event.token,'cancelled');return;}
             if (!result?.event) { this.debug(result?.reason || 'No eligible observation'); return; }
+            // What the TV shows and the time, fresh for this unprompted line (unmute-service/opener_context.py).
+            await this.renderer.refreshNowPlaying?.();
+            if (generation !== this.generation || this.reason()) { await window.nodie.curiosityOutcome(result.event.token, 'cancelled'); return; }
             this.active = { token: result.event.token, started: this.now(), deadline:Date.parse(c.capturedAt)+23000, delivered:false, accepted:false };
             this.blockedUntilReply = true; this.allowed = true;
             this.send({ curiosity_allowed: true, curiosity_event: result.event, curiosity_scene: c.scene });

@@ -9,8 +9,9 @@ It is off unless the owner turns it on.
 Sofa owns the microphone. Nod.ie never opens one for the wake word.
 
 . While the wake word is wanted, Sofa opens a `wake` request on Nod.ie's voice socket and streams audio from its echo-cancelled source (below).
-. Nod.ie pipes that audio to a local detector process and keeps only a rolling ~3 s in memory.
-. On "Hey Nodie", she tells Sofa (`wake` status). Sofa pops up the voice bar, and the same connection becomes an ordinary voice request. It starts just before the wake phrase, so nothing said straight after "Hey Nodie" is lost.
+. Nod.ie pipes that audio to a local detector process and keeps only a rolling ~8 s in memory.
+. The detector reports "Hey Nodie" as soon as the phrase shows up in its partial result, usually while the rest of the sentence is still being spoken.
+. On "Hey Nodie", she tells Sofa (`wake` status). Sofa pops up the voice bar, and the same connection becomes an ordinary voice request. It starts just before the wake phrase, and what was said after the phrase is taken from the in-memory buffer, so "Hey Nodie, open YouTube" in one breath loses nothing, even if the detector reports late.
 
 The frames are in the Sofa voice service chapter, under The wake request.
 
@@ -34,14 +35,16 @@ The wake word means a microphone is open while Nod.ie is off screen. That is a d
 * Sofa's microphone streams to Nod.ie only while Sofa holds a `wake` request open, and Nod.ie accepts it only as the setting allows (above).
 * Sofa shows its own microphone indicator, a dot, for as long as it streams.
 * Detection runs on this computer's CPU. The detector never uses the network, and Nod.ie sends wake audio nowhere.
-* Nothing is recorded or stored. Only the last ~3 s are held in memory, for the words around "Hey Nodie". They are dropped as new audio arrives and when the request is disarmed or closed. Audio is not queued for the detector while it loads; if it stops keeping up (more than about 2 s waiting) or does not start within 20 s, it is stopped and the request fails with `wake-unavailable`. The detector writes back only event lines with sample offsets, never words.
+* Nothing is recorded or stored. Only the last ~8 s are held in memory, for the words around "Hey Nodie". They are dropped as new audio arrives and when the request is disarmed or closed. Audio is not queued for the detector while it loads; if it stops keeping up (more than about 2 s waiting) or does not start within 20 s, it is stopped and the request fails with `wake-unavailable`. The detector writes back only event lines with sample offsets, never words.
 * Audio goes further only once the wake word has fired. That request then follows the voice service's own rules: audio goes only to the speech service on this machine or the home network, and nothing is written to disk.
-* Logs hold event codes and durations only: `wake-word.armed`, `wake-word.heard` and `wake-word.disarmed` (with a reason and how long it was armed), `wake-word.ignored` and `wake-word.failed`. A woken request's `voice-service.request` duration counts from the wake, not from arming.
+* Logs hold event codes and durations only: `wake-word.armed`, `wake-word.heard` and `wake-word.disarmed` (with a reason and how long it was armed), `wake-word.ignored`, `wake-word.no-command` (nothing was heard after the wake phrase) and `wake-word.failed`. A woken request's `voice-service.request` duration counts from the wake, not from arming.
 
 === After the wake word
 
 * The turn is addressed, like push-to-talk: screen commands, answers and watch history work without saying her name again. If the speech-to-text service writes the wake phrase as something other than her name ("Hey naughty, …"), it is removed before the request is parsed. The soundalikes removed are the one shared list, `SOUNDALIKE_PATTERNS` in `modules/name-variants.js` ("naughty", "navy", "nadia", "nerdy", "no D", ...), which the audio gate also uses to recognise her name at the very start of a request.
 * The pause while the voice bar appears does not end listening; the quiet after the request does.
+* There are 6 s to start speaking after "Hey Nodie" (4 s for the mic button). Only the first 2 s from the start of the wake phrase count as the phrase; anything after that counts as the request.
+* "Hey Nodie" and nothing else is not an error. If nothing is heard after the phrase within those 6 s, only the audio held at the wake (never the silence since) is transcribed, in case the request was spoken straight into the phrase. If that holds only the wake phrase, the result is a quiet "Yes?" for Sofa's voice bar (`"prompt":true`). The request then ends and Sofa re-arms, so say "Hey Nodie" again with the request.
 * A "Hey Nodie" while another request is running is ignored, and Sofa's wake request stays armed.
 
 ==== Pause and play
@@ -55,6 +58,7 @@ The wake word means a microphone is open while Nod.ie is off screen. That is a d
 |Detector |`voice/wake_word.py`, a separate Python process started for each armed `wake` request. It reads raw 16 kHz mono audio on stdin and writes one JSON line per event.
 |Default engine |https://alphacephei.com/vosk/[Vosk] 0.3.45 (Apache-2.0) with `vosk-model-small-en-us-0.15` (Apache-2.0, about 40 MB), held to a tiny grammar: the wake phrases, a few soundalike decoys ("hey nobody", "nodding", "hey buddy" and so on) and "unknown". "Nod.ie" is not in the model's vocabulary, so it is spelt the way it sounds: "noddy", or "node e". Greetings are "hey", "hi" and "okay". No training is needed.
 |Optional engine |https://github.com/dscripka/openWakeWord[openWakeWord] (Apache-2.0 code) with a model you trained yourself (see below). Its stock models (such as "hey jarvis") are CC BY-NC-SA 4.0, so they are neither used nor shipped.
+|Timing |The detector checks every 100 ms of audio, and reports the phrase from Vosk's partial result as soon as it is there with enough confidence, rather than waiting for the end of the sentence. With such a tiny grammar Vosk can stretch the name over the words after it, so the reported end is capped at 0.8 s after the name starts.
 |CPU |About 4% of one core while people are talking (measured: 175 s of continuous speech in 7 s), less in silence.
 |Microphone |Sofa's capture of PipeWire's echo-cancelled source, `echo-cancel-source`, by node name. It is a webrtc echo canceller that uses the TV's HDMI output as its reference, so programme audio and Nod.ie's voice are largely removed before detection. Sofa falls back to the default source when that node is absent. Sofa must not stack a second echo canceller, gain control or noise suppression on top: if it captures with `getUserMedia`, set `echoCancellation`, `autoGainControl` and `noiseSuppression` to `false` for that node.
 |===

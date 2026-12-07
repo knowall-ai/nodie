@@ -7,7 +7,9 @@ Nod.ie (lib/wake-word.js) pipes the audio Sofa streams on a `wake` request to th
     {"type":"wake","start":<sample>,"end":<sample>,"score":<0..1>}
 
 `start` and `end` count samples from the first byte read, so the caller can cut the wake phrase and
-what follows out of its own short in-memory buffer. Nothing is written to disk, nothing is sent
+what follows out of its own short in-memory buffer. The event is sent as soon as the phrase shows up in
+a partial result, so "Hey Nodie, open YouTube" in one breath is reported while the command is still
+being spoken; the caller takes the command from its buffer from `end` onwards. Nothing is written to disk, nothing is sent
 anywhere, and no transcript is printed: only the event, its sample offsets and a score.
 
 Engines:
@@ -36,6 +38,10 @@ DECOYS = ('hey naughty', 'hey nobody', 'hey body', 'hey buddy', 'hey daddy', 'he
 # In many American accents "Nod.ie" and "naughty" sound the same. --us-accent also accepts "hey naughty";
 # it is off by default because "naughty" is an ordinary word (it is never her name for commands).
 US_NAMES = ('naughty',)
+# A spoken name lasts well under this. With a tiny grammar the decoder has no good path for the words that
+# follow ("open YouTube"), so it can stretch the name over them; the reported end is capped so the command
+# is never counted as part of the wake phrase (the caller would then hear only the silence after it).
+NAME_MAX_S = 0.8
 
 
 def emit(message):
@@ -55,21 +61,25 @@ def wake_span(words, min_conf, names=NAMES):
                 span = words[i:i + 1 + len(parts)]
                 score = min(float(w.get('conf', 1.0)) for w in span)
                 if score >= min_conf:
-                    return span[0]['start'], span[-1]['end'], score
+                    end = min(span[-1]['end'], span[-1]['start'] + NAME_MAX_S)
+                    return span[0]['start'], end, score
     return None
 
 
 class VoskEngine:
     name = 'vosk'
 
-    def __init__(self, model_dir, min_conf, names=NAMES):
-        from vosk import Model, KaldiRecognizer, SetLogLevel
-        SetLogLevel(-1)
-        self.model = Model(model_dir)
+    def __init__(self, model_dir, min_conf, names=NAMES, recognizer=None):
+        """recognizer(grammar): a fresh Vosk-like recogniser (tests); by default Vosk's KaldiRecognizer."""
         self.names = names
         phrases = [f'{g} {n}' for g in GREETINGS for n in names]
         self.grammar = json.dumps(phrases + [d for d in DECOYS if d not in phrases] + ['[unk]'])
-        self.make = lambda: KaldiRecognizer(self.model, RATE, self.grammar)
+        if recognizer is None:
+            from vosk import Model, KaldiRecognizer, SetLogLevel
+            SetLogLevel(-1)
+            self.model = Model(model_dir)
+            recognizer = lambda grammar: KaldiRecognizer(self.model, RATE, grammar)  # noqa: E731
+        self.make = lambda: recognizer(self.grammar)
         self.min_conf = min_conf
         self.reset(0)
 
@@ -80,7 +90,11 @@ class VoskEngine:
         self.offset = offset  # sample offset of this recogniser's first sample
 
     def feed(self, pcm, position):
-        """pcm: bytes; position: sample offset just after this chunk. Returns (start, end, score) in samples or None."""
+        """pcm: bytes; position: sample offset just after this chunk. Returns (start, end, score) in samples or None.
+
+        Partial results count as soon as the phrase appears in them (same confidence threshold and decoys as a
+        final result): waiting for the final would mean waiting for the end of the whole utterance and the
+        endpoint silence after it."""
         final = self.rec.AcceptWaveform(pcm)
         result = json.loads(self.rec.Result() if final else self.rec.PartialResult())
         words = result.get('result') if final else result.get('partial_result')
@@ -92,7 +106,7 @@ class VoskEngine:
         if not hit:
             return None
         start, end, score = hit
-        span = (self.offset + int(start * RATE), self.offset + int(end * RATE), score)
+        span = (self.offset + int(start * RATE), min(position, self.offset + int(end * RATE)), score)
         self.reset(position)
         return span
 

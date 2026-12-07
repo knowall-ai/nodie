@@ -126,7 +126,7 @@ NAME = re.compile(r"\b(?:nod[.\-_ ]?ie|nodey|nodee|nody|noddy|noddie|nodi|no[ -]
                   r"|notey|noty|notie|nodia|knowdy|nogi|nadie)\b", re.I)
 # Real-word soundalikes (modules/name-variants.js SOUNDALIKE_PATTERNS): her name only at the very start,
 # then a command or question ("Hey Navy, remember ...", "Naughty, what's on?"); never mid-sentence.
-SOUNDALIKE = r"(?:navy|naughty|nadia|nerdy|nodding|nod[ -]?e|no[ -]?d(?:ee|y)?|knotty|notty|nottie)"
+SOUNDALIKE = r"(?:node[ -]e|navy|naughty|nadia|nerdy|nodding|nod[ -]?e|no[ -]?d(?:ee|y)?|knotty|notty|nottie)"
 _GREETING = r"^\W*(?:(?:hey|hi|ok|okay|oi)\W+)?"
 WEAK_NAME = r"(?:node[ -]?e|no[ -]d|naughty|nerdy)"
 WEAK_START = re.compile(_GREETING + WEAK_NAME + r"(?:\s*[,!?.:;]|\s*$)", re.I)
