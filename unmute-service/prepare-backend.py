@@ -89,6 +89,12 @@ for old, new in scene_patches:
         raise SystemExit('Unsupported Unmute scene integration: review upstream source.')
     handler = handler.replace(old, new)
 
+# Lightning figures from earlier turns are never re-sent to the model (lightning_context.py, docs/LIGHTNING.adoc).
+old = '        messages = await asyncio.to_thread(node_messages, messages, self.chatbot.chat_history)\n'
+if handler.count(old) != 1:
+    raise SystemExit('Unsupported Unmute context integration: review upstream source.')
+handler = handler.replace(old, old + '        from unmute.lightning_context import lightning_messages\n        messages = lightning_messages(messages)\n')
+
 # Integration bridge results (Home Assistant, weather, Jellyfin, downloads...) are already bounded and framed as untrusted
 # data; keep them intact like Reverie results. Condensing cut them to 97 characters, which
 # dropped the forecast summary and every Jellyfin title after the first.

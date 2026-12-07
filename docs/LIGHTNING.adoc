@@ -88,6 +88,14 @@ Otherwise nothing is fetched from the node, and she says "I only share that with
 
 Voice recognition is a match, not proof of identity: a good recording of your voice could pass. Face recognition is not used for this, because face matches are always reported as uncertain. Push-to-talk on Sofa's remote and the web page never count as the desktop.
 
+==== Earlier answers are not repeated
+
+Figures are for the person who asked, at the time they asked. A later "repeat that" goes through the check again:
+
+* *Local voice:* the saved conversation keeps a placeholder instead of an answer with figures, both in Nodie's history and in the memory of Sofa's voice service. The model is told to call `lightning_summary` again for any amount.
+* *Unmute mode:* the voice service keeps the tool result and the spoken reply in its own chat history, but `lightning_context.py` replaces both with placeholders in every later turn before the history is sent to the model. It also adds a rule that amounts from earlier turns must never be repeated without a fresh `lightning_summary` call. Only the current turn sees its own result.
+* The on-screen transcript that Unmute mode saves (`conversations/local.json`) still shows the reply text. Local voice reads that file, so after switching from Unmute mode to local voice those older lines are in its history.
+
 [[lightning-voice-modes]]
 === Voice modes
 
@@ -108,7 +116,7 @@ Voice recognition is a match, not proof of identity: a good recording of your vo
 
 . Save the Lightning node in Settings (see Setup above) and restart Nodie.
 . Set `NODIE_LIGHTNING_DIR` (for example `/home/<user>/.config/nodie/lightning`) in the environment for the setup scripts and Compose.
-. Re-run `python3 unmute-service/prepare-backend.py ...` (it adds `lightning.` to the tools whose results are kept whole) and `node unmute-service/prepare-memory.cjs ...` (it adds the `lightning` entry to `generated/mcp.json`; Settings → Connections → *Send to voice service* does the same).
+. Re-run `python3 unmute-service/prepare-backend.py ...` (it adds `lightning.` to the tools whose results are kept whole, and the earlier-answers filter from `lightning_context.py`, which `compose.override.yml` mounts) and `node unmute-service/prepare-memory.cjs ...` (it adds the `lightning` entry to `generated/mcp.json`; Settings → Connections → *Send to voice service* does the same).
 . Recreate the backend with the overlay:
 +
 ----

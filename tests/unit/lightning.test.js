@@ -365,31 +365,60 @@ test('person links: "Can hear money" is off by default, survives renaming and is
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
-test('local voice passes who asked (desktop, recognised voices) to the skill and keeps the ungated node snapshot out', async () => {
+function localVoiceRig() {
     const { LocalVoice } = require('../../lib/local-voice');
     const values = { LOCAL_STT_URL: 'http://stt', LOCAL_TTS_URL: 'http://tts', OLLAMA_URL: 'http://llm', LOCAL_LLM_MODEL: 'test-model' };
     const config = (key, fallback) => values[key] || fallback;
-    const seen = [], offered = [];
-    let snapshots = 0;
-    const skill = { tools: [{ type: 'function', function: { name: 'lightning_summary', parameters: { type: 'object', properties: {} } } }], handles: name => name === 'lightning_summary', call: async (name, args, ctx) => { seen.push({ desktop: ctx.desktop, voices: ctx.voices, recognised: ctx.recognised }); return { status: 'ok' }; } };
+    const rig = { seen: [], offered: [], sent: [], snapshots: 0, utterance: '', observation: null, toolCall: null };
+    const skill = { tools: [{ type: 'function', function: { name: 'lightning_summary', parameters: { type: 'object', properties: {} } } }], handles: name => name === 'lightning_summary', call: async (name, args, ctx) => { rig.seen.push({ desktop: ctx.desktop, voices: ctx.voices, recognised: ctx.recognised }); return { status: 'ok', onChain: { confirmedSats: 1400321 } }; } };
     const wav = Buffer.alloc(44); wav.write('RIFF');
-    const observation = { state: 'ready', speakers: [{ speaker: 0, id: OWNER.voices[0], name: 'Sam' }], segments: [], transcriptAttribution: 'single-speaker' };
-    const voice = new LocalVoice({ config, lightning: skill, speakerRecognition: { analyse: async () => observation }, nodeSnapshot: async () => { snapshots++; return {}; }, fetchImpl: async (url, options) => {
-        if (url.includes('transcriptions')) return Response.json({ text: 'Nodie, how many channels do I have?' });
+    rig.voice = new LocalVoice({ config, lightning: skill, speakerRecognition: { analyse: async () => rig.observation }, nodeSnapshot: async () => { rig.snapshots++; return { lightning: { state: 'checked', version: '0.18.0' } }; }, fetchImpl: async (url, options) => {
+        if (url.includes('transcriptions')) return Response.json({ text: rig.utterance });
         if (url.includes('/api/chat')) {
             const body = JSON.parse(options.body);
-            if (body.tools) offered.push(body.tools.map(t => t.function.name));
-            if (body.messages.at(-1).role === 'tool' || !body.tools) return Response.json({ message: { content: 'You have three channels.' } });
-            return Response.json({ message: { tool_calls: [{ function: { name: 'lightning_summary', arguments: { topic: 'channels' } } }] } });
+            rig.sent.push(body.messages);
+            if (body.tools) rig.offered.push(body.tools.map(t => t.function.name));
+            if (body.messages.at(-1).role === 'tool' || !body.tools || !rig.toolCall) return Response.json({ message: { content: rig.toolCall ? 'You have 1,400,321 sats confirmed.' : 'Here you go.' } });
+            return Response.json({ message: { tool_calls: [{ function: rig.toolCall }] } });
         }
         return new Response(wav);
     } });
-    await voice.converse(new Uint8Array(200), { desktop: true });
-    await voice.converse(new Uint8Array(200));
-    assert.deepEqual(seen, [{ desktop: true, voices: [OWNER.voices[0]], recognised: true }, { desktop: false, voices: [OWNER.voices[0]], recognised: true }]);
-    assert.equal(snapshots, 0, 'the node snapshot is not fetched on a Lightning turn');
-    assert.ok(offered.every(names => !names.includes('get_node_status')), 'nor offered');
-    assert.ok(offered.some(names => names.includes('lightning_summary')));
+    return rig;
+}
+const OWNER_SPEAKING = { state: 'ready', speakers: [{ speaker: 0, id: OWNER.voices[0], name: 'Sam' }], segments: [], transcriptAttribution: 'single-speaker' };
+const STRANGER_SPEAKING = { state: 'ready', speakers: [{ speaker: 0, uncertain: true }], segments: [], transcriptAttribution: 'unattributed' };
+
+test('local voice passes who asked (desktop, recognised voices) to the skill and keeps the snapshot out of amount questions', async () => {
+    const rig = localVoiceRig();
+    rig.observation = OWNER_SPEAKING; rig.utterance = 'Nodie, what is my channel balance?'; rig.toolCall = { name: 'lightning_summary', arguments: { topic: 'balance' } };
+    await rig.voice.converse(new Uint8Array(200), { desktop: true });
+    await rig.voice.converse(new Uint8Array(200));
+    assert.deepEqual(rig.seen, [{ desktop: true, voices: [OWNER.voices[0]], recognised: true }, { desktop: false, voices: [OWNER.voices[0]], recognised: true }]);
+    assert.equal(rig.snapshots, 0, 'the node snapshot is not fetched for an amount question');
+    assert.ok(rig.offered.every(names => !names.includes('get_node_status')), 'nor offered');
+    assert.ok(rig.offered.some(names => names.includes('lightning_summary')));
+});
+
+test('local voice: "what version of LND?" still gets the public node status', async () => {
+    const rig = localVoiceRig();
+    rig.observation = STRANGER_SPEAKING; rig.utterance = 'Nodie, what version of LND is running?';
+    await rig.voice.converse(new Uint8Array(200));
+    assert.equal(rig.snapshots, 1);
+    assert.ok(rig.offered.some(names => names.includes('lightning_summary')), 'the gated tool is offered alongside');
+});
+
+test('local voice: an unrecognised "repeat that" never sees the figures given to the owner', async () => {
+    const rig = localVoiceRig();
+    rig.observation = OWNER_SPEAKING; rig.utterance = 'Nodie, what is my on-chain balance?'; rig.toolCall = { name: 'lightning_summary', arguments: { topic: 'balance' } };
+    const first = await rig.voice.converse(new Uint8Array(200));
+    assert.match(first.reply, /1,400,321/, 'the owner hears it');
+    assert.equal(first.note, lightning.HISTORY_PLACEHOLDER);
+    assert.ok(!JSON.stringify(rig.voice.history).includes('1,400,321'), 'history keeps the placeholder');
+    rig.observation = STRANGER_SPEAKING; rig.utterance = 'Nodie, repeat that'; rig.toolCall = null; rig.sent.length = 0;
+    await rig.voice.converse(new Uint8Array(200));
+    const later = JSON.stringify(rig.sent);
+    assert.ok(!later.includes('1,400,321') && !later.includes('1400321'), 'no figures in what the model sees');
+    assert.ok(later.includes('call lightning_summary again'));
 });
 
 /* ---------- Unmute mode: the bridge asks Nodie over the private socket ---------- */
