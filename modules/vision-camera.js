@@ -19,9 +19,9 @@ class VisionCamera {
         }
         return null;
     }
-    constructor({ onFrame, wantsFaces = () => false, canAnalyse = () => true, mayStart = () => true, onError = () => {}, onState = () => {}, preview = null, mediaDevices = navigator.mediaDevices, document = globalThis.document, clock = () => performance.now(), startupTimeoutMs = 10000, selector = new window.VisionFrameSelector() } = {}) {
+    constructor({ onFrame, wantsFaces = () => false, wantsScene = () => true, canAnalyse = () => true, mayStart = () => true, onError = () => {}, onState = () => {}, preview = null, mediaDevices = navigator.mediaDevices, document = globalThis.document, clock = () => performance.now(), startupTimeoutMs = 10000, selector = new window.VisionFrameSelector() } = {}) {
         if (typeof onFrame !== 'function') throw new Error('An analysis callback is required');
-        Object.assign(this, { onFrame, wantsFaces, canAnalyse, mayStart, onError, onState, preview, mediaDevices, document, clock, selector, startupTimeoutMs });
+        Object.assign(this, { onFrame, wantsFaces, wantsScene, canAnalyse, mayStart, onError, onState, preview, mediaDevices, document, clock, selector, startupTimeoutMs });
         this.generation = 0; this.active = false; this.starting = false;
     }
     async start() {
@@ -78,18 +78,24 @@ class VisionCamera {
             if (!choice) return;
             this.requested = false;
             const { fitSize, encodeWithin, SCENE_MAX, FACE_MAX } = VisionCamera;
+            // Recognition only (wantsScene false): no scene frame is drawn or encoded at all.
+            const wantsScene = this.wantsScene(), face = this.wantsFaces() && fitSize(this.video.videoWidth, this.video.videoHeight, FACE_MAX);
+            if (!wantsScene && !face) return;
             const scene = fitSize(this.video.videoWidth, this.video.videoHeight, SCENE_MAX);
             if (!scene) return;
-            [this.full.width, this.full.height] = scene;
-            this.fullContext.drawImage(this.video, 0, 0, this.full.width, this.full.height);
+            const drawScene = () => { [this.full.width, this.full.height] = scene; this.fullContext.drawImage(this.video, 0, 0, scene[0], scene[1]); };
+            if (wantsScene) drawScene();
             // The same moment at full resolution for faces: a face across a room is ~30 px at 768 wide.
-            const face = this.wantsFaces() && fitSize(this.video.videoWidth, this.video.videoHeight, FACE_MAX), faceCanvas = this.faceCanvas;
+            const faceCanvas = this.faceCanvas;
             if (face) { [faceCanvas.width, faceCanvas.height] = face; faceCanvas.getContext('2d').drawImage(this.video, 0, 0, face[0], face[1]); }
-            const blob = await encodeWithin(this.full, [.85]);
-            if (!blob) throw new Error('Frame could not be encoded');
-            // A face frame that cannot fit the cap falls back to the scene frame rather than none.
-            const faceImage = face ? await encodeWithin(faceCanvas, [.85, .7, .55]) || blob : blob;
+            let blob = null;
+            if (wantsScene) { blob = await encodeWithin(this.full, [.85]); if (!blob) throw new Error('Frame could not be encoded'); }
+            let faceImage = face ? await encodeWithin(faceCanvas, [.85, .7, .55]) : blob;
             if (face) faceCanvas.width = faceCanvas.height = 0; // free the 8 MB bitmap between frames
+            // A face frame that cannot fit the cap falls back to the scene size rather than none.
+            if (!faceImage && !wantsScene && generation === this.generation && this.active) { drawScene(); faceImage = await encodeWithin(this.full, [.85]); }
+            faceImage ||= blob;
+            if (!faceImage) throw new Error('Frame could not be encoded');
             if (generation !== this.generation || !this.active) return;
             const result = await this.onFrame({ image: blob, faceImage, reason: choice.reason, capturedAt: new Date().toISOString(), signal: this.controller.signal });
             if (result?.retry && generation === this.generation) this.selector.reset();

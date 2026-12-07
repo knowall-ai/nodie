@@ -28,13 +28,13 @@ test('JPEG quality steps down until the frame fits the 512 KB cap', async () => 
 
 function frame(value = 80) { const data = new Uint8ClampedArray(64 * 48 * 4); for (let i = 0; i < data.length; i += 4) { data[i] = data[i + 1] = data[i + 2] = value; data[i + 3] = 255; } return data; }
 /** A 1920x1080-only camera (like a Kinect v2) with canvases that record their size at each draw and encode. */
-function rig({ wantsFaces, faceBytes = 300000 } = {}) {
+function rig({ wantsFaces, wantsScene, faceBytes = 300000 } = {}) {
     const constraints = [], draws = [], encodes = [], delivered = [];
     const track = { stop() {}, addEventListener() {} }, stream = { getTracks: () => [track], getVideoTracks: () => [track] };
     const video = { readyState: 2, videoWidth: 1920, videoHeight: 1080, play: async () => {}, pause() {} };
     const canvas = () => { const c = { width: 0, height: 0 }; c.getContext = () => ({ drawImage: (src, x, y, w, h) => draws.push([w, h]), getImageData: () => ({ data: frame() }) }); c.toBlob = (done, type, quality) => { encodes.push([c.width, c.height, quality]); done({ size: c.width === 1920 ? faceBytes : 90000, width: c.width, type }); }; return c; };
     const document = { createElement: kind => kind === 'video' ? video : canvas() };
-    const camera = new Camera({ mediaDevices: { getUserMedia: async c => { constraints.push(c); return stream; } }, document, selector: new Selector(), clock: () => 1000, wantsFaces, onFrame: async f => { delivered.push(f); } });
+    const camera = new Camera({ mediaDevices: { getUserMedia: async c => { constraints.push(c); return stream; } }, document, selector: new Selector(), clock: () => 1000, wantsFaces, ...(wantsScene ? { wantsScene } : {}), onFrame: async f => { delivered.push(f); } });
     return { camera, constraints, draws, encodes, delivered };
 }
 
@@ -60,6 +60,44 @@ test('without face analysis no 1080p frame is drawn; an oversized face frame fal
     await big.camera.start(); big.camera.requested = true; await big.camera.tick();
     assert.deepEqual(big.encodes.filter(([w]) => w === 1920).map(([, , q]) => q), [.85, .7, .55], 'quality steps down before giving up');
     assert.equal(big.delivered[0].faceImage, big.delivered[0].image, 'still analysed, at the scene size');
+});
+
+test('recognition only: no scene frame is drawn, encoded or delivered; faces still get 1080p', async t => {
+    const r = rig({ wantsFaces: () => true, wantsScene: () => false }); t.after(() => r.camera.stop());
+    await r.camera.start(); r.camera.requested = true; await r.camera.tick();
+    assert.deepEqual(r.draws, [[64, 48], [1920, 1080]], 'no 768 scene draw');
+    assert.ok(r.encodes.every(([w]) => w === 1920), 'only the face frame is encoded');
+    assert.equal(r.delivered[0].image, null, 'nothing a scene consumer could send to vision');
+    assert.equal(r.delivered[0].faceImage.width, 1920);
+    // A face frame too big for the cap still gets analysed, at the scene size, but never as a scene frame.
+    const big = rig({ wantsFaces: () => true, wantsScene: () => false, faceBytes: 600000 }); t.after(() => big.camera.stop());
+    await big.camera.start(); big.camera.requested = true; await big.camera.tick();
+    assert.equal(big.delivered[0].image, null); assert.equal(big.delivered[0].faceImage.width, 768);
+    // Neither wanted: nothing beyond the 64x48 change detector.
+    const idle = rig({ wantsFaces: () => false, wantsScene: () => false }); t.after(() => idle.camera.stop());
+    await idle.camera.start(); idle.camera.requested = true; await idle.camera.tick();
+    assert.deepEqual(idle.draws, [[64, 48]]); assert.equal(idle.delivered.length, 0);
+});
+
+test('avatar controls: her recognition-only camera sends the 1080p face frame to faces and nothing to vision', async () => {
+    const vm = require('node:vm');
+    const elements = Object.fromEntries(['mic', 'speaker', 'camera'].map(name => [`control-${name}`, { dataset: {}, attrs: {}, handlers: {}, image: {}, addEventListener(type, fn) { this.handlers[type] = fn; }, setAttribute(k, v) { this.attrs[k] = v; }, querySelector(q) { return q === 'video' ? (this.video ||= {}) : this.image; } }]));
+    const calls = [], sent = []; let options;
+    class FakeCamera { constructor(o) { options = o; this.active = false; } start() { this.active = true; options.onState(); } stop() { this.active = false; options.onState(); } }
+    const window = { location: { pathname: '/' }, addEventListener() {}, VisionCamera: FakeCamera, VisionContext: class { setActive(a, r) { this.active = a; this.recognitionOnly = r; } recognitionFrame() { return true; } analyse() { calls.push('scene'); } canAnalyse() { return true; } },
+        nodie: { journalFrame: async () => { calls.push('journal'); }, analyseFaces: async image => { sent.push(image.length); return { state: 'ready', faces: [] }; }, cancelFaces: async () => {}, cancelJournal: async () => {} } };
+    vm.runInNewContext(read('modules/avatar-controls.js'), { window, document: { getElementById: id => elements[id] }, localStorage: { getItem() {}, setItem() {} }, console });
+    const controls = new window.AvatarControls({ state: {}, showNotification: m => calls.push(m), lastUserSpeech: 0, recognition: { faces() {} } });
+    const signal = new AbortController().signal, face = new Blob([new Uint8Array(4000)]), scene = new Blob([new Uint8Array(900)]);
+    controls.startCamera(true);
+    assert.equal(options.wantsScene(), false, 'her camera asks the source for no scene frame');
+    assert.equal(options.wantsFaces(), true);
+    await options.onFrame({ image: null, faceImage: face, capturedAt: '', signal }); await new Promise(r => setTimeout(r, 10));
+    assert.deepEqual(sent, [4000], 'the full-resolution face frame'); assert.deepEqual(calls, [], 'no scene, journal or curiosity');
+    controls.cameraSource.stop(); controls.startCamera(false); sent.length = 0;
+    assert.equal(options.wantsScene(), true, 'the person\'s camera: full vision');
+    await options.onFrame({ image: scene, faceImage: face, capturedAt: '', signal }); await new Promise(r => setTimeout(r, 10));
+    assert.deepEqual(sent, [4000], 'faces still get the 1080p frame, not the 768 one'); assert.deepEqual(calls.sort(), ['journal', 'scene']);
 });
 
 test('face recognition uses the camera\'s face frame; enrolment asks for 1080p and keeps its mirror', () => {
