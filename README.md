@@ -34,6 +34,7 @@ The optional CPU voice uses Kokoro and two inference threads. Run `bash scripts/
   - Frigate door cameras: "Someone's at the front door" with a picture, and door history ([Frigate](docs/FRIGATE.adoc))
   - Home Assistant devices and music in any room ([Home Assistant](docs/HOME-ASSISTANT.adoc))
   - Jellyfin library, read only
+  - Jellyseerr film and series requests, only after your yes ([Jellyseerr](docs/JELLYSEERR.adoc))
   - Met Office weather ([weather](docs/WEATHER.adoc))
   - Server health, read only
   - Sofa now playing
@@ -57,6 +58,7 @@ Controls need her name at the start of the sentence; ordinary questions do not. 
 | "Will it rain tomorrow?" / "Nodie, turn the lounge lights off" | Weather / Home Assistant, where configured |
 | "Nodie, play some jazz in the kitchen" / "pause the music" | Music through Home Assistant speakers, where allowed |
 | "Was anyone at the door this afternoon?" / "Who is it?" | Frigate door cameras, where configured |
+| "Nodie, request Dune Part Two" / "What have we requested?" | Jellyseerr: she says the exact title back and requests it only after your yes |
 | "Did that invoice get paid?" / "How much came in today?" | BTCPay / LNbits (read only), where configured |
 
 ## Appearance
