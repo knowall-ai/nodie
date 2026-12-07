@@ -1,7 +1,9 @@
 /**
- * TV layout for settings.html (full-screen modes only): a section list on the left, one section
- * on the right, remote-only operation (arrows, OK, Back). It reorganises the existing form, so
- * every id and handler in settings.js keeps working; the desktop window is untouched.
+ * TV layout for settings.html (full-screen modes only), shown in a narrow side panel on the right
+ * of the TV (main.js), like Sofa Launcher's container detail panel. Drill-down: the panel lists
+ * the sections; OK opens one to fill the panel; Back returns to the list; Back at the list closes
+ * settings. Remote-only operation (arrows, OK, Back). It reorganises the existing form, so every id
+ * and handler in settings.js keeps working; the desktop window is untouched.
  * Key routing is in modules/tv-settings-nav.js; side-by-side geometry in modules/spatial-nav.js.
  *
  * Changes apply immediately (save-settings accepts a single key), with a short confirmation.
@@ -13,9 +15,19 @@
     const root = document.documentElement;
     root.classList.add('tv-pending');
     api.settingsPresentation()
-        .then(presentation => { if (presentation?.layout === 'tv') setup(presentation); })
+        .then(presentation => {
+            if (presentation?.layout !== 'tv') return;
+            setup(presentation);
+            // Opened by voice ("Nodie, add my voice"): go straight into that section.
+            return api.takeSettingsSection?.().then(section => { if (section) openAt(section); }).catch(() => {});
+        })
         .catch(() => {})
-        .finally(() => { root.classList.remove('tv-pending'); if (root.classList.contains('tv')) items[active]?.focus(); });
+        .finally(() => {
+            root.classList.remove('tv-pending');
+            // Focus only once the layout is visible, or the first remote key is lost.
+            if (root.classList.contains('tv')) (level === 'pane' ? controls()[0] || sections[active] : items[active])?.focus();
+        });
+    const HINTS = { list: 'OK opens · Back closes settings', pane: 'Back returns to the list · Changes apply immediately' };
 
     const make = (tag, props = {}, ...children) => { const node = Object.assign(document.createElement(tag), props); node.append(...children); return node; };
     const NAMES = { 'Avatar Settings': 'Avatar', 'Connection Settings': 'Connection', 'Keyboard Shortcuts': 'Shortcuts', 'Security and container updates': 'Updates', 'Health and unusual activity': 'Health', 'People': 'Voices and history', 'People — faces': 'Faces', 'Visual curiosity': 'Curiosity', 'Linked people and memory': 'Linked people', 'Event journal': 'Event journal' };
@@ -24,9 +36,10 @@
     // Destructive buttons that settings.js runs without its own confirm().
     const GUARDED = [['#clear-history', 'Clear the saved conversation history? Reverie memories remain.'], ['#people-list button', 'Unlink this person? Their face and voice profiles are kept.'], ['#apply', 'Apply this update? The service will restart; a second confirmation follows.']];
 
-    let lastInPane = null, level = 'list', active = 0, items = [], sections = [], pane, toastTimer, approved = null, overlay = null;
+    let lastInPane = null, level = 'list', active = 0, items = [], sections = [], pane, hint, toastTimer, approved = null, overlay = null;
     const isText = node => node?.matches?.('input:not([type="checkbox"]):not([type="radio"]):not([type="range"]), textarea');
-    const kindOf = node => node.matches('input[type="checkbox"]') ? 'switch' : node.matches('select') ? 'select' : isText(node) ? 'text' : node.classList.contains('tv-scroll') ? 'scroll' : 'button';
+    // An opened section without controls holds focus itself (Back and Left still return).
+    const kindOf = node => node === sections[active] ? 'scroll' : node.matches('input[type="checkbox"]') ? 'switch' : node.matches('select') ? 'select' : isText(node) ? 'text' : node.classList.contains('tv-scroll') ? 'scroll' : 'button';
     const visible = node => !node.disabled && !node.closest('[hidden]') && node.getClientRects().length > 0 && getComputedStyle(node).visibility !== 'hidden';
     // Status blocks take focus only when they overflow, so there is something to scroll.
     const worthFocus = node => !node.classList.contains('tv-scroll') || node.scrollHeight > node.clientHeight + 1;
@@ -45,7 +58,9 @@
 
     function setup(presentation) {
         root.classList.add('tv');
-        document.body.classList.add('tv-fullscreen');
+        // The side panel (Sofa's plain detail-panel look) sizes its type from the TV's width, not its
+        // own (settings-tv.css); only a full-screen window takes Sofa's backdrop.
+        if (presentation.panel) root.classList.add('tv-panel'); else document.body.classList.add('tv-fullscreen');
         if (presentation.sofa) { setSofa(presentation.sofa); api.onSofaAppearance?.(setSofa); }
         const header = document.querySelector('.settings-header');
         sections = [...document.querySelectorAll('body > .section')];
@@ -56,18 +71,21 @@
             const title = section.querySelector('h2')?.textContent.trim() || `Section ${index + 1}`;
             const item = make('button', { type: 'button', className: 'tv-section-item', textContent: NAMES[title] || title });
             item.addEventListener('click', () => { show(index); enterSection(); });
+            section.tabIndex = -1;
             list.append(item); pane.append(section);
             return item;
         });
-        const hint = make('p', { id: 'tv-hint', textContent: 'OK selects · Back returns · Changes apply immediately' });
-        const column = make('div', { id: 'tv-column' }, header, list, hint);
-        const shell = make('div', { id: 'tv-shell' }, column, pane);
+        // Inside a section, a crumb replaces the header; the section's own h2 is the heading.
+        const crumb = make('p', { id: 'tv-crumb', textContent: 'Nod.ie · Settings' });
+        hint = make('p', { id: 'tv-hint', textContent: HINTS.list });
+        const shell = make('div', { id: 'tv-shell' }, header, crumb, list, pane, hint);
         document.body.prepend(shell);
         document.body.append(make('div', { id: 'tv-toast', hidden: true, role: 'status' }));
         document.getElementById('settings-error')?.setAttribute('data-tv-toast', '');
         decorate(presentation);
         show(0);
         items[0].focus();
+        api.onSettingsSection?.(openAt);
         document.addEventListener('keydown', onKey, true);
         document.addEventListener('click', guard, true);
         document.addEventListener('focusin', event => { if (sections[active]?.contains(event.target)) lastInPane = event.target; });
@@ -76,7 +94,7 @@
         document.addEventListener('focusin', event => { if (isText(event.target)) event.target.dataset.tvSaved = event.target.value; });
         window.confirm = askInstead;
         // The window may not have focus yet when the layout is built.
-        window.addEventListener('focus', () => { if (document.activeElement === document.body) (level === 'list' ? items[active] : controls()[0] || items[active]).focus(); });
+        window.addEventListener('focus', () => { if (document.activeElement === document.body) (level === 'list' ? items[active] : controls()[0] || sections[active]).focus(); });
     }
 
     function decorate(presentation) {
@@ -126,8 +144,23 @@
             if (document.activeElement === document.body && level === 'pane') focusInPane(node);
         }, 50);
     }
-    function enterSection() { const first = controls()[0]; if (!first) return; level = 'pane'; focusInPane(first); }
-    function toList() { level = 'list'; items[active].focus(); }
+    /** Drill-down: the list and an opened section take turns to fill the panel. */
+    function view(next) {
+        level = next;
+        root.classList.toggle('tv-in-section', next === 'pane');
+        hint.textContent = HINTS[next];
+    }
+    // The section must be on screen before its controls can be found (they must be visible).
+    // Spoken "add my voice/face": the People sections. A chooser or confirm left open is cancelled first.
+    const SECTION_TITLES = { voices: 'People', faces: 'People — faces' };
+    function openAt(key) {
+        const index = sections.findIndex(section => section.querySelector('h2')?.textContent.trim() === SECTION_TITLES[key]);
+        if (index < 0) return;
+        overlay?.cancel();
+        show(index); enterSection();
+    }
+    function enterSection() { view('pane'); pane.scrollTop = 0; focusInPane(controls()[0] || sections[active]); }
+    function toList() { view('list'); items[active].focus(); }
 
     function state(current) {
         if (level !== 'pane') return { level };
@@ -154,13 +187,13 @@
     function onKey(event) {
         if (event.ctrlKey || event.altKey || event.metaKey) return;
         const current = document.activeElement;
-        if (level === 'pane' && items.includes(current)) level = 'list';
+        if (level === 'pane' && items.includes(current)) view('list');
         // Focus can drop to the page when a control disables itself while it works (the
         // recognition switches do). Put it back before acting on the key.
         if (!overlay && (level === 'list' ? !items.includes(current) : !sections[active].contains(current))) {
             event.preventDefault(); event.stopPropagation();
             if (level === 'list') items[active].focus();
-            else focusInPane(lastInPane && sections[active].contains(lastInPane) && visible(lastInPane) ? lastInPane : controls()[0] || items[active]);
+            else focusInPane(lastInPane && sections[active].contains(lastInPane) && visible(lastInPane) ? lastInPane : controls()[0] || sections[active]);
             return;
         }
         const s = state(current);
