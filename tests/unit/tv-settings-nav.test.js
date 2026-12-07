@@ -377,7 +377,7 @@ test('switches and scrolling in the panel: Left/Right set a switch only when it 
 test('a text field keeps its baseline across a window focus bounce, so OK still saves what was typed', () => {
     const document = { activeElement: null };
     const context = vm.createContext({ document, CONFIG: { assistantName: 'ASSISTANT_NAME' } });
-    vm.runInContext(between('    /**\n     * The value a text field had', '    function setSofa(sofa)'), context);
+    vm.runInContext(between('    function enterText(input)', '    function setSofa(sofa)'), context);
     const dirty = input => input.dataset.tvSaved !== undefined && input.dataset.tvSaved !== input.value;
     const field = { id: 'assistantName', value: 'Nodie', dataset: {} };
 
