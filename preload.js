@@ -90,6 +90,13 @@ contextBridge.exposeInMainWorld('nodie', {
     voiceHealth: () => ipcRenderer.invoke('voice-health'),
     sofaVoiceCommand: text => ipcRenderer.invoke('sofa-voice-command', text),
     sofaScreenAvailable: () => ipcRenderer.invoke('sofa-screen-available'),
+    // Photos (Immich): main finds them and keeps the ids and key; the page gets a session token and image bytes only.
+    photoVoiceCommand: text => ipcRenderer.invoke('photo-voice-command', text),
+    photosAvailable: () => ipcRenderer.invoke('photos-available'),
+    photoSlide: (session, index) => ipcRenderer.invoke('photo-slide', session, index),
+    photosStop: session => ipcRenderer.invoke('photos-stop', session),
+    onPhotosShow: callback => subscribe('photos-show', callback),
+    onPhotosStop: callback => subscribe('photos-stop', callback),
     // Tells main whether this window is in a voice conversation, so the Sofa voice service stays out of it.
     reportConversation: active => ipcRenderer.send('conversation-state', active === true),
     // Her speaker button, so replies spoken for Sofa (from main) honour a mute.
