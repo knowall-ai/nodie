@@ -380,3 +380,120 @@ test('local voice passes who asked (desktop, recognised voices) to the skill and
     assert.ok(offered.every(names => !names.includes('get_node_status')), 'nor offered');
     assert.ok(offered.some(names => names.includes('lightning_summary')));
 });
+
+/* ---------- Unmute mode: the bridge asks Nodie over the private socket ---------- */
+const { LightningEndpoint } = require('../../lib/lightning-endpoint');
+const { askNodie } = require('../../unmute-service/lightning-tool.cjs');
+const { createLightningBridgeHost } = require('../../unmute-service/lightning-readonly.cjs');
+
+test('turnVoices: the turn\'s speech must be confident, named matches only, and recent', () => {
+    const at = NOW / 1000;
+    const obs = (offsetMs, speakers) => ({ receivedAt: NOW + offsetMs, speakers });
+    const sam = { id: OWNER.voices[0], name: 'Sam', uncertain: false }, alex = { id: GUEST.voices[0], name: 'Alex', uncertain: false };
+    assert.deepEqual(lightning.turnVoices([obs(-3000, [sam]), obs(-7000, [sam])], at), { recognised: true, voices: [OWNER.voices[0]] });
+    assert.deepEqual(lightning.turnVoices([obs(-3000, [sam]), obs(-9000, [alex])], at), { recognised: true, voices: [OWNER.voices[0], GUEST.voices[0]] }, 'both voices count');
+    for (const observations of [
+        [],                                                         // nothing heard
+        [obs(-12000, [sam])],                                       // only older than 8 s
+        [obs(-60000, [sam])],                                       // long ago
+        [obs(-2000, [sam]), obs(-4000, [{ speaker: 1, uncertain: true }])],   // an unknown voice in the turn
+        [obs(-2000, [{ ...sam, uncertain: true }])],                // an uncertain match
+        [obs(-2000, [{ id: OWNER.voices[0], name: null }])],        // a profile with no name
+        [obs(-2000, [])]
+    ]) assert.deepEqual(lightning.turnVoices(observations, at), { recognised: false, voices: [] }, JSON.stringify(observations));
+    assert.deepEqual(lightning.turnVoices([obs(-2000, [sam])], 'soon'), { recognised: false, voices: [] });
+});
+
+/** A Nodie endpoint in a private temp folder, over the fake node, with a chosen speaker context. */
+async function endpoint(lnd, { context = async () => ({}), logs = [], people = [OWNER, GUEST] } = {}) {
+    const dir = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'nodie-lightning-')), 'run');
+    const logger = { write: (level, event, fields) => logs.push({ level, event, fields }) };
+    const lightningCore = lightning.createLightning({ client: signal => nodes.lndClient(lnd.config, { signal }), people: async () => ({ people }), timeZone: () => TZ, logger });
+    const server = new LightningEndpoint({ dir, lightning: lightningCore, context, logger });
+    await server.start();
+    return { dir, server, close: async () => { await server.stop(); fs.rmSync(path.dirname(dir), { recursive: true, force: true }); } };
+}
+const freshTurn = utterance => ({ utterance, at: Date.now() / 1000 });
+
+test('Unmute: the socket folder and token are private, the token is fresh each start and checked', { skip }, async () => {
+    const lnd = await fakeLnd();
+    const ep = await endpoint(lnd, { context: async () => ({ recognised: true, voices: [OWNER.voices[0]] }) });
+    try {
+        assert.equal(fs.statSync(ep.dir).mode & 0o777, 0o700);
+        assert.equal(fs.statSync(path.join(ep.dir, 'token')).mode & 0o777, 0o600);
+        const token = fs.readFileSync(path.join(ep.dir, 'token'), 'utf8').trim();
+        assert.match(token, /^[0-9a-f]{64}$/);
+        assert.equal((await askNodie({ dir: ep.dir, args: { topic: 'balance' }, turn: freshTurn('What is my balance?') })).status, 'ok');
+        // A wrong token is refused before anything is read.
+        fs.writeFileSync(path.join(ep.dir, 'token'), 'ab'.repeat(32));
+        const before = lnd.requests.length;
+        const refused = await askNodie({ dir: ep.dir, args: { topic: 'balance' }, turn: freshTurn('What is my balance?') });
+        assert.equal(refused.status, 'unavailable');
+        assert.equal(lnd.requests.length, before);
+        // A restart makes a new token, and the bridge picks it up from the file with no change of its own.
+        await ep.server.stop(); await ep.server.start();
+        const second = fs.readFileSync(path.join(ep.dir, 'token'), 'utf8').trim();
+        assert.notEqual(second, token);
+        assert.equal((await askNodie({ dir: ep.dir, args: { topic: 'channels' }, turn: freshTurn('How many channels?') })).status, 'ok');
+        // Stopped: no socket, no token, and the bridge says so.
+        await ep.server.stop();
+        assert.ok(!fs.existsSync(path.join(ep.dir, 'token')) && !fs.existsSync(path.join(ep.dir, 'lightning.sock')));
+        assert.equal((await askNodie({ dir: ep.dir, args: { topic: 'balance' }, turn: freshTurn('x') })).status, 'unavailable');
+    } finally { await ep.close(); lnd.close(); }
+});
+
+test('Unmute: amounts only for the recognised owner of the turn; otherwise the refusal, with no fetch', { skip }, async () => {
+    const lnd = await fakeLnd();
+    let who = {};
+    const logs = [];
+    const ep = await endpoint(lnd, { context: async turn => { assert.match(turn.utterance, /balance/); return who; }, logs });
+    try {
+        const ask = () => askNodie({ dir: ep.dir, args: { topic: 'balance' }, turn: freshTurn('What is my balance?') });
+        for (const ctx of [{}, { recognised: true, voices: [GUEST.voices[0]] }, { recognised: true, voices: [OWNER.voices[0], GUEST.voices[0]] }, { recognised: false, voices: [OWNER.voices[0]] }]) {
+            who = ctx;
+            const out = await ask();
+            assert.equal(out.status, 'withheld', JSON.stringify(ctx));
+            assert.equal(out.say, 'I only share that with Sam.');
+            assert.doesNotMatch(JSON.stringify(out), /\d/);
+        }
+        assert.equal(lnd.requests.length, 0, 'nothing fetched for a refused question');
+        who = { recognised: true, voices: [OWNER.voices[0]] };
+        const ok = await ask();
+        assert.equal(ok.status, 'ok');
+        assert.equal(ok.onChain.confirmedSats, 1400000);
+        who = { desktop: true };
+        assert.equal((await ask()).status, 'ok', 'her own desktop window');
+        // A stale or missing turn never reaches the speaker check or the node.
+        who = { recognised: true, voices: [OWNER.voices[0]] };
+        const count = lnd.requests.length;
+        assert.equal((await askNodie({ dir: ep.dir, args: { topic: 'balance' }, turn: { utterance: 'What is my balance?', at: Date.now() / 1000 - 120 } })).status, 'unavailable');
+        assert.equal((await askNodie({ dir: ep.dir, args: { topic: 'balance' } })).status, 'unavailable');
+        assert.equal(lnd.requests.length, count);
+        const token = fs.readFileSync(path.join(ep.dir, 'token'), 'utf8').trim();
+        const text = JSON.stringify(logs);
+        for (const secret of [token, '1400000', 'Sam', ep.dir]) assert.ok(!text.includes(secret), secret);
+    } finally { await ep.close(); lnd.close(); }
+});
+
+test('Unmute bridge: forwards only the arguments and the genuine turn, wraps the answer, and needs a turn', async () => {
+    const asked = [];
+    const host = createLightningBridgeHost({ ask: async request => { asked.push(request); return { status: 'withheld', say: 'I only share that with Sam.' }; } });
+    assert.deepEqual(host.tools.map(t => t.name), ['lightning_summary']);
+    const out = await host.call('lightning_summary', { topic: 'balance' }, { turn: { utterance: 'What is my balance?', at: 1781089200, previousUser: 'secret earlier turn' } });
+    assert.match(JSON.stringify(out), /I only share that with Sam/);
+    assert.deepEqual(asked[0].args, { topic: 'balance' });
+    assert.deepEqual(asked[0].turn, { utterance: 'What is my balance?', at: 1781089200 });
+    assert.match(JSON.stringify(await host.call('lightning_summary', { topic: 'balance' }, {})), /no current spoken question/);
+    assert.equal(asked.length, 1);
+});
+
+test('Unmute bridge entry: no credentials in mcp.json, and the overlay mounts the socket folder read-only', () => {
+    const lnd = require('../../unmute-service/connections/lnd.cjs');
+    const entry = lnd.bridge.serverEntry({ url: 'https://127.0.0.1:8080', macaroonPath: '/x/m', certificatePath: '/x/c' });
+    assert.deepEqual(entry, { command: 'node', args: ['/app/nodie/lightning-readonly.cjs'], env: {} });
+    assert.equal(lnd.bridge.prepare(() => null), null);
+    assert.deepEqual(lnd.bridge.prepare(key => key === 'NODIE_LIGHTNING_DIR' ? '/home/x/.config/nodie/lightning' : null), entry);
+    const compose = fs.readFileSync(path.join(__dirname, '../../unmute-service/compose.lightning.yml'), 'utf8');
+    assert.match(compose, /target: \/app\/nodie-lightning\s+read_only: true/);
+    assert.match(compose, /lightning-tool\.cjs:\/app\/nodie\/lightning-tool\.cjs:ro/);
+});

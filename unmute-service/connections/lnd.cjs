@@ -8,6 +8,7 @@
 const { defineConnection, httpAddress, fail } = require('./helpers.cjs');
 const nodes = () => require('../../lib/node-connections');
 const DEFAULT_URL = 'https://127.0.0.1:8080';
+const LIGHTNING_ENTRY = () => ({ command: 'node', args: ['/app/nodie/lightning-readonly.cjs'], env: {} });
 
 module.exports = defineConnection({
     id: 'lnd', order: 100, name: 'Lightning node', description: 'Lets Nodie tell you about your Lightning node: channels, balances and payment totals. Read only: it can never pay or create invoices.', doc: 'docs/LIGHTNING.adoc',
@@ -26,6 +27,15 @@ module.exports = defineConnection({
             'certificate-file': "Nodie can't read the certificate file. Check the full path.",
             tls: "The node's certificate doesn't match. Check the tls.cert path."
         }
+    },
+    // Unmute: the bridge holds no credentials; it asks Nodie over the shared socket (lightning-tool.cjs).
+    // The setup scripts add it when NODIE_LIGHTNING_DIR is set (the compose overlay mounts that folder);
+    // Settings adds it when the node is saved.
+    bridge: {
+        server: 'lightning', entry: 'lightning-readonly.cjs', compose: 'compose.lightning.yml',
+        tools: () => ['lightning_summary'],
+        prepare: getConfig => getConfig('NODIE_LIGHTNING_DIR') ? LIGHTNING_ENTRY() : null,
+        serverEntry: () => LIGHTNING_ENTRY()
     },
     local: {
         option: 'lightning',

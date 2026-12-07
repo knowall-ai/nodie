@@ -10,7 +10,7 @@ The skill is *strictly read-only*. It only ever sends `GET` requests to a fixed 
 
 === The tool
 
-`lightning_summary { topic, period? }` is offered in local voice mode on Lightning turns (`lib/lightning.js`, manifest `unmute-service/connections/lnd.cjs`). It returns sums and counts only:
+`lightning_summary { topic, period? }` is offered in both voice modes (`lib/lightning.js`, manifest `unmute-service/connections/lnd.cjs`; see <<lightning-voice-modes>>). It returns sums and counts only:
 
 `payments`:: Payments sent (succeeded only): count, sats sent and fees. Invoices received (settled): count and sats. `period` is `today`, `yesterday`, `this_week`, `last_week`, `last_7_days`, `this_month`, `last_month`, `last_30_days`, `this_year`, `last_year`, `all_time` (the default), a year (`2026`), a month (`2026-03`) or a month name (`march`, `march_2026`; without a year it is the most recent one). Periods use `NODIE_TIMEZONE`, or the computer's time zone.
 `channels`:: How many channels are active, inactive, pending open, pending close (cooperative or waiting) and force-closing. For each channel (largest first, up to 20, numbered, with no IDs): capacity, local and remote balance and state. Totals for open and for active channels, funds in limbo, the number of peers, and whether the node is synced to the chain and to the graph.
@@ -88,12 +88,36 @@ Otherwise nothing is fetched from the node, and she says "I only share that with
 
 Voice recognition is a match, not proof of identity: a good recording of your voice could pass. Face recognition is not used for this, because face matches are always reported as uncertain. Push-to-talk on Sofa's remote and the web page never count as the desktop.
 
-While the Lightning node row is set up, Lightning questions in local voice go to `lightning_summary`, and the older node status (`get_node_status`) is neither fetched nor offered on those turns, so it cannot answer them without the check above.
-
+[[lightning-voice-modes]]
 === Voice modes
 
-* *Local voice:* `lightning_summary` as described here.
-* *Unmute mode:* not offered. The voice service's bridges cannot see who is speaking or which window the question came from, so every answer would be withheld. The node status the voice service already reads (`node-status.json`) is unchanged.
+* *Local voice:* the tool is offered on Lightning turns. On those turns the node status (`get_node_status`) is neither fetched nor offered.
+* *Unmute mode:* the voice service's `lightning` bridge (`unmute-service/lightning-readonly.cjs`) holds no credentials and never contacts the node. It sends the question and the backend's own genuine turn (`NODIE_HA_TURN`, never anything the model wrote) to Nodie's main process over a Unix socket (`lib/lightning-endpoint.js`). Nodie reads the node and applies the check above:
+** *Desktop* means Nodie is running in the desktop (compact) launch mode and her own window is in a voice conversation.
+** *Voice* uses Nodie's own live speaker recognition for that turn. The recordings she analysed from 15 seconds before the turn to 5 seconds after it must include one from the last 8 seconds, and every voice in all of them must be a confident, named match to someone with *Can hear money*. Recordings arrive in chunks of a few seconds and one may be skipped while the last is still being analysed, so a guest who speaks only briefly might not be heard. This is a match, not proof.
+** The turn must be under 30 seconds old.
+
+==== The Unmute socket
+
+* The socket and a token are in `NODIE_LIGHTNING_DIR` (default `~/.config/nodie/lightning`). Nodie creates the folder `0700` and serves them only while the Lightning node is saved and `VOICE_MODE` is not `local`.
+* The socket (`lightning.sock`, `0600`) is never a network port.
+* The token is 32 random bytes made at each Nodie start and written to `token` (`0600`). The bridge reads it for every call and sends it as a bearer token, and Nodie compares it in constant time. It is never logged, and restarting Nodie needs no change to the voice service.
+* `compose.lightning.yml` mounts the folder read-only into `unmute-backend` at `/app/nodie-lightning`, with the two bridge files. The container user must be able to open the socket: root, as in the stock image. A container running as another user, or with user namespaces, fails closed (the tool answers "not answering Lightning questions right now").
+
+==== Unmute setup
+
+. Save the Lightning node in Settings (see Setup above) and restart Nodie.
+. Set `NODIE_LIGHTNING_DIR` (for example `/home/<user>/.config/nodie/lightning`) in the environment for the setup scripts and Compose.
+. Re-run `python3 unmute-service/prepare-backend.py ...` (it adds `lightning.` to the tools whose results are kept whole) and `node unmute-service/prepare-memory.cjs ...` (it adds the `lightning` entry to `generated/mcp.json`; Settings → Connections → *Send to voice service* does the same).
+. Recreate the backend with the overlay:
++
+----
+docker compose -f <ai-stack compose> -f compose.override.yml -f compose.lightning.yml up -d --force-recreate unmute-backend
+----
+
+==== Node status has no amounts
+
+The node status that the voice service reads (`node-status.json`, `node_context.py`) and local voice's `get_node_status` keep only versions, channel counts (open, active, inactive, pending) and sync status. Balances, capacity and channel details are removed when the status is made, and again when it is read, so a status file written by another host service cannot add them back. Amounts reach the model only through `lightning_summary`.
 
 === Privacy and limits
 

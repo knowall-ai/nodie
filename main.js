@@ -21,7 +21,7 @@ function start() {
     const memorySettings=new memorySettingsLib.MemorySettings({store,safeStorage,legacy:new memorySettingsLib.LegacySetupFile({file:()=>env.getConfig('REVERIE_CONFIG_PATH'),server:()=>env.getConfig('REVERIE_CONFIG_SERVER')})});
     // Settings → Connections: connections saved by the owner, secrets in the OS keyring (lib/connection-store.js).
     const unmuteMcpFile=()=>path.join(env.getConfig('NODIE_UNMUTE_DIR')||path.join(__dirname,'unmute-service'),'generated/mcp.json');
-    let onConnectionChange=()=>{},voice=null;
+    let onConnectionChange=()=>{},voice=null,reconcileLightning=async()=>{};
     // One remote switch for every connection: Settings Test, saved connections, local voice and the bridges.
     // Local-network addresses only (LAN names that resolve privately included) unless NODIE_ALLOW_REMOTE_CONNECTIONS=1 (or NODIE_ALLOW_REMOTE_AI=1).
     const remoteConnections=()=>require('./unmute-service/kit/hosts.cjs').allowRemoteConnections(env.getConfig);
@@ -72,6 +72,7 @@ function start() {
         const entry = voice.skills.find(skill => skill.id === id);
         if (entry?.skill && entry.refresh) entry.refresh(entry.skill);
         if (id === 'bitcoin' || id === 'lnd') void nodePublisher.refresh().catch(() => {});
+        if (id === 'lnd') void reconcileLightning();
     };
     voice.memoryCredentials=()=>launchMemory?new memorySettingsLib.MemorySettings({store:{get:key=>key==='reverieConnection'?launchMemory:undefined},safeStorage}).credentials():require('./lib/reverie-connection').legacyCredentials(env.getConfig,{passwordFor:credentials=>memorySettings.legacyPassword(credentials)});
     let windowMode;
@@ -689,6 +690,21 @@ function start() {
         return { status: 'opened' };
     }, true);
     const liveSpeakers = new (require('./lib/live-speakers').LiveSpeakers)(speakerRecognition);
+    // Unmute mode's lightning_summary (docs/LIGHTNING.adoc): the voice service's bridge asks over a Unix socket in
+    // NODIE_LIGHTNING_DIR (default ~/.config/nodie/lightning, mounted by compose.lightning.yml). Nodie reads the node
+    // and decides who hears amounts from her own speaker recognition for that turn. Only while the node is saved.
+    const lightningEndpoint=new(require('./lib/lightning-endpoint').LightningEndpoint)({
+        dir:env.getConfig('NODIE_LIGHTNING_DIR')||path.join(require('node:os').homedir(),'.config/nodie/lightning'),
+        lightning:require('./lib/lightning').lightningFor(connectionContext),
+        // Desktop: her own window on the desktop is in a voice conversation. Otherwise the turn's recognised voices.
+        context:turn=>({desktop:launchMode==='compact'&&conversationActive,...require('./lib/lightning').turnVoices(liveSpeakers.observations,turn.at)}),
+        logger});
+    reconcileLightning=async()=>{
+        try{if(config().VOICE_MODE!=='local'&&savedConfig('lnd'))await lightningEndpoint.start();else await lightningEndpoint.stop();}
+        catch(error){logger.write('warn','lightning.endpoint-failed',{code:error.code==='EADDRINUSE'?'in-use':'start-failed'});}
+    };
+    void reconcileLightning();
+    app.on('before-quit',()=>{void lightningEndpoint.stop();});
     const recognitionNames=new(require('./lib/recognition-names').RecognitionNames)({faces,voices:{store:speakerRecognition.store,forInterval:(start,end)=>liveSpeakers.forInterval(start,end)},classify:require('./lib/recognition-intent').recognitionIntent({url:env.getConfig('OLLAMA_URL'),model:env.LLM_MODEL||env.getConfig('LOCAL_LLM_MODEL'),fetchImpl:llmCalls}),record:event=>recorder.record(event)});
     voice.proposeSpeakerName=async(observation,text,previousAssistant)=>{const proposal=await recognitionNames.proposeLocal(observation,text,previousAssistant);if(proposal.status==='pending')mainWindow?.webContents.send('recognition-proposal',proposal);return proposal;};
     handle('recognition-propose',turn=>recognitionNames.propose(turn));
