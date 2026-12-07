@@ -228,6 +228,13 @@ function start() {
         return people.save({...choice,memory}, {faces:f.profiles,voices:v.profiles});
     }),true);
     handle('person-remove',id=>people.remove(id),true);
+    // Read-only Memory overview in Settings: counts, latest names and a names-only search.
+    // The TV layouts are a shared screen: they get the counts only (no names, no version).
+    const memoryOverviewLib=require('./lib/memory-overview');
+    const memoryOverview=memoryOverviewLib.createMemoryOverview(()=>voice.memory());
+    const sharedScreen=()=>launchMode!=='compact';
+    handle('memory-overview',refresh=>memoryOverview.overview(refresh===true).then(value=>sharedScreen()?memoryOverviewLib.forSharedScreen(value):value),true);
+    handle('memory-search',query=>sharedScreen()?memoryOverviewLib.SHARED_SCREEN_SEARCH:memoryOverview.search(query),true);
     // Guided face + voice enrolment. Its own short-lived face worker keeps live recognition unblocked.
     let enrolWorker = null;
     // Lights of the room chosen in Settings: turned up for a dark face, always put back afterwards.

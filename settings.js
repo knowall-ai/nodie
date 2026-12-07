@@ -322,14 +322,63 @@ el('person-save').onclick = async () => {
 };
 
 /* There are no Refresh buttons: a section reloads when it is opened (TV) or the window regains focus (desktop). */
-const RELOAD = { 'sec-voices': [loadSpeakers], 'sec-faces': [loadFaces], 'sec-privacy': [loadJournal], 'sec-log': [loadJournal], 'sec-questions': [loadJournal], 'sec-match': [loadPeople], 'sec-health': [loadDiagnostics] };
+const RELOAD = { 'sec-voices': [loadSpeakers], 'sec-faces': [loadFaces], 'sec-privacy': [loadJournal], 'sec-log': [loadJournal], 'sec-questions': [loadJournal], 'sec-match': [loadPeople], 'sec-health': [loadDiagnostics], 'sec-memory': [() => loadMemory(true)] };
 document.addEventListener('nodie-section-open', event => { for (const reload of RELOAD[event.detail] || []) reload().catch(error); });
 window.addEventListener('focus', () => {
     if (document.documentElement.classList.contains('tv')) return;
-    for (const reload of [loadSpeakers, loadFaces, loadJournal, loadPeople, loadDiagnostics]) reload().catch(() => {});
+    for (const reload of [loadSpeakers, loadFaces, loadJournal, loadPeople, loadDiagnostics, loadMemory]) reload().catch(() => {});
 });
 
 load().catch(error);
 loadFaces().catch(error);
 loadJournal().catch(error);
 loadPeople().catch(error);
+
+// Memory (read-only overview): counts, and on the desktop only, the latest names and a name search.
+const memoryItem = (text, detail) => make('li', {}, text, detail ? make('span', { className: 'memory-detail', textContent: detail }) : '');
+const memoryStat = (value, label) => make('div', { className: 'memory-stat' }, make('strong', { textContent: value.toLocaleString() }), make('span', { textContent: label }));
+// The TV is a shared screen: memory names are never put on it.
+const namesShown = () => !document.documentElement.classList.contains('tv');
+async function loadMemory(refresh = false) {
+    const status = el('memory-status'), version = el('memory-version');
+    try {
+        const data = await api.memoryOverview(refresh);
+        publish('memory', data);
+        const connected = data.status === 'connected';
+        status.dataset.state = connected ? 'ok' : 'off';
+        status.firstChild.textContent = connected ? (data.total ? `${data.total.toLocaleString()} ${data.total === 1 ? 'memory' : 'memories'}` : 'Nothing remembered yet.') : "Nodie can't reach her memory right now.";
+        version.textContent = connected && data.version ? ` Memory service v${data.version}` : ''; version.hidden = !version.textContent;
+        el('memory-reason').textContent = connected ? '' : data.reason || ''; el('memory-reason').hidden = connected || !data.reason;
+        el('memory-search-box').hidden = !connected || !namesShown();
+        // Big numbers: the three largest kinds, then the links between memories.
+        const tiles = connected && data.total ? data.labels.slice(0, 3).map(l => memoryStat(l.count, l.text.replace(/^\d+ /, ''))) : [];
+        if (connected && data.total && data.relationships) tiles.push(memoryStat(data.relationships, data.relationships === 1 ? 'link' : 'links'));
+        el('memory-stats').replaceChildren(...tiles);
+        const lines = [];
+        if (data.labels.length > 3) lines.push(['All kinds', data.labels.map(l => l.text).join(' · ')]);
+        // Each item already says "link" ("1 link: works at"), so this line has no title.
+        if (data.relationshipTypes.length) lines.push([null, data.relationshipTypes.map(r => r.text).join(' · ')]);
+        el('memory-breakdown').replaceChildren(...lines.map(([title, text]) => title ? make('p', {}, make('b', { textContent: `${title}: ` }), text) : make('p', { textContent: text })));
+        const recent = namesShown() ? data.recent : [];
+        el('memory-recent-title').hidden = !recent.length;
+        el('memory-recent').replaceChildren(...recent.map(m => memoryItem(m.name, [m.label, m.ago].filter(Boolean).join(' · '))));
+    } catch {
+        publish('memory', null);
+        status.dataset.state = 'off'; status.firstChild.textContent = "Nodie can't check her memory right now."; version.hidden = true;
+        el('memory-reason').hidden = true; el('memory-search-box').hidden = true;
+        el('memory-stats').replaceChildren(); el('memory-breakdown').replaceChildren(); el('memory-recent').replaceChildren(); el('memory-recent-title').hidden = true;
+    }
+}
+async function searchMemory() {
+    const query = el('memory-search').value.trim();
+    if (!query) { el('memory-search-status').textContent = ''; el('memory-results').replaceChildren(); return; }
+    el('memory-search-status').textContent = 'Looking…';
+    try {
+        const result = await api.memorySearch(query);
+        el('memory-search-status').textContent = result.status !== 'ok' ? result.reason || "Nodie can't search her memory right now." : result.matches.length ? `${copy.capital(copy.plural(result.matches.length, 'match', 'matches'))}.` : 'Nothing found.';
+        el('memory-results').replaceChildren(...result.matches.map(m => memoryItem(m.name, m.label)));
+    } catch { el('memory-search-status').textContent = "Nodie can't search her memory right now."; el('memory-results').replaceChildren(); }
+}
+el('memory-search-go').onclick = () => searchMemory();
+el('memory-search').addEventListener('keydown', event => { if (event.key === 'Enter') { event.preventDefault(); searchMemory(); } });
+loadMemory().catch(() => {});

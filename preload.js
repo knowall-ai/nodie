@@ -9,6 +9,8 @@ contextBridge.exposeInMainWorld('nodie', {
     personOptions:()=>ipcRenderer.invoke('person-options'),
     savePerson:choice=>ipcRenderer.invoke('person-save',choice),
     removePerson:id=>ipcRenderer.invoke('person-remove',id),
+    memoryOverview:refresh=>ipcRenderer.invoke('memory-overview',refresh===true),
+    memorySearch:query=>ipcRenderer.invoke('memory-search',query),
     // Guided enrolment: guidance comes back, never pictures, audio or the stored numbers.
     enrolBegin:mode=>ipcRenderer.invoke('enrol-begin',mode),
     enrolConsent:token=>ipcRenderer.invoke('enrol-consent',token),
