@@ -18,4 +18,7 @@ function seams({ fetchImpl, requestImpl, lookup } = {}) {
     return Object.keys(given).length ? { [SEAMS]: given } : {};
 }
 
-module.exports = { SEAMS, seams };
+/** A fake os.networkInterfaces() for the overlay check (kit/hosts.cjs); null restores the real one. */
+function fakeInterfaces(interfaces) { state.interfaces = typeof interfaces === 'function' ? interfaces : null; }
+
+module.exports = { SEAMS, seams, fakeInterfaces };

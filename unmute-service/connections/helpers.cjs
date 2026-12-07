@@ -49,7 +49,7 @@ const KEYS = {
     top: ['id', 'order', 'name', 'description', 'doc', 'docSection', 'fields', 'editor', 'status', 'copy', 'bridge', 'local', 'settings'],
     field: ['key', 'kind', 'label', 'placeholder', 'help', 'required', 'default', 'pattern', 'min', 'max', 'maxLength', 'values', 'protocols', 'query', 'fields'],
     status: {
-        tool: ['probe', 'timeoutState', 'localFile', 'validate'],
+        tool: ['probe', 'timeoutState', 'localFile', 'validate', 'intentModel'],
         feed: ['probe', 'timeoutState', 'file', 'freshMs', 'checked'],
         node: ['probe', 'timeoutState', 'file', 'freshMs', 'checked'],
         other: ['probe', 'timeoutState']
@@ -121,6 +121,7 @@ function defineConnection(manifest) {
         if (!manifest.name || !manifest.description) problem('a status row needs a name and description');
         if (!PROBES.includes(status.probe)) problem(`unknown probe ${status.probe}`);
         onlyKeys(status, KEYS.status[status.probe] || KEYS.status.other, 'status', problem);
+        if (status.intentModel !== undefined && status.intentModel !== true) problem('status.intentModel can only be true (its writes use the intent check model)');
         if (status.probe === 'tool' && (!bridge || !isFn(status.validate) || !isFn(status.localFile))) problem('a tool probe needs a bridge, status.validate(data) and status.localFile(ctx)');
         if (['feed', 'node'].includes(status.probe) && (typeof status.file !== 'string' || !isFn(status.checked) || !Number.isInteger(status.freshMs))) problem('a feed needs status.file, freshMs and checked(data)');
     }

@@ -106,8 +106,18 @@ const { withFileLock } = require('./file-lock.cjs');
  * exists but is a link, not a folder, owned by someone else, or writable by group or others (another
  * user could otherwise replace the file or the lock and reset the limit).
  */
+/** Create each missing folder of `dir` as 700 (chmod after mkdir, so the umask cannot widen it). */
+function makePrivateFolders(dir) {
+    const missing = [];
+    for (let at = path.resolve(dir); !fs.existsSync(at); at = path.dirname(at)) { missing.unshift(at); if (path.dirname(at) === at) break; }
+    for (const folder of missing) {
+        try { fs.mkdirSync(folder, { mode: 0o700 }); }
+        catch (error) { if (error.code === 'EEXIST') continue; throw error; }
+        if (process.platform !== 'win32') fs.chmodSync(folder, 0o700);
+    }
+}
 function privateFolder(dir) {
-    try { fs.mkdirSync(dir, { recursive: true, mode: 0o700 }); } catch { return false; }
+    try { makePrivateFolders(dir); } catch { return false; }
     let stat;
     try { stat = fs.lstatSync(dir); } catch { return false; }
     if (!stat.isDirectory()) return false;

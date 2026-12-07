@@ -8,7 +8,8 @@ module.exports = defineConnection({
         { key: 'url', kind: 'address', label: 'Address', placeholder: 'http://homeassistant.local:8123', required: true },
         { key: 'token', kind: 'secret', label: 'Long-lived access token', help: 'In Home Assistant: your profile → Security → Long-lived access tokens.', required: true }
     ],
-    status: { probe: 'tool', localFile: ctx => path.join(ctx.configDir, 'home-assistant.json'), validate: data => require('../home-assistant.cjs').validateConfig(data) },
+    // intentModel: its changes go through the intent check model, so Settings flags a model server it would refuse.
+    status: { probe: 'tool', intentModel: true, localFile: ctx => path.join(ctx.configDir, 'home-assistant.json'), validate: data => require('../home-assistant.cjs').validateConfig(data) },
     bridge: {
         server: 'homeassistant', entry: 'home-assistant-mcp.cjs', compose: 'compose.home-assistant.yml',
         tools: () => require('../home-assistant.cjs').definitions.map(tool => tool.name),

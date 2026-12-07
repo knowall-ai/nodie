@@ -75,7 +75,9 @@
         locked: "The saved key can't be unlocked on this computer. Enter it again.",
         'no-server-config': "The voice service keeps this setup itself, and Nodie can't see it from here.",
         'local-partial': "Some of the voice parts on this computer aren't answering.",
-        'cant-listen': "It can't start listening on this computer. Nodie tries again every minute."
+        'cant-listen': "It can't start listening on this computer. Nodie tries again every minute.",
+        'insecure-remote': 'Its address is outside your home network, so Nodie only connects to it over https. Use an https:// address, or its home-network IP address.',
+        'intent-insecure-remote': "Nodie checks each change with the language model first, and that model server is outside your home network on plain http, so every change is refused. Give the model server an https:// address, or its home-network IP address."
     };
     const duration = minutes => minutes < 60 ? plural(minutes, 'minute') : minutes < 2880 ? plural(Math.round(minutes / 60), 'hour') : plural(Math.round(minutes / 1440), 'day');
     /**
@@ -115,7 +117,7 @@
         'no-keyring': ['warn', "This computer has no keyring Nodie can use, so keys and passwords can't be saved here."],
         locked: ['warn', "The saved key can't be unlocked on this computer. Enter it again."],
         'remote-host': ['warn', 'That address is not on your home network. Nodie only connects to computers at home.'],
-        'insecure-remote': ['warn', 'That address is outside your home network, so Nodie only connects to it over https. Use an https:// address.'],
+        'insecure-remote': ['warn', 'That address is outside your home network, so Nodie only connects to it over https. Use an https:// address, or its home-network IP address.'],
         unreachable: ['warn', "Nodie couldn't reach it. Check the address and that it is switched on."],
         timeout: ['warn', "It didn't answer in time."],
         'refused-credentials': ['warn', 'It refused the key, token or password.'],

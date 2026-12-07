@@ -16,6 +16,8 @@
  */
 const dns = require('node:dns/promises');
 const net = require('node:net');
+const os = require('node:os');
+const seamState = require('./seams.cjs').state;
 
 const DOCKER_HOST = 'host.docker.internal';
 const defaultLookup = host => dns.lookup(host, { all: true });
@@ -36,15 +38,24 @@ function privateIp(ip) {
     if (hex) { const hi = parseInt(hex[1], 16), lo = parseInt(hex[2], 16); return privateV4(`${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`); }
     return /^fd[0-9a-f]{2}:/.test(address);
 }
+const inOverlayV4 = address => { const [a, b] = address.split('.').map(Number); return a === 100 && b >= 64 && b <= 127; };
+/** Whether this computer is itself on a 100.64.0.0/10 overlay (has an interface address in it). */
+function onOverlay() {
+    let interfaces;
+    try { interfaces = seamState.enabled && seamState.interfaces ? seamState.interfaces() : os.networkInterfaces(); } catch { return false; }
+    return Object.values(interfaces || {}).some(list => Array.isArray(list) && list.some(i => i && net.isIPv4(i.address) && inOverlayV4(i.address)));
+}
 /**
  * A WireGuard-encrypted overlay address (Tailscale's ranges: 100.64.0.0/10, and fd7a:115c:a1e0::/48,
  * which fd00::/8 already counts as private). The traffic is encrypted on the wire, so under the
  * owner's remote switch plain http to it is allowed. Decided by the resolved address only, never by a
- * name such as *.ts.net, and the connection is pinned to that address.
+ * name such as *.ts.net, and the connection is pinned to that address. 100.64.0.0/10 is also
+ * carrier-grade NAT space, so it counts as an overlay only while this computer has an interface
+ * address in it (it is on the tailnet); otherwise it is treated as public.
  */
 function overlayIp(ip) {
     const address = ip.replace(/^\[|\]$/g, '').split('%')[0].toLowerCase();
-    if (net.isIPv4(address)) { const [a, b] = address.split('.').map(Number); return a === 100 && b >= 64 && b <= 127; }
+    if (net.isIPv4(address)) return inOverlayV4(address) && onOverlay();
     return net.isIPv6(address) && /^fd7a:115c:a1e0:/.test(address);
 }
 /** Outside the home network and not on an encrypted overlay: the only addresses that need https. */
@@ -133,7 +144,9 @@ async function checkHost(value, { allowRemote = false, allowHosts = [], lookup =
     const host = url.hostname.replace(/^\[|\]$/g, '').toLowerCase();
     const secure = ['https:', 'wss:'].includes(url.protocol);
     // https outside the home network, except to an encrypted overlay address (decided per resolved address).
-    const remote = (addresses = null) => (httpsForRemote !== false && !secure && (addresses ? addresses.some(a => needsHttps(a.address)) : needsHttps(host)) ? { refusal: 'insecure-remote' } : null);
+    // The approval of such a host is marked https-only, so a later safeFetch with it refuses http too.
+    const outside = addresses => httpsForRemote !== false && (addresses ? addresses.some(a => needsHttps(a.address)) : needsHttps(host));
+    const remote = (addresses = null) => (outside(addresses) && !secure ? { refusal: 'insecure-remote' } : null) || approve(host, addresses, { httpsOnly: outside(addresses) });
     const resolve = async () => {
         let addresses;
         try { addresses = await lookup(host); } catch { return null; }
@@ -141,21 +154,22 @@ async function checkHost(value, { allowRemote = false, allowHosts = [], lookup =
     };
     if (net.isIP(host)) {
         if (privateIp(host)) return approve(host, null);
-        return allowRemote ? remote() || approve(host, null) : { refusal: 'remote-host' };
+        return allowRemote ? remote() : { refusal: 'remote-host' };
     }
     if (host === 'localhost') return approve(host, null);
     if (allowHosts.includes(host)) {
         const addresses = await resolve();
         if (!addresses) return { refusal: 'dns-failed' };
         if (addresses.some(a => privateIp(a.address))) return { refusal: 'private-host' };
-        return (httpsForRemote !== false && !secure ? { refusal: 'insecure-remote' } : null) || approve(host, addresses);
+        const httpsOnly = httpsForRemote !== false;
+        return (httpsOnly && !secure ? { refusal: 'insecure-remote' } : null) || approve(host, addresses, { httpsOnly });
     }
     // The owner allowed any host and the caller opted out of https: no answer is refused, so nothing to pin.
     if (allowRemote && httpsForRemote === false) return approve(host, null);
     const addresses = await resolve();
     if (!addresses) return { refusal: 'dns-failed' };
     if (addresses.every(a => privateIp(a.address))) return approve(host, addresses);
-    return allowRemote ? remote(addresses) || approve(host, addresses) : { refusal: 'remote-host' };
+    return allowRemote ? remote(addresses) : { refusal: 'remote-host' };
 }
 
 /**

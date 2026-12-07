@@ -328,6 +328,13 @@ test('fileRateStore refuses a folder that is not private to this user', { skip: 
         const fresh = path.join(dir, 'fresh');
         assert.equal(kit.fileRateStore(path.join(fresh, 'rate.json')).take('t', rule), true);
         assert.equal(fs.statSync(fresh).mode & 0o777, 0o700);
+        // Missing parents too, whatever the umask: 0o277 would leave owner-unwritable 500 folders.
+        const before = process.umask(0o277);
+        try {
+            const deep = path.join(dir, 'a', 'b', 'c');
+            assert.equal(kit.fileRateStore(path.join(deep, 'rate.json')).take('t', rule), true);
+            for (const folder of [path.join(dir, 'a'), path.join(dir, 'a', 'b'), deep]) assert.equal(fs.statSync(folder).mode & 0o777, 0o700, folder);
+        } finally { process.umask(before); }
         // An existing folder anyone can write to is refused, not used as it is.
         const open = path.join(dir, 'open');
         fs.mkdirSync(open); fs.chmodSync(open, 0o777);
@@ -432,7 +439,7 @@ test('only tests load kit/testing.cjs, and without it forwarded fakes are droppe
             if (entry.isDirectory()) walk(file);
             else if (/\.(c?js|mjs)$/.test(entry.name) && file !== path.join(root, 'unmute-service/kit/testing.cjs')) {
                 const text = fs.readFileSync(file, 'utf8');
-                if (/testing\.cjs|seams\.cjs['"]/.test(text) && !/^unmute-service\/kit\/(safe-fetch|index|seams)\.cjs$/.test(path.relative(root, file))) offenders.push(path.relative(root, file));
+                if (/testing\.cjs|seams\.cjs['"]/.test(text) && !/^unmute-service\/kit\/(safe-fetch|hosts|index|seams)\.cjs$/.test(path.relative(root, file))) offenders.push(path.relative(root, file));
             }
         }
     };
@@ -547,8 +554,16 @@ test('lib/ai-endpoints.js is the kit host check', async () => {
     assert.equal((await kit.checkHost('https://api.example.org/x', { allowHosts: ['api.example.org'], lookup: async () => [{ address: '93.184.216.34' }] })).refusal, null);
 });
 
-test('an encrypted overlay address (Tailscale) may use plain http under the switch, decided by the resolved address only', async () => {
+test('an encrypted overlay address (Tailscale) may use plain http under the switch, decided by the resolved address only', async t => {
     const at = address => async () => [{ address, family: address.includes(':') ? 6 : 4 }];
+    const { fakeInterfaces } = require('../../unmute-service/kit/testing.cjs');
+    t.after(() => fakeInterfaces(null));
+    // 100.64.0.0/10 is also carrier-grade NAT: without an overlay interface on this computer it is public.
+    fakeInterfaces(() => ({ eth0: [{ address: '192.168.1.5', family: 'IPv4' }] }));
+    assert.equal((await kit.checkHost('http://100.100.1.2:8096/', { allowRemote: true })).refusal, 'insecure-remote');
+    assert.equal((await kit.checkHost('http://media.tail1234.ts.net:8096/', { allowRemote: true, lookup: at('100.100.1.2') })).refusal, 'insecure-remote');
+    // On the tailnet (an interface address in the range), the overlay rule applies.
+    fakeInterfaces(() => ({ eth0: [{ address: '192.168.1.5', family: 'IPv4' }], tailscale0: [{ address: '100.101.102.103', family: 'IPv4' }] }));
     // Still needs the owner's switch.
     assert.equal((await kit.checkHost('http://100.100.1.2:8096/')).refusal, 'remote-host');
     assert.equal((await kit.checkHost('http://media.tail1234.ts.net:8096/', { lookup: at('100.100.1.2') })).refusal, 'remote-host');
@@ -566,6 +581,13 @@ test('an encrypted overlay address (Tailscale) may use plain http under the swit
     assert.equal(checked.refusal, null);
     assert.equal(kit.approvalOf(checked).httpsOnly, false);
     assert.equal((await kit.checkedEndpoint('http://203.0.113.9:8096/', { allowRemote: true })).refusal, 'insecure-remote');
+    // checkHost approvals carry the rule too: an https approval of an outside host cannot be reused over http.
+    const viaHttps = await kit.checkHost('https://media.example.com/', { allowRemote: true, lookup: at('203.0.113.9') });
+    assert.equal(kit.approvalOf(viaHttps).httpsOnly, true);
+    await assert.rejects(kit.safeFetch('http://media.example.com/', { checked: viaHttps, ...seams({ fetchImpl: async () => { throw new Error('sent'); } }) }), error => error.code === 'insecure-remote');
+    assert.equal(kit.approvalOf(await kit.checkHost('https://203.0.113.9/', { allowRemote: true })).httpsOnly, true);
+    assert.equal(kit.approvalOf(await kit.checkHost('http://nas.lan/', { allowRemote: true, lookup: at('192.168.1.20') })).httpsOnly, false);
+    assert.equal(kit.approvalOf(await kit.checkHost('http://100.100.1.2/', { allowRemote: true })).httpsOnly, false);
     // Tailscale's IPv6 range is inside fd00::/8, which already counts as the home network.
     assert.equal(kit.overlayIp('fd7a:115c:a1e0::1'), true);
     assert.equal((await kit.checkHost('http://[fd7a:115c:a1e0::1]:8096/')).refusal, null);
@@ -588,4 +610,21 @@ test('a write whose intent check cannot run says so: not-checked with its code, 
     // Checked and refused keeps its own wording.
     const refused = kit.createToolHost({ id: 'demo', tools: [{ name: 'set_x', description: 'd', inputSchema: { type: 'object', properties: {}, additionalProperties: false }, effect: 'write', sensitivity: 'household', intent: { instruction: 'i', proposal: () => ({}) }, handler: async () => ({ status: 'ok' }) }], intent: { check: async () => false } });
     assert.equal((await refused.call('set_x', {}, { turn: { utterance: 'Nodie, set x' } })).status, 'not-authorized');
+});
+
+test('the host deadline alone answers a tool that ignores its own timeout and signal, inside Unmute\'s 10 s', async t => {
+    t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+    let settled = null;
+    const host = kit.createToolHost({ id: 'stuck', tools: [kit.defineTool({ name: 'read_stuck', description: 'd', inputSchema: { type: 'object', properties: {}, additionalProperties: false }, effect: 'read', sensitivity: 'household',
+        // Never resolves and never looks at ctx.signal or ctx.deadline: only the host can answer.
+        handler: () => new Promise(() => {}) })] });
+    host.call('read_stuck', {}).then(result => { settled = result; });
+    const flush = async () => { for (let i = 0; i < 5; i++) await new Promise(resolve => setImmediate(resolve)); };
+    t.mock.timers.tick(5000); await flush();
+    assert.equal(settled, null, 'not before the deadline');
+    t.mock.timers.tick(kit.DEFAULT_DEADLINE_MS - 5000); await flush();
+    assert.ok(settled, `answered at the host's own deadline (${kit.DEFAULT_DEADLINE_MS} ms)`);
+    assert.equal(settled.status, 'unavailable');
+    assert.match(settled.reason, /too long/);
+    assert.ok(kit.DEFAULT_DEADLINE_MS >= 6000 && kit.DEFAULT_DEADLINE_MS <= 9000, 'inside Unmute\'s 10 s tool timeout, with room for process start');
 });

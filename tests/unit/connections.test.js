@@ -283,3 +283,27 @@ test('main.js: the status IPC is Settings-only and preload exposes only the stat
     assert.match(main, /handle\('connections-status',\(\)=>connections\.status\(\),true\);/);
     assert.match(preload, /connectionsStatus:\(\)=>ipcRenderer\.invoke\('connections-status'\)/);
 });
+
+test('Home Assistant row: a model server the intent check would refuse (outside, plain http) shows on the row, not only in a log', async () => {
+    const dir = workdir();
+    try {
+        writeFile(path.join(dir, 'home-assistant.json'), homeAssistant);
+        const publicLookup = async () => [{ address: '203.0.113.9', family: 4 }];
+        // Local voice: the conversation's model (OLLAMA_URL) checks each change, under the AI switch.
+        const local = values => setup(dir, { mode: () => 'local', getConfig: key => values[key] ?? null, lookup: publicLookup });
+        let row = byId(await local({ OLLAMA_URL: 'http://llm.example.com:11434', NODIE_ALLOW_REMOTE_AI: '1' }).status())['home-assistant'];
+        assert.deepEqual([row.state, row.detail], ['needs-fixing', 'intent-insecure-remote']);
+        assert.match(words(row).line, /plain http, so every change is refused/);
+        // https, or a home-network model server: set up as before.
+        assert.equal(byId(await local({ OLLAMA_URL: 'https://llm.example.com:11434', NODIE_ALLOW_REMOTE_AI: '1' }).status())['home-assistant'].state, 'set-up');
+        assert.equal(byId(await local({ OLLAMA_URL: 'http://192.168.1.30:11434' }).status())['home-assistant'].state, 'set-up');
+        // On the voice service: the bridge's own intent settings in mcp.json.
+        const servers = env => writeFile(path.join(dir, 'generated/mcp.json'), { mcpServers: { homeassistant: { command: 'node', env } } });
+        servers({ HA_INTENT_LLM_URL: 'http://203.0.113.9:11434', HA_INTENT_ALLOW_REMOTE: '1' });
+        row = byId(await setup(dir, { lookup: publicLookup }).status())['home-assistant'];
+        assert.deepEqual([row.state, row.place, row.detail], ['needs-fixing', 'server', 'intent-insecure-remote']);
+        // A value the voice service fills in later cannot be checked from here.
+        servers({ HA_INTENT_LLM_URL: '${KYUTAI_LLM_URL}', HA_INTENT_ALLOW_REMOTE: '1' });
+        assert.equal(byId(await setup(dir, { lookup: publicLookup }).status())['home-assistant'].state, 'set-up');
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
