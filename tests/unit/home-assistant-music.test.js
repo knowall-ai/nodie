@@ -50,6 +50,7 @@ function fake({ library, searchStatus = 200, searchBody, entryId = 'abc12345def6
             return Response.json(searchBody ?? { changed_states: [], service_response: items });
         }
         if (p === '/api/services/music_assistant/play_media') { if (startPlaying) states.get(body.entity_id).state = 'playing'; states.get(body.entity_id).attributes.media_title = 'Smooth Jazz Classics'; return Response.json([]); }
+        if (p === '/api/services/media_player/volume_mute') { states.get(body.entity_id).attributes.is_volume_muted = body.is_volume_muted; return Response.json([]); }
         if (p === '/api/services/media_player/volume_set') { states.get(body.entity_id).attributes.volume_level = body.volume_level; return Response.json([]); }
         const service = p.match(/^\/api\/services\/(\w+)\/(\w+)$/);
         if (service) {
@@ -365,4 +366,14 @@ test('resume, play and turn_on never start audio above the cap, in both tools', 
 test('queries that are links are refused', async () => {
     const f = fake(), r = await run(client(f), 'play_music', { query: 'spotify://track/abc', player: 'kitchen speaker' });
     assert.equal(r.status, 'invalid'); assert.equal(f.calls.length, 0);
+});
+
+test('unmute never makes a player audible above the cap, in both tools', async () => {
+    for (const [tool, args] of [['control_music', { action: 'unmute', player: 'lounge speaker' }], ['control_home_device', { action: 'unmute', target: 'lounge speaker' }]]) {
+        const f = fake(); f.states.get('media_player.lounge_speaker').attributes.is_volume_muted = true;
+        const r = await run(client(f), tool, args);
+        assert.equal(r.status, 'confirmed', tool); assert.equal(r.volumeLimitPercent, 60);
+        assert.deepEqual(f.writes().map(c => c.path.split('/').pop()), ['volume_set', 'volume_mute']);
+        assert.equal(f.states.get('media_player.lounge_speaker').attributes.volume_level, 0.6);
+    }
 });
