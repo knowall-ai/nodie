@@ -1,4 +1,8 @@
-/** Output-only playback: never starts capture, reconnects voice, or resumes listening. */
+/**
+ * Output-only playback: never starts capture, reconnects voice, or resumes listening.
+ * Off screen (renderer presence away) the poll does nothing at all: main holds announcements
+ * until she is back (lib/announcements.js), and one already playing stops (interrupt()).
+ */
 class AnnouncementPlayer {
     constructor(renderer) { this.renderer = renderer; this.active = false; this.disposed = false; }
     busy() {
@@ -7,9 +11,10 @@ class AnnouncementPlayer {
             (local && local.state !== 'idle') || Boolean(lips?.sources.size || lips?.jobs.length || lips?.ready.length) ||
             Boolean(playback?.announcementBusy?.());
     }
+    away() { return Boolean(this.renderer.presence?.away); }
     start() { this.timer = setInterval(() => { void this.tick(); }, 100); }
     async tick() {
-        if (this.pulling || this.active || this.disposed) return;
+        if (this.pulling || this.active || this.disposed || this.away()) return;
         this.pulling = true;
         try {
             if (!this.item && !await window.nodie.announcementPending()) return;
@@ -22,7 +27,7 @@ class AnnouncementPlayer {
             if (!item || this.disposed) return;
             if (item.unavailable) { this.renderer.showNotification('Announcement unavailable: speech backend could not be reached.', 'error'); return; }
             if (Date.now() >= item.deadline || window.CONFIG?.ANNOUNCEMENTS_ENABLED === false) { this.item = null; return; }
-            if (this.busy()) { this.item = item; return; }
+            if (this.busy() || this.away()) { this.item = item; return; }
             this.item = null;
             this.url = URL.createObjectURL(new Blob([item.audio], { type: 'audio/wav' }));
             this.lastStarted = Date.now();
@@ -44,6 +49,8 @@ class AnnouncementPlayer {
         if (this.url) URL.revokeObjectURL(this.url);
         this.url = null; this.complete?.(); this.complete = null;
     }
+    /** Gone off screen: stop speaking now rather than talk over whatever is showing. */
+    interrupt() { if (this.player) this.release(); }
     dispose() { this.disposed = true; clearInterval(this.timer); this.item = null; this.release(); }
 }
 window.AnnouncementPlayer = AnnouncementPlayer;

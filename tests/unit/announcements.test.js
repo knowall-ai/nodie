@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const { EventEmitter } = require('node:events');
-const { validateSay, parseSay, launch, Announcements } = require('../../lib/announcements');
+const { validateSay, parseSay, launch, Announcements, MAX_QUEUE, holdMinutes } = require('../../lib/announcements');
 const { parsePresence, PresenceGate } = require('../../lib/presence');
 const { synthesize, packText, unpack } = require('../../lib/announcement-tts');
 const schema = require('../../lib/config-schema');
@@ -39,11 +39,11 @@ test('normal launch retains single-instance startup', () => {
     assert.equal(starts, 1);
 });
 
-function queue() {
-    let time = 0, enabled = true;
+function queue({ holdMs } = {}) {
+    let time = 0, enabled = true, presence = 'here';
     const spoken = [], logs = [];
-    const q = new Announcements({ enabled: () => enabled, now: () => time, log: code => logs.push(code), synthesize: async text => { spoken.push(text); return new Uint8Array(44); } });
-    return { q, spoken, logs, at: value => time = value, enable: value => enabled = value };
+    const q = new Announcements({ enabled: () => enabled, now: () => time, away: () => presence === 'away', holdMs, log: code => logs.push(code), synthesize: async text => { spoken.push(text); return new Uint8Array(44); } });
+    return { q, spoken, logs, at: value => time = value, enable: value => enabled = value, presence: value => presence = value };
 }
 test('rate limit accepts exactly one per five seconds and drops extras', async () => {
     const h = queue(); assert.equal(h.q.offer('one'), true); await h.q.take(false);
@@ -63,8 +63,8 @@ test('disabled commands and disabling while queued are ignored and logged', asyn
     h.enable(true); h.q.offer('queued'); h.enable(false); assert.equal(await h.q.take(false), null);
     assert.deepEqual(h.spoken, []); assert.deepEqual(h.logs, ['disabled', 'disabled']);
 });
-test('conversation waits for utterance end, with one slot and an absolute ten second deadline', async () => {
-    const h = queue(); h.q.offer('doorbell'); h.at(5000); assert.equal(h.q.offer('extra'), false);
+test('conversation waits for utterance end, with an absolute ten second deadline while on screen', async () => {
+    const h = queue(); h.q.offer('doorbell'); h.at(5000); assert.equal(h.q.offer('extra'), true);
     assert.equal(await h.q.take(true), null); h.at(9999); assert.ok(await h.q.take(false));
     assert.deepEqual(h.spoken, ['doorbell']);
     const expired = queue(); expired.q.offer('old'); expired.at(10000); assert.equal(await expired.q.take(false), null);
@@ -293,4 +293,109 @@ test('announcement can cancel local listening without starting another recording
     r.localVoice = { cancel() { cancels++; r.state.isMuted = true; }, status() {}, toggle() { assert.fail('Started local recording'); } };
     r.toggleMute(); assert.equal(cancels, 1); assert.equal(r.state.isMuted, true);
     r.toggleMute(); assert.equal(cancels, 1);
+});
+
+// --- Waiting for Nod.ie to be on screen (presence) ---
+
+test('away holds announcements past ten seconds and main never hands one over', async () => {
+    const h = queue(); h.presence('away');
+    assert.equal(h.q.offer('Dinner is ready'), true);
+    h.at(60000);
+    assert.equal(h.q.hasPending(), false);
+    assert.equal(await h.q.take(false), null);
+    assert.deepEqual(h.spoken, [], 'nothing synthesized or played while away');
+    assert.deepEqual(h.logs, [], 'not expired: held');
+    assert.equal(h.q.waiting(), 1);
+    h.presence('here');
+    assert.equal(h.q.hasPending(), true);
+    assert.ok((await h.q.take(false)).audio);
+    assert.deepEqual(h.spoken, ['Dinner is ready'], 'a single held announcement has no lead-in');
+});
+
+test('on return held announcements play oldest first, the first with a lead-in, each with time to start', async () => {
+    const h = queue(); h.presence('away');
+    for (const [at, text] of [[0, 'Dinner is ready'], [5000, 'Someone is at the door'], [10000, 'The washing has finished']]) { h.at(at); assert.equal(h.q.offer(text), true); }
+    h.at(120000); h.presence('here');
+    const first = await h.q.take(false); assert.equal(first.deadline, 130000);
+    h.at(126000); const second = await h.q.take(false); assert.equal(second.deadline, 140000);
+    h.at(139000); assert.ok(await h.q.take(false));
+    assert.deepEqual(h.spoken, ['While you were away: Dinner is ready', 'Someone is at the door', 'The washing has finished']);
+    assert.equal(h.q.waiting(), 0); assert.deepEqual(h.logs, []);
+});
+
+test('held announcements expire after the away hold with code expired-away', async () => {
+    const h = queue({ holdMs: 15 * 60000 }); h.presence('away');
+    h.q.offer('old news'); h.at(10 * 60000); h.q.offer('newer');
+    h.at(15 * 60000); h.presence('here');
+    assert.ok(await h.q.take(false));
+    assert.deepEqual(h.spoken, ['newer'], 'the expired one is dropped, the other still plays');
+    assert.deepEqual(h.logs, ['expired-away']);
+    assert.deepEqual([holdMinutes(undefined), holdMinutes(''), holdMinutes('30'), holdMinutes('-5'), holdMinutes('99999'), holdMinutes('soon')], [15, 15, 30, 0, 1440, 15]);
+});
+
+test('identical text already waiting is not queued twice', async () => {
+    const h = queue(); h.presence('away');
+    assert.equal(h.q.offer('Someone is at the door'), true);
+    h.at(5000); assert.equal(h.q.offer('someone is at the door'), false);
+    h.at(10000); assert.equal(h.q.offer('Dinner is ready'), true);
+    assert.equal(h.q.waiting(), 2); assert.deepEqual(h.logs, ['duplicate']);
+});
+
+test('the queue holds at most five, keeping the oldest', async () => {
+    const h = queue(); h.presence('away');
+    for (let i = 0; i < MAX_QUEUE + 2; i++) { h.at(i * 5000); h.q.offer(`message ${i}`); }
+    assert.equal(MAX_QUEUE, 5); assert.equal(h.q.waiting(), 5);
+    assert.deepEqual(h.logs, ['queue-full', 'queue-full']);
+    h.presence('here');
+    for (let i = 0; i < 5; i++) await h.q.take(false);
+    assert.deepEqual(h.spoken, ['While you were away: message 0', 'message 1', 'message 2', 'message 3', 'message 4']);
+});
+
+test('the five-second rate limit still applies while away', () => {
+    const h = queue(); h.presence('away');
+    assert.equal(h.q.offer('one'), true); h.at(4999); assert.equal(h.q.offer('two'), false);
+    assert.deepEqual(h.logs, ['rate-limited']); assert.equal(h.q.waiting(), 1);
+});
+
+test('going away during synthesis holds it again instead of playing it; disabled drops held ones', async () => {
+    const h = queue(); let finish;
+    h.q.synthesize = () => new Promise(resolve => finish = resolve);
+    h.q.offer('doorbell'); const pending = h.q.take(false);
+    h.presence('away'); finish(new Uint8Array(44));
+    assert.equal(await pending, null); assert.equal(h.q.waiting(), 1); assert.deepEqual(h.logs, []);
+    h.enable(false); assert.equal(h.q.waiting(), 0); assert.deepEqual(h.logs, ['disabled']);
+});
+
+test('main wires presence into the announcement queue and offers the waiting count to Settings only', () => {
+    const source = fs.readFileSync('main.js', 'utf8');
+    const block = source.slice(source.indexOf('const announcements = new Announcements('), source.indexOf('const presenceGate = new PresenceGate('));
+    assert.match(block, /away: \(\) => presenceGate\.away/);
+    assert.match(source, /handle\('announcement-waiting', \(\) => announcements\.waiting\(\), true\)/);
+    // The real gate drives the queue: away refuses to hand one over, here hands it over.
+    // A visible window (PR #134 also counts the window), so only the launcher's away/here matters.
+    const gate = new PresenceGate({ visible: true }); gate.setWindow?.(true); gate.set('away');
+    const q = new Announcements({ enabled: () => true, away: () => gate.away, synthesize: async () => new Uint8Array(44) });
+    q.offer('hello'); assert.equal(q.hasPending(), false);
+    gate.set('here'); assert.equal(q.hasPending(), true);
+});
+
+test('the renderer poll does nothing while away, plays on return and stops speaking when she leaves', async () => {
+    const h = playerHarness(); let asks = 0;
+    const pending0 = h.context.window.nodie.announcementPending;
+    h.context.window.nodie.announcementPending = async () => { asks++; return pending0(); };
+    h.renderer.presence = { away: true };
+    for (let i = 0; i < 3; i++) await h.player.tick();
+    assert.equal(asks, 0, 'no IPC while away'); assert.equal(h.stats().pulls, 0); assert.equal(h.players.length, 0);
+    h.renderer.presence.away = false;
+    const playing = h.player.tick(); await new Promise(resolve => setImmediate(resolve));
+    assert.equal(h.players.length, 1); assert.equal(asks, 1);
+    let paused = 0; h.players[0].pause = () => paused++;
+    h.renderer.presence.away = true; h.player.interrupt(); await playing;
+    assert.equal(paused, 1); assert.equal(h.player.active, false); assert.equal(h.player.url, null); assert.equal(h.stats().mic, 0);
+});
+
+test('renderer stops a playing announcement when presence goes away', () => {
+    const source = fs.readFileSync('renderer.js', 'utf8');
+    const apply = source.slice(source.indexOf('        const apply = value => {'), source.indexOf("const changed = value === 'away'"));
+    assert.match(apply, /this\.announcements\?\.interrupt\?\.\(\)/);
 });

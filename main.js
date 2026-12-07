@@ -10,7 +10,7 @@ const { SecurityMonitor } = require('./security/monitor');
 const { Logger } = require('./lib/logger');
 const { Diagnostics } = require('./lib/diagnostics');
 const { dragPosition } = require('./lib/window-drag');
-const { launch, parseSay, Announcements } = require('./lib/announcements');
+const { launch, parseSay, Announcements, holdMinutes } = require('./lib/announcements');
 const { parsePresence, PresenceGate, followWindow } = require('./lib/presence');
 launch(app, process.argv, start);
 function start() {
@@ -52,6 +52,9 @@ function start() {
     const config = () => normalize({ ...env, ...Object.fromEntries(Object.entries(aliases).map(([key, alias]) => [key, store.get(alias) ?? env[key]])) });
     const announcements = new Announcements({
         enabled: () => config().ANNOUNCEMENTS_ENABLED,
+        // Off screen (presence away): held, not spoken, until she is back on screen (lib/announcements.js).
+        away: () => presenceGate.away,
+        holdMs: holdMinutes(env.getConfig('ANNOUNCEMENTS_HOLD_MINUTES')) * 60000,
         synthesize: (text, timeout) => require('./lib/announcement-tts').synthesize(text, timeout, { config: (key, fallback) => config()[key] ?? env.getConfig(key, fallback) }),
         log: code => {
             logger.write('info', 'announcement.dropped', { code });
@@ -193,6 +196,7 @@ function start() {
     handle('presence-get', () => presenceGate.value);
     handle('announcement-pending', () => announcements.hasPending());
     handle('announcement-take', busy => announcements.take(busy));
+    handle('announcement-waiting', () => announcements.waiting(), true);
     handle('voice-health', () => voice.health());
     // Unmute mode: the renderer forwards each real speech transcript; main parses, gates on direct
     // address and executes it here. The backend container never sees the Sofa socket.

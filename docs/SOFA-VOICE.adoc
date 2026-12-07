@@ -164,7 +164,7 @@ Screen commands need only Sofa's control socket. If transcription is down, every
 === Not in this release
 
 * The wake-word detector itself. Sofa (or a later Nod.ie listener) detects the wake word; the service only accepts `"source":"wake"` audio and applies the room guards. The audio gate for it arrives with #121.
-* `--say` announcements still need Nod.ie's window. In `--background` they expire unplayed.
+* `--say` announcements still need Nod.ie's window. In `--background` she is away, so they are held (up to 15 minutes, `ANNOUNCEMENTS_HOLD_MINUTES`) and play once her window is shown.
 * The avatar does not lip-sync replies spoken through the service.
 
 === Contract changes (voice service v2)
