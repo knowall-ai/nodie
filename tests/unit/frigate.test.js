@@ -132,7 +132,10 @@ test('home network only: watcher, local tool and probe refuse public hosts, unle
     assert.equal(refused.status, 'unavailable'); assert.match(refused.reason, /home network/);
     assert.equal((await createFrigate({ config: namedCfg, fetchImpl: counting, lookup: mixed }).probe()).status, 'remote-host');
     assert.equal(fetched, 0, 'nothing was requested from a refused address');
-    assert.equal((await createFrigate({ config: publicCfg, fetchImpl: async () => new Response('0.14'), allowRemote: () => true }).probe()).status, 'ok');
+    // With the owner's switch a remote Frigate must still use https (the token never travels in the clear).
+    assert.equal((await createFrigate({ config: publicCfg, fetchImpl: counting, allowRemote: () => true }).probe()).status, 'insecure-remote');
+    assert.equal(fetched, 0);
+    assert.equal((await createFrigate({ config: validConfig({ ...RAW, url: 'https://203.0.113.9:5000' }), fetchImpl: async () => new Response('0.14'), allowRemote: () => true }).probe()).status, 'ok');
     // Prepare: a public IP is refused without the switch; with it the bridge gets the marker.
     const remote = privateConfig(t, { ...RAW, url: 'http://203.0.113.9:5000' });
     assert.throws(() => frigateMcpServer(key => ({ FRIGATE_CONFIG_PATH: remote })[key]), /local network/);
@@ -347,4 +350,45 @@ test('local voice offers door_activity only on door turns, and a missing config 
     heard = 'Was anyone at the door this afternoon?'; voice.history = []; call = { name: 'door_activity', arguments: { period: 'this_afternoon' } };
     const result = await voice.converse(new Uint8Array(200));
     assert.ok(offered.includes('door_activity')); assert.equal(result.reply, 'Nobody came.'); assert.match(toolResult, /"source":"frigate"/);
+});
+
+test('Settings row: the watcher\'s real state through the live probe, in Frigate\'s own words', async t => {
+    const { createConnections, publicStatus } = require('../../lib/connections');
+    const manifest = registry.byId('frigate');
+    assert.equal(manifest.status.probe, 'live');
+    const copy = require('../../modules/settings-copy');
+    // Not running: why, from the setup file as it is now.
+    const idle = (load, extra = {}) => new FrigateWatcher({ load, announce: () => true, timers: { setTimeout: () => 0, clearTimeout: () => {} }, ...extra });
+    const failing = code => () => { throw Object.assign(new Error(code), { code }); };
+    assert.deepEqual(await idle(failing('not-configured')).liveStatus(), { state: 'not-set-up', place: 'here' });
+    assert.deepEqual(await idle(failing('invalid-config')).liveStatus(), { state: 'needs-fixing', detail: 'invalid', place: 'here' });
+    assert.deepEqual(await idle(failing('not-private')).liveStatus(), { state: 'needs-fixing', detail: 'not-private', place: 'here' });
+    assert.deepEqual(await idle(() => cfg).liveStatus(), { state: 'set-up', detail: 'not-started', place: 'here' }, 'set up after launch: restart to start');
+    // Running: the last poll, before the first poll one read-only probe.
+    const h = watcherHarness();
+    h.watcher.start();
+    assert.deepEqual(await h.watcher.liveStatus(), { state: 'connected', place: 'here' }, 'first answer from a probe');
+    assert.ok(h.calls.some(c => c.url.pathname === '/api/version'));
+    await h.check();
+    assert.deepEqual(await h.watcher.liveStatus(), { state: 'connected', place: 'here' });
+    const states = [[async () => new Response('', { status: 401 }), { state: 'needs-fixing', detail: 'refused' }], [async () => { throw new TypeError('fetch failed'); }, { state: 'unreachable', detail: 'backing-off' }]];
+    for (const [fetchImpl, want] of states) {
+        const w = watcherHarness(); w.watcher.fetchImpl = fetchImpl; await w.begin();
+        assert.deepEqual(await w.watcher.liveStatus(), { ...want, place: 'here' });
+    }
+    const remote = new FrigateWatcher({ load: () => validConfig({ ...RAW, url: 'http://frigate.example:5000' }), lookup: async () => [{ address: '203.0.113.9', family: 4 }], fetchImpl: async () => Response.json([]), announce: () => true, timers: { setTimeout: () => 0, clearTimeout: () => {} } });
+    remote.start(); await remote.poller.poll();
+    assert.deepEqual(await remote.liveStatus(), { state: 'needs-fixing', detail: 'remote-host', place: 'here' });
+    const insecure = new FrigateWatcher({ load: () => validConfig({ ...RAW, url: 'http://203.0.113.9:5000' }), allowRemote: () => true, fetchImpl: async () => Response.json([]), announce: () => true, timers: { setTimeout: () => 0, clearTimeout: () => {} } });
+    insecure.start(); await insecure.poller.poll();
+    assert.deepEqual(await insecure.liveStatus(), { state: 'needs-fixing', detail: 'insecure-remote', place: 'here' });
+    // Through Settings: only fixed codes leave, and every detail has Frigate's own words.
+    const row = await createConnections({ live: { frigate: async () => ({ state: 'unreachable', detail: 'backing-off', place: 'here', address: 'http://secret.lan' }) } }).status();
+    assert.deepEqual(row.items.find(i => i.id === 'frigate'), { id: 'frigate', state: 'unreachable', detail: 'backing-off', place: 'here' });
+    for (const detail of ['not-started', 'backing-off', 'remote-host', 'insecure-remote', 'refused', 'invalid', 'not-private']) {
+        assert.equal(publicStatus('frigate', { state: 'needs-fixing', detail }).detail, detail);
+        assert.equal(copy.connectionStatus({ id: 'frigate', state: 'needs-fixing', detail }, manifest.copy).line, manifest.copy.details[detail], detail);
+    }
+    // main.js hands Settings the watcher's own status.
+    assert.match(fs.readFileSync(path.join(__dirname, '../../main.js'), 'utf8'), /frigate:signal=>frigate\.liveStatus\(signal\)/);
 });
