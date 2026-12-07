@@ -501,6 +501,8 @@ Streaming voice trial: the speech transport is Unmute with Qwen. The current loc
                 try { if (this.enrolment?.active) this.enrolment.close(); } catch (error) { console.error('Enrolment close on away failed:', error); }
             }
             const changed = value === 'away' ? this.presence.setAway() : value === 'here' ? this.presence.setHere() : false;
+            // The full-screen backdrop animation stops while she is off screen (see ambient-backdrop.css).
+            if (value === 'away' || value === 'here') globalThis.document?.body?.classList.toggle('away', value === 'away');
             console.log(`👀 Presence ${value}${changed ? '' : ' (no change)'}`);
             this.controls?.update();
         };
