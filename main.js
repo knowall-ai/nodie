@@ -237,6 +237,8 @@ function start() {
     handle('enrol-open', mode => {
         if (!['face', 'voice', 'both'].includes(mode)) throw new Error('Invalid enrolment mode');
         if (!mainWindow || mainWindow.isDestroyed()) throw new Error('Nod.ie is not available');
+        // Off screen the guide could not open the camera or microphone anyway; say so instead of failing silently.
+        if (!presenceGate.mayCapture('enrolment')) throw new Error('Nodie is off screen. Open her from the launcher first, then try again.');
         mainWindow.show(); mainWindow.webContents.send('enrolment-open', mode);
         // Closing Settings hands the remote back to Nod.ie, where the guide is shown.
         setImmediate(() => { if (settingsWindow && !settingsWindow.isDestroyed()) settingsWindow.close(); if (!mainWindow.isDestroyed()) mainWindow.focus(); });

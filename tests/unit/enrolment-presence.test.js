@@ -52,4 +52,5 @@ test('going off screen ends an open guide before presence turns devices off', ()
     const source = fs.readFileSync(path.join(__dirname, '../../renderer.js'), 'utf8');
     const apply = source.slice(source.indexOf('const apply = value =>'), source.indexOf("window.nodie.onPresence("));
     assert.match(apply, /value === 'away'[\s\S]*this\.enrolment\?\.active\) this\.enrolment\.close\(\)[\s\S]*setAway\(\)/);
+    assert.match(apply, /try \{ if \(this\.enrolment\?\.active\) this\.enrolment\.close\(\); \} catch/);
 });
