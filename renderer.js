@@ -494,7 +494,11 @@ Streaming voice trial: the speech transport is Unmute with Qwen. The current loc
             },
         });
         const apply = value => {
-            if (value === 'away') blockedSeen.clear();
+            if (value === 'away') {
+                blockedSeen.clear();
+                // The guided enrolment opens its own camera and microphone; leaving the screen ends it.
+                if (this.enrolment?.active) this.enrolment.close();
+            }
             const changed = value === 'away' ? this.presence.setAway() : value === 'here' ? this.presence.setHere() : false;
             console.log(`👀 Presence ${value}${changed ? '' : ' (no change)'}`);
             this.controls?.update();
