@@ -75,20 +75,21 @@ test('LND client: only read paths, macaroon header, TLS pinned to the node certi
 
 test('Bitcoin Core client: only read methods; the rpcwhitelist check uses a call that cannot change anything', async () => {
     const sent = [];
-    const fetchImpl = async (url, options) => { const body = JSON.parse(options.body); sent.push(body.method); return body.method === 'sendrawtransaction' ? { ok: false, status: 403, text: async () => '' } : json({ result: { chain: 'main' }, error: null }); };
+    const fetchImpl = async (url, options) => { const body = JSON.parse(options.body); sent.push(body.method); return body.method === nodes.WHITELIST_PROBE ? { ok: false, status: 403, text: async () => '' } : json({ result: { chain: 'main' }, error: null }); };
     const client = nodes.bitcoinClient({ url: 'http://192.168.1.10:8332', username: 'nodie', password: 'pw' }, { fetchImpl });
     await assert.rejects(client.call('sendtoaddress', ['bc1q', 1]), /not-allowed/);
     await assert.rejects(client.call('stop'), /not-allowed/);
     assert.deepEqual(sent, [], 'refused before reaching the node');
     assert.deepEqual(await client.call('getblockchaininfo'), { chain: 'main' });
     assert.equal(await client.checkRestricted(), true);
-    assert.deepEqual(sent, ['getblockchaininfo', 'sendrawtransaction']);
+    assert.deepEqual(sent, ['getblockchaininfo', nodes.WHITELIST_PROBE]);
+    assert.ok(!nodes.READ_METHODS.includes(nodes.WHITELIST_PROBE));
     for (const method of nodes.READ_METHODS) { assert.match(method, /^(get|estimate|uptime)/); assert.doesNotMatch(method, /^(send|create|sign|wallet|stop|set|import|dump|backup|encrypt|abandon|bump|lock|generate|submit|prune|invalidate|add|disconnect|ban)/); }
 });
 
 test('Bitcoin Core: an RPC user that is not restricted by rpcwhitelist is never saved', async () => {
-    // Unrestricted: sendrawtransaction("00") is accepted and fails to decode (-22), nothing is broadcast.
-    const unrestricted = async (url, options) => JSON.parse(options.body).method === 'sendrawtransaction' ? json({ result: null, error: { code: -22, message: 'TX decode failed' } }, 500) : json({ result: {}, error: null });
+    // Unrestricted: the made-up method reaches bitcoind's dispatcher, which answers "method not found" (404, -32601).
+    const unrestricted = async (url, options) => JSON.parse(options.body).method === nodes.WHITELIST_PROBE ? json({ result: null, error: { code: -32601, message: 'Method not found' } }, 404) : json({ result: {}, error: null });
     const store = new ConnectionStore({ store: memoryStore(), safeStorage: safeStorage(), lookup: lanLookup, fetchImpl: unrestricted });
     const input = { url: 'http://192.168.1.10:8332', username: 'nodie', password: 'pw' };
     assert.deepEqual(await store.save('bitcoin', input), { code: 'not-restricted' });
@@ -97,8 +98,8 @@ test('Bitcoin Core: an RPC user that is not restricted by rpcwhitelist is never 
     assert.deepEqual(await refused.test('bitcoin', input), { code: 'refused-credentials' });
     const notWhitelisted = new ConnectionStore({ store: memoryStore(), safeStorage: safeStorage(), lookup: lanLookup, fetchImpl: async () => ({ ok: false, status: 403, text: async () => '' }) });
     assert.deepEqual(await notWhitelisted.test('bitcoin', input), { code: 'not-whitelisted' });
-    const restricted = new ConnectionStore({ store: memoryStore(), safeStorage: safeStorage(), lookup: lanLookup, fetchImpl: async (url, options) => JSON.parse(options.body).method === 'sendrawtransaction' ? { ok: false, status: 403, text: async () => '' } : json({ result: {}, error: null }) });
-    assert.deepEqual(await restricted.save('bitcoin', input), { code: 'saved', restart: false });
+    const restricted = new ConnectionStore({ store: memoryStore(), safeStorage: safeStorage(), lookup: lanLookup, fetchImpl: async (url, options) => JSON.parse(options.body).method === nodes.WHITELIST_PROBE ? { ok: false, status: 403, text: async () => '' } : json({ result: {}, error: null }) });
+    assert.deepEqual(await restricted.save('bitcoin', input), { code: 'saved' });
 });
 
 test('rpcwhitelist guidance: the documented bitcoin.conf line lists exactly the calls Nodie makes', () => {
@@ -113,17 +114,17 @@ test('rpcwhitelist guidance: the documented bitcoin.conf line lists exactly the 
 test('secrets go into the keyring only, and never come back to the page', async () => {
     const backing = memoryStore();
     const store = new ConnectionStore({ store: backing, safeStorage: safeStorage(), lookup: lanLookup });
-    assert.deepEqual(await store.save('home-assistant', { url: 'http://192.168.1.10:8123', token: SECRET }), { code: 'saved', restart: true });
+    assert.deepEqual(await store.save('home-assistant', { url: 'http://192.168.1.10:8123', token: SECRET }), { code: 'saved', send: true });
     assert.ok(!JSON.stringify(backing.data).includes(SECRET), 'not in the settings store in plain text');
     const settings = store.settings('home-assistant');
     assert.deepEqual(settings, { id: 'home-assistant', saved: true, values: { url: 'http://192.168.1.10:8123' }, secrets: { token: true }, secureStorage: true, pendingApply: true });
     assert.ok(!JSON.stringify(settings).includes(SECRET));
     // A blank token keeps the saved one; the main process can still use it.
-    assert.equal((await store.save('home-assistant', { url: 'http://192.168.1.11:8123', token: '' })).code, 'saved');
+    assert.equal((await store.save('home-assistant', { url: 'http://192.168.1.10:8123/', token: '' })).code, 'saved');
     assert.equal(store.config('home-assistant').token, SECRET);
     // Results are codes only.
     for (const result of [await store.test('home-assistant', { url: 'http://192.168.1.10:8123', token: '' }), await store.save('home-assistant', { url: 'nope', token: SECRET })]) {
-        assert.ok(Object.keys(result).every(key => ['code', 'warning', 'restart'].includes(key)));
+        assert.ok(Object.keys(result).every(key => ['code', 'warning', 'send', 'restartNodie', 'restartService'].includes(key)));
         assert.ok(!JSON.stringify(result).includes(SECRET));
     }
     // Unknown fields and over-long values are refused.
@@ -147,7 +148,7 @@ test('local-network addresses only, unless the owner opts in (then a warning)', 
     assert.deepEqual(await strict.save('home-assistant', { url: 'http://203.0.113.9:8123', token: SECRET }), { code: 'remote-host' });
     assert.equal((await strict.save('home-assistant', { url: 'http://homeassistant:8123', token: SECRET })).code, 'remote-host', 'a single-label name that resolves outside the home network');
     const open = new ConnectionStore({ store: memoryStore(), safeStorage: safeStorage(), lookup: remoteLookup, allowRemote: () => true });
-    assert.deepEqual(await open.save('home-assistant', { url: 'https://ha.example.com', token: SECRET }), { code: 'saved', restart: true, warning: 'remote' });
+    assert.deepEqual(await open.save('home-assistant', { url: 'https://ha.example.com', token: SECRET }), { code: 'saved', send: true, warning: 'remote' });
 });
 
 test('Test calls one read-only endpoint per kind and maps the answer to a code', async () => {
@@ -174,7 +175,7 @@ test('Send to the voice service: writes the same entries as the prepare scripts,
     fs.writeFileSync(file, JSON.stringify({ mcpServers: { reverie: { command: 'node' } } }));
     await store.save('home-assistant', { url: 'http://127.0.0.1:8123', token: SECRET });
     assert.equal(store.pendingApply('home-assistant'), true);
-    assert.deepEqual(store.apply(), { code: 'applied', restart: true });
+    assert.deepEqual(store.apply(), { code: 'applied', send: false, restartService: true });
     const written = JSON.parse(fs.readFileSync(file, 'utf8')).mcpServers;
     assert.deepEqual(Object.keys(written).sort(), ['homeassistant', 'reverie']);
     const expected = require('../../unmute-service/prepare-home-assistant.cjs').homeAssistantServerEntry(store.config('home-assistant'));
@@ -217,12 +218,14 @@ test('node snapshot uses saved read-only clients instead of docker', async () =>
 });
 
 test('every result code has plain words; the restart step is spelled out', () => {
-    for (const code of ['ok', 'saved', 'removed', 'applied', 'not-saved', 'invalid', 'missing-secret', 'no-keyring', 'locked', 'remote-host', 'unreachable', 'timeout', 'refused-credentials', 'quota', 'bad-reply', 'tls', 'not-restricted', 'not-whitelisted', 'not-read-only', 'bad-macaroon', 'bad-certificate', 'no-server-config', 'failed', 'unknown']) {
+    for (const code of [...require('../../lib/connection-store').CODES, 'ok', 'saved', 'removed', 'applied', 'not-saved', 'invalid', 'missing-secret', 'no-keyring', 'locked', 'remote-host', 'unreachable', 'timeout', 'refused-credentials', 'quota', 'bad-reply', 'tls', 'not-restricted', 'not-whitelisted', 'not-read-only', 'bad-macaroon', 'bad-certificate', 'no-server-config', 'failed', 'unknown']) {
         const words = copy.connectionResult({ code });
         assert.ok(words.text && ['ok', 'warn', 'off'].includes(words.tone), code);
     }
-    assert.match(copy.connectionResult({ code: 'applied', restart: true }).text, /Restart the voice service/);
-    assert.match(copy.connectionResult({ code: 'saved', restart: true }).text, /restart the voice service/);
+    assert.match(copy.connectionResult({ code: 'applied', restartService: true }).text, /Restart the voice service/);
+    assert.match(copy.connectionResult({ code: 'saved', send: true }).text, /Send to the voice service/);
+    assert.match(copy.connectionResult({ code: 'saved', restartNodie: true }).text, /Restart Nodie/);
+    assert.doesNotMatch(copy.connectionResult({ code: 'saved' }).text, /voice service/, 'local voice: no Send hint');
     assert.match(copy.connectionResult({ code: 'ok', warning: 'remote' }).text, /outside your home network/);
 });
 
@@ -230,4 +233,116 @@ test('main.js: the editing IPC is Settings-only, and nothing hands a saved secre
     const main = fs.readFileSync('main.js', 'utf8');
     for (const channel of ['connection-types', 'connection-settings', 'connection-test', 'connection-save', 'connection-remove', 'connections-apply']) assert.match(main, new RegExp(`handle\\('${channel}',[^\\n]*,true\\);`), channel);
     assert.doesNotMatch(main, /handle\('[^']+',[^\n]*connectionStore\.config\(/, 'config() (decrypted) is never an IPC answer');
+});
+
+test('a saved secret is reused only for the same scheme, host and port (Test and Save)', async () => {
+    const seen = [];
+    const store = new ConnectionStore({ store: memoryStore(), safeStorage: safeStorage(), lookup: lanLookup, fetchImpl: async (url, options) => { seen.push({ url: String(url), auth: options.headers?.Authorization }); return json({}); } });
+    await store.save('home-assistant', { url: 'http://192.168.1.10:8123', token: SECRET });
+    for (const url of ['http://192.168.1.11:8123', 'https://192.168.1.10:8123', 'http://192.168.1.10:9999']) {
+        assert.deepEqual(await store.test('home-assistant', { url, token: '' }), { code: 'address-changed' }, url);
+        assert.deepEqual(await store.save('home-assistant', { url, token: '' }), { code: 'address-changed' }, url);
+    }
+    assert.equal(seen.length, 0, 'the saved token was never sent to another address');
+    assert.equal(store.config('home-assistant').url, 'http://192.168.1.10:8123');
+    // Same origin (a different path is fine), or a new token for the new address.
+    assert.deepEqual(await store.test('home-assistant', { url: 'http://192.168.1.10:8123/', token: '' }), { code: 'ok' });
+    assert.equal((await store.save('home-assistant', { url: 'http://192.168.1.11:8123', token: SECRET + 'x' })).code, 'saved');
+    assert.equal(store.config('home-assistant').token, SECRET + 'x');
+    // Bitcoin Core and LND follow the same rule.
+    const btc = new ConnectionStore({ store: memoryStore(), safeStorage: safeStorage(), lookup: lanLookup, fetchImpl: async (url, options) => JSON.parse(options.body).method === nodes.WHITELIST_PROBE ? { ok: false, status: 403, text: async () => '' } : json({ result: {}, error: null }) });
+    await btc.save('bitcoin', { url: 'http://192.168.1.10:8332', username: 'nodie', password: 'pw' });
+    assert.deepEqual(await btc.test('bitcoin', { url: 'http://192.168.1.12:8332', username: 'nodie', password: '' }), { code: 'address-changed' });
+});
+
+test('Settings never drops what the form has no field for: HA exclude list and music, weather time zone and limits', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nodie-extras-'));
+    const haFile = path.join(dir, 'home-assistant.json'), weatherFile = path.join(dir, 'weather.json'), mcp = path.join(dir, 'generated/mcp.json');
+    fs.writeFileSync(haFile, JSON.stringify({ url: 'http://192.168.1.10:8123', token: SECRET, exclude: ['lock.*', 'alarm_control_panel.*'] }), { mode: 0o600 });
+    fs.writeFileSync(weatherFile, JSON.stringify({ apiKey: 'WeatherKey0123456789abcdef', latitude: 51.5, longitude: -0.1, timeZone: 'Europe/Dublin', cacheMinutes: 30, dailyCallLimit: 99 }), { mode: 0o600 });
+    fs.mkdirSync(path.dirname(mcp));
+    const kinds = { ...KINDS, 'home-assistant': { ...KINDS['home-assistant'], setupFile: haFile }, weather: { ...KINDS.weather, setupFile: weatherFile } };
+    const backing = memoryStore();
+    const store = new ConnectionStore({ store: backing, safeStorage: safeStorage(), lookup: lanLookup, mcpFile: () => mcp, kinds });
+    assert.equal((await store.save('home-assistant', { url: 'http://192.168.1.10:8123', token: SECRET })).code, 'saved');
+    assert.equal((await store.save('weather', { apiKey: 'WeatherKey0123456789abcdef', latitude: '51.5', longitude: '-0.12', placeName: '' })).code, 'saved');
+    store.apply();
+    const env = JSON.parse(fs.readFileSync(mcp, 'utf8')).mcpServers;
+    assert.deepEqual(JSON.parse(env.homeassistant.env.HA_EXCLUDE), ['lock.*', 'alarm_control_panel.*'], 'never "[]" over a configured list');
+    assert.equal(env.weather.env.WEATHER_TIMEZONE, 'Europe/Dublin');
+    assert.equal(env.weather.env.WEATHER_DAILY_LIMIT, '99');
+    assert.equal(env.weather.env.WEATHER_CACHE_MINUTES, '30');
+    // Kept with the saved connection too, so they survive the setup file going away.
+    fs.unlinkSync(haFile);
+    assert.deepEqual(store.config('home-assistant').exclude, ['lock.*', 'alarm_control_panel.*']);
+    assert.ok(!JSON.stringify(backing.data).includes(SECRET), 'the token from the file is not copied into the store');
+});
+
+test('Send keeps an entry a prepare script regenerated after Settings removed its own', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nodie-apply2-'));
+    const file = path.join(dir, 'generated/mcp.json');
+    fs.mkdirSync(path.dirname(file));
+    fs.writeFileSync(file, JSON.stringify({ mcpServers: {} }));
+    const store = new ConnectionStore({ store: memoryStore(), safeStorage: safeStorage(), lookup: lanLookup, mcpFile: () => file });
+    await store.save('home-assistant', { url: 'http://192.168.1.10:8123', token: SECRET });
+    store.apply();
+    const inode = fs.statSync(file).ino;
+    store.remove('home-assistant');
+    // prepare-home-assistant.cjs runs from the setup file in between.
+    const fromScript = { command: 'node', args: ['/app/nodie/home-assistant-mcp.cjs'], env: { HA_URL: 'http://ha:8123', HA_TOKEN: 'file-token-0123456789abcdef', HA_EXCLUDE: '[]' } };
+    fs.writeFileSync(file, JSON.stringify({ mcpServers: { homeassistant: fromScript } }));
+    store.apply();
+    assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')).mcpServers.homeassistant, fromScript);
+    assert.equal(fs.statSync(file).ino, inode, 'written in place: the single-file bind mount keeps seeing it');
+});
+
+test('a status refresh of a saved Bitcoin Core node only reads: the whitelist check is for Test and Save', async () => {
+    const sent = [];
+    const fetchImpl = async (url, options) => { const method = JSON.parse(options.body).method; sent.push(method); return method === nodes.WHITELIST_PROBE ? { ok: false, status: 403, text: async () => '' } : json({ result: {}, error: null }); };
+    const store = new ConnectionStore({ store: memoryStore(), safeStorage: safeStorage(), lookup: lanLookup, fetchImpl });
+    await store.save('bitcoin', { url: 'http://192.168.1.10:8332', username: 'nodie', password: 'pw' });
+    sent.length = 0;
+    await store.check('bitcoin');
+    assert.deepEqual(sent, ['getblockchaininfo']);
+});
+
+test('local voice: Save says nothing about the voice service; a first Jellyfin connection asks for a restart', async () => {
+    const store = new ConnectionStore({ store: memoryStore(), safeStorage: safeStorage(), lookup: lanLookup, fetchImpl: async () => json({}), voiceMode: () => 'local', restartNeeded: id => id === 'jellyfin' });
+    assert.deepEqual(await store.save('home-assistant', { url: 'http://192.168.1.10:8123', token: SECRET }), { code: 'saved' });
+    assert.deepEqual(await store.save('jellyfin', { url: 'http://192.168.1.10:8096', apiKey: 'abcdef0123456789abcdef', userId: '' }), { code: 'saved', restartNodie: true });
+    assert.deepEqual(store.remove('home-assistant'), { code: 'removed' });
+});
+
+test('result codes: only known ones reach the page; a locked keyring is reported as such', async () => {
+    const broken = { ...safeStorage(), decryptString: () => { throw new Error('/home/someone/.local/share/keyrings failed'); } };
+    const backing = memoryStore();
+    const store = new ConnectionStore({ store: backing, safeStorage: safeStorage(), lookup: lanLookup, fetchImpl: async () => json({}) });
+    await store.save('home-assistant', { url: 'http://192.168.1.10:8123', token: SECRET });
+    const locked = new ConnectionStore({ store: backing, safeStorage: broken, lookup: lanLookup, fetchImpl: async () => json({}) });
+    assert.deepEqual(await locked.test('home-assistant', { url: 'http://192.168.1.10:8123', token: '' }), { code: 'locked' });
+    const odd = new ConnectionStore({ store: memoryStore(), safeStorage: safeStorage(), lookup: lanLookup, fetchImpl: async () => { const e = new Error('x'); e.code = 'ECONNRESET-weird'; throw e; } });
+    const kinds = { ...KINDS, 'home-assistant': { ...KINDS['home-assistant'], test: async () => { const e = new Error(SECRET); e.code = 'some-internal-thing'; throw e; } } };
+    const strange = new ConnectionStore({ store: memoryStore(), safeStorage: safeStorage(), lookup: lanLookup, kinds });
+    assert.deepEqual(await strange.test('home-assistant', { url: 'http://192.168.1.10:8123', token: SECRET }), { code: 'failed' });
+    assert.equal((await odd.test('home-assistant', { url: 'http://192.168.1.10:8123', token: SECRET })).code, 'unreachable');
+});
+
+test('pinned fetch: connects to the checked addresses only, refuses redirects, caps the body and has a deadline', async () => {
+    const { pinnedFetch } = require('../../lib/pinned-fetch');
+    const { EventEmitter } = require('node:events');
+    const lookup = () => {};
+    let options;
+    const reply = (status, chunks) => (url, opts, onResponse) => {
+        options = opts;
+        const req = new EventEmitter(); req.write = () => {}; req.destroy = () => {};
+        req.end = () => setImmediate(() => { const res = new EventEmitter(); res.statusCode = status; onResponse(res); for (const c of chunks) res.emit('data', Buffer.from(c)); res.emit('end'); });
+        return req;
+    };
+    const ok = await pinnedFetch(lookup, { requestImpl: reply(200, ['{"a":1}']) })('http://homeassistant.local:8123/api/', { headers: { A: 'b' } });
+    assert.equal(options.lookup, lookup);
+    assert.equal(ok.status, 200); assert.equal(await ok.text(), '{"a":1}');
+    await assert.rejects(pinnedFetch(lookup, { requestImpl: reply(302, []) })('http://x/'), /RedirectError/);
+    await assert.rejects(pinnedFetch(lookup, { requestImpl: reply(200, ['x'.repeat(10)]), maxBytes: 5 })('http://x/'), /TooLarge/);
+    const hang = () => { const req = new EventEmitter(); req.end = () => {}; req.destroy = () => {}; return req; };
+    await assert.rejects(pinnedFetch(lookup, { requestImpl: hang, timeoutMs: 30 })('http://x/'), /TimeoutError/);
 });

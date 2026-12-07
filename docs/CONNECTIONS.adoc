@@ -1,8 +1,8 @@
 == Connections (Settings)
 
 Settings → _Connections_ lists every service Nod.ie is connected to, what each one is for, and an
-honest status. It is in the first list on the TV (read-only, scrolled with Up/Down) and on the
-desktop page. Statuses are checked again whenever the section opens (and when the desktop window
+honest status. It is in the first list on the TV and on the desktop page. On the TV, Up/Down
+moves through each row's buttons (Test, Set up / Change, Remove) and scrolls the text between them. Statuses are checked again whenever the section opens (and when the desktop window
 regains focus), each with a time limit of four seconds. Nothing on the screen names an address,
 host, user name, key or token: the main process (`lib/connections.js`, IPC `connections-status`,
 Settings window only) returns fixed status codes, and `modules/settings-copy.js` turns them into words.
@@ -52,20 +52,37 @@ connection keeps its own form in the Memory row.
   `safeStorage`, as for the memory password) and kept in Nodie's settings store, never in
   `config.json` or a plain file. They are never sent back to the page: a saved one shows only as
   "Saved. Leave blank to keep it". A computer without a usable keyring cannot save them.
+* *A saved secret stays with its address.* A blank secret field reuses the saved one only while
+  the address has the same scheme, host and port; change any of them and the key or password must
+  be entered again, so a saved key is never sent somewhere new (Test and Save alike).
 * *Addresses* must be on this computer or the home network (the same rule as the AI services,
   `lib/ai-endpoints.js`). Set `NODIE_ALLOW_REMOTE_CONNECTIONS=1` to allow others; Settings then
-  warns that the address is outside the home network.
+  warns that the address is outside the home network. Each call connects only to the addresses
+  that check approved (the DNS pinning of `lib/doorbell.js` `checkedEndpoint`), never follows a
+  redirect, reads a bounded reply and has one overall deadline.
+* *Settings with no field in the form* are kept: Home Assistant's `exclude` list and `music`
+  players, and the weather's `timeZone`, `cacheMinutes` and `dailyCallLimit`, are taken from the
+  private setup file (`~/.config/nodie/home-assistant.json`, `weather.json`) and saved with the
+  connection, so saving in Settings never replaces a configured exclude list with an empty one.
 * *Test* makes one read-only call with what is in the form (blank secrets: the saved ones):
   Home Assistant `GET /api/`, Jellyfin `GET /System/Info`, Met Office one daily forecast (counts
   towards the day's allowance), Bitcoin Core `getblockchaininfo` plus the rpcwhitelist check, LND
   `GET /v1/getinfo`. Results are fixed messages; nothing a service replies is shown.
 * *Local voice* uses a saved connection before the private setup file (`~/.config/nodie/*.json`,
   `JELLYFIN_CONFIG_PATH`). Home Assistant and weather changes apply at once; a Jellyfin connection
-  added when none existed applies when Nodie restarts.
+  added when none existed applies when Nodie restarts, and Save says so. There is no voice service
+  to send anything to, so that step is not shown.
 * *The voice service (Unmute)* gets them with _Send to the voice service_: it writes their entries
   into `unmute-service/generated/mcp.json` (mode 600) with the same builders as the `prepare-*.cjs`
   scripts, removes the entries it wrote earlier for connections since removed, and leaves every other
-  entry (Reverie, set-up-by-file skills) alone. Nodie never restarts the voice service: restart it
+  entry (Reverie, set-up-by-file skills) alone. An entry is only removed if it is still exactly the
+  one Settings wrote, so one a prepare script has regenerated from a setup file is kept. The file is
+  read again just before it is written, and written in place, because it is bind-mounted on its own
+  (read-only) into the container and a renamed file would not be seen. Like the prepare scripts'
+  output, `generated/mcp.json` holds these keys in plain text, because the voice service can only
+  read them from there: it is mode 600 and mounted read-only. Removing a connection in Settings
+  deletes it from the keyring at once, but its key stays in `generated/mcp.json` until the next
+  _Send to the voice service_. Nodie never restarts the voice service: restart it
   yourself (for example `docker compose restart unmute-backend`). Until then the row reads
   "Needs fixing: the voice service hasn't been given this setup yet". Running `prepare-memory.cjs`
   rewrites the file from the setup files, so send the Settings connections again afterwards.
@@ -88,10 +105,11 @@ rpcwhitelistdefault=0
 ----
 
 Restart bitcoind, then enter the RPC address (for example `http://bitcoin.local:8332`), `nodie`
-and its password. _Save_ first proves the restriction: it sends `sendrawtransaction` with the
-undecodable `00` and requires bitcoind to refuse it as not whitelisted (HTTP 403). An unrestricted
-user would only get "TX decode failed", so nothing is ever broadcast, but the connection is
-then not saved ("this RPC user can do more than read").
+and its password. _Test_ and _Save_ prove the restriction: they call a method that does not exist
+(`nodie_whitelist_check`). bitcoind checks the whitelist before it looks a method up, so a
+restricted user is refused with HTTP 403; an unrestricted user gets "method not found" instead.
+Nothing runs either way, and an unrestricted user is not saved ("this RPC user can do more than
+read"). The check is not repeated on each status refresh, which only calls `getblockchaininfo`.
 
 ==== LND: the read-only macaroon
 

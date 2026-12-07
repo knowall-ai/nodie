@@ -21,10 +21,13 @@ function start() {
     const memorySettings=new memorySettingsLib.MemorySettings({store,safeStorage,legacy:new memorySettingsLib.LegacySetupFile({file:()=>env.getConfig('REVERIE_CONFIG_PATH'),server:()=>env.getConfig('REVERIE_CONFIG_SERVER')})});
     // Settings → Connections: connections saved by the owner, secrets in the OS keyring (lib/connection-store.js).
     const unmuteMcpFile=()=>path.join(env.getConfig('NODIE_UNMUTE_DIR')||path.join(__dirname,'unmute-service'),'generated/mcp.json');
-    let onConnectionChange=()=>{};
+    let onConnectionChange=()=>{},jellyfinAtStart=false;
     const connectionStore=new(require('./lib/connection-store').ConnectionStore)({store,safeStorage,mcpFile:unmuteMcpFile,
         // Local-network addresses only, like the AI endpoints (#135), unless NODIE_ALLOW_REMOTE_CONNECTIONS=1.
         allowRemote:()=>['1','true','yes'].includes(String(env.getConfig('NODIE_ALLOW_REMOTE_CONNECTIONS')||'').toLowerCase()),
+        voiceMode:()=>config().VOICE_MODE==='local'?'local':'unmute',
+        // Local voice builds its Jellyfin tools at start-up: a first Jellyfin connection needs a restart.
+        restartNeeded:id=>id==='jellyfin'&&!jellyfinAtStart,
         onChange:id=>onConnectionChange(id)});
     const savedConfig=id=>{try{return connectionStore.saved(id)?connectionStore.config(id):null;}catch{return null;}};
     require('./lib/weather').useSavedWeather(()=>savedConfig('weather'));
@@ -52,6 +55,7 @@ function start() {
     // Home Assistant and Jellyfin: a connection saved in Settings is used before the private setup file.
     const homeAssistant = new (require('./lib/home-assistant-skill').HomeAssistantSkill)({ logger, load: file => savedConfig('home-assistant') || require('./unmute-service/home-assistant.cjs').loadHomeAssistantConfig(file) });
     const jellyfin = require('./lib/jellyfin').createJellyfinSkill({ config: voiceConfig, saved: () => savedConfig('jellyfin') });
+    jellyfinAtStart = Boolean(jellyfin);
     const voice = new LocalVoice({ config: voiceConfig, logger, historyStore, journal, speakerRecognition, sofaScreen, homeAssistant, jellyfin, avatarEnabled: () => config().AVATAR_ENABLED, diagnostics: () => diagnostics.status() });
     onConnectionChange = id => {
         if (id === 'home-assistant') { homeAssistant.ha = null; homeAssistant.warned = false; }
