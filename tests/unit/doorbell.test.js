@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { WebSocketServer } = require('ws');
-const { DoorbellWatcher, loadDoorbellConfig, parseDoorbellBlock, inQuietHours, isEvent, announcementText, websocketUrl, probe, connectionDescriptor } = require('../../lib/doorbell');
+const { DoorbellWatcher, firstPressStale, loadDoorbellConfig, parseDoorbellBlock, inQuietHours, isEvent, announcementText, websocketUrl, probe, connectionDescriptor } = require('../../lib/doorbell');
 const { DoorDedupe, createDoorAnnouncer } = require('../../lib/door-dedupe');
 const { Announcements } = require('../../lib/announcements');
 const { privateTempDir } = require('../helpers/private-file.cjs');
@@ -284,12 +284,17 @@ test('urgent offers skip only the 5 s limit', () => {
 
 test('an event entity\'s first press after startup (unknown to a timestamp) counts; other unknowns do not', () => {
     const now = Date.parse('2026-12-07T12:00:30Z');
-    assert.equal(isEvent('doorbell', 'unknown', '2026-12-07T12:00:00.123+00:00', 'event', now), true);
-    assert.equal(isEvent('doorbell', 'unknown', '2026-12-07T09:00:00+00:00', 'event', now), false, 'old press restored after a restart');
-    assert.equal(isEvent('doorbell', '2026-12-06T09:00:00+00:00', '2026-12-07T09:00:00+00:00', 'event', now), false);
-    assert.equal(isEvent('doorbell', 'unknown', 'on', 'event', now), false);
+    assert.equal(isEvent('doorbell', 'unknown', '2026-12-07T12:00:00.123+00:00', 'event'), true);
+    assert.equal(isEvent('doorbell', '2026-12-06T09:00:00+00:00', '2026-12-07T09:00:00+00:00', 'event'), true, 'a normal press is never freshness-checked');
+    assert.equal(firstPressStale('2026-12-07T12:00:00+00:00', '2026-12-07T12:00:01+00:00', now), false);
+    assert.equal(firstPressStale('2026-12-07T09:00:00+00:00', '2026-12-07T12:00:00+00:00', now), true, 'restored old press: last_changed is the restore time');
+    assert.equal(firstPressStale('2026-12-07T12:00:00+00:00', '2026-12-07T12:00:01+00:00', now + 5 * 60000), false, 'this machine clock 5 min off');
+    assert.equal(firstPressStale('2026-12-07T12:00:00+00:00', '2026-12-07T12:00:01+00:00', now + 30 * 60000), true, 'wall-clock backstop');
+    assert.equal(firstPressStale('2026-12-07T12:00:00+00:00', undefined, now), false);
+    assert.equal(firstPressStale('2026-12-07T09:00:00+00:00', undefined, now), true);
+    assert.equal(isEvent('doorbell', 'unknown', 'on', 'event'), false);
     assert.equal(isEvent('doorbell', 'unknown', '2026-12-07T12:00:00+00:00', 'sensor'), false);
-    assert.equal(isEvent('doorbell', 'unavailable', '2026-12-07T12:00:00+00:00', 'event', now), false);
+    assert.equal(isEvent('doorbell', 'unavailable', '2026-12-07T12:00:00+00:00', 'event'), false);
     assert.equal(isEvent('parcel', 'unknown', '2026-12-07T12:00:00+00:00', 'event'), false);
 });
 
@@ -395,4 +400,20 @@ test('doorbell.config is logged once per distinct state, not on every attempt', 
     state = 'bad'; h.timers[2].fn(); await until(() => h.timers.length === 4);
     assert.deepEqual(count(), ['not-configured', 'config-invalid']);
     h.watcher.stop();
+});
+
+test('event entity over the wire: a normal press announces with this machine\'s clock 5 min off; a stale first press is suppressed', async t => {
+    const ha = await fakeHa(); t.after(() => ha.close());
+    const now = Date.parse('2026-12-07T12:05:00Z'); // HA's clock says 12:00
+    const h = harness({ url: ha.url, now: () => now }); t.after(() => h.watcher.stop());
+    h.watcher.start(); await until(() => ha.subId);
+    const send = (from, to, changed) => ha.sockets.at(-1).send(JSON.stringify({ id: ha.subId, type: 'event', event: { variables: { trigger: { entity_id: BELL, from_state: { state: from }, to_state: { state: to, last_changed: changed } } } } }));
+    send('2026-12-07T11:00:00+00:00', '2026-12-07T12:00:00+00:00', '2026-12-07T12:00:00+00:00');
+    await until(() => h.announced.length === 1);
+    h.watcher.lastAt.clear();
+    send('unknown', '2026-12-05T08:00:00+00:00', '2026-12-07T12:00:00+00:00'); // restored old press
+    await until(() => h.logs.some(l => l.code === 'stale'));
+    assert.equal(h.announced.length, 1);
+    send('unknown', '2026-12-07T12:00:02+00:00', '2026-12-07T12:00:02+00:00'); // real first press
+    await until(() => h.announced.length === 2);
 });
