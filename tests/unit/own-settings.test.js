@@ -204,3 +204,42 @@ test('her window: "Nodie settings" and "close your settings" go to main; the exi
         assert.deepEqual(notes.at(-1), [LINES['not-here'], 'error']);
     } finally { delete global.window; }
 });
+
+test('her window: every "open your settings" intent goes through the runner; People stays on the direct path', async () => {
+    const calls = [], opened = [];
+    global.window = { nodie: { settingsVoiceCommand: async text => { calls.push(text); return { handled: true, status: 'done', say: LINES.opened }; }, openSettings: async section => opened.push(section) } };
+    try {
+        const controls = new SpokenControls({ showNotification: () => {} });
+        const phrases = ['Nodie, open your settings', 'Nodie, show me your settings', 'Nodie, open settings', 'Nodie, can you open the settings please', 'Nodie, show settings'];
+        for (const text of phrases) {
+            assert.equal(addressedIntent(text), 'settings', text);
+            assert.ok(parse(text), `the runner's parser covers ${text}`);
+            assert.equal(await controls.accept(text), true, text);
+        }
+        assert.deepEqual(calls, phrases);
+        assert.equal(await controls.accept('Nodie, open the people settings'), true);
+        assert.deepEqual(opened, ['voices'], 'only the People section uses openSettings directly');
+    } finally { delete global.window; }
+});
+
+test('no false success: she goes off screen while the panel loads, so it is cancelled unseen', async () => {
+    // Main closes the pending panel at ready-to-show when she is no longer on screen: it never becomes visible.
+    const d = desktop({ front: true });
+    d.options.show = () => { d.events.push('show'); setTimeout(() => { d.state.front = false; }, 20); };
+    const result = await new OwnSettings(d.options).run({ action: 'open', owner: 'own' });
+    assert.deepEqual([result.status, result.say], ['error', LINES['not-front']]);
+    assert.equal(d.state.shown, false);
+    // Shown, but she left before the check: the runner closes it and still reports failure.
+    const late = desktop({ front: true });
+    late.options.show = () => { late.state.shown = true; late.state.front = false; };
+    const second = await new OwnSettings(late.options).run({ action: 'open', owner: 'own' });
+    assert.equal(second.status, 'error');
+    assert.deepEqual(late.events, ['close']);
+    assert.equal(late.state.shown, false);
+});
+
+test('main: a voice open is re-checked against presence when the panel is ready to show', () => {
+    const main = fs.readFileSync(path.join(__dirname, '../../main.js'), 'utf8');
+    assert.match(main, /showSettings\(null, \{ permitted: onScreen \}\)/);
+    assert.match(main, /if \(permitted && !permitted\(\)\) \{.*pending\.close\(\); return; \}\n\s*pending\.show\(\);/);
+});

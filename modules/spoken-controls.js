@@ -43,6 +43,8 @@ class SpokenControls {
             if(!r.enrolment?.available)return false;
             void r.enrolment.open(intent.slice('enrol-'.length));
         }
+        // Her whole Settings panel goes through main's runner (presence, bring-to-front, the real outcome spoken).
+        else if(intent==='settings'&&window.nodie?.settingsVoiceCommand)return this.settings(text);
         else if(intent.startsWith('settings')){
             if(!window.nodie?.openSettings)return false;
             await window.nodie.openSettings(intent==='settings'?null:intent.slice('settings-'.length));

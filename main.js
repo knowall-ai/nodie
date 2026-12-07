@@ -169,7 +169,9 @@ function start() {
     // Older spoken names for People ("open faces", "open voices"): voices and faces are one section now.
     const SETTINGS_SECTION_ALIASES = { voices: 'people', faces: 'people' };
     let pendingSettingsSection = null;
-    function showSettings(section = null) {
+    // permitted(): checked again when the panel is ready to show (a voice open while she may go off screen);
+    // if it no longer holds, the pending panel is closed unseen.
+    function showSettings(section = null, { permitted = null } = {}) {
         if (section !== null && Object.hasOwn(SETTINGS_SECTION_ALIASES, section)) section = SETTINGS_SECTION_ALIASES[section];
         if (section !== null && !SETTINGS_SECTIONS.includes(section)) throw new Error('Unknown settings section');
         if (settingsWindow && !settingsWindow.isDestroyed()) {
@@ -184,7 +186,12 @@ function start() {
         // on-screen keyboard) still appear above it.
         const panel = tv && mainWindow && !mainWindow.isDestroyed() ? require('./lib/window-controls').settingsPanelBounds(require('electron').screen.getDisplayMatching(mainWindow.getBounds()).workArea) : null;
         settingsWindow = secureWindow({ width: 780, height: 850, parent: mainWindow, title: 'Nod.ie Settings', show: false, ...(tv ? { frame: false, autoHideMenuBar: true, skipTaskbar: true } : {}), ...(panel ? { ...panel, resizable: false, movable: false, minimizable: false, maximizable: false, fullscreenable: false, backgroundColor: '#121722' } : tv ? { fullscreen: true } : {}) }, 'settings.html');
-        settingsWindow.once('ready-to-show', () => { settingsWindow?.show(); settingsWindow?.focus(); });
+        const pending = settingsWindow;
+        pending.once('ready-to-show', () => {
+            if (pending.isDestroyed()) return;
+            if (permitted && !permitted()) { logger.write('info', 'settings.voice', { stage: 'open', status: 'cancelled', code: 'off-screen' }); pending.close(); return; }
+            pending.show(); pending.focus();
+        });
         settingsWindow.on('closed', () => {
             settingsWindow = null;
             // The remote goes back to Nod.ie, not to whatever the window manager picks.
@@ -622,7 +629,7 @@ function start() {
     sofaScreen.settings = new (require('./lib/own-settings').OwnSettings)({
         sofa: sofaScreen,
         front: onScreen,
-        show: () => { if (!onScreen()) throw new Error('Nodie is off screen'); showSettings(); },
+        show: () => { if (!onScreen()) throw new Error('Nodie is off screen'); showSettings(null, { permitted: onScreen }); },
         shown: () => Boolean(settingsWindow && !settingsWindow.isDestroyed() && settingsWindow.isVisible()),
         close: () => settingsWindow?.close(),
         logger
