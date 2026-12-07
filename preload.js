@@ -71,6 +71,8 @@ contextBridge.exposeInMainWorld('nodie', {
     takeAnnouncement: busy => ipcRenderer.invoke('announcement-take', busy),
     // Settings only: how many announcements are waiting for her to be on screen (a count, never the text).
     announcementWaiting: () => ipcRenderer.invoke('announcement-waiting'),
+    // Settings only: whether the Sonarr/Radarr listener is on, and when it last heard something (never titles).
+    mediaAnnouncementsStatus: () => ipcRenderer.invoke('media-announcements-status'),
     voiceHealth: () => ipcRenderer.invoke('voice-health'),
     sofaVoiceCommand: text => ipcRenderer.invoke('sofa-voice-command', text),
     sofaScreenAvailable: () => ipcRenderer.invoke('sofa-screen-available'),

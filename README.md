@@ -63,6 +63,8 @@ At most one command is admitted per five seconds; extras are dropped. Up to five
 
 Settings → Advanced → Announcements → **Spoken announcements** defaults ON. When OFF, commands are ignored and logged without their text. This is a local convenience interface for apps running in the same Electron user profile, not an authenticated messaging service.
 
+**New episodes and films.** Optionally, Sonarr and Radarr can tell Nod.ie when an episode or film has been imported ("A new episode of _Series_ is ready: series 2, episode 3."). It is off by default: set `MEDIA_WEBHOOK_SECRET` in `.env`, turn on Settings → Advanced → Announcements → **New episodes and films**, and add a _Webhook_ connection in Sonarr/Radarr. The lines go through the same queue, so they also wait until she is on screen. Setup, addresses for Docker and firewall notes: [installation](docs/INSTALLATION.adoc) (New episodes and films).
+
 ### On screen or not (`--presence`)
 
 **The rule: no live microphone or camera when she is not visible.** Nod.ie is `here` only when both reasons agree:

@@ -61,6 +61,24 @@ function start() {
             if (code === 'unavailable' && Notification.isSupported()) new Notification({ title: 'Nod.ie', body: 'Announcement unavailable: speech backend could not be reached.' }).show();
         }
     });
+    // New episodes and films from Sonarr/Radarr (lib/media-announcements.js): off by default; listens only
+    // while Settings → Announcements → New episodes and films is on and MEDIA_WEBHOOK_SECRET is set.
+    // Lines go through announcements.offer(), so presence holding, dedupe and the switch above all apply.
+    const media = require('./lib/media-announcements');
+    const mediaLog = (event, fields) => logger.write('info', event, fields);
+    const spokenMedia = new media.SpokenDelivery({ announcements, log: mediaLog });
+    const mediaHook = new media.MediaWebhook({
+        enabled: () => config().MEDIA_ANNOUNCEMENTS_ENABLED,
+        secret: () => env.getConfig('MEDIA_WEBHOOK_SECRET'),
+        host: () => env.getConfig('MEDIA_WEBHOOK_HOST'),
+        port: () => env.getConfig('MEDIA_WEBHOOK_PORT'),
+        deliver: item => spokenMedia.deliver(item),
+        // A Sonarr/Radarr "Test" is spoken only while Settings is open (someone is setting it up).
+        wantsTest: () => Boolean(settingsWindow && !settingsWindow.isDestroyed()),
+        log: mediaLog
+    });
+    void mediaHook.reconcile().catch(() => logger.write('error', 'media.listen-failed', { code: 'start-failed' }));
+    app.on('before-quit', () => { void mediaHook.stop('off'); });
     // On screen or not: the launcher (--presence) and her own window (followWindow). Held here so a
     // window reload while away keeps the mic off; presenceGate.mayCapture(source) is the
     // main-process gate and presenceGate.guard() drops audio/frames from the page while away (see
@@ -197,6 +215,7 @@ function start() {
     handle('announcement-pending', () => announcements.hasPending());
     handle('announcement-take', busy => announcements.take(busy));
     handle('announcement-waiting', () => announcements.waiting(), true);
+    handle('media-announcements-status', () => mediaHook.status(), true);
     handle('voice-health', () => voice.health());
     // Unmute mode: the renderer forwards each real speech transcript; main parses, gates on direct
     // address and executes it here. The backend container never sees the Sofa socket.
@@ -363,6 +382,7 @@ function start() {
             store.set(Object.fromEntries(Object.keys(settings).map(key => [aliases[key], next[key]])));
             stage = 'apply';
             shortcuts();
+            if ('MEDIA_ANNOUNCEMENTS_ENABLED' in settings) void mediaHook.reconcile().catch(() => {});
             mainWindow?.webContents.send('config-changed', next);
             logger.write('info', 'settings.saved', { count: Object.keys(settings).length });
             return next;

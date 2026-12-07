@@ -3,7 +3,7 @@
 [cols="1,2,2",options="header"]
 |===
 |Record |Contents |Storage
-|Settings |Backend URL, model, voice, hotkey, avatar visibility, window position, room for enrolment lights, announcements switch |Electron user-data store
+|Settings |Backend URL, model, voice, hotkey, avatar visibility, window position, room for enrolment lights, announcements switch, new episodes and films switch |Electron user-data store
 |Memory connection |Neo4j address, database and username; password encrypted with Electron `safeStorage` (OS keyring), never in plain text |Electron user-data store (desktop only)
 |Person links |Local person IDs linking face and voice profiles to a selected memory record, per memory target; IDs and labels only |Private `~/.config/nodie/events/person-links.json` (shared with Unmute) and, per configured memory target, user-data `memory-links/`
 |Enrolment lights |Prior state of the room's lights while a face is being learned, kept until they are restored |Private `~/.config/nodie/events/enrolment-lights.json`
