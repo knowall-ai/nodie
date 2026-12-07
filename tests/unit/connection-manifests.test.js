@@ -159,3 +159,29 @@ test('local skills are built from a context, and an explicit undefined turns a s
     assert.equal(seen, 'home-assistant', 'the skill reads the saved connection through the context');
     // The turn itself reaching a skill is checked in jellyfin.test.js (local voice on a media turn).
 });
+
+test('Settings forms show list fields as one text box: one item per line or comma-separated', () => {
+    const { formList } = require('../../unmute-service/connections/helpers.cjs');
+    assert.deepEqual(formList('Family, Holidays\n Garden \n\n'), ['Family', 'Holidays', 'Garden']);
+    assert.equal(formList(' , \n'), '', 'an empty list counts as missing');
+    assert.deepEqual(formList(['a']), ['a']);
+    const photos = defineConnection({ id: 'photos', fields: [{ key: 'url', kind: 'address', required: true }, { key: 'albums', kind: 'list', required: true, max: 2 }, { key: 'people', kind: 'list' }], settings: { test() {} } });
+    assert.deepEqual(photos.settings.normalise({ url: 'http://photos.lan', albums: 'Family, Holidays', people: '' }), { url: 'http://photos.lan', albums: ['Family', 'Holidays'] });
+    assert.throws(() => photos.settings.normalise({ url: 'http://photos.lan', albums: ' ' }), error => error.code === 'invalid', 'a required list may not be blank');
+    assert.throws(() => photos.settings.normalise({ url: 'http://photos.lan', albums: 'a, b, c' }), error => error.code === 'invalid', 'max items still applies');
+    assert.throws(() => defineConnection({ id: 'photos', fields: [{ key: 'owner', kind: 'group', fields: [{ key: 'name', kind: 'text' }] }], settings: { test() {} } }), /Settings cannot show owner \(group\)/);
+});
+
+test('a live probe: the app runs its own read-only check; without one the row is unknown; only fixed codes leave', async () => {
+    const { probeFor, createConnections } = require('../../lib/connections');
+    const manifest = defineConnection({ id: 'photos', name: 'Photos', description: 'Family photos.', status: { probe: 'live' } });
+    const type = { id: manifest.id, name: manifest.name, description: manifest.description, fields: [], probe: probeFor(manifest) };
+    let given;
+    const live = { photos: async signal => { given = signal; return { state: 'needs-fixing', detail: 'not-read-only', place: 'here', address: 'http://secret.lan' }; } };
+    const row = async options => (await createConnections({ types: [type], ...options }).status()).items.find(item => item.id === 'photos');
+    assert.deepEqual(await row({ live }), { id: 'photos', state: 'needs-fixing', detail: 'not-read-only', place: 'here' });
+    assert.ok(given instanceof AbortSignal);
+    assert.deepEqual(await row({}), { id: 'photos', state: 'unknown' });
+    const slow = { photos: () => new Promise(() => {}) };
+    assert.deepEqual((await createConnections({ types: [{ ...type, timeoutState: 'unreachable' }], live: slow, timeoutMs: 50 }).status()).items[0], { id: 'photos', state: 'unreachable', detail: 'timeout' });
+});

@@ -31,9 +31,14 @@ const defaultFetch = (options = {}) => require('../kit/safe-fetch.cjs').fetchLik
 const statusCode = response => response.status === 401 || response.status === 403 ? 'refused-credentials' : response.status === 429 ? 'quota' : 'bad-reply';
 
 const { FIELD_KINDS, validateFields } = require('../kit/config.cjs');
-const PROBES = Object.freeze(['voice', 'memory', 'tool', 'feed', 'node', 'sofa', 'media', 'youtube']);
-// What the shared Settings form can show. Lists, groups and several instances live in the setup file (settings.extras).
-const FORM_KINDS = Object.freeze(['address', 'url', 'text', 'secret', 'certificate', 'number', 'integer', 'boolean', 'enum', 'time', 'time-range']);
+// 'live': a read-only check the app itself runs (ctx.live[id](signal)), for a connection with no bridge.
+const PROBES = Object.freeze(['voice', 'memory', 'tool', 'feed', 'node', 'sofa', 'media', 'youtube', 'live']);
+// What the shared Settings form can show. A list is one text box, one item per line (or comma-separated);
+// groups and several instances live in the setup file (settings.extras).
+const FORM_KINDS = Object.freeze(['address', 'url', 'text', 'secret', 'certificate', 'number', 'integer', 'boolean', 'enum', 'time', 'time-range', 'list']);
+/** A list field's form text ("a, b" or one per line) as the array validateFields expects; arrays pass through. */
+const formList = value => { if (typeof value !== 'string') return value; const items = value.split(/[\n,]/).map(item => item.trim()).filter(Boolean); return items.length ? items : ''; };
+const fromForm = (fields, input) => input && typeof input === 'object' && !Array.isArray(input) ? Object.fromEntries(Object.entries(input).map(([key, value]) => [key, fields.find(field => field.key === key)?.kind === 'list' ? formList(value) : value])) : input;
 const isFn = value => typeof value === 'function';
 
 // Every key a manifest may use, per section. Anything else is a mistake, refused when the file loads.
@@ -141,7 +146,7 @@ function defineConnection(manifest) {
         if (settings.normalise !== undefined && !isFn(settings.normalise)) problem('settings.normalise must be a function');
         // By default the form is checked against the same fields, with the setup file's extras kept.
         shaped = Object.freeze({ ...settings, normalise: settings.normalise || ((input, extras = {}) => {
-            const result = validateFields(fields, input);
+            const result = validateFields(fields, fromForm(fields, input));
             return result.ok ? { ...extras, ...result.value } : fail('invalid');
         }) });
     }
@@ -156,4 +161,4 @@ function checkEntry(id, entry) {
     return entry;
 }
 
-module.exports = { defineConnection, checkEntry, ConnectionError, fail, pick, passes, httpAddress, probe, defaultFetch, statusCode, CONFIG_DIR, TIMEOUT_MS, FIELD_KINDS, FORM_KINDS, PROBES };
+module.exports = { formList, defineConnection, checkEntry, ConnectionError, fail, pick, passes, httpAddress, probe, defaultFetch, statusCode, CONFIG_DIR, TIMEOUT_MS, FIELD_KINDS, FORM_KINDS, PROBES };
