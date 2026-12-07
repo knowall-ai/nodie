@@ -2,7 +2,7 @@
 const { defineConnection, httpAddress, probe, defaultFetch, fail, passes, statusCode } = require('./helpers.cjs');
 
 module.exports = defineConnection({
-    id: 'jellyfin', name: 'Jellyfin library', description: 'Lets Nodie find films, programmes and music in your library.', doc: 'README.md',
+    id: 'jellyfin', order: 30, name: 'Jellyfin library', description: 'Lets Nodie find films, programmes and music in your library.', doc: 'README.md',
     fields: [
         { key: 'url', kind: 'address', label: 'Address', placeholder: 'http://jellyfin.local:8096', required: true },
         { key: 'apiKey', kind: 'secret', label: 'API key', help: 'In Jellyfin: Dashboard → API Keys.', required: true },

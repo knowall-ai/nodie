@@ -6,7 +6,7 @@ const path = require('node:path');
 const { defineConnection, probe, defaultFetch, fail, pick, statusCode, CONFIG_DIR } = require('./helpers.cjs');
 
 module.exports = defineConnection({
-    id: 'weather', name: 'Met Office weather', description: 'The forecast for where you live.', doc: 'docs/WEATHER.adoc',
+    id: 'weather', order: 60, name: 'Met Office weather', description: 'The forecast for where you live.', doc: 'docs/WEATHER.adoc',
     fields: [
         { key: 'apiKey', kind: 'secret', label: 'Met Office API key', help: 'From the Met Office Weather DataHub (Site Specific plan).', required: true },
         { key: 'latitude', kind: 'text', label: 'Latitude', placeholder: '51.5', required: true },

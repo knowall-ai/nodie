@@ -2,7 +2,7 @@
 const { defineConnection } = require('./helpers.cjs');
 
 module.exports = defineConnection({
-    id: 'frigate', name: 'Door cameras (Frigate)', description: 'Lets Nodie tell you when someone is at the door, with a picture, and say who has called.', doc: 'docs/FRIGATE.adoc',
+    id: 'frigate', order: 106, name: 'Door cameras (Frigate)', description: 'Lets Nodie tell you when someone is at the door, with a picture, and say who has called.', doc: 'docs/FRIGATE.adoc',
     // Lists and several cameras live in the setup file; Settings shows the row and its status.
     fields: require('../frigate-core.cjs').FIELDS.map(field => ({ ...field })),
     status: {
