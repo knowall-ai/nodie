@@ -18,3 +18,27 @@ test('completed transcription carries the handled result to the response exactly
  assert.equal(await c.event({type:'response.created'}),true);assert.deepEqual(states,[true]);
  assert.equal(await c.event({type:'response.created'}),false);
 });
+
+test('spoken settings commands open Settings, at People for voice or face profiles', async () => {
+    const { addressedIntent, SpokenControls } = require('../../modules/spoken-controls');
+    assert.equal(addressedIntent('Nodie, open settings'), 'settings');
+    assert.equal(addressedIntent('Nodie, can you open your settings please'), 'settings');
+    assert.equal(addressedIntent('Nodie, add my voice'), 'settings-voices');
+    assert.equal(addressedIntent('Nodie, add a voice profile'), 'settings-voices');
+    assert.equal(addressedIntent('Nodie, learn my voice'), 'settings-voices');
+    assert.equal(addressedIntent('Nodie, add my face'), 'settings-faces');
+    assert.equal(addressedIntent('Nodie, learn what I look like'), 'settings-faces');
+    assert.equal(addressedIntent('open settings'), null, 'needs direct address');
+    for (const text of ['Nodie, remember my', 'Nodie, learn my', 'Nodie, add me', 'Nodie, add a speaker', 'Nodie, set up my speaker', "Nodie, remember my wife's birthday"])
+        assert.equal(addressedIntent(text), null, text);
+    assert.equal(addressedIntent('Nodie, add a speaker profile'), 'settings-voices');
+    assert.equal(addressedIntent('Nodie, what if I said add my voice'), null);
+    const opened = [];
+    global.window = { nodie: { openSettings: async section => opened.push(section) } };
+    try {
+        const controls = new SpokenControls({});
+        assert.equal(await controls.accept('Nodie, add my face'), true);
+        assert.equal(await controls.accept('Nodie, open settings'), true);
+        assert.deepEqual(opened, ['faces', null]);
+    } finally { delete global.window; }
+});

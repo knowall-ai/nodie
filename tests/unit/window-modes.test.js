@@ -174,3 +174,67 @@ test('repeated second launches retain the renderer and a single blocker in every
         app.emit('will-quit'); assert.equal(stops, 1);
     }
 });
+
+// showSettings(): the desktop window is unchanged; the full-screen modes get a right-hand side panel.
+function settings(launchMode) {
+    const source = fs.readFileSync(require.resolve('../../main'), 'utf8');
+    const factory = source.slice(source.indexOf('    // Sections Nod.ie may open Settings at'), source.indexOf('    function shortcuts()'));
+    // Nod.ie full screen on the second of two 4K displays.
+    const displays = [{ workArea: { x: 0, y: 0, width: 3840, height: 2100 } }, { workArea: { x: 3840, y: 0, width: 3840, height: 2160 } }];
+    const matched = [], created = [];
+    const mainWindow = { focused: 0, getBounds: () => ({ x: 3840, y: 0, width: 3840, height: 2160 }), isDestroyed: () => false, isVisible: () => true, focus() { this.focused++; } };
+    const context = vm.createContext({
+        launchMode, mainWindow, settingsWindow: null,
+        require(name) {
+            if (name === 'electron') return { screen: { getDisplayMatching: bounds => { matched.push(bounds); return bounds.x >= 3840 ? displays[1] : displays[0]; } } };
+            if (name === './lib/window-controls') return require('../../lib/window-controls');
+            throw Error(name);
+        },
+        secureWindow(options, file) {
+            const win = Object.assign(new EventEmitter(), { options, file, shown: false, focused: 0, destroyed: false, show() { this.shown = true; }, focus() { this.focused++; }, isDestroyed() { return this.destroyed; } });
+            created.push(win); return win;
+        }
+    });
+    vm.runInContext(factory, context);
+    return { context, mainWindow, matched, created };
+}
+
+test('compact settings keep the ordinary desktop window', () => {
+    const s = settings('compact'); s.context.showSettings();
+    const { options } = s.created[0];
+    assert.equal(options.width, 780); assert.equal(options.height, 850);
+    assert.equal(options.frame, undefined); assert.equal(options.fullscreen, undefined); assert.equal(options.x, undefined);
+    assert.equal(options.parent, s.mainWindow);
+    assert.deepEqual(s.matched, [], 'the display is not consulted');
+    s.created[0].emit('closed');
+    assert.equal(s.mainWindow.focused, 0, 'desktop focus behaviour is unchanged');
+});
+
+test('full-screen modes open settings as a right-hand side panel on Nod.ie\'s display, above her but not always-on-top', () => {
+    for (const launchMode of ['fullscreen', 'tv']) {
+        const s = settings(launchMode); s.context.showSettings();
+        const win = s.created[0], { options } = win;
+        assert.equal(win.file, 'settings.html');
+        assert.equal(options.fullscreen, undefined, 'not a second full-screen window');
+        assert.deepEqual({ x: options.x, y: options.y, width: options.width, height: options.height }, { x: 3840 + 3840 - 1344, y: 0, width: 1344, height: 2160 }, launchMode);
+        assert.equal(options.frame, false); assert.equal(options.skipTaskbar, true); assert.equal(options.resizable, false); assert.equal(options.movable, false);
+        assert.equal(options.parent, s.mainWindow, 'a child window stacks above Nod.ie');
+        assert.equal(options.alwaysOnTop, undefined, 'launcher overlays (Sofa\'s menu, keyboard) can still appear above it');
+        assert.equal(options.show, false);
+        win.emit('ready-to-show');
+        assert.equal(win.shown, true); assert.equal(win.focused, 1);
+        // A second request focuses the open panel instead of opening another.
+        s.context.showSettings();
+        assert.equal(s.created.length, 1); assert.equal(win.focused, 2);
+        // Closing it (Back at the list) hands the remote back to Nod.ie.
+        win.destroyed = true; win.emit('closed');
+        assert.equal(s.context.settingsWindow, null);
+        assert.equal(s.mainWindow.focused, 1);
+    }
+});
+
+test('tray menu and notification open plain Settings, never passing Electron objects as a section', () => {
+    const source = require('node:fs').readFileSync('main.js', 'utf8');
+    assert.doesNotMatch(source, /click:\s*showSettings\b/, 'tray item must not pass its MenuItem as a section');
+    assert.doesNotMatch(source, /\.on\('click',\s*showSettings\)/, 'notification click must not pass its event as a section');
+});

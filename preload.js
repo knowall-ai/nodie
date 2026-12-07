@@ -52,6 +52,8 @@ contextBridge.exposeInMainWorld('nodie', {
     announcementPending: () => ipcRenderer.invoke('announcement-pending'),
     takeAnnouncement: busy => ipcRenderer.invoke('announcement-take', busy),
     voiceHealth: () => ipcRenderer.invoke('voice-health'),
+    sofaVoiceCommand: text => ipcRenderer.invoke('sofa-voice-command', text),
+    nowPlaying: () => ipcRenderer.invoke('now-playing'),
     voiceTurn: async (audio) => {
         const result = await ipcRenderer.invoke('voice-turn', audio);
         if (result.failure) { const error = new Error(result.failure.error); error.code = result.failure.code; throw error; }
@@ -62,7 +64,10 @@ contextBridge.exposeInMainWorld('nodie', {
     voiceCancel: () => ipcRenderer.invoke('voice-cancel'),
     getConfig: () => ipcRenderer.invoke('get-config'),
     getSystemPrompt: () => ipcRenderer.invoke('get-system-prompt'),
-    openSettings: () => ipcRenderer.invoke('open-settings'),
+    appVersion: () => ipcRenderer.invoke('app-version'),
+    openSettings: section => ipcRenderer.invoke('open-settings', section ?? null),
+    onSettingsSection: callback => subscribe('settings-section', callback),
+    takeSettingsSection: () => ipcRenderer.invoke('take-settings-section'),
     settingsPresentation: () => ipcRenderer.invoke('settings-presentation'),
     saveSettings: (settings) => ipcRenderer.invoke('save-settings', settings),
     onToggleMute: (fn) => subscribe('toggle-mute', fn),

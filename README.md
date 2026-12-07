@@ -36,7 +36,7 @@ Text must be a string of 1–200 Unicode characters after newlines/tabs are repl
 
 At most one command is admitted per five seconds; extras are dropped. There is one waiting slot. Recording, user speech, response generation and buffered speech defer playback. Announcements must begin within ten seconds of receipt, including synthesis time, or are dropped. They do not interrupt a current utterance. Unavailable TTS produces a small notice without crashing.
 
-Settings → Connection Settings → **Allow other apps to make Nod.ie speak (announcements)** defaults ON. When OFF, commands are ignored and logged without their text. This is a local convenience interface for apps running in the same Electron user profile, not an authenticated messaging service.
+Settings → Advanced → Announcements → **Spoken announcements** defaults ON. When OFF, commands are ignored and logged without their text. This is a local convenience interface for apps running in the same Electron user profile, not an authenticated messaging service.
 
 ### On screen or not (`--presence`)
 

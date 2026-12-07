@@ -13,6 +13,9 @@ function addressedIntent(text) {
     if(/^(?:(?:exit|leave|close|come out of) full ?screen(?: mode)?|(?:go|switch|return) (?:back )?to (?:the )?(?:small|compact|floating|windowed)(?: mode| view| avatar)?|make yourself smaller|shrink yourself)$/.test(request))return 'restore';
     if(/^(?:(?:go|enter|switch to|open in) full ?screen(?: mode)?|(?:maximi[sz]e|expand)(?: yourself)?|fill (?:the |my )?screen|make yourself (?:bigger|full ?screen))$/.test(request))return 'fullscreen';
     if(/^(?:minimi[sz]e(?: yourself)?|hide(?: yourself)?|(?:go|move) (?:to|into) (?:the )?(?:system )?tray)$/.test(request))return 'tray';
+    if(/^(?:open|show)(?: me)?(?: (?:your|the))? settings$/.test(request))return 'settings';
+    if(/^(?:(?:add|create|set up|enrol+|register)(?: (?:a|my|me a))? (?:voice(?: profile)?|speaker profile)|(?:learn|remember) (?:my voice|what i sound like|how i sound)|open (?:the )?(?:people|voice|voices)(?: settings)?)$/.test(request))return 'settings-voices';
+    if(/^(?:(?:add|create|set up|enrol+|register)(?: (?:a|my|me a))? face(?: profile)?|(?:learn|remember) (?:my face|what i look like)|open (?:the )?faces?(?: settings)?)$/.test(request))return 'settings-faces';
     if(/^(?:open(?: yourself)?|show yourself|come back|reappear|bring yourself back)$/.test(request))return 'show';
     return null;
 }
@@ -24,9 +27,13 @@ class SpokenControls {
         if(data.type==='response.created'){const text=this.text;this.text='';const handled=this.pendingControl;this.pendingControl=false;return handled || this.accept(text);}
     }
     async accept(text){
-        const intent=addressedIntent(text);if(!intent)return false;
+        const intent=addressedIntent(text);if(!intent)return this.sofa(text);
         const r=this.renderer;
         if(intent==='speaker-off'||intent==='speaker-on')r.controls.setSpeakerMuted(intent==='speaker-off');
+        else if(intent.startsWith('settings')){
+            if(!window.nodie?.openSettings)return false;
+            await window.nodie.openSettings(intent==='settings'?null:intent.slice('settings-'.length));
+        }
         else if(intent==='mic-off'){
             if(r.localVoice){r.localVoice.listeningEnabled=false;r.localVoice.releaseMicrophone();}
             else {r.state.isMuted=true;r.stopMicrophone();}
@@ -34,6 +41,23 @@ class SpokenControls {
         }else if(window.nodie?.windowAction)await window.nodie.windowAction(intent);
         else return false;
         return true;
+    }
+    /** Unmute mode: main parses, gates and runs addressed Sofa screen commands from the real transcript. */
+    async sofa(text){
+        const r=this.renderer;
+        if(r.localVoice||typeof window==='undefined'||!window.nodie?.sofaVoiceCommand||typeof text!=='string'||!text.trim())return false;
+        const result=await window.nodie.sofaVoiceCommand(text);
+        if(!result?.handled)return false;
+        // The backend's own reply is suppressed (it never saw the result); speak the verified outcome instead.
+        if(result.audio?.byteLength)void this.play(result.audio).catch(()=>r.showNotification?.(result.say,result.status==='done'?'info':'error'));
+        else if(result.say)r.showNotification?.(result.say,result.status==='done'?'info':'error');
+        return true;
+    }
+    play(audio){
+        const url=URL.createObjectURL(new Blob([audio],{type:'audio/wav'}));const player=new Audio(url);
+        player.muted=Boolean(this.renderer.state?.speakerMuted);
+        const release=()=>URL.revokeObjectURL(url);player.onended=release;player.onerror=release;
+        return Promise.resolve(player.play()).catch(error=>{release();throw error;});
     }
 }
 if(typeof window!=='undefined')window.SpokenControls=SpokenControls;

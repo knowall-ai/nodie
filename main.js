@@ -27,7 +27,10 @@ function start() {
     const nodePublisher=new(require('./lib/node-status-publisher').NodeStatusPublisher)(path.join(require('node:os').homedir(),'.config/nodie/events/node-status.json'));
     nodePublisher.start();app.on('before-quit',()=>nodePublisher.stop());
     const speakerRecognition = new (require('./lib/speaker-recognition').SpeakerRecognition)();
-    const voice = new LocalVoice({ logger, historyStore, journal, speakerRecognition, avatarEnabled: () => config().AVATAR_ENABLED, diagnostics: () => diagnostics.status() });
+    // Sofa Launcher's control socket is in this user's runtime dir; only this process opens it.
+    // SOFA_SEARCH_ENABLED=false/0/no/off turns off app search on the TV (both voice modes).
+    const sofaScreen = new (require('./lib/sofa-screen').SofaScreen)({ logger, searchEnabled: () => require('./lib/sofa-screen').searchSettingEnabled(env.getConfig('SOFA_SEARCH_ENABLED')) });
+    const voice = new LocalVoice({ logger, historyStore, journal, speakerRecognition, sofaScreen, avatarEnabled: () => config().AVATAR_ENABLED, diagnostics: () => diagnostics.status() });
     let windowMode;
     const launchFlags = require('./lib/launch-flags');
     // 'compact' | 'fullscreen' (Nod.ie owns full screen) | 'tv' (a TV launcher manages the window).
@@ -58,12 +61,29 @@ function start() {
         win.loadFile(file);
         return win;
     }
-    function showSettings() {
-        if (settingsWindow && !settingsWindow.isDestroyed()) return settingsWindow.focus();
+    // Sections Nod.ie may open Settings at (her spoken "add my voice/face" command).
+    const SETTINGS_SECTIONS = ['voices', 'faces'];
+    let pendingSettingsSection = null;
+    function showSettings(section = null) {
+        if (section !== null && !SETTINGS_SECTIONS.includes(section)) throw new Error('Unknown settings section');
+        if (settingsWindow && !settingsWindow.isDestroyed()) {
+            if (section) settingsWindow.webContents.send('settings-section', section);
+            return settingsWindow.focus();
+        }
+        pendingSettingsSection = section;
         const tv = launchMode !== 'compact';
-        settingsWindow = secureWindow({ width: 780, height: 850, parent: mainWindow, title: 'Nod.ie Settings', show: false, ...(tv ? { fullscreen: true, frame: false, autoHideMenuBar: true, skipTaskbar: true } : {}) }, 'settings.html');
+        // Full-screen modes: a right-hand side panel on Nod.ie's display (Sofa's detail-panel look),
+        // not a second full-screen window, so she stays visible. As her child (transient) window it
+        // stacks above her without being always-on-top, so a launcher's overlays (Sofa's menu and
+        // on-screen keyboard) still appear above it.
+        const panel = tv && mainWindow && !mainWindow.isDestroyed() ? require('./lib/window-controls').settingsPanelBounds(require('electron').screen.getDisplayMatching(mainWindow.getBounds()).workArea) : null;
+        settingsWindow = secureWindow({ width: 780, height: 850, parent: mainWindow, title: 'Nod.ie Settings', show: false, ...(tv ? { frame: false, autoHideMenuBar: true, skipTaskbar: true } : {}), ...(panel ? { ...panel, resizable: false, movable: false, minimizable: false, maximizable: false, fullscreenable: false, backgroundColor: '#121722' } : tv ? { fullscreen: true } : {}) }, 'settings.html');
         settingsWindow.once('ready-to-show', () => { settingsWindow?.show(); settingsWindow?.focus(); });
-        settingsWindow.on('closed', () => { settingsWindow = null; });
+        settingsWindow.on('closed', () => {
+            settingsWindow = null;
+            // The remote goes back to Nod.ie, not to whatever the window manager picks.
+            if (panel && mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible()) mainWindow.focus();
+        });
     }
     function shortcuts() {
         globalShortcut.unregisterAll();
@@ -78,9 +98,12 @@ function start() {
     }
     handle('window-action', value => windowMode.action(value));
     handle('get-config', config);
-    handle('open-settings', () => { showSettings(); return { status: 'opened' }; });
+    handle('app-version', () => app.getVersion());
+    handle('open-settings', section => { showSettings(section ?? null); return { status: 'opened' }; });
     // Both full-screen modes get the remote-friendly settings layout; only --tv follows Sofa's look.
-    handle('settings-presentation', () => ({ layout: launchMode === 'compact' ? 'desktop' : 'tv', sofa: launchMode === 'tv' ? sofaAppearance : null }), true);
+    handle('settings-presentation', () => ({ layout: launchMode === 'compact' ? 'desktop' : 'tv', panel: launchMode !== 'compact', sofa: launchMode === 'tv' ? sofaAppearance : null }), true);
+    // The section a spoken command asked for, handed over once to the TV layout.
+    handle('take-settings-section', () => { const section = pendingSettingsSection; pendingSettingsSection = null; return section; }, true);
     handle('diagnostics-status', () => diagnostics.status());
     const streamLips = new (require('./lib/streaming-lip-sync').StreamingLipSync)({ url: env.getConfig('LOCAL_LIP_SYNC_URL'), enabled: () => config().AVATAR_ENABLED });
     handle('lip-segment', (audio, trim) => streamLips.render(audio, undefined, trim));
@@ -134,6 +157,16 @@ function start() {
     handle('announcement-pending', () => announcements.hasPending());
     handle('announcement-take', busy => announcements.take(busy));
     handle('voice-health', () => voice.health());
+    // Unmute mode: the renderer forwards each real speech transcript; main parses, gates on direct
+    // address and executes it here. The backend container never sees the Sofa socket.
+    handle('sofa-voice-command', async text => {
+        if (typeof text !== 'string' || text.length > 1000) return { handled: false };
+        const result = await sofaScreen.voiceCommand(text);
+        if (!result.handled || !result.say) return result;
+        try { return { ...result, audio: new Uint8Array(await require('./lib/announcement-tts').synthesize(result.say, 6000, { config: (key, fallback) => config()[key] ?? env.getConfig(key, fallback) })) }; }
+        catch { return result; }
+    });
+    handle('now-playing', () => require('./lib/now-playing').readNowPlaying());
     handle('voice-turn', async audio => {
         try { return await voice.converse(audio); }
         catch (error) { return { failure: require('./lib/voice-error').publicError(error) }; }
@@ -254,7 +287,7 @@ function start() {
         // In TV mode the launcher owns the geometry (including screen-in-screen); never save it.
         win.on('moved', () => { if(windowMode.isFullscreen() || launchMode === 'tv')return; const [x, y] = win.getPosition(); store.set('position', { x, y }); });
         win.on('close', event => { if (!app.isQuitting) { event.preventDefault(); win.hide(); } });
-        const menu = Menu.buildFromTemplate([{ label: 'Show Nod.ie', click: () => mainWindow.show() }, { label: 'Settings and security updates', click: showSettings }, { label: 'Reload', click: () => mainWindow.reload() }, { label: 'Developer tools', click: () => mainWindow.webContents.openDevTools({ mode: 'detach' }) }, { type: 'separator' }, { label: 'Quit', click: () => app.quit() }]);
+        const menu = Menu.buildFromTemplate([{ label: 'Show Nod.ie', click: () => mainWindow.show() }, { label: 'Settings and security updates', click: () => showSettings() }, { label: 'Reload', click: () => mainWindow.reload() }, { label: 'Developer tools', click: () => mainWindow.webContents.openDevTools({ mode: 'detach' }) }, { type: 'separator' }, { label: 'Quit', click: () => app.quit() }]);
         win.webContents.on('context-menu', () => menu.popup());
         return menu;
     }
@@ -285,7 +318,7 @@ function start() {
         const trayIcon = path.join(__dirname, 'assets/icons/tray.png');
         if (fs.existsSync(trayIcon)) { tray = new Tray(trayIcon); tray.setToolTip('Nod.ie'); tray.setContextMenu(menu); tray.on('click', () => mainWindow.show()); }
         shortcuts();
-        monitor = new SecurityMonitor({ stateDir: path.join(app.getPath('userData'), 'security'), onChange: status => { if (settingsWindow && !settingsWindow.isDestroyed()) settingsWindow.webContents.send('security-status-changed', status); }, notify: count => { if (Notification.isSupported()) { const notice = new Notification({ title: 'Nod.ie: updates recommended', body: `${count} container update recommendation(s). Open Settings to review before applying.` }); notice.on('click', showSettings); notice.show(); } } });
+        monitor = new SecurityMonitor({ stateDir: path.join(app.getPath('userData'), 'security'), onChange: status => { if (settingsWindow && !settingsWindow.isDestroyed()) settingsWindow.webContents.send('security-status-changed', status); }, notify: count => { if (Notification.isSupported()) { const notice = new Notification({ title: 'Nod.ie: updates recommended', body: `${count} container update recommendation(s). Open Settings to review before applying.` }); notice.on('click', () => showSettings()); notice.show(); } } });
         diagnostics.start();
         monitor.start().catch(() => logger.write('error', 'updates.monitor-failed'));
         logger.write('info', 'desktop.started');
