@@ -485,7 +485,6 @@ test('main: in-conversation only while her window is visible with a live mic; sp
     const source = fs.readFileSync('main.js', 'utf8');
     assert.match(source, /conversationActive && mainWindow && !mainWindow\.isDestroyed\(\) && mainWindow\.isVisible\(\) && !mainWindow\.isMinimized\(\) \? 'in-conversation'/);
     assert.match(source, /speakerMuted: \(\) => store\.get\('speakerMuted'\) === true/);
-    assert.match(source, /TODO\(#92\)/);
 });
 
 test('watch history over push-to-talk: no name needed, the next press can pick from the list, guards still apply', async () => {
@@ -538,4 +537,60 @@ test('LocalVoice push-to-talk: watch-history read-out and resume through the mod
         assert.deepEqual(intentOptions, { pushToTalk: true });
         if (args.action === 'resume') assert.equal(executed.options.addressed, true);
     }
+});
+
+// ---- Presence (#92) with --background ------------------------------------------------------------
+test('--background starts away unless --presence=here; --presence alone still never starts her', () => {
+    assert.equal(launchFlags.initialPresence(['nodie', '--tv', '--background']), 'away');
+    assert.equal(launchFlags.initialPresence(['nodie', '--tv']), 'here');
+    assert.equal(launchFlags.initialPresence(['nodie', '--tv', '--background', '--presence=here'], 'here'), 'here');
+    const { launch } = require('../../lib/announcements');
+    const run = argv => {
+        const calls = []; let started = false;
+        const app = { requestSingleInstanceLock: data => { calls.push(['lock', data]); return true; }, releaseSingleInstanceLock: () => calls.push(['release']), exit: code => calls.push(['exit', code]), quit: () => calls.push(['quit']) };
+        launch(app, argv, () => { started = true; }, () => {});
+        return { started, calls };
+    };
+    assert.equal(run(['nodie', '--presence=away']).started, false);
+    assert.deepEqual(run(['nodie', '--presence=away']).calls.at(-1), ['exit', 0]);
+    const both = run(['nodie', '--tv', '--background', '--presence=away']);
+    assert.equal(both.started, true, '--background --presence composes: she starts, windowless and away');
+    assert.deepEqual(both.calls[0], ['lock', { presence: 'away' }]);
+});
+
+test('second launches: presence-only (with or without --background) never shows her; a plain launch shows her and sets here', async () => {
+    const { EventEmitter } = require('node:events');
+    const vm = require('node:vm');
+    const { parseSay } = require('../../lib/announcements');
+    const { parsePresence, PresenceGate } = require('../../lib/presence');
+    const source = fs.readFileSync('main.js', 'utf8');
+    const handler = source.slice(source.indexOf("    app.on('second-instance'"), source.lastIndexOf('\n}'));
+    const show = source.slice(source.indexOf('    /** Show Nod.ie (she is here)'), source.indexOf('    // --tv only: paint Sofa'));
+    const app = Object.assign(new EventEmitter(), { whenReady: () => Promise.resolve() });
+    const presenceGate = new PresenceGate(); presenceGate.set('away');
+    const sent = [], created = [];
+    const mainWindow = { isDestroyed: () => false, shown: 0, show() { this.shown++; }, isMinimized: () => false, focus() {}, webContents: { send: (...args) => sent.push(args) } };
+    const context = { app, parsePresence, parseSay, presenceGate, mainWindow, launchMode: 'tv', keepAwake: () => {}, launchFlags, logger: { write() {} }, announcements: { offer() {} }, Notification: { isSupported: () => false }, console, createMainWindow: () => created.push(1) };
+    vm.runInNewContext(show + handler, context);
+    app.emit('second-instance', {}, ['nodie', '--presence=here'], '.', { presence: 'here' });
+    app.emit('second-instance', {}, ['nodie', '--tv', '--background', '--presence=away'], '.', { presence: 'away' });
+    app.emit('second-instance', {}, ['nodie', '--tv', '--background'], '.', {});
+    await new Promise(r => setImmediate(r));
+    assert.equal(mainWindow.shown, 0, 'presence and background launches never show her');
+    assert.equal(presenceGate.value, 'away');
+    app.emit('second-instance', {}, ['nodie', '--tv'], '.', {});
+    await new Promise(r => setImmediate(r));
+    assert.ok(mainWindow.shown >= 1, 'a plain launch shows her');
+    assert.equal(presenceGate.value, 'here', 'showing her is here');
+    assert.deepEqual(sent.at(-1), ['presence', 'here']);
+});
+
+test('main: away is never in-conversation, and the voice service is not gated on mayCapture', () => {
+    const source = fs.readFileSync('main.js', 'utf8');
+    assert.match(source, /isBusy: \(\) => voice\.busy \? 'busy' : !presenceGate\.away && conversationActive/);
+    assert.match(source, /presenceGate\.set\(launchFlags\.initialPresence\(process\.argv, parsePresence\(process\.argv\)\)\)/);
+    const service = fs.readFileSync('lib/voice-service.js', 'utf8');
+    assert.doesNotMatch(service, /mayCapture/);
+    assert.doesNotMatch(fs.readFileSync('lib/presence.js', 'utf8'), /voice-service ask/);
+    assert.doesNotMatch(fs.readFileSync('README.md', 'utf8'), /enrolment, the Sofa voice-service ask/);
 });

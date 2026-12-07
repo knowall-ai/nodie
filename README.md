@@ -52,7 +52,10 @@ Like `--say`, it forwards to the running instance without opening, showing or fo
 - The main process holds the value, so reloading the window while away comes back with the microphone off.
 - An `away` that arrives during start-up, before the microphone has opened, keeps it closed; `here` then opens it.
 - While away, only `here` reopens the microphone or camera. Curiosity holds back, `--say` still speaks but never listens, and the page's media permission requests are refused. Switching the mic or camera while away (button, mute shortcut) changes what `here` turns back on, not the device.
-- **One gate for new features.** Anything that would open Nod.ie's own microphone or camera (enrolment, the Sofa voice-service ask, ...) asks first and does nothing on `false`: `presenceGate.mayCapture('<source>')` in the main process, or `NodieRenderer.mayCapture('mic' | 'camera', '<source>')` in the page. See `lib/presence.js`.
+- **One gate for new features.** Anything that would open Nod.ie's own microphone or camera (enrolment, curiosity, ...) asks first and does nothing on `false`: `presenceGate.mayCapture('<source>')` in the main process, or `NodieRenderer.mayCapture('mic' | 'camera', '<source>')` in the page. See `lib/presence.js`.
+
+- The Sofa voice service (`ask`, `transcribe`; see [docs/SOFA-VOICE.adoc](docs/SOFA-VOICE.adoc)) is not gated: Sofa supplies the audio from its own push-to-talk mic and Nod.ie's devices stay closed. While away she is never `in-conversation`.
+- `--background` starts her away (no window); `--background --presence=here` starts her windowless but here. Showing her (a plain launch, the tray, Ctrl+Shift+A) sets here. `--presence` without `--background` still never starts her.
 
 Sofa Launcher will send these when Nod.ie leaves or returns to the screen (foreground, or either window of a screen-in-screen pair); that side ships once this is installed on the TV.
 

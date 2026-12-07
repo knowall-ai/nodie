@@ -56,6 +56,9 @@ function start() {
     // On screen or not (--presence). Held here so a window reload while away keeps the mic off;
     // presenceGate.mayCapture(source) is the main-process gate (see lib/presence.js).
     const presenceGate = new PresenceGate({ onBlocked: source => logger.write('info', 'presence.blocked', { code: source }) });
+    // A --background start is away (no window, mic or camera) unless it explicitly says --presence=here;
+    // presence is not persisted, so a fresh process would otherwise start 'here'. showMain() sets here.
+    presenceGate.set(launchFlags.initialPresence(process.argv, parsePresence(process.argv)));
     const isLocalFrame = (event, file) => event.senderFrame === event.sender.mainFrame && event.senderFrame.url === pathToFileURL(path.join(__dirname, file)).href;
     const trusted = event => [mainWindow, settingsWindow].some(win => win && !win.isDestroyed() && event.sender === win.webContents) && (isLocalFrame(event, 'index.html') || isLocalFrame(event, 'settings.html'));
     const handle = (channel, callback, settingsOnly = false) => ipcMain.handle(channel, (event, ...args) => {
@@ -186,11 +189,10 @@ function start() {
     // Up from launch, even with no window; Nod.ie speaks replies herself from this process.
     const voiceService = new (require('./lib/voice-service').VoiceService)({
         voice, sofaScreen, logger, debug,
-        // Busy while a local voice turn runs, or while her window is on screen with its mic live.
-        // A hidden or minimised window is not a conversation, even if its mic was left on.
-        // TODO(#92): when the presence gate lands, also treat presenceGate.value === 'away' as not in conversation.
-        // Do not gate ask/transcribe on presenceGate.mayCapture: they use Sofa's push-to-talk mic, not Nod.ie's.
-        isBusy: () => voice.busy ? 'busy' : conversationActive && mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && !mainWindow.isMinimized() ? 'in-conversation' : null,
+        // Busy while a local voice turn runs, or while she is here with her window on screen and its mic live.
+        // Away, hidden or minimised is never a conversation, even if her mic was left on.
+        // ask/transcribe are not gated on presenceGate.mayCapture: Sofa supplies the audio and her own devices stay closed.
+        isBusy: () => voice.busy ? 'busy' : !presenceGate.away && conversationActive && mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && !mainWindow.isMinimized() ? 'in-conversation' : null,
         // Her speaker button's state, remembered across launches so a --background start honours it.
         speakerMuted: () => store.get('speakerMuted') === true,
         speak: (text, options) => require('./lib/audio-out').speak(text, { ...options, synthesize: (chunk, timeout) => require('./lib/announcement-tts').synthesize(chunk, timeout, { config: (key, fallback) => config()[key] ?? env.getConfig(key, fallback) }) })
@@ -373,8 +375,13 @@ function start() {
     function appMenu() {
         return Menu.buildFromTemplate([{ label: 'Show Nod.ie', click: () => showMain() }, { label: 'Settings and security updates', click: () => showSettings() }, { label: 'Reload', click: () => mainWindow?.reload() }, { label: 'Developer tools', click: () => mainWindow?.webContents.openDevTools({ mode: 'detach' }) }, { type: 'separator' }, { label: 'Quit', click: () => app.quit() }]);
     }
-    /** Show Nod.ie, creating her window first if she started with --background. */
+    /** Show Nod.ie (she is here), creating her window first if she started with --background. */
     function showMain() {
+        // Showing her is an explicit "here": set it before a new window loads and asks for it.
+        if (presenceGate.set('here')) {
+            logger.write('info', 'presence.here');
+            if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('presence', 'here');
+        }
         if (!mainWindow || mainWindow.isDestroyed()) createMainWindow();
         mainWindow.show();
         return mainWindow;
