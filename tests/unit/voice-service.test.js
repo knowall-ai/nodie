@@ -1496,9 +1496,39 @@ test('wake: "Hey Nodie" and nothing else gets a quiet "Yes?" prompt after 6 s, n
     }
 });
 
+test('wake: every name spelling, with or without a greeting, alone gets "Yes?" and with a request runs it', async () => {
+    const NodieNames = require('../../modules/name-variants');
+    // One concrete spelling per pattern in modules/name-variants.js, plus the real-word soundalikes stripWake removes.
+    const names = [...NodieNames.NAME_WORDS, 'Nod.ie', 'Nod-ie', 'Nod ie', 'no dee', 'no-dee', 'node e', 'node-e', 'naughty', 'nerdy', 'nodding', 'nadia', 'knotty', 'no d'];
+    for (const pattern of [...NodieNames.NAME_PATTERNS, ...NodieNames.START_PATTERNS]) assert.ok(names.some(n => new RegExp(`^${pattern}$`, 'i').test(n)), `no spelling for ${pattern}`);
+    const wake = fakeWake({ wakeAt: { start: 16000, end: 25600, after: 32000 } });
+    const s = await service({ service: { wake }, fakes: { sofa: (text, options) => options.addressed && /open youtube/i.test(text) ? { handled: true, action: 'open', status: 'done', say: 'Opening YouTube.' } : { handled: false } } });
+    // "Hey Nodie" then quiet: nothing heard after the phrase, so the held audio is transcribed (as the fake says).
+    const run = async transcript => {
+        s.svc.voice.transcribe = async () => transcript;
+        const c = armedClient(s.file, audioFrames(Buffer.concat([tone(1, 0), tone(0.6), tone(6.5, 0)])));
+        await c.closed;
+        return c.messages.at(-1);
+    };
+    try {
+        for (const name of names) for (const greeting of ['', 'Hey ', 'Okay, ']) {
+            const alone = `${greeting}${name}`;
+            assert.deepEqual(await run(alone), { type: 'result', transcript: '', reply: 'Yes?', spoken: false, quiet: true, prompt: true, source: 'wake' }, alone);
+            const request = `${greeting}${name}, open YouTube`;
+            const result = await run(request);
+            assert.equal(result.reply, 'Opening YouTube.', `${request}: ${JSON.stringify(result)}`);
+            assert.ok(!result.prompt, request);
+        }
+        assert.equal(s.calls.converse.length, 0, 'a wake phrase alone never reaches the model');
+    } finally { await s.svc.close(); }
+});
+
 test('wakeOnly: only the wake phrase (or nothing) counts as no command', () => {
     const { wakeOnly } = require('../../lib/voice-service');
-    for (const t of ['', 'Hey Nodie.', 'Nodie?', 'hey noddy', 'Hey naughty', 'Okay, node e', 'Hey.']) assert.ok(wakeOnly(t), t);
+    for (const t of ['', 'Hey Nodie.', 'Nodie?', 'hey noddy', 'Hey naughty', 'Okay, node e', 'Hey node-e', 'Hey.']) assert.ok(wakeOnly(t), t);
+    // "node e" is never cut to a stray "e".
+    const { stripWake } = require('../../lib/voice-service');
+    assert.notEqual(stripWake('Hey node e'), 'e');
     for (const t of ['Hey Nodie, open YouTube', 'open YouTube', 'Hey nobody', 'pause']) assert.ok(!wakeOnly(t), t);
 });
 
