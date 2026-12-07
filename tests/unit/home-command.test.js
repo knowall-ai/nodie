@@ -145,3 +145,14 @@ test('local voice: the real skill runs the intent check; a refusal changes nothi
         }
     }
 });
+
+test('local voice: the same confirmed command twice in a row is answered both times, not suppressed as a repeat', async () => {
+    const skill = fakeSkill({ status: 'confirmed' });
+    const v = localVoice({ homeAssistant: skill });
+    const ask = () => v.voice.converse(null, { text: 'turn the lounge lights off', pushToTalk: true, speak: false, controls: false });
+    assert.equal((await ask()).reply, 'The lounge lights are off.');
+    assert.equal(v.voice.history.at(-1).content, 'The lounge lights are off.', 'the first reply is the previous turn');
+    assert.equal((await ask()).reply, 'The lounge lights are off.');
+    assert.equal(skill.calls.length, 2);
+    assert.ok(!v.logs.some(l => l.event === 'voice.repeat-suppressed'));
+});
