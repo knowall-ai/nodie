@@ -64,12 +64,20 @@ test('arguments are validated strictly against the tool schemas, including inher
     assert.equal(validArgs('play_media', { title: 'Inception' }), true);
 });
 
+test('a JSON "__proto__" argument cannot smuggle unvalidated fields into a request', async () => {
+    const { impl, calls } = fakeFetch([['/Items', { TotalRecordCount: 0, Items: [] }]]);
+    const jellyfin = createJellyfin({ config: cfg, fetchImpl: impl });
+    const args = JSON.parse(`{"query":"x","__proto__":{"person":"${'p'.repeat(300)}","year":"abc","genre":"${'g'.repeat(200)}"}}`);
+    assert.equal((await jellyfin.call('search_library', args)).status, 'invalid');
+    assert.equal(calls.length, 0, 'nothing is fetched');
+});
+
 test('small-model argument habits are normalised before validation, unknown keys still rejected', async () => {
-    assert.deepEqual(normaliseArgs({ year: '2010' }), { year: 2010 });
-    assert.deepEqual(normaliseArgs({ query: 'Inception', person: '', genre: '  ', type: 'any' }), { query: 'Inception', type: 'any' });
-    assert.deepEqual(normaliseArgs({ query: 'x', year: null }), { query: 'x' });
-    assert.deepEqual(normaliseArgs({ title: 'Inception', itemId: '' }), { title: 'Inception' });
-    assert.deepEqual(normaliseArgs({ year: '20100' }), { year: '20100' });
+    assert.deepEqual({ ...normaliseArgs({ year: '2010' }) }, { year: 2010 });
+    assert.deepEqual({ ...normaliseArgs({ query: 'Inception', person: '', genre: '  ', type: 'any' }) }, { query: 'Inception', type: 'any' });
+    assert.deepEqual({ ...normaliseArgs({ query: 'x', year: null }) }, { query: 'x' });
+    assert.deepEqual({ ...normaliseArgs({ title: 'Inception', itemId: '' }) }, { title: 'Inception' });
+    assert.deepEqual({ ...normaliseArgs({ year: '20100' }) }, { year: '20100' });
     const { impl, calls } = fakeFetch([['/Items', { TotalRecordCount: 243, Items: [movie(ID1, 'Inception')] }]]);
     const jellyfin = createJellyfin({ config: cfg, fetchImpl: impl });
     for (const args of [{ year: '2010' }, { query: 'Inception', person: '', genre: '', type: 'any' }, { query: 'x', year: null }])

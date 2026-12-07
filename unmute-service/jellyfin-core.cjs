@@ -104,7 +104,9 @@ const TOOL_NAMES = new Set(TOOLS.map(t => t.name));
 /** Tolerate small-model habits before strict validation: drop null/blank optional fields, accept a "2010" year. */
 function normaliseArgs(args) {
     if (!args || typeof args !== 'object' || Array.isArray(args)) return args;
-    const out = {};
+    // A null-prototype object: a "__proto__" key from JSON stays an own key that validArgs rejects,
+    // instead of becoming the prototype whose fields the handlers would read unvalidated.
+    const out = Object.create(null);
     for (const [key, value] of Object.entries(args)) {
         if (value === null || value === undefined || (typeof value === 'string' && !value.trim())) continue;
         out[key] = key === 'year' && typeof value === 'string' && /^\d{4}$/.test(value.trim()) ? Number(value.trim()) : value;
