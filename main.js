@@ -55,6 +55,10 @@ function start() {
         // Off screen (presence away): held, not spoken, until she is back on screen (lib/announcements.js).
         away: () => presenceGate.away,
         holdMs: holdMinutes(env.getConfig('ANNOUNCEMENTS_HOLD_MINUTES')) * 60000,
+        // Off screen: a silent pop-up through Sofa (docs/SOFA-SCREEN.adoc), unless the setting says wait.
+        // null = do not try (held as before). Codes only are logged, never the text.
+        banner: text => config().ANNOUNCEMENTS_AWAY === 'popup' ? sofaScreen.notify(text) : null,
+        onBanner: code => logger.write('info', 'announcement.banner', { code }),
         synthesize: (text, timeout) => require('./lib/announcement-tts').synthesize(text, timeout, { config: (key, fallback) => config()[key] ?? env.getConfig(key, fallback) }),
         log: code => {
             logger.write('info', 'announcement.dropped', { code });
