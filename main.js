@@ -15,6 +15,8 @@ const { parsePresence, PresenceGate, followWindow } = require('./lib/presence');
 launch(app, process.argv, start);
 function start() {
     const store = new Store();
+    // The Christmas look (off/on/auto) became the Theme setting: move a saved value across once.
+    try { require('./lib/themes').migrateStore(store); } catch (error) { console.error('Theme setting migration failed:', error.message); }
     const memorySettingsLib=require('./lib/memory-settings');
     const memorySettings=new memorySettingsLib.MemorySettings({store,safeStorage,legacy:new memorySettingsLib.LegacySetupFile({file:()=>env.getConfig('REVERIE_CONFIG_PATH'),server:()=>env.getConfig('REVERIE_CONFIG_SERVER')})});
     // Snapshot the target for this launch; saved changes apply after restart.
@@ -275,8 +277,9 @@ function start() {
             try { credentials = await voice.memoryCredentials(); } catch { return 'not-configured'; }
             return credentials ? endpointRefusal(credentials.NEO4J_URI) : null;
         },
-        // Partial captions while listening (push and transcribe only) re-run transcription about every 1.2 s: off unless NODIE_VOICE_PARTIALS=1.
-        partials: ['1', 'true', 'yes'].includes(String(env.getConfig('NODIE_VOICE_PARTIALS') || '').toLowerCase()),
+        // Partial captions while listening (push and transcribe only), so Sofa's voice bar shows what she hears:
+        // on unless NODIE_VOICE_PARTIALS=0.
+        partials: require('./lib/voice-service').partialsEnabled(env.getConfig('NODIE_VOICE_PARTIALS')),
         voice, sofaScreen, logger, debug,
         // Busy while a local voice turn runs, or while she is here with her window on screen and its mic live.
         // Away, hidden or minimised is never a conversation, even if her mic was left on.

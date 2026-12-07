@@ -4,8 +4,8 @@
 The hat (assets/christmas/hat.webp) is a separate layer above the face; it follows
 the idle glances and tilt using this track instead of re-rendering any video. Phase correlation of
 two upper-hair patches against the neutral portrait gives a shift (in % of the avatar width) and a
-roll (degrees, clockwise positive) per 25 fps frame. Paste the output into HAT_TRACKS in
-modules/christmas-mode.js after re-rendering the idle clips. Needs numpy, Pillow and ffmpeg.
+roll (degrees, clockwise positive) per 25 fps frame. Paste the output into HEAD_TRACKS in
+modules/theme-manager.js after re-rendering the idle clips. Needs numpy, Pillow and ffmpeg.
 """
 import json, subprocess, sys
 from pathlib import Path
