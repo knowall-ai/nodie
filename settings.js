@@ -50,6 +50,7 @@ async function load() {
     el('curiosityLevel').value = config.CURIOSITY_LEVEL;
     el('avatarEnabled').checked = config.AVATAR_ENABLED;
     el('avatarIdleEnabled').checked = config.AVATAR_IDLE_ENABLED;
+    loadRooms(config.NODIE_ROOM || '').catch(() => {});
     for (const [id, key] of Object.entries({ assistantName: 'ASSISTANT_NAME', unmuteBackendUrl: 'UNMUTE_BACKEND_URL', voiceModel: 'VOICE_MODEL', globalHotkey: 'GLOBAL_HOTKEY' })) el(id).value = config[key] || '';
     publish('config', config);
     curiosityNote();
@@ -131,7 +132,7 @@ el('cancel').onclick = () => window.close();
 el('save').onclick = async () => {
     el('settings-error').textContent = '';
     el('save').disabled = true;
-    try { await api.saveSettings({ ANNOUNCEMENTS_ENABLED: el('announcementsEnabled').checked, CURIOSITY_LEVEL: el('curiosityLevel').value, AVATAR_ENABLED: el('avatarEnabled').checked, AVATAR_IDLE_ENABLED: el('avatarIdleEnabled').checked, ASSISTANT_NAME: el('assistantName').value, UNMUTE_BACKEND_URL: el('unmuteBackendUrl').value, VOICE_MODEL: el('voiceModel').value, GLOBAL_HOTKEY: el('globalHotkey').value }); window.close(); }
+    try { await api.saveSettings({ ANNOUNCEMENTS_ENABLED: el('announcementsEnabled').checked, CURIOSITY_LEVEL: el('curiosityLevel').value, AVATAR_ENABLED: el('avatarEnabled').checked, AVATAR_IDLE_ENABLED: el('avatarIdleEnabled').checked, NODIE_ROOM: el('room').value, ASSISTANT_NAME: el('assistantName').value, UNMUTE_BACKEND_URL: el('unmuteBackendUrl').value, VOICE_MODEL: el('voiceModel').value, GLOBAL_HOTKEY: el('globalHotkey').value }); window.close(); }
     catch (err) { error(err); }
     finally { el('save').disabled = false; }
 };
@@ -211,6 +212,27 @@ async function loadSpeakers() {
     }, { edit: (id, name) => api.speakerEdit(id, name), merge: (from, into) => api.speakerMerge(from, into), reload: loadSpeakers });
 }
 el('speaker-enabled').onchange = switchHandler('speaker-enabled', 'speaker-status', on => api.speakerEnabled(on), loadSpeakers);
+/* The room Nodie is in: Home Assistant areas that have lights she is allowed to change. */
+async function loadRooms(current) {
+    const select = el('room'), note = el('room-note');
+    const fill = rooms => {
+        // The saved room stays listed even when Home Assistant cannot be asked just now.
+        const names = [...new Set([...rooms, current].filter(Boolean))];
+        select.replaceChildren(select.options[0], ...names.map(name => make('option', { value: name, textContent: name })));
+        select.value = current;
+    };
+    fill([]);
+    const found = await api.roomOptions();
+    fill(found.rooms);
+    note.textContent = !found.configured ? "Home Assistant isn't set up on this computer, so there are no rooms to choose."
+        : found.unreachable ? "Home Assistant isn't answering just now."
+        : !found.rooms.length ? 'Home Assistant has no rooms with lights Nodie can change.' : '';
+    note.hidden = !note.textContent;
+}
+
+// Guided enrolment runs in the avatar window; Settings closes and the guide takes the screen.
+el('enrol-person').onclick = () => api.openEnrolment('both').catch(error);
+el('enrol-face').onclick = () => api.openEnrolment('face').catch(error);
 el('speaker-forget').onclick = async () => {
     if (await ui.confirm("Forget every voice and stop recognising voices? Nodie will still remember what you've talked about.", 'Forget all', 'Keep')) api.speakerForget().then(loadSpeakers).catch(error);
 };
@@ -300,14 +322,114 @@ el('person-save').onclick = async () => {
 };
 
 /* There are no Refresh buttons: a section reloads when it is opened (TV) or the window regains focus (desktop). */
-const RELOAD = { 'sec-voices': [loadSpeakers], 'sec-faces': [loadFaces], 'sec-privacy': [loadJournal], 'sec-log': [loadJournal], 'sec-questions': [loadJournal], 'sec-match': [loadPeople], 'sec-health': [loadDiagnostics] };
+const RELOAD = { 'sec-voices': [loadSpeakers], 'sec-faces': [loadFaces], 'sec-privacy': [loadJournal], 'sec-log': [loadJournal], 'sec-questions': [loadJournal], 'sec-match': [loadPeople], 'sec-health': [loadDiagnostics], 'sec-memory': [() => loadMemory(true)] };
 document.addEventListener('nodie-section-open', event => { for (const reload of RELOAD[event.detail] || []) reload().catch(error); });
 window.addEventListener('focus', () => {
     if (document.documentElement.classList.contains('tv')) return;
-    for (const reload of [loadSpeakers, loadFaces, loadJournal, loadPeople, loadDiagnostics]) reload().catch(() => {});
+    for (const reload of [loadSpeakers, loadFaces, loadJournal, loadPeople, loadDiagnostics, loadMemory]) reload().catch(() => {});
 });
 
 load().catch(error);
 loadFaces().catch(error);
 loadJournal().catch(error);
 loadPeople().catch(error);
+
+// Memory connection (desktop only). Credentials use dedicated Settings-only IPC, never public configuration.
+async function loadMemoryConnection() {
+    if (!api.memorySettings) return;
+    const status = await api.memorySettings();
+    for (const field of ['uri', 'database', 'username']) el('brain-' + field).value = status[field];
+    el('brain-password').value = '';
+    el('brain-password').placeholder = status.hasPassword ? 'Saved. Leave blank to keep it' : status.legacyImport ? "Blank: use the setup file's" : 'Password';
+    el('brain-save').disabled = !status.secureStorage;
+    el('brain-password-help').textContent = status.secureStorage ? "Kept in this computer's keyring, and only reused for the same address, database and username." : "This computer has no keyring Nodie can use, so a password can't be saved here.";
+    el('brain-warning').textContent = status.warning || ''; el('brain-warning').hidden = !status.warning;
+    el('brain-reset').disabled = status.mode === 'legacy';
+    el('brain-status').textContent = status.mode === 'legacy' ? 'Using the setup file.' : 'Using the connection saved here.';
+}
+let memoryBusy = false;
+async function memoryAction(action) {
+    if (memoryBusy) return;
+    memoryBusy = true;
+    const fields = ['uri', 'database', 'username', 'password'], buttons = ['brain-test', 'brain-save', 'brain-reset'];
+    const input = Object.fromEntries(fields.map(field => [field, el('brain-' + field).value]));
+    for (const field of fields) el('brain-' + field).disabled = true;
+    for (const id of buttons) el(id).disabled = true;
+    el('brain-status').textContent = action === 'test' ? 'Testing…' : 'Saving…';
+    let message = '';
+    try {
+        if (action === 'test') message = (await api.testMemoryConnection(input)).message;
+        else {
+            let removeFromFile = false;
+            if (action === 'save') {
+                // The setup file may belong to another program: only take the password out when asked to.
+                const offer = await api.memoryRemovalOffer?.(input);
+                if (offer?.file) removeFromFile = await ui.confirm(`Remove the password from ${offer.file}? Other programs using that file will need it set another way.`, 'Remove it', 'Leave it');
+            }
+            const result = action === 'save' ? await api.saveMemoryConnection(input, { removeFromFile }) : await api.resetMemoryConnection();
+            message = action === 'reset' ? 'Back to the setup file. Restart Nodie to use it.'
+                : result?.removedFromFile ? 'Saved, and the password was taken out of the setup file. Restart Nodie to use it.'
+                : result?.keptInFile ? 'Saved. The setup file still has the password in plain text. Restart Nodie to use it.'
+                : 'Saved. Restart Nodie to use it.';
+        }
+    } catch (err) { message = String(err.message || err).replace(/^Error invoking remote method '[^']+': (Error: )?/, '') || "Nodie couldn't do that right now."; }
+    finally {
+        memoryBusy = false;
+        for (const field of fields) el('brain-' + field).disabled = false;
+        for (const id of buttons) el(id).disabled = false;
+        try { await loadMemoryConnection(); } catch { /* Keep the action result visible. */ }
+        el('brain-password').value = '';
+        el('brain-status').textContent = message;
+    }
+}
+for (const action of ['test', 'save', 'reset']) el('brain-' + action).onclick = () => memoryAction(action);
+loadMemoryConnection().catch(() => { el('brain-status').textContent = "Nodie can't show the memory connection right now."; });
+
+// Memory (read-only overview): counts, and on the desktop only, the latest names and a name search.
+const memoryItem = (text, detail) => make('li', {}, text, detail ? make('span', { className: 'memory-detail', textContent: detail }) : '');
+const memoryStat = (value, label) => make('div', { className: 'memory-stat' }, make('strong', { textContent: value.toLocaleString() }), make('span', { textContent: label }));
+// The TV is a shared screen: memory names are never put on it.
+const namesShown = () => !document.documentElement.classList.contains('tv');
+async function loadMemory(refresh = false) {
+    const status = el('memory-status'), version = el('memory-version');
+    try {
+        const data = await api.memoryOverview(refresh);
+        publish('memory', data);
+        const connected = data.status === 'connected';
+        status.dataset.state = connected ? 'ok' : 'off';
+        status.firstChild.textContent = connected ? (data.total ? `${data.total.toLocaleString()} ${data.total === 1 ? 'memory' : 'memories'}` : 'Nothing remembered yet.') : "Nodie can't reach her memory right now.";
+        version.textContent = connected && data.version ? ` Memory service v${data.version}` : ''; version.hidden = !version.textContent;
+        el('memory-reason').textContent = connected ? '' : data.reason || ''; el('memory-reason').hidden = connected || !data.reason;
+        el('memory-search-box').hidden = !connected || !namesShown();
+        // Big numbers: the three largest kinds, then the links between memories.
+        const tiles = connected && data.total ? data.labels.slice(0, 3).map(l => memoryStat(l.count, l.text.replace(/^\d+ /, ''))) : [];
+        if (connected && data.total && data.relationships) tiles.push(memoryStat(data.relationships, data.relationships === 1 ? 'link' : 'links'));
+        el('memory-stats').replaceChildren(...tiles);
+        const lines = [];
+        if (data.labels.length > 3) lines.push(['All kinds', data.labels.map(l => l.text).join(' · ')]);
+        // Each item already says "link" ("1 link: works at"), so this line has no title.
+        if (data.relationshipTypes.length) lines.push([null, data.relationshipTypes.map(r => r.text).join(' · ')]);
+        el('memory-breakdown').replaceChildren(...lines.map(([title, text]) => title ? make('p', {}, make('b', { textContent: `${title}: ` }), text) : make('p', { textContent: text })));
+        const recent = namesShown() ? data.recent : [];
+        el('memory-recent-title').hidden = !recent.length;
+        el('memory-recent').replaceChildren(...recent.map(m => memoryItem(m.name, [m.label, m.ago].filter(Boolean).join(' · '))));
+    } catch {
+        publish('memory', null);
+        status.dataset.state = 'off'; status.firstChild.textContent = "Nodie can't check her memory right now."; version.hidden = true;
+        el('memory-reason').hidden = true; el('memory-search-box').hidden = true;
+        el('memory-stats').replaceChildren(); el('memory-breakdown').replaceChildren(); el('memory-recent').replaceChildren(); el('memory-recent-title').hidden = true;
+    }
+}
+async function searchMemory() {
+    const query = el('memory-search').value.trim();
+    if (!query) { el('memory-search-status').textContent = ''; el('memory-results').replaceChildren(); return; }
+    el('memory-search-status').textContent = 'Looking…';
+    try {
+        const result = await api.memorySearch(query);
+        el('memory-search-status').textContent = result.status !== 'ok' ? result.reason || "Nodie can't search her memory right now." : result.matches.length ? `${copy.capital(copy.plural(result.matches.length, 'match', 'matches'))}.` : 'Nothing found.';
+        el('memory-results').replaceChildren(...result.matches.map(m => memoryItem(m.name, m.label)));
+    } catch { el('memory-search-status').textContent = "Nodie can't search her memory right now."; el('memory-results').replaceChildren(); }
+}
+el('memory-search-go').onclick = () => searchMemory();
+el('memory-search').addEventListener('keydown', event => { if (event.key === 'Enter') { event.preventDefault(); searchMemory(); } });
+loadMemory().catch(() => {});
