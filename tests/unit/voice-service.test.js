@@ -1924,7 +1924,7 @@ test('stripWoken: a misheard wake lead is removed on a woken turn; a real "no" a
         'no dear, go home!': 'go home!', 'Hey noted, go home.': 'go home.', 'nadia open YouTube': 'open YouTube', 'Hey nerdy, pause': 'pause',
         'Hey naughty, open Netflix': 'open Netflix', 'Hey, go home': 'go home', 'no dear': '', 'Okay, no D': '',
         // Not the wake phrase: kept for the parsers (and their negation guards).
-        "no, don't go home": "no, don't go home", 'night mode on': 'night mode on', 'notice the time': 'notice the time', 'nobody is home': 'nobody is home', 'go home': 'go home'
+        "no, don't go home": "no, don't go home", 'never go home': 'never go home', 'no go home': 'no go home', 'knot ee, pause': 'pause', 'Hey never go home': 'never go home', 'not now': 'not now', 'night mode on': 'night mode on', 'notice the time': 'notice the time', 'nobody is home': 'nobody is home', 'go home': 'go home'
     };
     for (const [heard, command] of Object.entries(cases)) assert.equal(stripWoken(heard), command, heard);
     // Her real name stays for the address parsers.
@@ -1935,6 +1935,9 @@ test('stripWoken: a misheard wake lead is removed on a woken turn; a real "no" a
     assert.equal(stripWoken('No, go home.', { words: at(['No,', 0.4, 0.8], ['go', 1.1, 1.3], ['home.', 1.3, 1.6]), spanEnd: 0.9 }), 'go home.');
     assert.equal(stripWoken("no, don't go home", { words: at(['no,', 1.2, 1.4], ["don't", 1.5, 1.7], ['go', 1.7, 1.9], ['home', 1.9, 2.2]), spanEnd: 0.9 }), "no, don't go home");
     assert.equal(stripWoken('noted go home', { words: at(['noted', 1.5, 1.8], ['go', 1.9, 2.0], ['home', 2.0, 2.3]), spanEnd: 0.9 }), 'noted go home');
+    // A lead that starts inside the wake phrase but runs past it is not the phrase; a negation never is.
+    assert.equal(stripWoken('Hey noted go home', { words: at(['Hey', 0.3, 0.6], ['noted', 1.4, 1.7], ['go', 1.8, 1.9], ['home', 1.9, 2.2]), spanEnd: 0.9 }), 'noted go home');
+    assert.equal(stripWoken('Hey never go home', { words: at(['Hey', 0.3, 0.6], ['never', 0.6, 0.85], ['go', 1.1, 1.3], ['home', 1.3, 1.6]), spanEnd: 0.9 }), 'never go home');
 });
 
 test('wake: "no dear, go home" / "Hey noted, go home." / "nadia open YouTube" reach the fast Sofa path as the command; the model is never asked', async () => {
