@@ -149,3 +149,61 @@ test('editing and launcher modifier shortcuts keep their normal behaviour', () =
     press('ArrowRight', { ctrlKey: true }); assert.equal(document.activeElement, null);
     press('ArrowRight', { target: { closest: () => ({}) } }); assert.equal(document.activeElement, null);
 });
+
+// Introduction prompt: a name field the remote and Sofa's on-screen keyboard can use (#115's rules).
+function promptSetup() {
+    const handlers = {}, notices = [];
+    const document = { activeElement: null, addEventListener: (name, handler) => { handlers[name] = handler; } };
+    const el = (id, rect, extra = {}) => ({
+        id, rect, hidden: false, disabled: false, clicks: 0, parent: null, tag: 'button', dataset: {},
+        getAttribute() { return null; }, getClientRects() { return [1]; }, getBoundingClientRect() { return this.rect; },
+        matches(selector) { return selector === 'button' ? this.tag === 'button' : selector === 'input[data-remote-text]' ? this.tag === 'input' && 'remoteText' in this.dataset : false; },
+        closest(selector) { return selector === '[role="group"]' && this.parent?.role === 'group' ? this.parent : selector.startsWith('input') && this.tag === 'input' ? this : null; },
+        contains(other) { return other === this; },
+        focus() { const before = document.activeElement; if (before === this) return; document.activeElement = this; if (before) handlers.focusout?.({ target: before }); handlers.focusin?.({ target: this }); },
+        click() { this.clicks++; }, ...extra
+    });
+    const row = { id: 'avatar-controls', role: 'group' };
+    const mic = el('control-mic', { x: 534, y: 650, width: 44, height: 44 }); mic.parent = row;
+    const name = el('name', { x: 520, y: 520, width: 240, height: 32 }, { tag: 'input', value: 'Zeffi', selectionStart: 5, selectionEnd: 5, dataset: { remoteText: '', remoteSubmit: 'recognition-confirm-save' } });
+    const save = el('recognition-confirm-save', { x: 520, y: 570, width: 80, height: 32 });
+    const cancel = el('recognition-cancel', { x: 610, y: 570, width: 80, height: 32 });
+    const all = [name, save, cancel, mic];
+    document.querySelectorAll = () => all;
+    document.getElementById = id => all.find(e => e.id === id);
+    const timers = [];
+    vm.runInNewContext(fs.readFileSync('modules/remote-controls.js', 'utf8'), { document, setTimeout: fn => timers.push(fn), window: { NodieSpatialNav: nav, NodieRenderer: { showNotification: text => notices.push(text) } } });
+    const press = (key, options = {}) => { const event = { key, target: document.activeElement, prevented: false, preventDefault() { this.prevented = true; }, ...options }; handlers.keydown(event); return event; };
+    const settle = () => { while (timers.length) timers.shift()(); };
+    return { document, press, settle, notices, mic, name, save, cancel };
+}
+
+test('introduction name field: reachable with the remote, OK saves, Back discards then leaves', () => {
+    const { document, press, settle, notices, mic, name, save } = promptSetup();
+    mic.focus();
+    press('ArrowUp'); assert.equal(document.activeElement, save, 'Up from the controls reaches the prompt');
+    press('ArrowUp'); assert.equal(document.activeElement, name, 'and the name field above it');
+    assert.equal(name.dataset.remoteSaved, 'Zeffi', 'baseline recorded on the visit');
+    // Typing is native, including Backspace and Space (Sofa's keyboard sends real key presses).
+    for (const key of ['Backspace', 'a', ' ']) assert.equal(press(key).prevented, false);
+    name.value = 'Zephie'; name.selectionStart = name.selectionEnd = 3;
+    assert.equal(press('ArrowLeft').prevented, false, 'Left inside the text moves the caret');
+    // Sofa's keyboard takes window focus: the field stays active, so the visit (and baseline) continue.
+    settle(); assert.equal(name.dataset.remoteSaved, 'Zeffi');
+    press('Escape'); assert.equal(name.value, 'Zeffi', 'Back puts the baseline back'); assert.deepEqual(notices, ['Change discarded']);
+    assert.equal(document.activeElement, name, 'and stays in the field');
+    press('Escape'); assert.equal(document.activeElement, save, 'Back again leaves the unchanged field for Confirm');
+    settle(); assert.equal(name.dataset.remoteSaved, undefined, 'leaving ends the visit');
+    press('ArrowUp'); name.value = 'Zephie';
+    const ok = press('Enter'); assert.equal(ok.prevented, true); assert.equal(save.clicks, 1, 'OK in the field presses Confirm');
+    press('Enter', { repeat: true }); assert.equal(save.clicks, 1, 'a held OK does not confirm twice');
+    name.selectionStart = name.selectionEnd = 6;
+    press('ArrowDown'); assert.equal(document.activeElement.tag, 'button', 'Down leaves the field');
+});
+
+test('the introduction prompt opts its name field in and starts each prompt with a fresh baseline', () => {
+    const source = fs.readFileSync('modules/recognition-session.js', 'utf8');
+    assert.match(source, /this\.nameInput\.dataset\.remoteText='';this\.nameInput\.dataset\.remoteSubmit='recognition-confirm-save';/);
+    assert.match(source, /this\.confirmButton=b;b\.id='recognition-confirm-save';/);
+    assert.match(source, /this\.nameInput\.value=result\.name;delete this\.nameInput\.dataset\?\.remoteSaved;/);
+});

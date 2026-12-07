@@ -27,9 +27,11 @@ test('plurals are written out, never "profile(s)"', () => {
 test('section list status: what is on, how many people, what needs attention', () => {
     const status = copy.listStatus({
         faceOn: true, voices: { enabled: true, count: 3 }, faces: { enabled: false, count: 2 }, curiosity: 'low',
-        journal: { enabled: true, retentionDays: 7 }, updates: 2, alerts: 1
+        journal: { enabled: true, retentionDays: 7 }, updates: 2, alerts: 1, memory: 1234
     });
-    assert.deepEqual(status, { appearance: 'Face on', voices: 'On · 3 people', faces: 'Off', questions: 'Rarely', privacy: 'Log on · a week', updates: '2 updates', health: '1 thing to look at', advanced: '2 updates' });
+    assert.deepEqual(status, { appearance: 'Face on', voices: 'On · 3 people', faces: 'Off', questions: 'Rarely', privacy: 'Log on · a week', memory: '1,234 memories', updates: '2 updates', health: '1 thing to look at', advanced: '2 updates' });
+    assert.equal(copy.listStatus({ memory: 1 }).memory, '1 memory');
+    assert.equal(copy.listStatus({ memory: null }).memory, "Can't reach", 'memory unreachable');
     assert.equal(copy.listStatus({ faceOn: false }).appearance, 'Hidden');
     assert.equal(copy.listStatus({ voices: { enabled: true, count: 1 } }).voices, 'On · 1 person');
     assert.equal(copy.listStatus({ voices: { enabled: true, count: 0 } }).voices, 'On');
@@ -38,7 +40,7 @@ test('section list status: what is on, how many people, what needs attention', (
     assert.equal(copy.listStatus({ journal: { enabled: true, retentionDays: 30 } }).privacy, 'Log on · a month');
     assert.equal(copy.listStatus({ updates: 1 }).advanced, '1 update');
     assert.equal(copy.listStatus({ alerts: 2 }).advanced, '2 things to look at', 'health shows on Advanced when there are no updates');
-    assert.deepEqual(Object.values(copy.listStatus({})), ['', '', '', '', '', '', '', ''], 'nothing is guessed before the data has loaded');
+    assert.deepEqual(Object.values(copy.listStatus({})), ['', '', '', '', '', '', '', '', ''], 'nothing is guessed before the data has loaded');
     assert.deepEqual(['off', 'observe', 'low', 'normal', 'high'].map(curiosity => copy.listStatus({ curiosity }).questions), ['Never', 'Test mode', 'Rarely', 'Sometimes', 'Often']);
 });
 

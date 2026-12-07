@@ -46,6 +46,7 @@
             faces: recognition(data.faces),
             questions: CURIOSITY[data.curiosity] || '',
             privacy: !data.journal ? '' : data.journal.enabled ? `Log on · ${RETENTION[data.journal.retentionDays] || plural(data.journal.retentionDays, 'day')}` : 'Log off',
+            memory: data.memory === undefined ? '' : data.memory === null ? "Can't reach" : `${data.memory.toLocaleString()} ${data.memory === 1 ? 'memory' : 'memories'}`,
             updates, health,
             advanced: updates || health
         };

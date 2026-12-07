@@ -197,6 +197,26 @@
         <button id="person-save">Save</button>
     </div>
 
+    <div class="section memory-overview" id="sec-memory" data-tv-name="Memory" data-tv-group="advanced">
+        <h2>Memory</h2>
+        <p>What Nodie remembers. You can't change it here: tell Nodie, and she'll update it.</p>
+        <p id="memory-status" class="memory-status" role="status" data-state="checking">Checking…<span id="memory-version" class="memory-detail" data-tv-hide hidden></span></p>
+        <p id="memory-reason" class="memory-reason" hidden></p>
+        <div id="memory-stats" class="memory-stats"></div>
+        <div id="memory-breakdown" class="memory-breakdown"></div>
+        <!-- Names stay off the TV: it is a shared screen. -->
+        <div data-tv-hide>
+            <h3 id="memory-recent-title" hidden>Recently added</h3>
+            <ol id="memory-recent" class="memory-list"></ol>
+            <div id="memory-search-box" class="memory-search" hidden>
+                <label for="memory-search">Find a name</label>
+                <div class="memory-search-row"><input type="text" id="memory-search" maxlength="100" placeholder="A name, place or topic"><button id="memory-search-go">Find</button></div>
+                <p id="memory-search-status" role="status"></p>
+                <ol id="memory-results" class="memory-list"></ol>
+            </div>
+        </div>
+    </div>
+
     <div class="section" id="sec-log" data-tv-name="Activity log entries" data-tv-group="advanced">
         <h2>Activity log entries</h2>
         <p id="journal-count" role="status"></p>

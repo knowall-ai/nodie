@@ -9,6 +9,8 @@ contextBridge.exposeInMainWorld('nodie', {
     personOptions:()=>ipcRenderer.invoke('person-options'),
     savePerson:choice=>ipcRenderer.invoke('person-save',choice),
     removePerson:id=>ipcRenderer.invoke('person-remove',id),
+    memoryOverview:refresh=>ipcRenderer.invoke('memory-overview',refresh===true),
+    memorySearch:query=>ipcRenderer.invoke('memory-search',query),
     // Guided enrolment: guidance comes back, never pictures, audio or the stored numbers.
     enrolBegin:mode=>ipcRenderer.invoke('enrol-begin',mode),
     enrolConsent:token=>ipcRenderer.invoke('enrol-consent',token),
@@ -27,7 +29,7 @@ contextBridge.exposeInMainWorld('nodie', {
     proposeRecognitionName:turn=>ipcRenderer.invoke('recognition-propose',turn),
     onRecognitionProposal:callback=>{const listener=(_event,value)=>callback(value);ipcRenderer.on('recognition-proposal',listener);return ()=>ipcRenderer.removeListener('recognition-proposal',listener);},
     cancelRecognition:()=>ipcRenderer.invoke('recognition-cancel'),
-    confirmRecognitionName:(token,accepted)=>ipcRenderer.invoke('recognition-confirm',token,accepted),
+    confirmRecognitionName:(token,accepted,name)=>ipcRenderer.invoke('recognition-confirm',token,accepted,name),
     onDebugEvent:callback=>subscribe('debug-event',callback),
     journalFrame:(image,capturedAt)=>ipcRenderer.invoke('journal-frame',image,capturedAt),
     claimCuriosity:token=>ipcRenderer.invoke('curiosity-claim',token),
