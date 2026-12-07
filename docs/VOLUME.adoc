@@ -1,0 +1,62 @@
+== TV volume by voice
+
+Nod.ie can turn the TV's sound up and down, set a level, mute and unmute it, and say what the volume is. She changes the system volume of the computer she runs on (on the TV, the default PipeWire sink, which is the HDMI output), so it covers every app, Sofa Launcher and her own voice.
+
+The code is `lib/volume.js` (parser, backends, replies and the `set_volume` model tool). Tests: `tests/unit/volume.test.js`, against a fake `wpctl`/`pactl` runner, so the tests never change the real volume.
+
+=== What she understands
+
+[cols="1,2",options="header"]
+|===
+|Request |Example
+|Up or down by the default step (5%) |"Nodie, turn it up", "Nodie, volume down", "Nodie, louder", "Nodie, make it quieter", "Nodie, lower the sound"
+|Up or down by an amount |"Nodie, turn the volume up by 10 percent", "Nodie, volume up one percent", "Nodie, turn it up a bit" (5%), "Nodie, turn it down a lot" (15%)
+|Set a level |"Nodie, set the volume to 30%", "Nodie, turn it down to twenty", "Nodie, volume 40 percent", "Nodie, set the volume to max"
+|Mute and unmute |"Nodie, mute", "Nodie, mute the TV", "Nodie, turn the sound off", "Nodie, unmute", "Nodie, turn the sound back on"
+|Ask |"Nodie, what's the volume?", "Nodie, how loud is it?"
+|Indirect |"Nodie, it's too loud" (down), "Nodie, it's too quiet", "Nodie, I can't hear it" (up)
+|===
+
+Numbers can be digits or words ("thirty five"); "percent", "per cent" and "%" are all fine. A step is kept between 1% and 25%. A level is kept between 0% and the maximum (100% unless `VOLUME_MAX` says lower). Turning it up, or setting a level above zero, on a muted TV also unmutes it; turning it down leaves a mute alone.
+
+"Mute yourself", "unmute yourself", "be quiet" and "mute the mic" are still her own speaker and microphone controls, not the TV's volume.
+
+=== Guards
+
+* *Direct address.* A volume request needs her name at the start ("Nodie, turn it up"), a push-to-talk or wake-word act from Sofa's mic, or (like photos and her settings) her being on screen in a conversation (both voice modes), when her window is in front and no TV dialogue is playing. Otherwise "turn it up" overheard in a conversation or from the TV never changes anything. The local model's `set_volume` tool is stricter: a change through it needs her name first or push-to-talk.
+* *Wording.* Quotations, negation ("don't turn it up"), conditional, delayed and reported speech ("if it gets loud...", "in five minutes", "he said turn it up") are ignored. Other things that go up and down ("turn up the heating", "turn the lights down") and "set the TV to 30" (which could be a channel) are not volume requests.
+* *No recognised speaker needed.* Volume is not sensitive, so it works for anyone who addresses her.
+
+=== Where it works
+
+* *Sofa's mic and wake word* (`lib/voice-service.js`). A fast command before anything else: no model turn and nothing spoken. The result is `"quiet": true` with a short reply for Sofa's voice bar, for example `{"type":"result","transcript":"turn it up","reply":"Volume 35%","action":{"kind":"volume","action":"up","status":"done"},"spoken":false,"quiet":true}`. `pong.caps` lists `volume`. Sofa already shows its own "Muted" badge and "Sound muted" toast on any change of the sink's mute, so mute and unmute need nothing more from Sofa.
+* *Her own screen, Unmute mode.* Her window forwards the real transcript to the main process (the same path as screen commands), which parses and runs it there; on screen in a conversation her name is optional, as for screen commands. The Unmute model has no volume tool; its prompt says so. The reply is spoken, but while something is playing (Sofa's now-playing report) it is only shown, so she does not talk over the film.
+* *Her own screen, local voice mode.* The parser runs before the model, the same way. For wording it does not cover ("Nodie, the dialogue is blaring") the model has a `set_volume` tool (`up`, `down`, `set`, `mute`, `unmute`, `get`); a change through it still needs her name first or a push-to-talk act, checked against the real transcript, even on screen. While something is playing the result is shown, not spoken.
+
+=== Backend
+
+`wpctl` (PipeWire) on `@DEFAULT_AUDIO_SINK@`, run with `execFile` and fixed arguments only (never a shell):
+
+[cols="1,2",options="header"]
+|===
+|Request |Command
+|Read |`wpctl get-volume @DEFAULT_AUDIO_SINK@`
+|Up / down |`wpctl set-volume -l <max> @DEFAULT_AUDIO_SINK@ N%+` / `N%-` (`-l` is the maximum as a fraction, `1.00` by default)
+|Set |`wpctl set-volume -l <max> @DEFAULT_AUDIO_SINK@ N%`
+|Mute / unmute |`wpctl set-mute @DEFAULT_AUDIO_SINK@ 1` / `0`
+|===
+
+If `wpctl` is not installed she uses `pactl` on `@DEFAULT_SINK@` (`get-sink-volume`, `get-sink-mute`, `set-sink-volume N%`, `set-sink-mute 1|0`); `pactl` has no upper limit, so steps are worked out as an absolute level and clamped first. If neither is installed she says "I can't change the volume on this computer." A failed command is reported as "I couldn't change the volume."
+
+The reply always comes from reading the sink again after the change, never from the request: "Volume 35%", "Volume 100%, the maximum", "Volume 25%, muted", "Muted.", "Unmuted, volume 35%".
+
+The backend is swappable (`new Volume({ backends: [...] })`; each backend has `read`, `set`, an optional `step` and `mute`). Sofa has no volume command today; if it gets one, a Sofa backend can take over so its volume bar shows.
+
+=== Settings
+
+Set these in `.env` (blank means the default); they are read on every request, so no restart is needed.
+
+* `VOLUME_MAX`: the highest level she will set, 1–100 (default 100).
+* `VOLUME_STEP`: the default up/down step, 1–25 (default 5).
+
+The diagnostic log records `volume.command` with the action, the result and which program was used; never the words spoken.

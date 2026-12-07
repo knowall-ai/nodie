@@ -61,3 +61,18 @@ test('invalid options fail before contacting the neural service', async () => {
  for(const extra of [{videoOnly:'true'},{unexpected:true},{videoOnly:1},{fetchImpl:null},{fetchImpl:42}]) await assert.rejects(renderSpeech(new Uint8Array(44),{...options,...extra}),/Invalid/);
  assert.equal(calls,0);
 });
+test('local voice: while lip sync is not loaded (on demand) the reply is audio only, with no render attempt', async () => {
+    const values = { LOCAL_STT_URL: 'http://stt', LOCAL_TTS_URL: 'http://tts', OLLAMA_URL: 'http://llm', LOCAL_LIP_SYNC_URL: 'http://lips', LOCAL_LLM_MODEL: 'test' };
+    let ready = false, renders = 0;
+    const wav = Buffer.alloc(44); wav.write('RIFF');
+    const voice = new LocalVoice({ config: key => values[key], lipSyncReady: () => ready, fetchImpl: async url => {
+        if (url.endsWith('/render')) { renders++; return new Response(video, { headers: { 'Content-Type': 'video/mp4' } }); }
+        if (url.includes('transcriptions')) return Response.json({ text: 'Hi' });
+        if (url.includes('/api/chat')) return Response.json({ message: { content: 'Hello' } });
+        return new Response(wav);
+    } });
+    let result = await voice.converse(new Uint8Array(100));
+    assert.equal(result.lipSync, 'disabled'); assert.equal(renders, 0); assert.equal(result.audio.length, 44);
+    ready = true; result = await voice.converse(new Uint8Array(100));
+    assert.equal(result.lipSync, 'generated'); assert.equal(renders, 1);
+});

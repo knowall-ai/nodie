@@ -103,6 +103,8 @@ class LocalVoiceSession {
             if(this.renderer.enrolment?.active){this.renderer.enrolment.hear(result.transcript);this.state='idle';this.status('');this.resumeListening();return;}
             if(window.SpokenControls){this.renderer.spokenControls ||= new window.SpokenControls(this.renderer);if(await this.renderer.spokenControls.accept(result.transcript)){this.state='idle';this.status('');this.resumeListening();return;}}
             if (result.controls) this.renderer.controls.applyVoiceControls(result.controls);
+            // quiet: a volume result while something plays ("Volume 40%"), shown briefly instead of spoken over it.
+            if (result.silent && result.quiet && result.reply) this.renderer.showNotification?.(result.reply, 'info');
             if (result.silent) { this.state = 'idle'; this.status(''); this.resumeListening(); return; }
             await this.playReply(result, generation);
         } catch (error) {
@@ -126,6 +128,8 @@ class LocalVoiceSession {
         manager?.setSpeechVideo(Boolean(video));
         player.onended = () => {
             if (this.player !== player) return;
+            // Heard to the end: she finished speaking (renderer.herSpeechEnded starts the follow-up window).
+            if (generation === this.generation) this.renderer.herSpeechEnded?.();
             this.releasePlayback(); this.state = 'idle'; this.status(''); this.resumeListening();
         };
         const failed = () => {

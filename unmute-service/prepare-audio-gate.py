@@ -29,7 +29,7 @@ for anchor in ('class SessionConfig(BaseModel):', 'ServerEvent = Union['):
         raise SystemExit('Unsupported Unmute session schema')
 events = events.replace('class SessionConfig(BaseModel):', '''class NodieTurn(BaseEvent[Literal["nodie.turn"]]):
     outcome: Literal["replied", "gated", "merged", "silent"]
-    reason: Literal["addressed", "follow-up", "push-to-talk", "interruption", "merged", "open", "media-unaddressed", "monologue", "unaddressed-idle"]
+    reason: Literal["addressed", "follow-up", "push-to-talk", "on-screen", "confirmed", "interruption", "merged", "open", "media-unaddressed", "monologue", "unaddressed-idle"]
     interrupted: bool = False
     tool: bool = False
     latency_ms: int | None = None
@@ -45,7 +45,10 @@ class NodieTrim(BaseEvent[Literal["nodie.trim"]]):
 
 
 class SessionConfig(BaseModel):
-    nodie_push_to_talk: bool | None = None''')
+    nodie_push_to_talk: bool | None = None
+    nodie_attention: Literal["on-screen", "window", "off"] | None = None
+    nodie_replied: bool | None = None
+    nodie_forget: bool | None = None''')
 events = events.replace('ServerEvent = Union[', 'ServerEvent = Union[\n    NodieTurn,\n    NodieTrim,')
 ast.parse(events)
 
@@ -148,6 +151,12 @@ if "'AVAILABLE TOOLS'" in ast.unparse(response):
     raise SystemExit('Unsupported per-turn tool prompt check')
 
 method('update_session').body += statements('if session.nodie_push_to_talk:\n    self._nodie_gate.push_to_talk()')
+# Her window says whether she is on screen (lib/attention.js): then speech needs no name (audio_gate.py ATTENTION).
+method('update_session').body += statements("if getattr(session, 'nodie_attention', None) is not None:\n    self._nodie_gate.set_attention(session.nodie_attention)")
+# Her page finished playing a spoken reply (the follow-up window starts then); and history cleared, presence
+# away or the setting off: forget silenced words and the windows (audio_gate.py reply_played, forget).
+method('update_session').body += statements("if getattr(session, 'nodie_replied', None):\n    self._nodie_gate.reply_played()")
+method('update_session').body += statements("if getattr(session, 'nodie_forget', None):\n    self._nodie_gate.forget()")
 
 cls.body += statements('''
 async def _nodie_emit_turn(self, metrics):
@@ -222,6 +231,11 @@ async def _nodie_end_turn(self):
     gate = self._nodie_gate
     accept, metrics = gate.end_turn(message['content'], self._nodie_media_playing())
     if accept:
+        if gate.confirmed_text:
+            # "It is for you" just after she kept silent: answer the request she dropped (held in memory only).
+            history = self.chatbot.chat_history
+            history.insert(len(history) - 1, {'role': 'user', 'content': gate.confirmed_text})
+            gate.confirmed_text = None
         if gate.answer_text is not None:
             # A long merged "fragment" was TV: answer the original only, forget the fragment's words
             # for speaker attribution, and tell the client to keep only the original's words.
@@ -275,7 +289,7 @@ def _nodie_reply_words(self, llm, messages):
     return guard_reply(lambda m: rechunk_to_words(llm.chat_completion(m)), messages,
                        previous_reply(self.chatbot.chat_history, INTERRUPTION_CHAR), repeated, silent,
                        allow_silence=gate.silence_allowed(),
-                       allow_clarify=gate.clarify_allowed() or gate.addressed_turn(),
+                       allow_clarify=gate.may_clarify(),
                        allow_repeat=asks_repeat(spoken_text))
 
 async def _nodie_silence(self):
@@ -290,6 +304,7 @@ async def _nodie_silence(self):
     if metrics is not None:
         spoken = self._nodie_last_spoken()
         if spoken is not None:
+            self._nodie_gate.remember_silenced(history[spoken]['content'])
             history[spoken]['content'] = ''
         self._nodie_forget_words(self._nodie_gate.dropped_starts())
     # Leave the conversation waiting for the user (an empty user message ends the history).

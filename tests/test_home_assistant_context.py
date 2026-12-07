@@ -58,4 +58,14 @@ class HomeAssistantContextTests(unittest.TestCase):
   self.assertEqual((turn['utterance'],turn['previousUser'],turn['previousAssistant'],turn['at'],turn['previousAt']),('Sam Smith','Nodie, remember Sam\'s surname','Which Sam?',20.0,10.0))
   m.home_assistant_messages(history,history,env,now=25.0,config_path=self.cfg)
   self.assertEqual(json.loads(env['NODIE_HA_TURN'])['previousAt'],10.0,'re-publishing the same turn keeps both stamps')
+ def test_confirmation_after_a_silenced_request_gets_the_home_policy(self):
+  # "turn the lights on in the lounge" kept silent, restored by the audio gate, then "It is for you".
+  env={};history=chat(('user','turn the lights on in the lounge'),('user','It is for you'),('assistant',''))
+  result=m.home_assistant_messages(history,history,env,now=5.0,config_path=self.cfg)
+  self.assertIn('if the Home Assistant tools are offered',result[0]['content'])
+  self.assertEqual(json.loads(env['NODIE_HA_TURN'])['previousUser'],'turn the lights on in the lounge')
+  # A negated reply, or an unrelated one, does not pull the earlier topic in.
+  for reply in ("No, it wasn't for you",'What time is it'):
+   history=chat(('user','turn the lights on in the lounge'),('user',reply),('assistant',''))
+   self.assertIs(m.home_assistant_messages(history,history,{},now=6.0,config_path=self.cfg),history,reply)
 if __name__=='__main__':unittest.main()
