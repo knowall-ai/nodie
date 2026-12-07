@@ -23,6 +23,7 @@ const CONNECTIONS = Object.freeze([
     require('./server-health.cjs'),
     require('./bitcoin.cjs'),
     require('./lnd.cjs'),
+    require('./payments.cjs'),
     require('./media-announcements.cjs'),
     require('./youtube.cjs')
 ]);
