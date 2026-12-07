@@ -12,6 +12,8 @@
                     into a local before the handler resets it), whether a write tool's result is already
                     in the chat history after the last spoken user message, the audio gate's address
                     kind and a code-only report that ends up in the nodie.turn event (thought, think_code).
+                    Its tool execution goes through thinking.guarded(), which refuses a write when one
+                    already came back this turn, even if the model calls a tool it was not offered.
 Run by prepare-backend.py after prepare-audio-gate.py; rerun prepare-backend.py rather than this script.
 """
 import ast
@@ -104,6 +106,14 @@ parent.body[index + 1:index + 1] = ast.parse(
 # Read before the handler's own "if self._is_tool_response: ... = False" at the top of the method.
 first = 1 if response.body and isinstance(response.body[0], ast.Expr) and isinstance(response.body[0].value, ast.Constant) else 0
 response.body[first:first] = ast.parse("_nodie_after_tool = bool(getattr(self, '_is_tool_response', False))").body
+# Tool execution: a repeated write is refused even if the model calls a write tool it was not offered.
+executes = [n for n in ast.walk(response) if isinstance(n, ast.Await) and isinstance(n.value, ast.Call)
+            and ast.unparse(n.value.func) == 'self.mcp_manager.execute_tool']
+if len(executes) != 1 or len(executes[0].value.args) < 1:
+    raise SystemExit('Unsupported Unmute tool execution anchor (await self.mcp_manager.execute_tool(...))')
+call = executes[0].value
+call.args = [ast.Name('llm', ast.Load()), call.func] + call.args
+call.func = ast.parse("__import__('unmute.thinking', fromlist=['guarded']).guarded", mode='eval').body
 method('update_session').body += ast.parse('if session.nodie_think is not None:\n    self._nodie_think = session.nodie_think').body
 ast.fix_missing_locations(tree)
 

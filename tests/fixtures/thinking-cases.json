@@ -33,7 +33,9 @@
     {"in": {"mode": "auto", "text": "Don't, it's fine", "aimed": true, "deepSkill": true}, "when": "never", "code": "negated"},
     {"in": {"mode": "auto", "text": "Nodie, the kids loved the show last night", "aimed": true, "skill": true}, "when": "never", "code": "small-talk"},
     {"in": {"mode": "auto", "text": "Nodie is it raining", "aimed": true, "skill": true}, "when": "retry", "code": "skill"},
-    {"in": {"mode": "auto", "text": "tomorrow", "aimed": true, "skill": true, "answering": true}, "when": "retry", "code": "skill"}
+    {"in": {"mode": "auto", "text": "tomorrow", "aimed": true, "skill": true, "answering": true}, "when": "retry", "code": "skill"},
+    {"in": {"mode": "auto", "text": "the weather's lovely today, isn't it", "aimed": true, "skill": true}, "when": "retry", "code": "skill"},
+    {"in": {"mode": "auto", "text": "Nodie it is getting colder outside right", "aimed": true, "skill": true}, "when": "retry", "code": "skill"}
   ],
   "retry": [
     {"plan": {"when": "retry", "code": "skill"}, "reply": "It'll be dry and bright.", "toolCalled": false, "retry": true},
@@ -66,7 +68,7 @@
     {"text": "Sure! ", "final": false, "verdict": null},
     {"text": "Sure! It'll rain later. And", "final": false, "verdict": "retry"},
     {"text": "Which one? The", "final": false, "verdict": "keep"},
-    {"text": "I can't check that. But", "final": false, "verdict": "keep"},
+    {"text": "I can't check that. But", "final": false, "verdict": null},
     {"text": "Let me check. ", "final": false, "verdict": null},
     {"text": "It'll be", "final": true, "verdict": "retry"},
     {"text": "Okay.", "final": true, "verdict": "keep"},
@@ -76,7 +78,18 @@
     {"text": "Sorry, I don't know what the weather will be.", "final": true, "verdict": "keep"},
     {"text": "Sorry! I don’t know that one.", "final": true, "verdict": "keep"},
     {"text": "Done!", "final": true, "verdict": "retry"},
-    {"text": "Sure thing! It looks like rain tomorrow.", "final": true, "verdict": "retry"}
+    {"text": "Sure thing! It looks like rain tomorrow.", "final": true, "verdict": "retry"},
+    {"text": "I'm not sure, but I think it will rain later.", "final": true, "verdict": "retry"},
+    {"text": "I don't know. It'll probably be sunny, around 20 degrees.", "final": true, "verdict": "retry"},
+    {"text": "I don't know. Sorry!", "final": true, "verdict": "keep"},
+    {"text": "I'm not sure. Which film do you mean?", "final": true, "verdict": "keep"},
+    {"text": "I can't reach the forecast right now. ", "final": false, "verdict": null},
+    {"text": "I can't reach the forecast right now. It usual", "final": "capped", "verdict": "keep"},
+    {"text": "It will be sunny all day and warm and", "final": "capped", "verdict": "retry"},
+    {"text": "Let me check the", "final": "capped", "verdict": "retry"},
+    {"text": "Which day", "final": "capped", "verdict": "retry"},
+    {"text": "You mean the kitchen one, don't you.", "final": true, "verdict": "keep"},
+    {"text": "It's a lovely day, isn't it", "final": true, "verdict": "keep"}
   ],
   "answers": [
     {"text": "the kitchen one", "previous": "Which light do you mean?", "answers": true},
