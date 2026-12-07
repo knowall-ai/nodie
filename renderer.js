@@ -637,11 +637,11 @@ Streaming voice trial: the speech transport is Unmute with Qwen. The current loc
             this.announcements = new window.AnnouncementPlayer(this);
             this.announcements.start();
         }
-        // While this window listens (Unmute mic live, or a local voice session), Sofa's voice service answers busy.
+        // While this window's mic is live (Unmute capture, or a local voice turn) and it is on screen, Sofa's voice service answers in-conversation.
         if (isElectron && window.nodie.reportConversation) {
             let reported;
             this.conversationTimer = setInterval(() => {
-                const active = this.localVoice ? this.localVoice.listeningEnabled || this.localVoice.state !== 'idle' : Boolean(this.state.audioCapture && !this.state.isMuted);
+                const active = this.localVoice ? this.localVoice.state !== 'idle' : Boolean(this.state.audioCapture && !this.state.isMuted);
                 if (active !== reported) { reported = active; window.nodie.reportConversation(active); }
             }, 500);
         }

@@ -176,8 +176,13 @@ function start() {
     // Up from launch, even with no window; Nod.ie speaks replies herself from this process.
     const voiceService = new (require('./lib/voice-service').VoiceService)({
         voice, sofaScreen, logger, debug,
-        // Busy while her own window is mid-conversation (it has the mic) or a local voice turn runs.
-        isBusy: () => voice.busy ? 'busy' : conversationActive && mainWindow && !mainWindow.isDestroyed() ? 'in-conversation' : null,
+        // Busy while a local voice turn runs, or while her window is on screen with its mic live.
+        // A hidden or minimised window is not a conversation, even if its mic was left on.
+        // TODO(#92): when the presence gate lands, also treat presenceGate.value === 'away' as not in conversation.
+        // Do not gate ask/transcribe on presenceGate.mayCapture: they use Sofa's push-to-talk mic, not Nod.ie's.
+        isBusy: () => voice.busy ? 'busy' : conversationActive && mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && !mainWindow.isMinimized() ? 'in-conversation' : null,
+        // Her speaker button's state, remembered across launches so a --background start honours it.
+        speakerMuted: () => store.get('speakerMuted') === true,
         speak: (text, options) => require('./lib/audio-out').speak(text, { ...options, synthesize: (chunk, timeout) => require('./lib/announcement-tts').synthesize(chunk, timeout, { config: (key, fallback) => config()[key] ?? env.getConfig(key, fallback) }) })
     });
     voiceService.start().then(file => console.info(`Nod.ie voice service: ${file}`)).catch(() => logger.write('error', 'voice-service.failed', { code: 'start-failed' }));
@@ -251,6 +256,10 @@ function start() {
     ipcMain.on('conversation-state', (event, active) => {
         if (!trusted(event) || event.sender !== mainWindow?.webContents) return;
         conversationActive = active === true;
+    });
+    ipcMain.on('speaker-muted', (event, muted) => {
+        if (!trusted(event) || event.sender !== mainWindow?.webContents || typeof muted !== 'boolean') return;
+        if (store.get('speakerMuted') !== muted) store.set('speakerMuted', muted);
     });
     ipcMain.on('begin-drag', event => {
         if (!trusted(event) || event.sender !== mainWindow?.webContents || dragTimer || windowMode?.isFullscreen() || launchMode === 'tv') return;

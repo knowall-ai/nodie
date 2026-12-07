@@ -216,7 +216,7 @@ test('ask → answer: not a screen command, so the local voice pipeline answers 
     try {
         const r = await client(s.file, [header('ask'), ...audio(0.8), END]);
         assert.deepEqual(r.final, { type: 'result', transcript: 'what is the weather tomorrow', reply: 'Sunny and mild tomorrow.', spoken: true });
-        assert.deepEqual(s.calls.converse[0], { audioIn: null, options: { text: 'what is the weather tomorrow', persist: false, speak: false, pushToTalk: true } });
+        assert.deepEqual(s.calls.converse[0], { audioIn: null, options: { text: 'what is the weather tomorrow', persist: false, speak: false, pushToTalk: true, history: [] } });
         assert.deepEqual(s.calls.debug, [['Heard', 'what is the weather tomorrow'], ['Said', 'Sunny and mild tomorrow.']]);
     } finally { await s.svc.close(); }
 });
@@ -373,4 +373,117 @@ test('--background is a launch flag; a second launch without it shows Nod.ie, wi
     const source = fs.readFileSync('main.js', 'utf8');
     assert.match(source, /if \(!startInBackground\) createMainWindow\(\);/);
     assert.match(source, /const show = !launchFlags\.background\(commandLine\);[\s\S]*window: show \? showMain\(\) : null/);
+});
+
+// ---- Review of #118: cancel while working, lingering clients, mute, context, search confirmation ----
+test('a cancel frame stops the request while thinking (model aborted) and while speaking (speech aborted)', async () => {
+    let speakAborted = false;
+    const s = await service({ fakes: { converse: () => new Promise((_resolve, reject) => { s.voice.cancel = () => { s.calls.cancel++; reject(Object.assign(Error('cancelled'), { code: 'cancelled' })); }; }) } });
+    try {
+        const thinking = await client(s.file, [header('ask'), ...audio(0.5), END, jsonFrame({ type: 'cancel' })], { pause: 60 });
+        assert.equal(s.calls.cancel, 1, 'the model turn was cancelled');
+        assert.equal(thinking.final.type, 'status', 'no result after a cancel');
+        assert.equal(s.svc.active, null);
+        s.svc.voice.converse = async () => ({ reply: 'A long reply.' });
+        s.svc.speak = (_text, { signal }) => new Promise(resolve => signal.addEventListener('abort', () => { speakAborted = true; resolve(); }));
+        const socket = net.createConnection({ path: s.file });
+        const seen = [];
+        const decoder = new FrameDecoder({ json: 1 << 20, audioFrame: 0 });
+        await new Promise(resolve => {
+            socket.on('data', chunk => { for (const f of decoder.push(chunk)) { seen.push(f.message); if (f.message.state === 'speaking' && !socket.cancelled) { socket.cancelled = true; socket.write(jsonFrame({ type: 'cancel' })); } } });
+            socket.on('close', resolve);
+            socket.on('connect', () => socket.write(Buffer.concat([header('ask'), ...audio(0.5), END])));
+        });
+        assert.equal(speakAborted, true, 'her speech stopped');
+        assert.ok(!seen.some(m => m.type === 'result'));
+        assert.equal(s.svc.active, null);
+        assert.ok(s.calls.logs.filter(l => l.status === 'cancelled').length >= 2);
+    } finally { await s.svc.close(); }
+});
+
+test('a client that never closes its side is dropped shortly after the final frame, so slots are not exhausted', async () => {
+    const s = await service({ service: { timeouts: { lingerMs: 50 } } });
+    try {
+        const socket = net.createConnection({ path: s.file, allowHalfOpen: true });
+        // The client reads the final frame but keeps its side open (it never calls end()).
+        await new Promise(resolve => { socket.on('end', resolve); socket.on('connect', () => socket.write(header('ping'))); socket.resume(); });
+        assert.equal(s.svc.sockets.size, 1, 'still open right after the final frame');
+        await new Promise(r => setTimeout(r, 120));
+        assert.equal(s.svc.sockets.size, 0, 'the server dropped it after lingerMs');
+        socket.destroy();
+    } finally { await s.svc.close(); }
+});
+
+test('her speaker mute is honoured: the reply comes back but is not spoken', async () => {
+    const s = await service({ service: { speakerMuted: () => true } });
+    try {
+        const r = await client(s.file, [header('ask'), ...audio(0.5), END]);
+        assert.equal(r.final.reply, 'Sunny and mild tomorrow.'); assert.equal(r.final.spoken, false);
+        assert.deepEqual(s.calls.speak, []);
+    } finally { await s.svc.close(); }
+});
+
+test('push-to-talk keeps two minutes of in-memory context so the next press can answer her question', async () => {
+    let now = 1000;
+    const s = await service({ service: { now: () => now }, fakes: { reply: 'Which room, the lounge or the kitchen?' } });
+    try {
+        await client(s.file, [header('ask'), ...audio(0.5), END]);
+        assert.deepEqual(s.calls.converse[0].options.history, []);
+        now += 60000;
+        await client(s.file, [header('ask'), ...audio(0.5), END]);
+        assert.deepEqual(s.calls.converse[1].options.history, [{ role: 'user', content: 'what is the weather tomorrow' }, { role: 'assistant', content: 'Which room, the lounge or the kitchen?' }]);
+        now += 121000;
+        await client(s.file, [header('ask'), ...audio(0.5), END]);
+        assert.deepEqual(s.calls.converse[2].options.history, [], 'older than two minutes is forgotten');
+        assert.ok(s.svc.context.length <= 6);
+    } finally { await s.svc.close(); }
+});
+
+test('search over push-to-talk: a confirmation question is answered by the next press within 15 s', async () => {
+    let clock = 0;
+    const screen = new SofaScreen({ file: '/unused', now: () => clock, searchEnabled: () => true, nowPlaying: async () => ({ state: 'playing' }) });
+    const sent = [];
+    screen.send = async message => { sent.push(message); return { ok: true }; };
+    screen.list = async () => ({ screen: 'app', pip: null, tiles: [{ appId: 'youtube', name: 'YouTube', type: 'app', running: true }] });
+    screen.tvPlaying = async () => true;
+    let transcript = 'search YouTube for bluey';
+    const s = await service({ fakes: { transcribe: async () => transcript } });
+    s.svc.sofaScreen = screen;
+    try {
+        const ask = await client(s.file, [header('ask'), ...audio(0.5), END]);
+        assert.equal(ask.final.reply, 'Search YouTube for bluey?'); assert.equal(ask.final.action.status, 'confirm');
+        assert.equal(sent.length, 0);
+        clock += 10000; transcript = 'yes';
+        const yes = await client(s.file, [header('ask'), ...audio(0.5), END]);
+        assert.deepEqual(yes.final.action, { kind: 'sofa', action: 'search', status: 'done' });
+        assert.deepEqual(sent, [{ v: 1, cmd: 'search', appId: 'youtube', query: 'bluey' }]);
+        // A yes after 15 s does not send.
+        transcript = 'search YouTube for bluey'; await client(s.file, [header('ask'), ...audio(0.5), END]);
+        clock += 16000; transcript = 'yes';
+        const late = await client(s.file, [header('ask'), ...audio(0.5), END]);
+        assert.equal(late.final.reply, 'That search timed out. Say it again?');
+        assert.equal(sent.length, 1);
+    } finally { await s.svc.close(); }
+});
+
+test('player fallback also moves on when a player exists but fails', async () => {
+    const { EventEmitter } = require('node:events');
+    const tried = [];
+    const spawnImpl = command => {
+        const child = Object.assign(new EventEmitter(), { exitCode: null, kill() {}, stdin: Object.assign(new EventEmitter(), { end() {} }) });
+        tried.push(command);
+        setImmediate(() => { child.emit('spawn'); const code = command === 'pw-play' ? 1 : 0; child.exitCode = code; child.emit('exit', code); });
+        return child;
+    };
+    await audioOut.playWav(new Uint8Array(100), { spawnImpl });
+    assert.deepEqual(tried, ['pw-play', 'paplay']);
+    const failing = command => { const c = spawnImpl(command); return c; };
+    await assert.rejects(audioOut.playWav(new Uint8Array(100), { spawnImpl: failing, players: [['pw-play', ['-']]] }), /No audio player/);
+});
+
+test('main: in-conversation only while her window is visible with a live mic; speech honours her speaker mute', () => {
+    const source = fs.readFileSync('main.js', 'utf8');
+    assert.match(source, /conversationActive && mainWindow && !mainWindow\.isDestroyed\(\) && mainWindow\.isVisible\(\) && !mainWindow\.isMinimized\(\) \? 'in-conversation'/);
+    assert.match(source, /speakerMuted: \(\) => store\.get\('speakerMuted'\) === true/);
+    assert.match(source, /TODO\(#92\)/);
 });
