@@ -321,6 +321,19 @@ test('finished-but-failed and import-failed queue items are not reported as read
     assert.equal(result.results.filter(r => r.state === 'stalled').length, 1, JSON.stringify(states));
 });
 
+test('the current "failed" tracked state is failed whether completed or still downloading; importBlocked needs a manual import', async () => {
+    const { impl } = fakeFetch(arrRoutes([film({ trackedDownloadState: 'failed', status: 'completed', sizeleft: 0 }), film({ trackedDownloadState: 'failed', status: 'downloading' }), film({ trackedDownloadState: 'importBlocked', status: 'completed', sizeleft: 0 })], []));
+    const result = await client({ radarr: cfg.radarr }, impl).call('download_progress', {});
+    assert.deepEqual(result.results.map(r => r.state), ['failed', 'failed', 'waiting-to-import']);
+    assert.ok(result.results.every(r => !r.eta));
+});
+
+test('an oversized response gets its own message', async () => {
+    const result = await client({ radarr: cfg.radarr }, fakeFetch([[() => true, new Response('x'.repeat(2_000_001))]]).impl).call('download_progress', {});
+    assert.match(result.reason, /too large/);
+    assert.doesNotMatch(result.reason, /could not be reached/);
+});
+
 test('stopped complete torrents count as ready, stopped incomplete ones as paused', async () => {
     const t = fakeFetch([[() => true, (u, o) => o.headers['X-Transmission-Session-Id'] ? { result: 'success', arguments: { torrents: [{ name: 'Done.Film', status: 0, percentDone: 1, eta: -1, rateDownload: 0 }, { name: 'Half.Film', status: 0, percentDone: 0.5, eta: -1, rateDownload: 0 }] } } : new Response('', { status: 409, headers: { 'X-Transmission-Session-Id': 'abcdefgh12345678' } })]]);
     const result = await client({ transmission: { url: 'http://t.local:9091' } }, t.impl).call('download_progress', {});

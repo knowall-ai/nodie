@@ -172,9 +172,11 @@ function arrItem(record, kind) {
     const percent = size !== undefined && left !== undefined ? percentOf(size, left) : undefined;
     let state = ARR_STATES[record.status] || 'downloading';
     const tracked = record.trackedDownloadState;
-    // A download that finished but failed to import, or failed outright, is a problem, not "ready".
-    if (['downloadFailed', 'failedPending', 'importFailed', 'importBlocked'].includes(tracked) || record.status === 'failed') state = 'failed';
-    else if (state !== 'failed' && ['importPending', 'importing', 'imported'].includes(tracked) && record.status !== 'warning') state = 'finished';
+    // A download that failed (before or after completing) or failed to import is a problem, not "ready".
+    if (['failed', 'downloadFailed', 'failedPending', 'importFailed'].includes(tracked) || record.status === 'failed') state = 'failed';
+    // Downloaded but the app will not import it by itself: it is there, but needs importing by hand.
+    else if (tracked === 'importBlocked') state = 'waiting-to-import';
+    else if (['importPending', 'importing', 'imported'].includes(tracked) && record.status !== 'warning') state = 'finished';
     const eta = state === 'downloading' ? humanEta(parseTimeleft(record.timeleft)) : undefined;
     return { name, kind: label, ...(percent !== undefined ? { percent } : {}), state, ...(eta ? { eta } : {}) };
 }
@@ -303,7 +305,7 @@ function createDownloads({ config, fetchImpl = fetch, timeoutMs = 4000, allowRem
         return { status: 'ok', via, total, ...(speed !== undefined ? { speedMegabytesPerSecond: speed } : {}), results, ...(note ? { note } : {}) };
     }
 
-    const REASONS = { 'not-configured': 'Downloads are not set up on this device.', 'not-private': 'The downloads credentials file must be private (chmod 600).', 'invalid-config': 'The downloads settings are invalid.', auth: 'The download service rejected the credentials.', 'remote-host': 'The download service is not on the local network, so it was not contacted.' };
+    const REASONS = { 'not-configured': 'Downloads are not set up on this device.', 'not-private': 'The downloads credentials file must be private (chmod 600).', 'invalid-config': 'The downloads settings are invalid.', auth: 'The download service rejected the credentials.', oversized: 'The download service sent a reply that was too large, so it was ignored.', 'invalid-response': 'The download service sent a reply that could not be understood.', 'remote-host': 'The download service is not on the local network, so it was not contacted.' };
     /** Run one tool. Always resolves to a bounded, untrusted-framed object; never throws or leaks credentials. */
     async function call(name, args, { signal } = {}) {
         args = normaliseArgs(args);

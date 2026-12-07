@@ -4,7 +4,7 @@ Nod.ie can tell you how a download is getting on: "How long until the film's dow
 
 === What she can answer
 
-`download_progress`:: Takes an optional `query` (part of a title). Returns up to five downloads, each with a name, percent done, a state (`downloading`, `queued`, `paused`, `stalled`, `finished` or `failed`) and, when known, a time left in plain words such as "about 20 minutes" or "about 2 and a half hours".
+`download_progress`:: Takes an optional `query` (part of a title). Returns up to five downloads, each with a name, percent done, a state (`downloading`, `queued`, `paused`, `stalled`, `finished`, `waiting-to-import` or `failed`) and, when known, a time left in plain words such as "about 20 minutes" or "about 2 and a half hours".
 
 Example answers: "Dune is about 60 percent done, so about 20 minutes to go." "Two things are downloading: The Show season 2 episode 5, nearly there, and Dune, about 20 minutes."
 
