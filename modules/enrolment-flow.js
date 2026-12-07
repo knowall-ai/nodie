@@ -7,6 +7,10 @@
  * new samples do not resemble goes to `replace` instead of `confirm`: an explicit question whose
  * safe answer is to change the name. Back at any step closes the guide and the caller discards
  * whatever was captured (nothing is saved before `saved`).
+ *
+ * A redo (Settings → People → "Redo face" / "Redo voice") is consent → face (or voice) → saving →
+ * done: the person is already known, so there is no name step, and the save replaces their old
+ * samples. A failed save ends on `done` with an error, and their old samples are kept.
  */
 (function (root, factory) {
     const api = factory();
@@ -16,9 +20,10 @@
     const MODES = ['face', 'voice', 'both'];
     const nameOK = n => typeof n === 'string' && n.trim().length > 0 && n.trim().length <= 40 && !/[\p{Cc}\p{Cf}]/u.test(n);
 
-    function create(mode) {
-        if (!MODES.includes(mode)) throw new Error('Invalid enrolment mode');
-        return { step: 'consent', want: { face: mode !== 'voice', voice: mode !== 'face' }, got: { face: false, voice: false }, name: null, known: false, mismatch: [], replace: false, result: null, error: null };
+    /** @param options.redo  true to learn this one half again for a person already known */
+    function create(mode, { redo = false } = {}) {
+        if (!MODES.includes(mode) || (redo && mode === 'both')) throw new Error('Invalid enrolment mode');
+        return { step: 'consent', want: { face: mode !== 'voice', voice: mode !== 'face' }, got: { face: false, voice: false }, name: null, known: false, mismatch: [], replace: false, redo: redo === true, result: null, error: null };
     }
     const afterCapture = s => s.want.voice && !s.got.voice && s.step !== 'voice' ? 'voice' : 'name';
 
@@ -34,7 +39,8 @@
         case 'captured':
             if (state.step !== 'face' && state.step !== 'voice') return state;
             s.got[state.step] = true;
-            return { ...s, step: afterCapture(state) };
+            // A redo saves as soon as its one capture is done: the person was chosen in Settings.
+            return { ...s, step: state.redo ? 'saving' : afterCapture(state) };
         case 'skip': {
             if (state.step !== 'face' && state.step !== 'voice') return state;
             const other = state.step === 'face' ? 'voice' : 'face';
@@ -64,6 +70,7 @@
             return mismatch.length ? { ...s, step: 'replace', name: nameOK(detail.name) ? detail.name.trim() : state.name, known: true, mismatch, replace: false } : state;
         }
         case 'failed':
+            if (state.step === 'saving' && state.redo) return { ...s, step: 'done', result: null, error: String(detail || 'That could not be saved.') };
             return state.step === 'saving' ? { ...s, step: state.replace ? 'replace' : 'confirm', replace: false, error: String(detail || 'That could not be saved.') } : state;
         default:
             return state;
@@ -71,7 +78,7 @@
     }
     const canSkip = state => transition(state, 'skip') !== state;
     /** The progress trail shown along the top, for the steps this run includes. */
-    const trail = state => [['consent', 'Privacy'], ...(state.want.face ? [['face', 'Face']] : []), ...(state.want.voice ? [['voice', 'Voice']] : []), ['name', 'Name']];
+    const trail = state => [['consent', 'Privacy'], ...(state.want.face ? [['face', 'Face']] : []), ...(state.want.voice ? [['voice', 'Voice']] : []), ...(state.redo ? [] : [['name', 'Name']])];
 
     const NodieNames = (typeof window !== 'undefined' && window.NodieName) || require('./name-variants');
     const WRAPPERS = new RegExp(String.raw`^(?:(?:hi|hello|hey|okay|ok|um+|uh+|er+|well|so|oh|yes|yeah)[\s,.!]+)*(?:${NodieNames.NAME_SOURCE}[\s,.!]+)?(?:(?:you can |please |just )?call me|my name is|my name's|the name is|the name's|name's|i am called|i'm called|they call me|i am|i'm|im|it is|it's|its|this is)\s+`, 'i');
