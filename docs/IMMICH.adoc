@@ -47,7 +47,7 @@ Optional fields, kept in this file even when the rest is set up in Settings: `sm
 
 === Settings → Connections
 
-Immich has a manifest, `unmute-service/connections/immich.cjs`. Its *Settings → Connections* row checks the connection live. The row reads *Connected*, *Not set up*, *Can't reach*, or *Needs fixing*. *Needs fixing* means one of these: the key is not shown to be read-only, Immich refused the key, the file is not private, there are no family albums, or the address is not on the home network. The form edits the address, the key, the family albums and the people. Before saving, *Test* checks that the key is read-only. A connection saved in Settings is used before the private file. There is no voice-service bridge, so the key never reaches the Unmute container.
+Immich has a manifest, `unmute-service/connections/immich.cjs`. Its *Settings → Connections* row checks the connection live. The row reads *Connected*, *Not set up*, *Can't reach*, or *Needs fixing*. *Needs fixing* means one of these: the key can do more than read, Immich did not say what the key may do, Immich refused the key, the file is not private, there are no family albums, or the address is not on the home network. The form edits the address, the key, the family albums and the people. *Test* and *Save* make the same read-only checks: Immich must report the key's permissions, they must all be read permissions, and at least one of the listed family albums must exist. *Save* keeps nothing unless these pass, so a key that can do more than read is never stored. (`allowUnverifiedKey` in the file lets *Save* through when an old Immich cannot report permissions.) An address outside the home network is accepted only with `NODIE_ALLOW_REMOTE_CONNECTIONS=1` and an `https://` address. A connection saved in Settings is used before the private file. There is no voice-service bridge, so the key never reaches the Unmute container.
 
 === Troubleshooting
 
@@ -57,6 +57,8 @@ Immich has a manifest, `unmute-service/connections/immich.cjs`. Its *Settings �
 
 | "Photos aren't set up on this TV yet." | No config file. Without it, photo requests go to the model, which says it can't show photos.
 | "The photo library key can do more than look…" | The key has more permissions than reading. Create a new key with only the read permissions above.
+| "I didn't catch the date…" | She heard two dates, or a date she can't read ("two years ago"). Ask for one date, such as "last Christmas" or "the summer of 2019".
+| "I can't leave anyone out of a slideshow…" | The request asked to leave someone out ("but not Gran"). Ask for who you want to see instead.
 | "I can't confirm the photo library key is read-only…" | Immich did not report the key's permissions. Update Immich. On an old Immich, see `allowUnverifiedKey` above.
 | "No family albums are switched on for the TV yet." | `albums` is empty, or none of the listed names or IDs exist in Immich.
 | "Photo search by description isn't switched on…" | Immich smart search (machine learning) is turned off. Searching by date still works.

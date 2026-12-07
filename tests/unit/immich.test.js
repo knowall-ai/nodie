@@ -344,14 +344,23 @@ test('Settings → Connections: one manifest, list fields editable, a live probe
     const config = manifest.settings.normalise({ url: 'http://immich.lan:2283/', apiKey: KEY, albums: 'Family\nHolidays', people: 'Gran\nGrandad' }, { slideSeconds: 10, ignored: true });
     assert.deepEqual([config.url, config.albums, config.people, config.slideSeconds], ['http://immich.lan:2283', ['Family', 'Holidays'], ['Gran', 'Grandad'], 10]);
     assert.throws(() => manifest.settings.normalise({ url: 'http://immich.lan', apiKey: KEY, albums: '' }), e => e.code === 'invalid', 'family albums are required');
-    const test = (permissions, status = 200) => manifest.settings.test(config, { fetchImpl: async () => status === 200 ? Response.json({ permissions }) : new Response('', { status }) });
+    const albumList = [{ id: ALBUM, albumName: 'family' }];
+    const test = (permissions, status = 200, albums = albumList, cfg = config) => manifest.settings.test(cfg, { fetchImpl: async url => url.endsWith('/api/albums') ? Response.json(albums) : status === 200 ? Response.json({ permissions }) : new Response('', { status }) });
     await test(['asset.read', 'album.read']);
     await assert.rejects(test(['all']), e => e.code === 'not-read-only');
-    await assert.rejects(test(null, 404), e => e.code === 'not-read-only');
+    await assert.rejects(test([]), e => e.code === 'not-read-only');
+    await assert.rejects(test(null, 404), e => e.code === 'key-unverified');
+    await test(null, 404, albumList, { ...config, allowUnverifiedKey: true });
     await assert.rejects(test(null, 401), e => e.code === 'refused-credentials');
+    await assert.rejects(test(['asset.read'], 200, [{ id: ALBUM, albumName: 'Work' }]), e => e.code === 'no-albums');
     // Saved one album per line, and shown back the same way: a comma stays inside an album name.
     const { ConnectionStore } = require('../../lib/connection-store');
-    const data = {}, store = new ConnectionStore({ store: { get: k => structuredClone(data[k]), set: (k, v) => { data[k] = structuredClone(v); }, delete: k => { delete data[k]; } }, safeStorage: { isEncryptionAvailable: () => true, getSelectedStorageBackend: () => 'gnome_libsecret', encryptString: t => Buffer.from(t), decryptString: b => b.toString() }, lookup, fetchImpl: async () => Response.json({ permissions: ['asset.read'] }) });
+    const data = {}, store = new ConnectionStore({ store: { get: k => structuredClone(data[k]), set: (k, v) => { data[k] = structuredClone(v); }, delete: k => { delete data[k]; } }, safeStorage: { isEncryptionAvailable: () => true, getSelectedStorageBackend: () => 'gnome_libsecret', encryptString: t => Buffer.from(t), decryptString: b => b.toString() }, lookup, fetchImpl: async url => url.endsWith('/api/albums') ? Response.json([{ id: ALBUM, albumName: 'Cornwall, 2019' }]) : Response.json({ permissions: keyPermissions }) });
+    // testBeforeSave: a key that can do more than read is never kept.
+    let keyPermissions = ['all'];
+    assert.deepEqual(await store.save('immich', { url: 'http://immich.lan:2283', apiKey: KEY, albums: 'Cornwall, 2019', people: '' }), { code: 'not-read-only' });
+    assert.equal(store.saved('immich'), false);
+    keyPermissions = ['asset.read', 'album.read'];
     assert.equal((await store.save('immich', { url: 'http://immich.lan:2283', apiKey: KEY, albums: 'Family 2024\nCornwall, 2019', people: '' })).code, 'saved');
     assert.equal(store.settings('immich').values.albums, 'Family 2024\nCornwall, 2019');
     assert.deepEqual(store.config('immich').albums, ['Family 2024', 'Cornwall, 2019']);
@@ -361,7 +370,17 @@ test('Settings → Connections: one manifest, list fields editable, a live probe
     assert.deepEqual(await row(library().immich), { id: 'immich', state: 'connected', place: 'here' });
     assert.deepEqual(await row(library({ config: null }).immich), { id: 'immich', state: 'not-set-up', place: 'here' });
     assert.deepEqual(await row(library({ fake: fakeImmich({ permissions: ['all'] }) }).immich), { id: 'immich', state: 'needs-fixing', detail: 'not-read-only', place: 'here' });
-    assert.deepEqual(await row(library({ fake: fakeImmich({ permissions: null }) }).immich), { id: 'immich', state: 'needs-fixing', detail: 'not-read-only', place: 'here' });
+    assert.deepEqual(await row(library({ fake: fakeImmich({ permissions: null }) }).immich), { id: 'immich', state: 'needs-fixing', detail: 'key-unverified', place: 'here' });
+    assert.deepEqual(await row(library({ config: validConfig({ ...base, albums: ['Nowhere'] }) }).immich), { id: 'immich', state: 'needs-fixing', detail: 'no-albums', place: 'here' });
+    // A detail code only its own manifest words reaches its own row, never another's.
+    const { publicStatus } = require('../../lib/connections');
+    assert.equal(publicStatus('immich', { state: 'needs-fixing', detail: 'no-albums' }).detail, 'no-albums');
+    assert.equal(publicStatus('lnd', { state: 'needs-fixing', detail: 'no-albums' }).detail, undefined);
+    // Its own words in Settings: nothing borrowed from LND, the voice service or a setup file.
+    const copy = require('../../modules/settings-copy.js');
+    for (const detail of ['bad-address', 'invalid', 'not-read-only', 'key-unverified', 'no-albums', 'refused']) assert.doesNotMatch(copy.connectionStatus({ id: 'immich', state: 'needs-fixing', detail }, type.copy).line, /macaroon|voice service|setup file/i, detail);
+    assert.doesNotMatch(copy.connectionStatus({ id: 'immich', state: 'connected', place: 'here' }, type.copy).line, /this computer/);
+    for (const code of ['not-read-only', 'key-unverified', 'no-albums']) assert.match(copy.connectionResult({ code }, type.copy).text, /^Not saved: .*(Immich|album)/, code);
     assert.deepEqual(await row(library({ config: validConfig({ ...base, url: 'http://203.0.113.10:2283' }) }).immich), { id: 'immich', state: 'needs-fixing', detail: 'bad-address', place: 'here' });
     assert.deepEqual(await row(library({ fake: { impl: async () => { throw new TypeError('fetch failed'); }, calls: [] } }).immich), { id: 'immich', state: 'unreachable', place: 'here' });
 });
