@@ -29,3 +29,9 @@ test('saving disables Cancel synchronously and rejected names restore editable c
  replies[0]({status:'invalid-name'});await pending;
  assert.equal(session.cancelButton.disabled,false);assert.equal(session.nameInput.disabled,false);assert.equal(session.pending.token,'first');assert.equal(session.label.textContent,'Confirm name');
 });
+
+test('a rejected name gives the field back to the remote, editable and focused',async t=>{
+ const {session,replies}=fixture(t);let focused=0;session.nameInput.focus=()=>focused++;
+ const pending=session.confirm(true);replies[0]({status:'invalid-name'});await pending;
+ assert.equal(session.nameInput.disabled,false);assert.equal(focused,1);assert.equal(session.confirming,null);
+});
