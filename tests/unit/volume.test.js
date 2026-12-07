@@ -381,3 +381,31 @@ test('voice service + local voice: a set_volume tool result while media plays st
         assert.deepEqual(spoken, ['Volume 30%']);
     } finally { await svc.close(); fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('local voice: set_volume changes need push-to-talk or her real name first, not a soundalike or a passing mention; reading is fine', async () => {
+    const sink = fakeSink({ volume: 50 });
+    let text, args;
+    const voice = new LocalVoice({ config, volume: new Volume({ run: sink.run }), nowPlaying: async () => null, fetchImpl: async (url, options) => {
+        if (url.includes('transcriptions')) return Response.json({ text });
+        if (url.includes('/api/tts')) return new Response(wav());
+        if (url.includes('/api/chat')) return Response.json(JSON.parse(options.body).tools ? { message: { tool_calls: [{ function: { name: 'set_volume', arguments: args } }] } } : { message: { content: 'Who was that for?' } });
+        throw new Error('unexpected ' + url);
+    } });
+    const changes = () => sink.calls.filter(c => ['set-volume', 'set-mute'].includes(c[1])).length;
+    // The conversational gate counts these as addressed; the volume check does not.
+    for (const heard of ['Naughty, the dialogue is really blaring', 'the dialogue is really blaring Nodie']) {
+        for (const request of [{ action: 'down' }, { action: 'mute' }]) {
+            text = heard; args = request;
+            const result = await voice.converse(new Uint8Array(200));
+            assert.equal(changes(), 0, `${heard} ${request.action}`);
+            assert.doesNotMatch(result.reply, /Volume/);
+        }
+    }
+    // Reading the volume stays open.
+    text = 'the dialogue is really blaring Nodie'; args = { action: 'get' };
+    assert.equal((await voice.converse(new Uint8Array(200))).reply, 'Volume 50%');
+    // Push-to-talk (Sofa's mic or a wake act) authorises the change without her name.
+    text = 'the dialogue is really blaring'; args = { action: 'down' };
+    assert.equal((await voice.converse(null, { text, pushToTalk: true, speak: false, persist: false })).reply, 'Volume 45%');
+    assert.equal(changes(), 1);
+});
