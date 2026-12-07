@@ -15,7 +15,7 @@ const { LocalVoice } = require('../../lib/local-voice');
 const KEY = 'fakeapikey0123456789abcdef';
 const USER = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
 const ID1 = '11111111111111111111111111111111', ID2 = '22222222222222222222222222222222';
-const cfg = { url: 'http://jellyfin.test:8096', apiKey: KEY, userId: USER };
+const cfg = { url: 'http://192.168.1.20:8096', apiKey: KEY, userId: USER };
 const movie = (Id, Name, extra = {}) => ({ Id, Name, Type: 'Movie', ProductionYear: 2010, ...extra });
 function fakeFetch(routes) {
     const calls = [];
@@ -225,14 +225,15 @@ test('Unmute MCP config is opt-in and routes loopback Jellyfin through the Docke
 
 test('local voice offers Jellyfin tools only when configured and feeds results back for the spoken reply', async t => {
     assert.equal(createJellyfinSkill({ config: () => undefined }), null);
-    const file = privateConfig(t, { url: 'http://jellyfin.test:8096', apiKey: KEY, userId: USER });
+    const file = privateConfig(t, { url: 'http://192.168.1.20:8096', apiKey: KEY, userId: USER });
     const values = { LOCAL_STT_URL: 'http://stt', LOCAL_TTS_URL: 'http://tts', OLLAMA_URL: 'http://llm', LOCAL_LLM_MODEL: 'test-model', JELLYFIN_CONFIG_PATH: file };
     const config = (key, fallback) => values[key] || fallback;
     const wav = Buffer.alloc(44); wav.write('RIFF');
     let chats = 0;
-    const voice = new LocalVoice({ config, nodeSnapshot: async () => ({}), dockerStatus: async () => ({}), fetchImpl: async (url, options) => {
+    // Integration skills use the kit's pinned fetch, never local voice's; the fake reaches them explicitly.
+    const fetchImpl = async (url, options) => {
         if (url.includes('transcriptions')) return Response.json({ text: 'Have we got Inception?' });
-        if (url.startsWith('http://jellyfin.test')) return Response.json({ Items: [movie(ID1, 'Inception')] });
+        if (url.startsWith('http://192.168.1.20')) return Response.json({ Items: [movie(ID1, 'Inception')] });
         if (url.includes('/api/chat')) {
             chats++;
             const body = JSON.parse(options.body);
@@ -248,7 +249,8 @@ test('local voice offers Jellyfin tools only when configured and feeds results b
             return Response.json({ message: { content: "Yes, we've got Inception from 2010." } });
         }
         return new Response(wav);
-    } });
+    };
+    const voice = new LocalVoice({ config, nodeSnapshot: async () => ({}), dockerStatus: async () => ({}), fetchImpl, jellyfin: createJellyfinSkill({ config, fetchImpl }) });
     const result = await voice.converse(new Uint8Array(200));
     assert.equal(result.reply, "Yes, we've got Inception from 2010.");
     assert.equal(chats, 2);

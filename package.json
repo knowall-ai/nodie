@@ -6,7 +6,7 @@
   "scripts": {
     "start": "electron .",
     "dev": "electron . --dev",
-    "test": "node --test tests/unit/*.test.js",
+    "test": "node --test tests/unit/*.test.js tests/conformance/*.test.js",
     "web": "node serve-web-with-env.js",
     "dev-web": "node serve-web-with-env.js",
     "docs": "bash docs/generate-docs.sh",

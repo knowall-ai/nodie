@@ -40,6 +40,8 @@ include::WEATHER.adoc[]
 
 include::GOOGLE.adoc[]
 
+include::INTEGRATIONS.adoc[]
+
 include::SOFA-SCREEN.adoc[]
 
 include::SOFA-VOICE.adoc[]

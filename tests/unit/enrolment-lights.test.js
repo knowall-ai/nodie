@@ -42,7 +42,7 @@ function fakeHome({ fail = () => false } = {}) {
         else { s.state = 'on'; const { entity_id, ...data } = body; Object.assign(s.attributes, data); if (data.color_temp_kelvin) s.attributes.color_mode = 'color_temp'; else if (data.xy_color) s.attributes.color_mode = 'xy'; }
         return reply(200, []);
     };
-    const ha = new HomeAssistant({ url: 'http://ha.test:8123', token: TOKEN, exclude: ['light.lounge_secret'], fetchImpl });
+    const ha = new HomeAssistant({ url: 'http://192.168.1.21:8123', token: TOKEN, exclude: ['light.lounge_secret'], fetchImpl });
     return { ha, states, calls, state: id => { const s = states.find(s => s.entity_id === id); return { state: s.state, brightness: s.attributes.brightness, mode: s.attributes.color_mode, kelvin: s.attributes.color_temp_kelvin, xy: s.attributes.xy_color }; } };
 }
 async function setup(t, { room = 'lounge', home = fakeHome() } = {}) {
@@ -91,7 +91,7 @@ test('room lights: no room, no Home Assistant, an empty room or an unreachable h
     assert.equal(throwing.lights.available(), false);
     const empty = await setup(t, { room: 'Attic' });
     assert.equal(await empty.lights.brighten(), 'none'); assert.equal(empty.home.calls.length, 0); assert.equal(fsSync.existsSync(empty.file), false);
-    const down = await setup(t); down.options.client = () => new HomeAssistant({ url: 'http://ha.test:8123', token: TOKEN, fetchImpl: async () => { throw new Error('offline'); } });
+    const down = await setup(t); down.options.client = () => new HomeAssistant({ url: 'http://192.168.1.21:8123', token: TOKEN, fetchImpl: async () => { throw new Error('offline'); } });
     assert.equal(await down.lights.brighten(), 'none'); assert.equal(down.lights.pending, false);
     assert.deepEqual(await down.lights.rooms(), { configured: true, rooms: [], unreachable: true });
     const all = await setup(t);
