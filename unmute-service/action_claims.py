@@ -104,9 +104,9 @@ INHERENT = ['pause', 'resume', 'mute', 'unmute', 'skip', 'turn', 'switch', 'swit
 FILLER = "it|that|this|them|yourself|myself|the|now|just|right away|for you|again|back|please|then|up|down|on|off"
 PRONOUN_ONLY = r"^(?:\W*(?:" + FILLER + r")\b)*\W*$"
 # Navigation words that are ordinary words elsewhere ("stretches for your back"): a target only as the whole object
-# or request apart from filler ("go home", "back please", "open Sofa"), as in the JS twin.
+# or request apart from filler and "to" ("go home", "return to Sofa", "open Sofa"), as in the JS twin.
 NAV_WORDS = ['home', 'back', 'sofa']
-NAV_ONLY = r"^(?=[\s\S]*\b(?:" + '|'.join(NAV_WORDS) + r")\b)(?:\W*(?:" + '|'.join(NAV_WORDS) + '|' + FILLER + r")\b)*\W*$"
+NAV_ONLY = r"^(?=[\s\S]*\b(?:" + '|'.join(NAV_WORDS) + r")\b)(?:\W*(?:" + '|'.join(NAV_WORDS) + '|to|' + FILLER + r")\b)*\W*$"
 
 
 def _forms(table):

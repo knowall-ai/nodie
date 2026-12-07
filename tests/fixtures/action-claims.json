@@ -201,6 +201,14 @@
     [
       "Nodie, open Sofa",
       "Opening Sofa now."
+    ],
+    [
+      "Nodie, return to Sofa",
+      "I'll return to Sofa now."
+    ],
+    [
+      "Nodie, go home",
+      "Sure, heading back to home now."
     ]
   ],
   "conversational": [
