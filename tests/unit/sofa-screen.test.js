@@ -1428,6 +1428,12 @@ test('camera picture-in-picture end to end: ids only, short replies, moving, clo
         const asked = await screen.voiceCommand('Nodie, put the camera in the corner');
         assert.equal(asked.status, 'ambiguous'); assert.equal(asked.say, 'Which one: Front door, Garden or Cot?');
         assert.equal((await screen.voiceCommand('the cot')).say, 'Cot camera on.');
+        // The same in Unmute mode and from Sofa's mic: a negated answer never picks the named camera.
+        await screen.voiceCommand('Nodie, put the camera in the corner');
+        const pipsBefore = commands().length;
+        assert.equal((await screen.voiceCommand('no, not the front door’s one')).status, 'cancelled');
+        assert.deepEqual(await screen.voiceCommand('the garden'), { handled: false });
+        assert.equal(commands().length, pipsBefore);
         // Not a tile and no camera word: ordinary conversation for the model; nothing sent.
         const before = commands().length;
         assert.deepEqual(await screen.voiceCommand('Nodie, put the kettle in the corner'), { handled: false });
@@ -1485,10 +1491,16 @@ test('local mode: camera picture-in-picture is a fast path with no model call; o
         // "Which one?" then "cancel": the question is over, so a later "cot" changes nothing.
         pip = null;
         assert.equal((await screen.cameraCommand('Nodie, put the camera in the corner')).status, 'ambiguous');
-        assert.equal(await screen.cameraCommand('cancel'), null);
+        assert.equal((await screen.cameraCommand('cancel')).status, 'cancelled');
         const sent = sofa.requests.filter(r => r.cmd !== 'list').length;
         assert.equal(await screen.cameraCommand('cot'), null);
         assert.equal(sofa.requests.filter(r => r.cmd !== 'list').length, sent);
+        // "Not the front door" is not an answer for the front door: nothing is sent and the question ends.
+        await screen.cameraCommand('Nodie, put the camera in the corner');
+        const sentBefore = sofa.requests.filter(r => r.cmd === 'pip').length;
+        assert.deepEqual(await screen.cameraCommand('not the front door'), { handled: true, action: 'pip', status: 'cancelled', say: "OK, I'll leave it." });
+        assert.equal(await screen.cameraCommand('the garden'), null);
+        assert.equal(sofa.requests.filter(r => r.cmd === 'pip').length, sentBefore);
         // A direct answer still picks one, even after her own question echoes back through the mic.
         const question = await screen.cameraCommand('Nodie, put the camera in the corner');
         assert.equal(await screen.cameraCommand(question.say), null);
