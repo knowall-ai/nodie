@@ -1,7 +1,13 @@
 /** Bounded neural video segments with synchronized audio and interruption cancellation. */
 class StreamingLipSync {
     /** Initialize bounded audio and video queues for one renderer. */
-    constructor(renderer) { this.renderer = renderer; this.generation = 0; this.samples = []; this.length = 0; this.jobs = []; this.ready = []; this.failed = false; this.sources = new Set(); this.firstSegment=true; }
+    constructor(renderer) { this.renderer = renderer; this.generation = 0; this.samples = []; this.length = 0; this.jobs = []; this.ready = []; this.failed = false; this.sources = new Set(); this.firstSegment=true; this.available=true; }
+    /**
+     * MuseTalk loaded or not (main loads it on demand, lib/lip-sync-residency.js). Not loaded: speech is
+     * still scheduled here, at once and without the video buffer, no video is requested and her face
+     * keeps its idle animation. Once loaded, the next segments of the same reply get video.
+     */
+    setAvailable(available) { this.available=available!==false; }
     /** Report whether avatar rendering is enabled and a transport is available. */
     enabled() { return this.renderer.state.avatarEnabled && Boolean(window.nodie?.renderLipSegment); }
     /** Collect decoded speech into short neural-rendering segments. */
@@ -15,7 +21,7 @@ class StreamingLipSync {
         }
         if (this.rate !== rate) { if(this.length)this.flush(); this.pastPCM=null; }
         this.rate = rate;
-        this.renderer.state.avatarManager?.idle?.prepareSpeech();
+        if(this.available)this.renderer.state.avatarManager?.idle?.prepareSpeech();
         clearTimeout(this.flushTimer);
         const generation = this.generation, limit = Math.floor(rate * .64);
         this.collecting=true;
@@ -74,7 +80,7 @@ class StreamingLipSync {
         if(!job)return;
         const generation=this.generation, token=this.rendering={},started=Date.now();
         try {
-            if(this.enabled()) {
+            if(this.enabled() && this.available) {
                 const {audio,trim}=this.contextAudio(job);
                 job.video=await window.nodie.renderLipSegment(audio,trim);
             }
@@ -114,15 +120,17 @@ class StreamingLipSync {
         const view=new DataView(audio.buffer);view.setUint32(4,audio.length-8,true);view.setUint32(40,audio.length-44,true);
         return {audio,trim:{startFrame:past.length/(rate/25*2),frameCount:Math.round((job.audio.length-44)/(rate/25*2))}};
     }
+    /** The first video needs 750 ms to render; audio alone needs only a short jitter buffer. */
+    lead() { return this.available ? .75 : .25; }
     /** Schedule speech on a continuous clock with a fixed initial video buffer. */
     scheduleAudio(job, generation) {
         if (!this.context) {
             this.context = new AudioContext(); this.gain = this.context.createGain();
             this.gain.gain.value = this.renderer.state.speakerMuted ? 0 : 1;
-            this.gain.connect(this.context.destination); this.nextStart = this.context.currentTime + .75;
+            this.gain.connect(this.context.destination); this.nextStart = this.context.currentTime + this.lead();
             this.context.resume().catch(() => { if (generation === this.generation) this.cancel(); });
         }
-        if(this.firstSegment) { this.nextStart=Math.max(this.nextStart,this.context.currentTime+.75);this.firstSegment=false; }
+        if(this.firstSegment) { this.nextStart=Math.max(this.nextStart,this.context.currentTime+this.lead());this.firstSegment=false; }
         const view = new DataView(job.audio.buffer), count=job.samplesLength ?? (job.audio.length-44)/2;
         const buffer=this.context.createBuffer(1,count,view.getUint32(24,true));
         const samples=buffer.getChannelData(0);

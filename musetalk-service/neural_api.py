@@ -4,6 +4,7 @@ The inference architecture follows TMElyralab/MuseTalk (MIT). No uploads of
 models, arbitrary paths, remote URLs, shell commands, or saved conversations.
 """
 import asyncio
+import gc
 import io
 import json
 import logging
@@ -34,8 +35,15 @@ if not 1 <= BATCH_SIZE <= 8:
     raise ValueError("MUSETALK_BATCH_SIZE must be 1 to 8")
 MODEL_ROOT = Path(os.environ.get('MODEL_ROOT', '/models'))
 AVATAR_PATH = os.environ.get('AVATAR_PATH', '/avatars/nodie-default.png')
+# Nod.ie loads and unloads the models on demand (POST /load, /unload) so the GPU can go to the
+# chat model while her face is not on screen. 0 starts unloaded; the default keeps the old behaviour.
+PRELOAD = os.environ.get('NODIE_MUSETALK_PRELOAD', '1') != '0'
 engine = None
+# unloaded | loading | ready | unloading | failed
+state = 'unloaded'
 busy = asyncio.Lock()
+# Serialises load and unload; a render holds `busy`, which unload also waits for.
+residency = asyncio.Lock()
 
 
 def read_audio(body):
@@ -54,8 +62,6 @@ def read_audio(body):
 
 class Engine:
     def __init__(self):
-        if not torch.cuda.is_available():
-            raise RuntimeError('CUDA is required; CPU inference is intentionally disabled')
         torch.set_num_threads(4)
         torch.cuda.set_per_process_memory_fraction(0.25)
         self.device, self.dtype = 'cuda', torch.float16
@@ -149,21 +155,99 @@ class Engine:
         return result
 
 
+def gpu_free_mib():
+    """Whole-device free memory (all processes), for the load/unload logs."""
+    try:
+        return round(torch.cuda.mem_get_info()[0] / 2**20)
+    except Exception:
+        return None
+
+
+def release_cuda():
+    """Return PyTorch's cached blocks to the driver. The CUDA context itself (a few hundred MiB) stays."""
+    gc.collect()
+    torch.cuda.empty_cache()
+    torch.cuda.ipc_collect()
+
+
+async def load_engine():
+    global engine, state
+    async with residency:
+        if engine is not None:
+            return {'status': 'ready', 'loaded': False, 'durationMs': 0, 'gpuFreeMiB': gpu_free_mib()}
+        state, started = 'loading', time.monotonic()
+        try:
+            engine = await asyncio.to_thread(Engine)
+        except Exception:
+            state = 'failed'
+            # A half-built engine (for example out of memory) must not keep its allocations.
+            await asyncio.to_thread(release_cuda)
+            LOG.warning('model_load_failed %s', json.dumps({'gpu_free_mib': gpu_free_mib()}))
+            raise
+        state = 'ready'
+        result = {'status': 'ready', 'loaded': True, 'durationMs': round((time.monotonic() - started) * 1000), 'gpuFreeMiB': gpu_free_mib()}
+        LOG.info('model_loaded %s', json.dumps(result))
+        return result
+
+
+async def unload_engine():
+    global engine, state
+    async with residency:
+        if engine is None:
+            if state != 'failed':
+                state = 'unloaded'
+            return {'status': state, 'unloaded': False, 'durationMs': 0, 'gpuFreeMiB': gpu_free_mib()}
+        state, started = 'unloading', time.monotonic()
+        # Waits for a render in progress (bounded by its 60 s deadline); new renders get 409, then 503.
+        async with busy:
+            engine = None
+            await asyncio.to_thread(release_cuda)
+        state = 'unloaded'
+        result = {'status': 'unloaded', 'unloaded': True, 'durationMs': round((time.monotonic() - started) * 1000), 'gpuFreeMiB': gpu_free_mib()}
+        LOG.info('model_unloaded %s', json.dumps(result))
+        return result
+
+
 @asynccontextmanager
 async def lifespan(_app):
-    global engine
-    engine = await asyncio.to_thread(Engine)
+    global engine, state
+    if not torch.cuda.is_available():
+        raise RuntimeError('CUDA is required; CPU inference is intentionally disabled')
+    if PRELOAD:
+        await load_engine()
     yield
-    engine = None
-    torch.cuda.empty_cache()
+    engine, state = None, 'unloaded'
+    release_cuda()
 
 
 app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 
 
+def local_only(request):
+    # Browser clients must go through Nod.ie's same-origin bridge.
+    if request.headers.get('origin'):
+        raise HTTPException(403, 'Use the local application bridge')
+
+
 @app.get('/health')
 async def health():
-    return {'status': 'ready' if engine else 'starting', 'model': 'MuseTalk 1.5', 'device': 'cuda', 'busy': busy.locked(), 'last_render': engine.last_stats if engine else {}}
+    # 'residency' tells Nod.ie this service can be loaded and unloaded on demand.
+    return {'status': state, 'residency': 'on-demand', 'model': 'MuseTalk 1.5', 'device': 'cuda', 'busy': busy.locked(), 'gpu_free_mib': gpu_free_mib(), 'last_render': engine.last_stats if engine else {}}
+
+
+@app.post('/load')
+async def load(request: Request):
+    local_only(request)
+    try:
+        return await load_engine()
+    except Exception:
+        raise HTTPException(503, 'Lip-sync model could not load')
+
+
+@app.post('/unload')
+async def unload(request: Request):
+    local_only(request)
+    return await unload_engine()
 
 
 @app.post('/render')
@@ -174,9 +258,14 @@ async def render(request: Request):
     video_only = request.headers.get('x-nodie-video-only', '0')
     if video_only not in {'0', '1'}:
         raise HTTPException(400, 'Invalid video-only mode')
+    if engine is None:
+        raise HTTPException(503, 'Lip-sync model not loaded')
     if busy.locked():
         raise HTTPException(409, 'Renderer busy')
     async with busy:
+        current = engine
+        if current is None:
+            raise HTTPException(503, 'Lip-sync model not loaded')
         body = bytearray()
         try:
             async with asyncio.timeout(10):
@@ -199,7 +288,7 @@ async def render(request: Request):
             except (KeyError, ValueError):
                 raise HTTPException(400, 'Invalid frame range')
         cancelled = threading.Event()
-        task = asyncio.create_task(asyncio.to_thread(engine.render, samples, cancelled, video_only == '1', start_frame, frame_count))
+        task = asyncio.create_task(asyncio.to_thread(current.render, samples, cancelled, video_only == '1', start_frame, frame_count))
         deadline = time.monotonic() + 60
         try:
             while not task.done():

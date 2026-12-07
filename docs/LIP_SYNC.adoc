@@ -23,6 +23,35 @@ On this workstation (RTX 3090, 24 GB VRAM), a 4.27-second speech sample generate
 
 The complete video is generated before playback, so rendering adds a short wait to each voice response. Models remain loaded between replies to avoid repeated startup costs, but no inference or video decoding runs while idle. Batch size is eight; the service bounds PyTorch GPU allocation to one quarter of device memory, host RAM to 12 GiB and CPU usage to four cores. Runtime/driver allocations are additional to PyTorch's limit. Startup warms up inference before reporting ready.
 
+=== Loading on demand
+
+MuseTalk shares the GPU with Unmute's speech services and the chat model (Ollama). Ollama splits a model between GPU and CPU when it loads it, from the memory free at that moment, so every gigabyte MuseTalk holds is a gigabyte of the chat model running on the CPU. Nod.ie therefore loads MuseTalk only while her lip-synced face can be seen (`lib/lip-sync-residency.js`).
+
+Settings -> Appearance -> *Lip sync* (desktop and TV):
+
+* *Only when Nodie is on screen* (the default): loaded while her window is visible, the TV launcher has her in front (presence `here`) and she is full size. Sofa's screen-in-screen corner does not count: the face is small there and the idle animation is enough. Hidden, minimised, in the tray or behind another app is not on screen.
+* *Always on*: loaded whenever her face is shown (the old behaviour).
+* *Off*: never loaded. Turning her face off also unloads it.
+
+Needed loads at once; not needed unloads after 60 seconds, so switching between apps does not reload anything. *Off* and turning her face off unload at once.
+
+The service has `POST /load` and `POST /unload` (loopback only; requests with a browser `Origin` are refused). Unloading waits for a render in progress, drops the models and returns PyTorch's cached memory to the driver; the CUDA context itself (a few hundred MiB) stays until the container stops. `/health` reports `status` (`unloaded`, `loading`, `ready`, `unloading`, `failed`), `residency: on-demand` and the device's free memory. A render while unloaded is refused at once (503). `NODIE_MUSETALK_PRELOAD=0` starts the container unloaded; the default (`1`) loads at start as before, and Nod.ie unloads it a minute later if it is not needed. Nod.ie polls `/health` every 30 seconds, so a restarted container is brought back in line.
+
+Order on the GPU, one step at a time:
+
+. Load: wait until no turn is in flight, unload the chat model (`keep_alive: 0`, then wait until `/api/ps` no longer lists it), load MuseTalk, then warm the chat model so it loads into what is left before the next question.
+. Unload: stop asking for video, unload MuseTalk, wait until no turn is in flight, unload the chat model and warm it again so it takes the memory MuseTalk freed.
+
+A warm-up in progress always finishes before the next unload: Ollama would otherwise complete the load after being asked to unload. The chat and vision models (`KYUTAI_LLM_MODEL`/`LLM_MODEL`, `LOCAL_VISION_MODEL`) are the only Ollama models touched, and only when Ollama is on this machine or the home network.
+
+In-flight turns: Nod.ie waits (at most 45 seconds) while she can see a model call: speech heard in the last 10 seconds, a reply being made or played, a local voice turn, or her own vision and recognition calls. The Unmute backend's tools also call Ollama out of her sight; for those Ollama is the guard: `keep_alive: 0` on a model that is answering only marks it, and it unloads when that request finishes. Waiting avoids making a reply pay for a reload; it is never needed to avoid cutting one off.
+
+While MuseTalk is loading (about 10 seconds), speech plays straight away with a 250 ms audio buffer instead of the 750 ms video buffer, and her face keeps its idle animation. Once loaded, the next segments of the same reply are lip-synced. A load that fails (for example out of memory) gives the chat model the GPU back and is retried after 30 seconds, then 1, 2 and 5 minutes. An older service without `/load` is followed, never driven.
+
+Logs (`nodie.jsonl`): `lipsync.load` and `lipsync.unload` (`durationMs`, `status`), `lipsync.available`, `lipsync.wait-idle`, `ollama.unload` and `ollama.reload` (`code` says why, `durationMs`).
+
+While she is on screen with lip sync loaded, the chat model still runs partly on the CPU, as before this change. Shorter replies to the question, a smaller `num_ctx` for the chat model (less KV cache on the GPU, so more layers fit), or a smaller quantisation help there; *Off* gives the quickest replies.
+
 === Failure handling and privacy
 
 The service binds only to host loopback, runs as a non-root user with a read-only filesystem and model mounts, and uses temporary memory-backed storage for reply media. It accepts WAV uploads only, rejects browser Origin headers and permits one render at a time. Audio is limited to 5 MB and 30 seconds; output is limited to 20 MB. No client-supplied filenames, model paths, command strings or remote URLs are accepted.

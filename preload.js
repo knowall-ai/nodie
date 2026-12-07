@@ -100,6 +100,8 @@ contextBridge.exposeInMainWorld('nodie', {
     onPhotosStop: callback => subscribe('photos-stop', callback),
     // Tells main whether this window is in a voice conversation, so the Sofa voice service stays out of it.
     reportConversation: active => ipcRenderer.send('conversation-state', active === true),
+    // Tells main whether a voice turn is in flight, so lip sync never reloads the chat model mid-reply.
+    reportVoiceActivity: active => ipcRenderer.send('voice-activity', active === true),
     // Her speaker button, so replies spoken for Sofa (from main) honour a mute.
     reportSpeakerMuted: muted => ipcRenderer.send('speaker-muted', muted === true),
     nowPlaying: () => ipcRenderer.invoke('now-playing'),
@@ -111,6 +113,9 @@ contextBridge.exposeInMainWorld('nodie', {
     },
     renderLipSegment: (audio, trim) => ipcRenderer.invoke('lip-segment', audio, trim),
     cancelLipSync: () => ipcRenderer.invoke('lip-cancel'),
+    // Lip sync is loaded on demand (lib/lip-sync-residency.js): { available } now and on every change.
+    lipSyncState: () => ipcRenderer.invoke('lip-sync-state'),
+    onLipSyncState: callback => subscribe('lip-sync-state', callback),
     voiceCancel: () => ipcRenderer.invoke('voice-cancel'),
     memorySettings:()=>ipcRenderer.invoke('memory-settings'),
     testMemoryConnection:input=>ipcRenderer.invoke('memory-test',input),
