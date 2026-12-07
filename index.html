@@ -7,6 +7,7 @@
     <link rel="stylesheet" href="renderer.css">
     <link rel="stylesheet" href="sofa-backdrops.css">
     <link rel="stylesheet" href="ambient-backdrop.css">
+    <link rel="stylesheet" href="themes.css">
     <link rel="stylesheet" href="enrolment.css">
 </head>
 <body>
@@ -36,9 +37,11 @@
                     Your browser does not support the video tag.
                 </video>
                 <img id="avatar-shirt-brand" src="assets/avatars/nodie-getnodie-shirt.png" alt="" aria-hidden="true" draggable="false">
+                <div id="theme-headwear-shadow" class="theme-headwear-motion" aria-hidden="true" hidden><img data-headwear="shadow" alt="" draggable="false"></div>
             </div>
             <div id="status-text" class="loading-text" style="display: none;"></div>
         </div>
+        <div id="theme-headwear" aria-hidden="true" hidden><div class="theme-headwear-motion"><img data-headwear="image" alt="" draggable="false"></div></div>
     </div>
     
     <button id="web-clear-history" hidden>Clear saved conversation history</button>
@@ -52,6 +55,7 @@
     
 
     <script src="env-config.js"></script>
+    <script src="lib/themes.js"></script>
     <script src="lib/config-schema.js"></script>
     <script src="config-web.js"></script>
     <script src="browser-bridge.js"></script>
@@ -61,6 +65,7 @@
     <script src="modules/audio-playback-web.js"></script>
     <script src="modules/musetalk-websocket-client.js"></script>
     <script src="modules/idle-avatar.js"></script>
+    <script src="modules/theme-manager.js"></script>
     <script src="modules/avatar-manager.js"></script>
     <script src="modules/websocket-handler.js"></script>
     <script src="modules/end-of-speech.js"></script>

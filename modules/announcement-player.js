@@ -19,14 +19,14 @@ class AnnouncementPlayer {
         try {
             if (!this.item && !await window.nodie.announcementPending()) return;
             if (this.disposed) return;
-            if (this.item && (Date.now() >= this.item.deadline || window.CONFIG?.ANNOUNCEMENTS_ENABLED === false)) { this.item = null; return; }
+            if (this.item && (Date.now() >= this.item.deadline || window.CONFIG?.ANNOUNCEMENTS_ENABLED === false)) { this.played(this.item); this.item = null; return; }
             if (this.busy() || Date.now() - (this.lastStarted ?? -Infinity) < 5000) { await window.nodie.takeAnnouncement(true); return; }
             // Reserve only a real announcement, so empty polls cannot stop auto-listening.
             this.active = true;
             const item = this.item || await window.nodie.takeAnnouncement(false);
             if (!item || this.disposed) return;
             if (item.unavailable) { this.renderer.showNotification('Announcement unavailable: speech backend could not be reached.', 'error'); return; }
-            if (Date.now() >= item.deadline || window.CONFIG?.ANNOUNCEMENTS_ENABLED === false) { this.item = null; return; }
+            if (Date.now() >= item.deadline || window.CONFIG?.ANNOUNCEMENTS_ENABLED === false) { this.played(item); this.item = null; return; }
             if (this.away()) { this.giveBack(item, 'away'); return; }
             if (this.busy()) { this.item = item; return; }
             this.item = null; this.playing = item;
@@ -42,13 +42,17 @@ class AnnouncementPlayer {
                 Promise.resolve(player.play()).catch(reject);
             });
         } catch { if (!this.disposed) this.renderer.showNotification('Announcement unavailable: speech playback failed.', 'error'); }
-        finally { this.playing = null; this.release(); this.active = false; this.pulling = false; }
+        finally { if (this.playing) this.played(this.playing); this.playing = null; this.release(); this.active = false; this.pulling = false; }
     }
     release() {
         clearTimeout(this.playbackTimer);
         if (this.player) { this.player.onended = null; this.player.onerror = null; this.player.pause(); this.player.removeAttribute('src'); this.player.load(); this.player = null; }
         if (this.url) URL.revokeObjectURL(this.url);
         this.url = null; this.complete?.(); this.complete = null;
+    }
+    /** Tell main it is done with (played, failed or dropped), so it cannot be given back later. */
+    played(item) {
+        if (item?.id !== undefined) Promise.resolve(window.nodie.announcementPlayed?.(item.id)).catch(() => {});
     }
     /** Hand one back to main (held again there) instead of keeping it on the ten-second deadline. */
     giveBack(item, reason) {

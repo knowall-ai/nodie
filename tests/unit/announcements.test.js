@@ -517,7 +517,7 @@ test('main tells the queue about presence changes and exposes give-back over IPC
     const source = fs.readFileSync('main.js', 'utf8');
     const onChange = source.slice(source.indexOf('presenceGate.onChange = '), source.indexOf('const voiceService = new'));
     assert.match(onChange, /announcements\.presenceChanged\(value\)/);
-    assert.match(source, /handle\('announcement-give-back', \(id, reason\) => announcements\.giveBack\(id, reason\)\)/);
+    assert.match(source, /handle\('announcement-give-back', \(id, reason\) => announcements\.giveBack\(id, reason\), 'avatar'\)/);
     assert.match(fs.readFileSync('preload.js', 'utf8'), /giveBackAnnouncement: \(id, reason\) => ipcRenderer\.invoke\('announcement-give-back', id, reason\)/);
 });
 
@@ -530,4 +530,59 @@ test('an old absence does not give a lead-in to items put back later while here'
     assert.equal(h.q.giveBack(first.id, 'away'), true);
     await h.q.take(false);
     assert.deepEqual(h.spoken, ['one', 'one']);
+});
+
+// --- Nits: acknowledging played ones, avatar-only give-back ---
+
+test('once the page has played one, a later give-back with its id is refused', async () => {
+    const h = queue();
+    h.q.offer('Dinner is ready'); const item = await h.q.take(false);
+    h.q.played(item.id + 1); // someone else's id: ignored
+    h.q.played(item.id);
+    h.presence('away');
+    assert.equal(h.q.giveBack(item.id, 'interrupted'), false);
+    assert.equal(h.q.giveBack(item.id, 'away'), false);
+    assert.equal(h.q.waiting(), 0); assert.deepEqual(h.logs, []);
+});
+
+test('the page acknowledges played, failed and dropped announcements, but not ones it gave back', async () => {
+    const acked = [], given = [];
+    const make = take => {
+        const h = playerHarness();
+        Object.assign(h.context.window.nodie, { announcementPlayed: async id => acked.push(id), giveBackAnnouncement: async (id, reason) => given.push([id, reason]), takeAnnouncement: take });
+        return h;
+    };
+    // Played to the end.
+    let h = make(async () => ({ id: 1, audio: new Uint8Array(44), deadline: Date.now() + 10000 }));
+    let playing = h.player.tick(); await new Promise(resolve => setImmediate(resolve)); h.players[0].onended(); await playing;
+    // Playback failed.
+    h = make(async () => ({ id: 2, audio: new Uint8Array(44), deadline: Date.now() + 10000 }));
+    playing = h.player.tick(); await new Promise(resolve => setImmediate(resolve)); h.players[0].onerror(); await playing;
+    // Arrived too late to play: dropped here.
+    h = make(async () => ({ id: 3, audio: new Uint8Array(44), deadline: Date.now() - 1 }));
+    await h.player.tick();
+    // Cut off by away: given back, not acknowledged.
+    h = make(async () => ({ id: 4, audio: new Uint8Array(44), deadline: Date.now() + 10000 }));
+    playing = h.player.tick(); await new Promise(resolve => setImmediate(resolve));
+    h.renderer.presence = { away: true }; h.player.interrupt(); await playing;
+    assert.deepEqual(acked, [1, 2, 3]); assert.deepEqual(given, [[4, 'interrupted']]);
+});
+
+test('give-back and played are accepted only from her own window, not Settings', async () => {
+    const source = fs.readFileSync('main.js', 'utf8');
+    const wrapper = source.slice(source.indexOf('    const handle = (channel, callback, only = false)'), source.indexOf("    handle('settings-presentation'"));
+    const handlers = new Map(), avatar = {}, settings = {};
+    const context = { ipcMain: { handle: (channel, fn) => handlers.set(channel, fn) }, trusted: () => true, mainWindow: { webContents: avatar }, settingsWindow: { webContents: settings },
+        // Like main's isLocalFrame: the top frame showing that file.
+        isLocalFrame: (event, file) => event.frame === `top:${file}` };
+    vm.runInNewContext(wrapper.slice(0, wrapper.indexOf('    });\n') + 8) + `
+        handle('announcement-give-back', (id, reason) => ['gave', id, reason], 'avatar');
+        handle('announcement-waiting', () => 2, true);`, context);
+    assert.match(source, /handle\('announcement-played', id => announcements\.played\(id\), 'avatar'\)/);
+    assert.deepEqual([...handlers.get('announcement-give-back')({ sender: avatar, frame: 'top:index.html' }, 7, 'away')], ['gave', 7, 'away']);
+    assert.throws(() => handlers.get('announcement-give-back')({ sender: settings, frame: 'top:settings.html' }, 7, 'away'), /Untrusted/);
+    // Her window, but not her page's top frame (a subframe, or another page loaded in it): refused.
+    for (const frame of ['sub:index.html', 'top:settings.html']) assert.throws(() => handlers.get('announcement-give-back')({ sender: avatar, frame }, 7, 'away'), /Untrusted/);
+    assert.equal(handlers.get('announcement-waiting')({ sender: settings, frame: 'top:settings.html' }), 2);
+    assert.throws(() => handlers.get('announcement-waiting')({ sender: avatar, frame: 'top:index.html' }), /Untrusted/);
 });

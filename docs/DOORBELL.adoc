@@ -1,0 +1,87 @@
+== Doorbell and parcel announcements (Home Assistant)
+
+Nod.ie can announce "Someone's at the door" and "A parcel has been delivered" when Home Assistant entities that you choose change. It uses the same announcement path as `--say`: spoken when she is on screen, a silent Sofa pop-up when she is away (see _Announcements from local apps_ in the README and `SOFA-SCREEN.adoc`).
+
+It extends the existing Home Assistant connection (same address and token, see `HOME-ASSISTANT.adoc`). It is not a separate connection and needs no new token.
+
+=== How it works
+
+* The Electron main process opens one WebSocket to Home Assistant (`/api/websocket`) and sends a single `subscribe_trigger` for the entity ids you list. Nothing else is subscribed, and the whole stream of state changes is never read.
+* *Read only.* After authenticating, the only messages sent are `subscribe_trigger` and `ping`. There are no service calls, so it cannot change anything in your home. A test checks this.
+* *Local network only.* The address must be on this machine or the home network (the same check as the speech and memory services). The connection is pinned to the addresses that passed the check, so a name cannot change where it points in between. Set `NODIE_ALLOW_REMOTE_AI=1` to allow otherwise. There are no redirects, messages over 256 KB drop the connection, and the handshake and login have time limits.
+* *Reconnects with backoff.* After a drop it retries after 1, 2, 4 ... up to 60 seconds, with jitter. A rejected token, or a missing or invalid configuration, waits about five minutes between tries and is logged once. The backoff resets only after a connection has stayed up for 60 seconds. The configuration file is re-read on every attempt, so a fix is picked up within about five minutes; restart Nod.ie to apply it at once.
+* *Heartbeat.* A `ping` every 30 seconds; no `pong` within 10 seconds means reconnect.
+* *Untrusted data.* Entity names, attributes and states are never spoken. The text is fixed wording plus the label you chose in the file (letters, digits, spaces, apostrophes and hyphens, up to 30 characters).
+* *Logs.* Codes only: `doorbell.connected`; `doorbell.retry` (with `unauthorized`, `connect-failed`, `closed`, `auth-timeout`, `ping-timeout`, `subscribe-failed`, `not-configured`, `config-invalid`, `config-not-private` or a refusal code); `doorbell.config`; `doorbell.refused` (`remote-host`, `dns-failed`, `bad-url`); `doorbell.auth`; `doorbell.announced`; `doorbell.suppressed` (`cooldown`, `quiet-hours`, `not-announced`, `stale`). Never entity ids, labels, states, the address or the token.
+
+=== What counts as an event
+
+A change from or to `unknown` or `unavailable` is a restart or an outage, never an event. The one exception is an `event` entity's first press: it is `unknown` until pressed, then its state is the press time, so that change counts. That first press is checked for freshness, and only that one: its press time must be within 60 seconds of the change's own `last_changed` (both from Home Assistant's clock, so a clock difference with this machine does not matter) and within 10 minutes of this machine's clock. A stale one (an old press restored after a restart) is not announced and is logged as `doorbell.suppressed` with code `stale`. Later presses are never checked this way.
+
+[cols="1,3"]
+|===
+| Entity | Announces when
+
+| Doorbell `binary_sensor`
+| it goes `off` to `on`
+
+| Doorbell `event` entity (Ring, UniFi, ESPHome and similar) or `sensor`
+| the state changes (an event entity's state is the time of the press; a `sensor` must have a real previous state)
+
+| Parcel `binary_sensor` (for example package detected)
+| it goes `off` to `on`
+
+| Parcel `sensor`
+| a number goes up (parcels waiting), or the state becomes `delivered` (a tracking sensor)
+|===
+
+=== Setup
+
+. Set up the Home Assistant connection first (`HOME-ASSISTANT.adoc`).
+. Add a `doorbell` block to `~/.config/nodie/home-assistant.json` (mode 600). Entity ids come from *Developer tools → States* in Home Assistant.
++
+[source,json]
+----
+{
+  "url": "http://<home-assistant-host>:8123",
+  "token": "<token>",
+  "doorbell": {
+    "doorbells": [ { "entity": "event.<doorbell_entity>", "label": "front door" } ],
+    "parcels":   [ { "entity": "binary_sensor.<parcel_entity>", "label": "porch" } ],
+    "cooldownSeconds": 60,
+    "quietHours": { "start": "22:00", "end": "07:00" }
+  }
+}
+----
++
+`label` is optional (default: "door", and no label for parcels). Up to ten doorbell and ten parcel entities. `"enabled": false` switches the feature off. Allowed entity domains: `binary_sensor`, `event`, `sensor`.
+. Restart Nod.ie. In Nod.ie's log, `doorbell.connected` confirms it is subscribed.
+. Announcements still obey Settings → Advanced → Announcements (spoken announcements on or off, what to do while off screen).
+
+Wording: a doorbell says "Someone's at the <label>" and a parcel says "A parcel has been delivered to the <label>" (or just "A parcel has been delivered").
+
+=== Cooldown and quiet hours
+
+* *Cooldown.* Per entity, default 60 seconds (0 to 86400): a bell pressed three times in a minute is one announcement.
+* *Quiet hours.* Local time, `HH:MM`. A range that crosses midnight works. Events in quiet hours are dropped, not saved for later. Leave it out for no quiet hours.
+* Doorbell announcements skip the general five-second admission limit (`offer(text, { urgent: true })`), so a doorbell right after a parcel is not lost; the queue cap of five, duplicate text and the spacing between starts still apply. Parcel announcements keep the limit. Held announcements wait up to 15 minutes while she is away (`ANNOUNCEMENTS_HOLD_MINUTES`).
+* The dedupe key and the cooldown are recorded only when the announcement was accepted, so a refused one never silences the next.
+
+=== One announcement for a doorbell and a camera (dedupe key)
+
+A doorbell press and a camera person event (the Frigate integration) are usually the same visitor. Everything that announces someone at the door shares one dedupe window in the main process, `DoorDedupe` in `lib/door-dedupe.js`: the first source to claim a key in a 30 second window speaks, and the rest stay silent.
+
+* Doorbell entities use the key `front-door` by default. Set `"key": "back-door"` on an entity for a different door (lowercase letters, digits and hyphens).
+* Parcels have no key by default and never suppress a visitor announcement.
+* *For the Frigate integration (or any other source):* call `doorAnnounce(text, 'front-door', { urgent: true })` in `main.js` (made by `createDoorAnnouncer` in `lib/door-dedupe.js`; it claims the key only after `announcements.offer` accepts). If the camera event comes first, a doorbell press within 30 seconds is silent, and the other way round. Keys are fixed tokens, never text from a camera or a person.
+
+=== Settings → Connections
+
+`lib/doorbell.js` exports `connectionDescriptor` (id `ha-doorbell`, name, description, fields, `probe`). `probe()` connects, authenticates and reports `ok`, `unauthorized`, `unreachable`, `timeout`, `not-configured`, a config code (`config-invalid`, `config-not-private`) or a refusal code (`remote-host`, `dns-failed`, `bad-url`), without subscribing to anything. To register it, add the descriptor to the Connections registry list. It was not on `master` when this was written, so it is not registered yet.
+
+=== Limitations
+
+* There is no Settings screen for the entities yet; edit the file.
+* A sensor's meaning is guessed from its state as described above. An unusual parcel integration may need a template `binary_sensor` in Home Assistant.
+* Quiet hours are local to the Nod.ie machine.
+* The watcher shares the process with the app, so it runs while Nod.ie runs, including `--background`.
