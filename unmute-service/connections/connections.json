@@ -1,0 +1,290 @@
+{
+  "note": "Generated from unmute-service/connections/*.cjs by `node unmute-service/connections/build.cjs`. Do not edit.",
+  "connections": [
+    {
+      "id": "voice",
+      "name": "Voice service",
+      "doc": "docs/UNMUTE.adoc",
+      "fields": [
+        {
+          "key": "address",
+          "kind": "address",
+          "secret": false,
+          "required": false
+        }
+      ],
+      "status": "voice",
+      "settings": false,
+      "local": null,
+      "bridge": null
+    },
+    {
+      "id": "memory",
+      "name": "Memory",
+      "doc": "docs/MEMORY.adoc",
+      "fields": [
+        {
+          "key": "uri",
+          "kind": "address",
+          "secret": false,
+          "required": false
+        },
+        {
+          "key": "database",
+          "kind": "text",
+          "secret": false,
+          "required": false
+        },
+        {
+          "key": "username",
+          "kind": "text",
+          "secret": false,
+          "required": false
+        },
+        {
+          "key": "password",
+          "kind": "secret",
+          "secret": true,
+          "required": false
+        }
+      ],
+      "status": "memory",
+      "settings": false,
+      "local": null,
+      "bridge": null
+    },
+    {
+      "id": "jellyfin",
+      "name": "Jellyfin library",
+      "doc": "README.md",
+      "fields": [
+        {
+          "key": "url",
+          "kind": "address",
+          "secret": false,
+          "required": true
+        },
+        {
+          "key": "apiKey",
+          "kind": "secret",
+          "secret": true,
+          "required": true
+        },
+        {
+          "key": "userId",
+          "kind": "text",
+          "secret": false,
+          "required": false
+        }
+      ],
+      "status": "tool",
+      "settings": true,
+      "local": "jellyfin",
+      "bridge": {
+        "server": "jellyfin",
+        "entry": "jellyfin-readonly.cjs",
+        "compose": "compose.jellyfin.yml",
+        "prefix": "jellyfin.",
+        "tools": [
+          "search_library",
+          "media_lists",
+          "media_details",
+          "play_media"
+        ]
+      }
+    },
+    {
+      "id": "downloads",
+      "fields": [],
+      "status": null,
+      "settings": false,
+      "local": "downloads",
+      "bridge": {
+        "server": "downloads",
+        "entry": "downloads-readonly.cjs",
+        "compose": "compose.downloads.yml",
+        "prefix": "downloads.",
+        "tools": [
+          "download_progress"
+        ]
+      }
+    },
+    {
+      "id": "home-assistant",
+      "name": "Home Assistant",
+      "doc": "docs/HOME-ASSISTANT.adoc",
+      "fields": [
+        {
+          "key": "url",
+          "kind": "address",
+          "secret": false,
+          "required": true
+        },
+        {
+          "key": "token",
+          "kind": "secret",
+          "secret": true,
+          "required": true
+        }
+      ],
+      "status": "tool",
+      "settings": true,
+      "local": "homeAssistant",
+      "bridge": {
+        "server": "homeassistant",
+        "entry": "home-assistant-mcp.cjs",
+        "compose": "compose.home-assistant.yml",
+        "prefix": "homeassistant.",
+        "tools": [
+          "get_home_status",
+          "get_door_activity",
+          "control_home_device",
+          "play_music",
+          "control_music",
+          "get_music_status"
+        ]
+      }
+    },
+    {
+      "id": "weather",
+      "name": "Met Office weather",
+      "doc": "docs/WEATHER.adoc",
+      "fields": [
+        {
+          "key": "apiKey",
+          "kind": "secret",
+          "secret": true,
+          "required": true
+        },
+        {
+          "key": "latitude",
+          "kind": "text",
+          "secret": false,
+          "required": true
+        },
+        {
+          "key": "longitude",
+          "kind": "text",
+          "secret": false,
+          "required": true
+        },
+        {
+          "key": "placeName",
+          "kind": "text",
+          "secret": false,
+          "required": false
+        }
+      ],
+      "status": "tool",
+      "settings": true,
+      "local": null,
+      "bridge": {
+        "server": "weather",
+        "entry": "weather-mcp.cjs",
+        "compose": null,
+        "prefix": "weather.",
+        "tools": [
+          "get_weather_forecast"
+        ]
+      }
+    },
+    {
+      "id": "sofa",
+      "name": "Sofa Launcher",
+      "doc": "docs/SOFA-SCREEN.adoc",
+      "fields": [],
+      "status": "sofa",
+      "settings": false,
+      "local": null,
+      "bridge": null
+    },
+    {
+      "id": "server-health",
+      "name": "Server health",
+      "doc": "docs/SOLUTION_DESIGN.adoc",
+      "fields": [],
+      "status": "feed",
+      "settings": false,
+      "local": null,
+      "bridge": null
+    },
+    {
+      "id": "bitcoin",
+      "name": "Bitcoin Core",
+      "doc": "docs/CONNECTIONS.adoc",
+      "fields": [
+        {
+          "key": "url",
+          "kind": "address",
+          "secret": false,
+          "required": true
+        },
+        {
+          "key": "username",
+          "kind": "text",
+          "secret": false,
+          "required": true
+        },
+        {
+          "key": "password",
+          "kind": "secret",
+          "secret": true,
+          "required": true
+        }
+      ],
+      "status": "node",
+      "settings": true,
+      "local": null,
+      "bridge": null
+    },
+    {
+      "id": "lnd",
+      "name": "Lightning (LND)",
+      "doc": "docs/CONNECTIONS.adoc",
+      "fields": [
+        {
+          "key": "url",
+          "kind": "address",
+          "secret": false,
+          "required": true
+        },
+        {
+          "key": "macaroon",
+          "kind": "secret",
+          "secret": true,
+          "required": true
+        },
+        {
+          "key": "certificate",
+          "kind": "certificate",
+          "secret": false,
+          "required": true
+        }
+      ],
+      "status": "node",
+      "settings": true,
+      "local": null,
+      "bridge": null
+    },
+    {
+      "id": "media-announcements",
+      "name": "New episodes and films",
+      "doc": "docs/INSTALLATION.adoc",
+      "fields": [],
+      "status": "media",
+      "settings": false,
+      "local": null,
+      "bridge": null
+    },
+    {
+      "id": "youtube",
+      "name": "New YouTube videos",
+      "doc": "docs/INSTALLATION.adoc",
+      "fields": [],
+      "status": "youtube",
+      "settings": false,
+      "local": null,
+      "bridge": null
+    }
+  ]
+}

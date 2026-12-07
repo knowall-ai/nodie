@@ -190,8 +190,9 @@ test('prepare-memory adds a private weather MCP server only for a private, valid
     t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
     const home = path.join(dir, 'home'), work = path.join(dir, 'unmute-service');
     fs.mkdirSync(path.join(home, '.config/nodie'), { recursive: true }); fs.mkdirSync(work);
-    for (const f of ['prepare-memory.cjs', 'weather.cjs', 'prepare-jellyfin.cjs', 'jellyfin-core.cjs', 'prepare-home-assistant.cjs', 'home-assistant.cjs', 'home-assistant-music.cjs', 'turn-intent.cjs', 'prepare-downloads.cjs', 'downloads-core.cjs']) fs.copyFileSync(path.join(__dirname, '../../unmute-service', f), path.join(work, f));
-    fs.cpSync(path.join(__dirname, '../../unmute-service/kit'), path.join(work, 'kit'), { recursive: true });
+    // Every bridge prepare script is listed by the connection manifests, so copy the whole unmute-service code.
+    for (const f of fs.readdirSync(path.join(__dirname, '../../unmute-service')).filter(f => f.endsWith('.cjs'))) fs.copyFileSync(path.join(__dirname, '../../unmute-service', f), path.join(work, f));
+    for (const dir of ['kit', 'connections']) fs.cpSync(path.join(__dirname, '../../unmute-service', dir), path.join(work, dir), { recursive: true });
     const reverie = path.join(dir, 'reverie.json'); fs.writeFileSync(reverie, JSON.stringify({ mcpServers: { r: { env: { NEO4J_URI: 'bolt://neo4j:7687', NEO4J_PASSWORD: 'synthetic' } } } }));
     const configJs = path.join(dir, 'config.js'); fs.writeFileSync(configJs, `module.exports={getConfig:k=>({REVERIE_CONFIG_PATH:${JSON.stringify(reverie)},REVERIE_CONFIG_SERVER:'r'})[k]};`);
     const run = () => execFileSync(process.execPath, [path.join(work, 'prepare-memory.cjs'), configJs], { env: { ...process.env, HOME: home, USERPROFILE: home }, encoding: 'utf8' });

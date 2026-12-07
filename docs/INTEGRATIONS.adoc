@@ -89,6 +89,36 @@ if (require.main === module) {
 
 Local voice uses the same host in-process: `host.localTools` is the Ollama tool list and `host.call(name, args, { signal, turn })` runs a call, with configuration from `kit.loadConfig({ file: '~/.config/nodie/printer.json', schema: FIELDS })`.
 
+=== Registering it: one manifest, one line
+
+Each connection is described once, in `unmute-service/connections/<id>.cjs`, and listed with one line in `unmute-service/connections/index.cjs`. Nothing else keeps a list of integrations: Settings → Connections (`CONNECTION_TYPES`), the Settings editor (`KINDS`), the connection store's server names, `prepare-memory.cjs`'s `mcpServers`, local voice's skills, and the voice service's "keep tool results whole" list are all read from the manifests.
+
+[source,js]
+----
+// unmute-service/connections/printer.cjs
+const { defineConnection } = require('./helpers.cjs');
+
+module.exports = defineConnection({
+    id: 'printer', name: 'Printer', description: 'Lets Nodie tell you the ink and paper levels.', doc: 'docs/PRINTER.adoc',
+    fields: [
+        { key: 'url', kind: 'address', label: 'Address', placeholder: 'http://printer.local', required: true },
+        { key: 'token', kind: 'secret', label: 'Access token', required: true }  // kept in the keyring
+    ],
+    // Settings → Connections: "Set up" when the voice service has the bridge, or the private file is valid.
+    status: { probe: 'tool', localFile: () => require('node:path').join(require('node:os').homedir(), '.config/nodie/printer.json') },
+    bridge: {
+        server: 'printer', entry: 'printer-mcp.cjs', compose: 'compose.printer.yml',
+        tools: () => require('../printer-core.cjs').DEFINITIONS.map(tool => tool.name),
+        prepare: getConfig => require('../prepare-printer.cjs').printerMcpServers(getConfig)   // {} when not set up
+    },
+    local: { option: 'printer', create: ({ config }) => require('../../lib/printer').createPrinterSkill({ config }), topic: text => /\b(printer|ink|toner)\b/i.test(text) }
+});
+----
+
+Then run `node unmute-service/connections/build.cjs`, which rewrites `connections.json`: the data-only copy `prepare-backend.py` and the tool benchmark read. `tests/unit/connection-manifests.test.js` fails if it is out of date, if a bridge file is missing or not mounted, or if a manifest file is not in the registry.
+
+Every section but `id` is optional. A connection can start as a status row only, and gain a bridge, a local skill or a Settings form later. A Settings form is a `settings` section (`normalise`, a read-only `test`, and optionally `setupFile`, `extras`, `remote`, `testBeforeSave`) plus `bridge.serverEntry(config, host, { allowRemote })` if Settings should write the bridge entry itself. Settings rows still need their `data-connection` row in `settings.html` and their wording in `modules/settings-copy.js`.
+
 === Tools that change something
 
 Declare `effect: 'write'`. The host refuses the call before your handler runs unless there is a current genuine turn. Inside the handler, gate the change itself:

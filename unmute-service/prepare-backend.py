@@ -89,12 +89,17 @@ for old, new in scene_patches:
         raise SystemExit('Unsupported Unmute scene integration: review upstream source.')
     handler = handler.replace(old, new)
 
-# Home Assistant, weather, Jellyfin and download-progress results are already bounded and framed as untrusted
+# Integration bridge results (Home Assistant, weather, Jellyfin, downloads...) are already bounded and framed as untrusted
 # data; keep them intact like Reverie results. Condensing cut them to 97 characters, which
 # dropped the forecast summary and every Jellyfin title after the first.
+# The bridges are listed in connections/connections.json (generated from the connection manifests).
+import json, re
+exempt = [c['bridge']['prefix'] for c in json.loads((Path(__file__).with_name('connections') / 'connections.json').read_text())['connections'] if c.get('bridge')]
+if not exempt or not all(re.fullmatch(r'[a-z][a-z0-9]*\.', prefix) for prefix in exempt):
+    raise SystemExit('connections/connections.json lists no valid bridge prefixes: run node unmute-service/connections/build.cjs.')
 old = 'condensed_result = tool_result if tool_name in {"reverie.search_memories", "reverie.save_memory"} else'
 assert handler.count(old) == 1
-handler = handler.replace(old, 'condensed_result = tool_result if tool_name in {"reverie.search_memories", "reverie.save_memory"} or tool_name.startswith(("homeassistant.", "weather.", "jellyfin.", "downloads.")) else')
+handler = handler.replace(old, 'condensed_result = tool_result if tool_name in {"reverie.search_memories", "reverie.save_memory"} or tool_name.startswith((' + ', '.join(json.dumps(prefix) for prefix in exempt) + ',)) else')
 
 # This old fork logs transcripts, tool arguments, results and process environments.
 # Retain event locations without logging variable data from those modules.
