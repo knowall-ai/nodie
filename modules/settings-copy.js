@@ -115,6 +115,7 @@
         'no-keyring': ['warn', "This computer has no keyring Nodie can use, so keys and passwords can't be saved here."],
         locked: ['warn', "The saved key can't be unlocked on this computer. Enter it again."],
         'remote-host': ['warn', 'That address is not on your home network. Nodie only connects to computers at home.'],
+        'insecure-remote': ['warn', 'That address is outside your home network, so Nodie only connects to it over https. Use an https:// address.'],
         unreachable: ['warn', "Nodie couldn't reach it. Check the address and that it is switched on."],
         timeout: ['warn', "It didn't answer in time."],
         'refused-credentials': ['warn', 'It refused the key, token or password.'],

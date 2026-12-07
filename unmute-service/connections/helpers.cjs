@@ -49,7 +49,7 @@ const KEYS = {
     copy: ['feed', 'connected', 'notSetUp', 'unreachable', 'details', 'labels', 'results'],
     bridge: ['server', 'entry', 'compose', 'tools', 'prepare', 'serverEntry'],
     local: ['option', 'create', 'topic', 'deep', 'refresh'],
-    settings: ['normalise', 'test', 'setupFile', 'extras', 'remote', 'allowHosts', 'testBeforeSave']
+    settings: ['normalise', 'test', 'setupFile', 'extras', 'remote', 'allowHosts', 'testBeforeSave', 'httpsForRemote']
 };
 
 function checkFields(fields, problem, where = 'fields') {
@@ -145,6 +145,8 @@ function defineConnection(manifest) {
         const unshown = fields.filter(field => !FORM_KINDS.includes(field.kind));
         if (unshown.length) problem(`Settings cannot show ${unshown.map(f => `${f.key} (${f.kind})`).join(', ')}: keep it in the setup file (settings.extras)`);
         if (settings.normalise !== undefined && !isFn(settings.normalise)) problem('settings.normalise must be a function');
+        // https for addresses outside the home network is the default; the only allowed value is an explicit opt-out.
+        if (settings.httpsForRemote !== undefined && settings.httpsForRemote !== false) problem('settings.httpsForRemote can only be false (an explicit opt-out); https is the default');
         // By default the form is checked against the same fields, with the setup file's extras kept.
         shaped = Object.freeze({ ...settings, normalise: settings.normalise || ((input, extras = {}) => {
             const result = validateFields(fields, input);

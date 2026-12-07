@@ -76,7 +76,9 @@ test('Settings: a LAN name passes Test with no switch and is not flagged as remo
     assert.equal(await isRemote(kind, config, { lookup: lan }), false);
     const pub = async () => [{ address: '93.184.216.34', family: 4 }];
     assert.equal((await checkAddress(kind, config, { lookup: pub })).refusal, 'remote-host');
-    assert.equal((await checkAddress(kind, config, { lookup: pub, allowRemote: true })).refusal, null);
+    // With the switch, a public address is used over https only (plain http would send the key in the clear).
+    assert.equal((await checkAddress(kind, config, { lookup: pub, allowRemote: true })).refusal, 'insecure-remote');
+    assert.equal((await checkAddress(kind, { url: 'https://ha.home.arpa:8123' }, { lookup: pub, allowRemote: true })).refusal, null);
     assert.equal(await isRemote(kind, config, { lookup: pub }), true);
 });
 

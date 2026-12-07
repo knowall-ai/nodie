@@ -57,3 +57,36 @@ test('the store keeps codes a manifest declares, and testBeforeSave refuses to k
     assert.throws(() => defineConnection({ id: 'printer', name: 'P', description: 'P.', status: { probe: 'sofa' }, copy: { results: { 'Bad Code': 'x' } } }), /short lower-case/);
     assert.throws(() => defineConnection({ id: 'printer', name: 'P', description: 'P.', status: { probe: 'sofa' }, copy: { results: { odd: 3 } } }), /map codes to text/);
 });
+
+test('Settings Test and Save reach an address outside the home network over https only, even with the remote switch', async () => {
+    const { KINDS } = require('../../lib/connection-kinds');
+    const { seams } = require('../../unmute-service/kit/testing.cjs');
+    const publicLookup = async () => [{ address: '203.0.113.7', family: 4 }];
+    let sent = 0;
+    const fetchImpl = async () => { sent++; return { ok: true, status: 200, text: async () => '{}', json: async () => ({}) }; };
+    const make = kinds => new ConnectionStore({ store: memoryStore(), safeStorage: safeStorage(), lookup: publicLookup, allowRemote: () => true, fetchImpl, kinds });
+    const store = make(KINDS);
+    const token = 'token-value-1234567890abcdef';
+    // A public address over plain http: refused before anything is sent, for every manifest with an address.
+    for (const url of ['http://203.0.113.7:8123', 'http://ha.example.com:8123']) {
+        assert.deepEqual(await store.test('home-assistant', { url, token }), { code: 'insecure-remote' }, url);
+        assert.equal((await store.save('home-assistant', { url, token })).code, 'insecure-remote');
+    }
+    assert.deepEqual(await store.test('jellyfin', { url: 'http://203.0.113.7:8096', apiKey: 'a'.repeat(32), userId: '' }), { code: 'insecure-remote' });
+    assert.equal(sent, 0, 'the key was never sent');
+    assert.equal(store.saved('home-assistant'), false);
+    // https to the same public address is allowed under the switch; the home network still works over http.
+    assert.equal((await store.test('home-assistant', { url: 'https://ha.example.com:8123', token })).code, 'ok');
+    const lan = new ConnectionStore({ store: memoryStore(), safeStorage: safeStorage(), lookup: lanLookup, allowRemote: () => true, fetchImpl, kinds: KINDS });
+    assert.equal((await lan.test('home-assistant', { url: 'http://homeassistant.lan:8123', token })).code, 'ok');
+    // A genuine check that required https cannot be reused for a plain-http call to the same host.
+    const kit = require('../../unmute-service/kit/index.cjs');
+    const { checkedEndpoint } = require('../../unmute-service/kit/hosts.cjs');
+    const checked = await checkedEndpoint('https://ha.example.com:8123', { allowRemote: true, httpsForRemote: true, lookup: publicLookup });
+    assert.equal(checked.refusal, null);
+    await assert.rejects(kit.safeFetch('http://ha.example.com:8123/api/', { checked, ...seams({ fetchImpl }) }), error => error.code === 'insecure-remote');
+    // Manifests can only opt out, explicitly; none does.
+    assert.throws(() => defineConnection({ id: 'printer', fields: [{ key: 'url', kind: 'address' }], settings: { test() {}, httpsForRemote: true } }), /only be false/);
+    assert.deepEqual(registry.CONNECTIONS.filter(c => c.settings && c.settings.httpsForRemote === false).map(c => c.id), []);
+    assert.match(copy.connectionResult({ code: 'insecure-remote' }).text, /https/);
+});
