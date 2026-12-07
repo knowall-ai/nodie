@@ -358,14 +358,6 @@ body.fullscreen #control-camera:focus { overflow: visible; }
 body.camera-source-mirrored { --camera-flip: 1; }
 #control-camera .camera-preview[hidden], #control-camera img[hidden] { display: none; }
 #control-camera[data-on="true"] { background: #291507; border-color: #f7931a; }
-/* The camera is open: a red dot over the live preview, like a camera's tally light, whichever way
-   it was turned on (by the person, or by Nodie because she is on screen; modules/camera-default.js).
-   Drawn inside the button, so the controls layer keeps it above the voice ring's canvas (#waveform);
-   the white and dark edges keep it distinct where the orange ring passes behind the button. */
-#control-camera[data-on="true"]::before {
-    content: ''; position: absolute; top: 5px; right: 5px; width: 9px; height: 9px; z-index: 1;
-    border-radius: 50%; background: #e5322d; box-shadow: 0 0 0 1.5px #fff, 0 0 0 3px #291507; pointer-events: none;
-}
 
 /* Button centres lie on the 125px avatar radius, at -40 and -57 degrees. */
 #control-fullscreen, #control-tray { width:28px; height:28px; padding:5px; border-width:1.5px; box-sizing:border-box; }

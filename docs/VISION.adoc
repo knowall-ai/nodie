@@ -2,7 +2,7 @@
 
 == Current scope
 
-The camera button shows the live camera feed inside its amber circular border while the camera is on, with a red dot in its top-right corner (like a camera's tally light) whichever way it was turned on. Clicking it stops the tracks, clears the preview and discards the retained frame. Microphone capture remains independent; this camera stream requests no audio.
+The camera button shows the live camera feed inside its amber circular border while the camera is on, whichever way it was turned on. Clicking it stops the tracks, clears the preview and discards the retained frame. Microphone capture remains independent; this camera stream requests no audio.
 
 === Camera on when Nodie is on screen
 
