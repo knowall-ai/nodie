@@ -39,6 +39,8 @@ const WORKER_HEAP_MB = 256; // a 5 MB feed parses into well under this; a runawa
 const EXPAND_HEADROOM_MS = 700; // expand() stops this much before the kill and reports incomplete
 const MIN_WORKER_MS = 500;
 const CACHE_MS = 10 * 60 * 1000;
+const BAD_FEED_MS = 5 * 60 * 1000; // a feed text that hung or failed to parse is not tried again for this long
+const MAX_BAD_FEEDS = 32;
 const MAX_STALE_MS = 2 * 60 * 60 * 1000;
 const SEARCH_DAYS = 120;
 const MAX_OUTPUT = 2400; // characters of JSON per tool result; keeps the 8k model context safe
@@ -263,7 +265,11 @@ const FINAL_CODES = new Set(['remote-refused', 'insecure-remote', 'private-host'
 function createCalendar({ config, fetchImpl, lookup, allowRemote = () => false, now = Date.now, timeoutMs = FETCH_TIMEOUT_MS, cacheMs = CACHE_MS, workerDeadlineMs = WORKER_DEADLINE_MS, workerHeapMb = WORKER_HEAP_MB } = {}) {
     const settings = typeof config === 'function' ? config : () => config;
     const remoteOk = typeof allowRemote === 'function' ? allowRemote : () => Boolean(allowRemote);
-    const cache = new Map(); // sha256(url) → { text, fetchedAt }; never the address itself
+    // Local voice is one long-lived process, so these last between questions; an Unmute bridge is a
+    // new process for every call, so there every question downloads and parses every feed.
+    const cache = new Map(); // sha256(url) → { text, fetchedAt }: the last text that parsed; never the address
+    const bad = new Map(); // sha256(text) → { code, at }: text that hung the parser or did not parse
+    const hash = text => crypto.createHash('sha256').update(text).digest('hex');
 
     async function download(calendar, dl) {
         let res;
@@ -274,30 +280,51 @@ function createCalendar({ config, fetchImpl, lookup, allowRemote = () => false, 
         if (!/^\s*BEGIN:VCALENDAR/i.test(text)) throw new CalendarError('invalid-response');
         return text;
     }
-    async function feedFor(calendar, dl) {
-        const key = crypto.createHash('sha256').update('nodie-calendar\0' + calendar.url).digest('hex');
-        const hit = cache.get(key), t = now();
-        if (hit && t - hit.fetchedAt < cacheMs) return { text: hit.text };
-        try {
-            const text = await download(calendar, dl);
-            cache.set(key, { text, fetchedAt: t });
-            return { text };
-        } catch (error) {
-            if (hit && t - hit.fetchedAt < MAX_STALE_MS && !FINAL_CODES.has(error.code)) return { text: hit.text, stale: true };
-            throw error;
-        }
-    }
     /**
      * Parse and expand in a kit worker: a fresh thread with a capped heap, killed at the deadline.
-     * expand() inside stops a little earlier on its own and reports incomplete.
+     * expand() inside stops a little earlier on its own and reports incomplete. A text that used its
+     * whole time, did not parse or broke the worker is remembered for a few minutes and answered with
+     * its code at once, instead of costing every question the full deadline again.
      */
     async function work(input, dl) {
+        const key = hash(input.text), t = now();
+        const known = bad.get(key);
+        if (known && t - known.at < BAD_FEED_MS) throw new CalendarError(known.code);
         const ms = Math.min(workerDeadlineMs, dl.left() - 200);
         if (ms < MIN_WORKER_MS) throw new CalendarError('timeout');
+        const remember = code => {
+            bad.set(key, { code, at: t });
+            while (bad.size > MAX_BAD_FEEDS) bad.delete(bad.keys().next().value);
+            return new CalendarError(code);
+        };
         let out;
         try { out = await kit.runWorker(WORKER, { ...input, deadlineAt: Date.now() + ms - Math.min(EXPAND_HEADROOM_MS, Math.round(ms / 4)) }, { timeoutMs: ms, maxHeapMb: workerHeapMb, signal: dl.signal }); }
-        catch (error) { throw new CalendarError(['timeout', 'aborted'].includes(error?.code) ? 'timeout' : 'invalid-response'); }
-        if (out?.error) throw new CalendarError(out.error);
+        catch (error) {
+            if (error?.code === 'timeout' && ms >= workerDeadlineMs) throw remember('timeout'); // it had its full time
+            if (error?.code === 'worker-failed') throw remember('invalid-response');
+            throw new CalendarError(['timeout', 'aborted'].includes(error?.code) ? 'timeout' : 'invalid-response');
+        }
+        if (out?.error) throw remember(out.error);
+        return out;
+    }
+    /**
+     * One calendar's feed through the worker. A cached text is used for cacheMs; a newly downloaded
+     * text replaces it only once it has parsed, so a broken refresh keeps the last good copy (up to
+     * MAX_STALE_MS old, marked stale).
+     */
+    async function readFeed(calendar, input, dl) {
+        const id = crypto.createHash('sha256').update('nodie-calendar\0' + calendar.url).digest('hex');
+        const hit = cache.get(id), t = now();
+        if (hit && t - hit.fetchedAt < cacheMs) return work({ ...input, text: hit.text }, dl);
+        const fallback = async error => {
+            if (!hit || t - hit.fetchedAt >= MAX_STALE_MS || FINAL_CODES.has(error.code)) throw error;
+            return { ...(await work({ ...input, text: hit.text }, dl)), stale: true };
+        };
+        let text;
+        try { text = await download(calendar, dl); } catch (error) { return fallback(error); }
+        let out;
+        try { out = await work({ ...input, text }, dl); } catch (error) { return fallback(error); }
+        cache.set(id, { text, fetchedAt: t });
         return out;
     }
     /** Occurrences from every calendar in [from, to), plus per-calendar problem codes. One worker per feed. */
@@ -305,10 +332,9 @@ function createCalendar({ config, fetchImpl, lookup, allowRemote = () => false, 
         const results = await Promise.all(cfg.calendars.map(async calendar => {
             if (!Object.hasOwn(PROVIDERS, calendar.provider)) return { calendar, code: 'unsupported-provider' };
             try {
-                const { text, stale } = await feedFor(calendar, dl);
-                const result = await work({ op: 'expand', text, calendar: { name: calendar.name, shareDetails: calendar.shareDetails }, from, to, timeZone: cfg.timeZone }, dl);
+                const result = await readFeed(calendar, { op: 'expand', calendar: { name: calendar.name, shareDetails: calendar.shareDetails }, from, to, timeZone: cfg.timeZone }, dl);
                 // Skipped malformed events or a cut-short expansion: answer with what was read, flagged.
-                return { calendar, stale, events: result.events, ...(result.incomplete || result.skipped ? { code: 'incomplete' } : {}) };
+                return { calendar, stale: result.stale, events: result.events, ...(result.incomplete || result.skipped ? { code: 'incomplete' } : {}) };
             }
             catch (error) { return { calendar, code: error instanceof CalendarError ? error.code : 'invalid-response' }; }
         }));
@@ -317,7 +343,9 @@ function createCalendar({ config, fetchImpl, lookup, allowRemote = () => false, 
         const seen = new Set();
         const unique = events.filter(e => { if (seen.has(e.key)) return false; seen.add(e.key); return true; });
         const problems = results.filter(r => r.code).map(r => ({ calendar: r.calendar.name, code: r.code }));
-        return { events: unique, problems, stale: results.some(r => r.stale), ok: results.some(r => r.events), incomplete: results.some(r => r.code === 'incomplete') };
+        // Any calendar that failed or was cut short makes the whole answer incomplete: "nothing on" from
+        // the calendars that answered must never be spoken while another could not be read.
+        return { events: unique, problems, stale: results.some(r => r.stale), ok: results.some(r => r.events), incomplete: results.some(r => r.code) };
     }
     const REASONS = { 'not-configured': 'The calendar is not set up on this device.', 'not-private': 'The calendar settings file must be private (chmod 600).', 'invalid-config': 'The calendar settings are invalid.' };
     // A cut-short read must never be spoken as "nothing on".
@@ -382,7 +410,7 @@ function createCalendar({ config, fetchImpl, lookup, allowRemote = () => false, 
         try { cfg = settings(); } catch (error) { return { status: error.code || 'invalid-config' }; }
         const results = await withDeadline(null, signal, dl => Promise.all(cfg.calendars.map(async calendar => {
             if (!Object.hasOwn(PROVIDERS, calendar.provider)) return { calendar: calendar.name, status: 'unsupported-provider' };
-            try { const { text } = await feedFor(calendar, dl); const { count, skipped } = await work({ op: 'count', text }, dl); return { calendar: calendar.name, status: skipped ? 'incomplete' : 'ok', events: count, ...(skipped ? { skipped } : {}) }; }
+            try { const { count, skipped } = await readFeed(calendar, { op: 'count' }, dl); return { calendar: calendar.name, status: skipped ? 'incomplete' : 'ok', events: count, ...(skipped ? { skipped } : {}) }; }
             catch (error) { return { calendar: calendar.name, status: error.code || 'invalid-response' }; }
         })));
         return { status: results.every(r => r.status === 'ok') ? 'ok' : results.some(r => r.status === 'ok') ? 'partial' : 'unavailable', calendars: results };

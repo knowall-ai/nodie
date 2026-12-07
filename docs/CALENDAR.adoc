@@ -78,7 +78,8 @@ With `"morningSummary": "07:30"`, Nod.ie offers one short line at or after that 
 
 === Limits
 
-* Feeds are cached for 10 minutes. If a refresh fails, a copy up to two hours old is used and marked out of date.
+* Local voice keeps each feed for 10 minutes. If a refresh fails, or downloads but cannot be read, the last copy that could be read (up to two hours old) is used and marked out of date. A feed that hangs the parser or cannot be read is not tried again for five minutes; it is reported as unreadable at once. In Unmute mode the bridge is a new process for every question, so every question downloads and reads every feed, and none of this caching applies.
+* If any calendar could not be read, the answer is marked as possibly incomplete, even when the others had nothing on. Nod.ie then never says the day is free, and the morning summary tries again later.
 * Each feed must download within 5 seconds and be at most 5 MB, with at most 10,000 events. Redirects are refused.
 * Each feed is read in its own worker thread (the kit's `runWorker`) with a hard deadline of 3.5 seconds and a capped memory size. Some feed content makes the iCal parser loop forever (for example a rule for 30 February). When that happens the thread is stopped and Nod.ie says that calendar can't be read; the other calendars are still answered and she does not freeze. The downloaded feed is cached; it is parsed afresh, in a new thread, for each question.
 * If reading is cut short (a deadline or step limit), or a malformed event is skipped, the answer is marked as possibly incomplete, so Nod.ie never says the day is free when it might not be.

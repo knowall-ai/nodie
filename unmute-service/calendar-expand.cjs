@@ -57,13 +57,22 @@ function offsetMs(ms, timeZone) {
     const p = localParts(ms, timeZone);
     return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second) - Math.floor(ms / 1000) * 1000;
 }
-/** Wall-clock time in an IANA zone to an instant (DST gaps move forward, overlaps take the first). */
+/**
+ * Wall-clock time in an IANA zone to an instant. A time that does not exist (the hour skipped when
+ * the clocks go forward) moves forward by the gap (02:30 → 03:30); a time that happens twice (the
+ * clocks go back) is the first of the two. The offsets either side of the day decide, so the
+ * answer does not depend on which side of the change a first guess lands.
+ */
 function wallToEpoch({ year, month, day, hour = 0, minute = 0, second = 0 }, timeZone) {
-    const guess = Date.UTC(year, month - 1, day, hour, minute, second);
-    const first = offsetMs(guess, timeZone);
-    const candidate = guess - first;
-    const again = offsetMs(candidate, timeZone);
-    return again === first ? candidate : guess - again;
+    const wall = Date.UTC(year, month - 1, day, hour, minute, second);
+    const before = offsetMs(wall - DAY_MS, timeZone), after = offsetMs(wall + DAY_MS, timeZone);
+    if (before === after) return wall - before;
+    const early = wall - before, late = wall - after; // the instant under each offset
+    const earlyOk = offsetMs(early, timeZone) === before, lateOk = offsetMs(late, timeZone) === after;
+    if (earlyOk && lateOk) return Math.min(early, late); // twice: the first
+    if (earlyOk) return early;
+    if (lateOk) return late;
+    return early; // skipped: read with the offset before the change, i.e. moved forward by the gap
 }
 const dateKey = ({ year, month, day }) => `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
 const addDays = (key, n) => new Date(Date.parse(key + 'T12:00:00Z') + n * DAY_MS).toISOString().slice(0, 10);
@@ -119,6 +128,28 @@ function parseTolerant(text) {
 }
 
 /** Parse ICS text once into an indexed feed: series, their moved occurrences by UID, time zones. */
+/**
+ * ical.js looks up every TZID while decoding a time, and a TZID with no VTIMEZONE in the feed (common
+ * outside the big providers) is never cached: each lookup rescans every component, which is
+ * quadratic in the feed's size. Seed its per-feed zone cache once with every TZID the feed uses:
+ * the parsed zone when the feed has it, otherwise null, which is exactly what a miss returns (the
+ * resolver then uses the IANA name or the configured zone). _timezoneCache is ical.js 2.2's own
+ * per-calendar map; if a later version drops it, this does nothing and only speed is lost.
+ */
+const MAX_SEEDED_ZONES = 1000;
+function seedZones(root, zones) {
+    const cache = root._timezoneCache;
+    if (!(cache instanceof Map)) return;
+    const walk = jcal => {
+        for (const prop of jcal[1] || []) {
+            const id = prop?.[1]?.tzid;
+            if (typeof id === 'string' && !cache.has(id) && cache.size < MAX_SEEDED_ZONES) cache.set(id, zones.get(id) || null);
+        }
+        for (const sub of jcal[2] || []) if (Array.isArray(sub) && sub[0] !== 'vtimezone') walk(sub);
+    };
+    try { walk(root.jCal); } catch { /* speed only */ }
+}
+
 function parseFeed(text) {
     if (typeof text !== 'string' || !/^\s*BEGIN:VCALENDAR/i.test(text)) throw new CalendarError('invalid-response');
     const { root, skipped } = parseTolerant(text);
@@ -127,6 +158,7 @@ function parseFeed(text) {
     for (const vtz of root.getAllSubcomponents('vtimezone')) {
         try { const tz = new ICAL.Timezone(vtz); if (tz.tzid) zones.set(tz.tzid, tz); } catch { /* a broken zone falls back to the configured one */ }
     }
+    seedZones(root, zones);
     const vevents = root.getAllSubcomponents('vevent');
     if (vevents.length > MAX_VEVENTS) throw new CalendarError('oversized');
     const masters = [], exceptions = [], exceptionsByUid = new Map();
@@ -281,6 +313,16 @@ function expand(feed, calendar, fromMs, toMs, timeZone, { deadlineAt = Date.now(
         const { excluded, moved } = instantsFor(vevent, related);
         const exceptionKeys = new Set(Object.keys(event.exceptions || {}));
         const leapOnly = leapDayOnly(vevent);
+        // RDATE without RRULE: ical.js yields only the RDATEs, but DTSTART is an occurrence too (RFC 5545).
+        if (!vevent.hasProperty('rrule')) {
+            try {
+                const first = event.startDate;
+                if (!exceptionKeys.has(first.toString()) && !moved.has(original(first, vevent))) {
+                    const [start, end, allDay] = span(vevent, first, event.endDate);
+                    if (allDay || !excluded.has(start)) push(vevent, start, end, allDay);
+                }
+            } catch { skipped++; }
+        }
         let iterator;
         try { iterator = event.iterator(); } catch { skipped++; return; }
         let finished = false;
@@ -289,6 +331,14 @@ function expand(feed, calendar, fromMs, toMs, timeZone, { deadlineAt = Date.now(
             let next;
             try { next = iterator.next(); } catch { skipped++; finished = true; break; }
             if (!next) { finished = true; break; }
+            // RDATE;VALUE=PERIOD: its own start and end (a Period, not a time).
+            if (next instanceof ICAL.Period) {
+                try {
+                    const [start, end, allDay] = span(vevent, next.start, next.getEnd());
+                    if (!moved.has(start) && (allDay || !excluded.has(start))) push(vevent, start, end, allDay);
+                } catch { skipped++; }
+                continue;
+            }
             // A moved or cancelled occurrence is evaluated below at its actual time, wherever it moved to.
             if (exceptionKeys.has(next.toString())) continue;
             if (leapOnly && !(next.month === 2 && next.day === 29)) continue;

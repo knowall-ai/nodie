@@ -420,25 +420,37 @@ test('feeds that make ical.js loop forever are killed at the deadline and the ne
     }
 });
 
-test('large ordinary feeds stay fast: exceptions are indexed once, in a fresh worker each question', async () => {
+const bigFeed = n => {
+    // Every time has a TZID with no VTIMEZONE in the feed, as smaller calendar generators write them.
     const events = [];
-    for (let i = 0; i < 3000; i++) events.push(vevent({ UID: `one-${i}`, SUMMARY: `Thing ${i}`, DTSTART: `2018${String(1 + (i % 12)).padStart(2, '0')}${String(1 + (i % 28)).padStart(2, '0')}T100000Z`, DURATION: 'PT1H' }));
-    for (let i = 0; i < 1500; i++) {
+    for (let i = 0; i < 2 * n; i++) events.push(vevent({ UID: `one-${i}`, SUMMARY: `Thing ${i}`, DTSTART: `;TZID=Europe/London:2018${String(1 + (i % 12)).padStart(2, '0')}${String(1 + (i % 28)).padStart(2, '0')}T100000`, DURATION: 'PT1H' }));
+    for (let i = 0; i < n; i++) {
         events.push(vevent({ UID: `series-${i}`, SUMMARY: `Weekly ${i}`, DTSTART: ';TZID=Europe/London:20250106T090000', DURATION: 'PT30M', RRULE: 'FREQ=WEEKLY' }));
         events.push(vevent({ UID: `series-${i}`, SUMMARY: `Weekly ${i} moved`, 'RECURRENCE-ID': ';TZID=Europe/London:20261214T090000', DTSTART: ';TZID=Europe/London:20261215T090000', DURATION: 'PT30M' }));
     }
-    // The old per-question cost was quadratic (over 40 s for this feed); generous limits keep CI stable.
-    const cal = createCalendar({ config: settings(), fetchImpl: async () => new Response(ics(...events)), lookup: lan, now: () => NOW, workerDeadlineMs: 10000 });
-    let started = Date.now();
+    return ics(...events);
+};
+
+test('large ordinary feeds fit the production worker deadline, in a fresh worker each question', async () => {
+    // Production limits: the default 3.5 s worker deadline. The old per-question cost was quadratic.
+    const cal = createCalendar({ config: settings(), fetchImpl: async () => new Response(bigFeed(1500)), lookup: lan, now: () => NOW });
     const first = await cal.call('calendar_events', { when: 'today' });
-    const firstMs = Date.now() - started;
     assert.equal(first.status, 'ok');
-    assert.ok(!first.incomplete);
-    assert.ok(firstMs < 6000, `first question took ${firstMs} ms`);
-    started = Date.now();
+    assert.ok(!first.incomplete, 'expanded completely within the production deadline');
     const again = await cal.call('calendar_events', { date: '2026-12-15' });
-    assert.ok(Date.now() - started < 6000, 'a fresh worker parses it again just as fast');
+    assert.ok(!again.incomplete);
     assert.equal(again.truncated, true);
+});
+
+test('a TZID without its VTIMEZONE is not looked up again for every time: twice the feed, well under three times the work', () => {
+    const { parseFeed, expand } = require('../../unmute-service/calendar-expand.cjs');
+    const from = Date.parse('2026-12-07T00:00:00Z'), to = from + 86400000;
+    const texts = [bigFeed(400), bigFeed(800)];
+    const cost = text => { const started = process.hrtime.bigint(); const result = expand(parseFeed(text), { name: 'C' }, from, to, 'Europe/London', { deadlineAt: Date.now() + 60000 }); assert.ok(!result.incomplete); return Number(process.hrtime.bigint() - started); };
+    texts.forEach(cost); // warm up
+    // The best of three runs each, so a busy machine does not decide it.
+    const [small, large] = texts.map(text => Math.min(cost(text), cost(text), cost(text)));
+    assert.ok(large < 3 * small, `doubling cost ×${(large / small).toFixed(2)}`);
 });
 
 test('a cut-short expansion is flagged, never spoken as "nothing on"; one malformed event is skipped', async () => {
@@ -522,4 +534,67 @@ test('clean() strips every invisible and direction-changing character, including
     const { clean } = core;
     assert.equal(clean('Den­tist؜ ᠎at⁠⁡⁤ ​nine\u{e0041}\u{e007f}', 80), 'Dentist at nine');
     assert.equal(clean('a‮b⁦c⁩d﻿', 80), 'abcd');
+});
+
+test('one failed calendar beside an empty one is incomplete, never "nothing on", and the morning summary retries', async () => {
+    const config = validConfig({ calendars: [{ name: 'Family', url: FEED }, { name: 'Work', url: 'http://calendar.lan/work/' + SECRET + '.ics' }] });
+    const fetchImpl = async url => url.includes('/work/') ? new Response('no', { status: 401 }) : new Response(ics());
+    const cal = createCalendar({ config, fetchImpl, lookup: lan, now: () => NOW });
+    const result = await cal.call('calendar_events', { when: 'today' });
+    assert.equal(result.status, 'ok');
+    assert.deepEqual(result.events, []);
+    assert.equal(result.incomplete, true);
+    assert.match(result.note, /never say the day is free/);
+    assert.deepEqual(result.problems, [{ calendar: 'Work', code: 'auth' }]);
+    noLeak(result);
+    const today = await cal.today();
+    assert.equal(today.incomplete, true);
+    const offered = [];
+    const summary = new MorningSummary({ skill: { settings: () => validConfig({ calendars: [{ url: FEED }], morningSummary: '07:30' }), today: cal.today }, offer: text => { offered.push(text); return true; }, now: () => Date.parse('2026-12-07T07:31:00Z') });
+    assert.equal(await summary.tick(), false, 'retried later instead of saying the day is free');
+    assert.deepEqual(offered, []);
+});
+
+test('a feed that hangs the parser is remembered for a few minutes; a broken refresh keeps the last good copy', async () => {
+    const hang = ics(vevent({ UID: 'a', SUMMARY: 'S', DTSTART: '20200101T000000Z', RRULE: 'FREQ=DAILY;BYMONTH=2;BYMONTHDAY=30' }));
+    let body = hang, now = NOW;
+    const cal = createCalendar({ config: settings(), fetchImpl: async () => new Response(body), lookup: lan, now: () => now, workerDeadlineMs: 800, cacheMs: 0 });
+    assert.deepEqual((await cal.call('calendar_events', { when: 'tomorrow' })).problems, [{ calendar: 'Family', code: 'timeout' }]);
+    let started = Date.now();
+    assert.deepEqual((await cal.call('calendar_events', { when: 'tomorrow' })).problems, [{ calendar: 'Family', code: 'timeout' }]);
+    assert.ok(Date.now() - started < 400, 'answered at once, without waiting for the kill again');
+    now += 6 * 60000;
+    started = Date.now();
+    await cal.call('calendar_events', { when: 'tomorrow' });
+    assert.ok(Date.now() - started >= 700, 'tried again after a few minutes');
+
+    // A good feed, then a refresh that starts like a calendar but does not parse.
+    body = FAMILY;
+    assert.equal((await cal.call('calendar_events', { when: 'tomorrow' })).events.length, 4);
+    body = 'BEGIN:VCALENDAR\r\nthis is not a calendar\r\n';
+    now += 60000;
+    const kept = await cal.call('calendar_events', { when: 'tomorrow' });
+    assert.equal(kept.events.length, 4, 'the last good copy answers');
+    assert.equal(kept.stale, true);
+    body = FAMILY.replace('Football', 'Rugby');
+    now += 60000;
+    assert.ok((await cal.call('calendar_events', { when: 'tomorrow' })).events.some(e => e.title === 'Rugby'), 'a good refresh replaces it');
+});
+
+test('RDATE without RRULE keeps DTSTART; RDATE periods are occurrences; DST gaps move forward and overlaps take the first', async () => {
+    const { cal } = calendar(ics(
+        vevent({ UID: 'r', SUMMARY: 'Clinic', DTSTART: '20261208T100000Z', DTEND: '20261208T110000Z', RDATE: '20261210T100000Z' }),
+        vevent({ UID: 'p', SUMMARY: 'Swimming', DTSTART: '20261209T170000Z', DTEND: '20261209T180000Z', 'RDATE;VALUE=PERIOD': '20261211T140000Z/20261211T153000Z' })
+    ));
+    const week = await cal.call('calendar_events', { when: 'next_7_days' });
+    assert.deepEqual(week.events.map(e => `${e.day} ${e.start}-${e.end} ${e.title}`), [
+        'Tuesday 8 December 10am-11am Clinic', 'Wednesday 9 December 5pm-6pm Swimming', 'Thursday 10 December 10am-11am Clinic', 'Friday 11 December 2pm-3:30pm Swimming'
+    ]);
+    assert.ok(!week.incomplete);
+    const at = (parts, zone) => new Date(wallToEpoch(parts, zone)).toISOString();
+    assert.equal(at({ year: 2026, month: 3, day: 8, hour: 2, minute: 30 }, 'America/New_York'), '2026-03-08T07:30:00.000Z', 'gap: 2:30 becomes 3:30 EDT');
+    assert.equal(at({ year: 2026, month: 3, day: 29, hour: 1, minute: 30 }, 'Europe/London'), '2026-03-29T01:30:00.000Z', 'gap: 1:30 becomes 2:30 BST');
+    assert.equal(at({ year: 2026, month: 11, day: 1, hour: 1, minute: 30 }, 'America/New_York'), '2026-11-01T05:30:00.000Z', 'overlap: the first 1:30 (EDT)');
+    assert.equal(at({ year: 2026, month: 10, day: 25, hour: 1, minute: 30 }, 'Europe/London'), '2026-10-25T00:30:00.000Z', 'overlap: the first 1:30 (BST)');
+    assert.equal(at({ year: 2026, month: 7, day: 1, hour: 9 }, 'Europe/London'), '2026-07-01T08:00:00.000Z');
 });
