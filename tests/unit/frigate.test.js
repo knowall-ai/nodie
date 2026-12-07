@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const http = require('node:http');
 const { privateTempDir } = require('../helpers/private-file.cjs');
 const core = require('../../unmute-service/frigate-core.cjs');
 const { createFrigate, validConfig, loadConfig, configFromEnv, validArgs, literalHostRefusal, periodWindow, inQuietHours, announcement, TOOLS, MAX_OUTPUT } = core;
@@ -15,7 +16,7 @@ const { LocalVoice } = require('../../lib/local-voice');
 
 // Synthetic fixtures only: invented hosts, cameras and token.
 const TOKEN = 'fake-token-0123456789abcdef';
-const RAW = { url: 'http://frigate.local:5000', token: TOKEN, cameras: { front_door: 'the front door', garden: 'the garden' }, labels: ['person'], timeZone: 'Europe/London' };
+const RAW = { url: 'http://192.168.1.20:5000', token: TOKEN, cameras: { front_door: 'the front door', garden: 'the garden' }, labels: ['person'], timeZone: 'Europe/London' };
 const cfg = validConfig(RAW);
 // 2026-12-07 15:30 London (UTC in winter).
 const NOW = Date.UTC(2026, 11, 7, 15, 30);
@@ -44,7 +45,7 @@ test('config: strict validation, defaults, private file and the front-door dedup
         assert.throws(() => validConfig(bad), e => e.code === 'invalid-config' && !String(e.message).includes(TOKEN));
     assert.throws(() => loadConfig(privateConfig(t, RAW, 0o644)), { code: 'not-private' });
     assert.throws(() => loadConfig(path.join(os.tmpdir(), 'nodie-frigate-missing.json')), { code: 'not-configured' });
-    assert.equal(loadConfig(privateConfig(t, RAW)).url, 'http://frigate.local:5000');
+    assert.equal(loadConfig(privateConfig(t, RAW)).url, 'http://192.168.1.20:5000');
     const fromEnv = configFromEnv({ FRIGATE_URL: 'http://host.docker.internal:5000', FRIGATE_TOKEN: TOKEN, FRIGATE_SETTINGS: JSON.stringify({ cameras: RAW.cameras, labels: ['person'], timeZone: 'Europe/London' }) });
     assert.equal(fromEnv.cameras.garden, 'the garden');
 });
@@ -119,8 +120,51 @@ test('home network only: remote hosts are refused unless NODIE_ALLOW_REMOTE_AI',
     assert.ok(frigateMcpServer({ configPath: remote, allowRemote: true }));
     // The watcher refuses too, before any request.
     let fetched = 0;
-    const watcher = new FrigateWatcher({ load: () => validConfig({ ...RAW, url: 'https://cams.example.com' }), fetchImpl: async () => { fetched++; return Response.json([]); }, hostCheck: async () => 'remote-host', announce: () => true });
+    const watcher = new FrigateWatcher({ load: () => validConfig({ ...RAW, url: 'https://cams.example.com' }), fetchImpl: async () => { fetched++; return Response.json([]); }, announce: () => true });
     assert.equal(await watcher.start(), 'remote-host'); assert.equal(fetched, 0); assert.equal(watcher.running, false);
+    // A name that resolves to a private and a public address is refused by the watcher, the local tool and the probe.
+    const mixed = async () => [{ address: '192.168.1.20', family: 4 }, { address: '203.0.113.9', family: 4 }];
+    const local = validConfig({ ...RAW, url: 'http://frigate.local:5000' });
+    const sneaky = new FrigateWatcher({ load: () => local, lookup: mixed, fetchImpl: async () => { fetched++; return Response.json([]); }, announce: () => true });
+    assert.equal(await sneaky.start(), 'remote-host');
+    const skill = createFrigateSkill({ load: () => validConfig({ ...RAW, url: 'http://203.0.113.9:5000' }), fetchImpl: async () => { fetched++; return Response.json([]); } });
+    const refusedCall = await skill.call('door_activity', { period: 'today' });
+    assert.equal(refusedCall.status, 'unavailable'); assert.match(refusedCall.reason, /home network/);
+    assert.equal(await core.connection.probe({ ...RAW, url: 'http://203.0.113.9:5000' }, { fetchImpl: async () => { fetched++; return new Response('0.14'); } }).then(r => r.status), 'remote-host');
+    assert.equal(await core.connection.probe({ ...RAW, url: 'http://frigate.local:5000' }, { lookup: mixed, fetchImpl: async () => { fetched++; return new Response('0.14'); } }).then(r => r.status), 'remote-host');
+    assert.equal(fetched, 0, 'nothing was requested from a refused address');
+    // The override still works for all of them.
+    assert.equal(await core.connection.probe({ ...RAW, url: 'http://203.0.113.9:5000' }, { allowRemote: () => true, fetchImpl: async () => new Response('0.14') }).then(r => r.status), 'ok');
+});
+
+test('DNS pinning: each request connects only to the addresses that passed the check', async t => {
+    const { checkedEndpoint } = core;
+    assert.equal((await checkedEndpoint('http://frigate.local:5000', { lookup: async () => [{ address: '10.0.0.5' }, { address: '8.8.8.8' }] })).refusal, 'remote-host');
+    assert.equal((await checkedEndpoint('http://host.docker.internal:5000', { lookup: async () => [{ address: '172.17.0.1' }] })).refusal, 'remote-host', 'dotted names need trustedHosts');
+    assert.equal((await checkedEndpoint('http://host.docker.internal:5000', { lookup: async () => [{ address: '172.17.0.1' }], trustedHosts: ['host.docker.internal'] })).refusal, null);
+    assert.equal((await checkedEndpoint('http://host.docker.internal:5000', { lookup: async () => [{ address: '1.1.1.1' }], trustedHosts: ['host.docker.internal'] })).refusal, 'remote-host');
+    assert.equal((await checkedEndpoint('http://frigate:5000', { lookup: async () => { throw new Error('nx'); } })).refusal, 'dns-failed');
+    // Each request is checked again and handed the pinned lookup; a later rebinding to a public address is refused.
+    let answer = [{ address: '192.168.1.20' }];
+    const seen = [];
+    const client = createFrigate({ config: validConfig({ ...RAW, url: 'http://frigate.local:5000' }), lookup: async () => answer, now: () => NOW, fetchImpl: async (url, options) => { seen.push(options.lookup); return Response.json([]); } });
+    assert.equal((await client.call('door_activity', { period: 'today' })).status, 'ok');
+    await new Promise(resolve => seen[0]('frigate.local', { all: true }, (error, list) => { assert.deepEqual(list, [{ address: '192.168.1.20', family: 4 }]); resolve(); }));
+    answer = [{ address: '203.0.113.9' }];
+    assert.match((await client.call('door_activity', { period: 'today' })).reason, /home network/);
+    assert.equal(seen.length, 1);
+    // End to end with the default transport: the name is never resolved by the system; the socket goes to the pinned address.
+    const server = http.createServer((req, res) => { res.setHeader('content-type', 'application/json'); res.end(JSON.stringify([ev('p1', 'front_door', NOW - 60000)])); });
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    t.after(() => server.close());
+    const real = createFrigate({ config: validConfig({ ...RAW, url: `http://never-resolves.local:${server.address().port}` }), lookup: async () => [{ address: '127.0.0.1' }], now: () => NOW });
+    assert.equal((await real.call('door_activity', { period: 'last_hour' })).total, 1);
+    // Redirects are not followed by the default transport.
+    const redirect = http.createServer((req, res) => { res.statusCode = 302; res.setHeader('location', 'http://203.0.113.9/'); res.end(); });
+    await new Promise(resolve => redirect.listen(0, '127.0.0.1', resolve));
+    t.after(() => redirect.close());
+    const moved = createFrigate({ config: validConfig({ ...RAW, url: `http://127.0.0.1:${redirect.address().port}` }), now: () => NOW });
+    assert.equal((await moved.call('door_activity', { period: 'today' })).status, 'unavailable');
 });
 
 test('Unmute MCP config: opt-in, private settings only, loopback through the Docker host gateway', t => {
@@ -128,6 +172,7 @@ test('Unmute MCP config: opt-in, private settings only, loopback through the Doc
     const server = frigateMcpServer({ configPath: privateConfig(t, { ...RAW, url: 'http://127.0.0.1:5000' }) });
     assert.deepEqual(server.args, ['/app/nodie/frigate-readonly.cjs']);
     assert.equal(server.env.FRIGATE_URL, 'http://host.docker.internal:5000'); assert.equal(server.env.FRIGATE_TOKEN, TOKEN);
+    assert.equal(server.env.FRIGATE_TRUSTED_HOST, 'host.docker.internal'); assert.equal(server.env.FRIGATE_ALLOW_REMOTE, undefined);
     assert.ok(!server.env.FRIGATE_SETTINGS.includes(TOKEN));
     assert.equal(configFromEnv(server.env).cameras.front_door, 'the front door');
     assert.throws(() => frigateMcpServer({ configPath: privateConfig(t, { ...RAW, cameras: {} }) }), /could not be used/);
@@ -164,7 +209,7 @@ test('periods, quiet hours and announcement wording', () => {
 });
 
 function watcherHarness({ events = [], config = RAW, here = true, vision } = {}) {
-    let clock = NOW, list = events;
+    let clock = NOW, list = events, onScreen = here;
     const offered = [], shown = [], logs = [];
     const dedupe = new DoorDedupe({ now: () => clock });
     const options = [];
@@ -172,8 +217,8 @@ function watcherHarness({ events = [], config = RAW, here = true, vision } = {})
     const queue = { accept: true, offer(text, opts) { options.push(opts); if (!this.accept) return false; offered.push(text); return true; } };
     const announce = createDoorAnnouncer(queue, dedupe);
     const { impl, calls } = fakeFetch(u => u.pathname.endsWith('/snapshot.jpg') ? new Response(JPEG) : Response.json(list));
-    const watcher = new FrigateWatcher({ load: () => validConfig(config), fetchImpl: impl, announce, here: () => here, show: s => shown.push(s), vision, logger: { write: (level, event, fields) => logs.push({ event, ...fields }) }, now: () => clock, timers: { setTimeout: () => 0, clearTimeout: () => {} } });
-    return { watcher, offered, shown, logs, calls, dedupe, queue, options, set: e => { list = e; }, tick: ms => { clock += ms; }, get clock() { return clock; } };
+    const watcher = new FrigateWatcher({ load: () => validConfig(config), fetchImpl: impl, announce, here: () => onScreen, show: s => shown.push(s), vision, logger: { write: (level, event, fields) => logs.push({ event, ...fields }) }, now: () => clock, timers: { setTimeout: () => 0, clearTimeout: () => {} } });
+    return { watcher, offered, shown, logs, calls, dedupe, queue, options, set: e => { list = e; }, away: () => { onScreen = false; }, back: () => { onScreen = true; }, tick: ms => { clock += ms; }, get clock() { return clock; } };
 }
 
 test('watcher: announces a new person once, with the picture while on screen; cooldown per camera', async () => {
@@ -219,12 +264,17 @@ test('watcher: a doorbell press and a Frigate person within 30 s give one announ
     assert.equal(h.offered.length, 0);
     h.set([ev('d2', 'garden', NOW - 500)]); await h.watcher.check();
     assert.equal(h.offered.length, 1, 'a camera without a door key is not deduplicated');
-    assert.deepEqual(h.options.at(-1), { urgent: true }, 'a person is urgent like a doorbell press');
+    assert.deepEqual(h.options.at(-1), { urgent: false }, 'urgent only for a door-keyed person');
+    h.tick(31000); h.set([ev('d3', 'front_door', h.clock - 500)]); await h.watcher.check();
+    assert.deepEqual(h.options.at(-1), { urgent: true }, 'a front-door person is urgent like a doorbell press');
     // A Frigate announcement the queue refuses does not claim the key, so the doorbell can still speak.
     const r = watcherHarness();
     await r.watcher.start(); r.queue.accept = false;
     r.set([ev('r1', 'front_door', NOW - 1000)]); await r.watcher.check();
     assert.equal(r.dedupe.free('front-door'), true);
+    // ...and does not start the camera's cooldown: the next person is offered again.
+    r.queue.accept = true; r.tick(10000); r.set([ev('r2', 'front_door', r.clock - 500)]); await r.watcher.check();
+    assert.equal(r.offered.length, 1);
 });
 
 test('watcher: failures back off and are logged once by code', async () => {
@@ -253,6 +303,39 @@ test('"who is it?": the held snapshot goes only to the local vision model, only 
     assert.match((await h.watcher.describeVisitor('who was that')).say, /couldn't get a good look/);
     for (const text of ["Who is it?", "who's at the front door", 'Who was that?', 'what do they look like']) assert.equal(asksWhoIsIt(text), true, text);
     for (const text of ['Who is Taylor Swift?', 'Open the door', 'Nodie, who are you?']) assert.equal(asksWhoIsIt(text), false, text);
+});
+
+test('"who is it?": refused and the snapshot dropped while she is away or hidden', async () => {
+    let calls = 0;
+    const h = watcherHarness({ vision: { analyse: async () => { calls++; return { status: 'ready', description: 'A person.' }; } } });
+    await h.watcher.start(); h.set([ev('a1', 'front_door', NOW - 1000)]); await h.watcher.check();
+    assert.equal(h.watcher.hasSnapshot(), true);
+    h.away(); h.watcher.presenceChanged();
+    assert.equal(h.watcher.held, null, 'dropped as soon as she is away');
+    h.back();
+    assert.equal(await h.watcher.describeVisitor('Who is it?'), null, 'not restored on return');
+    // Hidden at the moment of asking (no presence event): refused, and dropped.
+    const g = watcherHarness({ vision: { analyse: async () => { calls++; return { status: 'ready', description: 'A person.' }; } } });
+    await g.watcher.start(); g.set([ev('g1', 'front_door', NOW - 1000)]); await g.watcher.check();
+    g.away();
+    assert.equal(await g.watcher.describeVisitor('Who is it?'), null);
+    assert.equal(g.watcher.held, null); assert.equal(calls, 0);
+});
+
+test('"who is it?": one vision description per event, at most three per two minutes', async () => {
+    let calls = 0;
+    const h = watcherHarness({ config: { ...RAW, cooldownMinutes: 0 }, vision: { analyse: async () => { calls++; return { status: 'ready', description: `Description ${calls}.` }; } } });
+    await h.watcher.start();
+    h.set([ev('e1', 'front_door', NOW - 1000)]); await h.watcher.check();
+    assert.match((await h.watcher.describeVisitor('Who is it?')).say, /Description 1/);
+    assert.match((await h.watcher.describeVisitor('Who is it?')).say, /Description 1/, 'repeated, not re-analysed');
+    assert.equal(calls, 1);
+    for (const id of ['e2', 'e3']) { h.tick(31000); h.set([ev(id, 'garden', h.clock - 500)]); await h.watcher.check(); await h.watcher.describeVisitor('Who is it?'); }
+    assert.equal(calls, 3);
+    h.tick(1000); h.set([ev('e4', 'garden', h.clock - 500)]); await h.watcher.check();
+    const limited = await h.watcher.describeVisitor('Who is it?');
+    assert.equal(limited.status, 'rate-limited'); assert.equal(calls, 3);
+    assert.ok(h.logs.some(l => l.code === 'rate-limited'));
 });
 
 test('door snapshot pop-up: validated, shown, then removed and its URL revoked', () => {

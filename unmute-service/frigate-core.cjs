@@ -11,6 +11,10 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const net = require('node:net');
+const dns = require('node:dns/promises');
+const http = require('node:http');
+const https = require('node:https');
+const { Readable } = require('node:stream');
 
 const DEFAULT_CONFIG_PATH = path.join(os.homedir(), '.config/nodie/frigate.json');
 const CAMERA = /^[A-Za-z0-9_-]{1,64}$/;
@@ -119,8 +123,8 @@ function configFromEnv(env = process.env) {
 /**
  * Synchronous home-network check for a configured URL, used where DNS cannot be awaited
  * (prepare scripts). Literal IPs must be private (lib/ai-endpoints.js privateIp rules); "localhost",
- * single-label and *.local names pass; any other dotted name is refused. The Electron main process
- * uses lib/ai-endpoints.js endpointRefusal, which also resolves names. Returns null or a code.
+ * single-label and *.local names pass; any other dotted name is refused. Every request also runs
+ * checkedEndpoint, which resolves names and pins the connection. Returns null or a code.
  */
 function literalHostRefusal(value) {
     let url;
@@ -130,6 +134,49 @@ function literalHostRefusal(value) {
     if (host === 'localhost' || host.endsWith('.local') || !host.includes('.')) return null;
     return 'remote-host';
 }
+/**
+ * The home-network check with the addresses it checked (the doorbell's checkedEndpoint approach):
+ * the request is then pinned to those addresses, so a name cannot resolve to something else between
+ * the check and the connection (DNS rebinding). Literal IPs must be private; a dotted name must be
+ * *.local or listed in trustedHosts (the container's host.docker.internal); every resolved address
+ * must be private. allowRemote (NODIE_ALLOW_REMOTE_AI=1) skips the check and the pin.
+ * Returns {refusal} or {refusal: null, lookup} (lookup null for an IP literal: nothing to rebind).
+ */
+async function checkedEndpoint(value, { allowRemote = false, lookup = host => dns.lookup(host, { all: true }), trustedHosts = [] } = {}) {
+    let url;
+    try { url = new URL(value); } catch { return { refusal: 'bad-url' }; }
+    if (!['http:', 'https:'].includes(url.protocol)) return { refusal: 'bad-url' };
+    if (allowRemote) return { refusal: null, lookup: null };
+    const host = url.hostname.replace(/^\[|\]$/g, '').toLowerCase();
+    if (net.isIP(host)) return privateIp(host) ? { refusal: null, lookup: null } : { refusal: 'remote-host' };
+    if (host !== 'localhost' && host.includes('.') && !host.endsWith('.local') && !trustedHosts.includes(host)) return { refusal: 'remote-host' };
+    let addresses;
+    try { addresses = await lookup(host); } catch { return { refusal: 'dns-failed' }; }
+    if (!Array.isArray(addresses) || !addresses.length || addresses.some(a => typeof a?.address !== 'string')) return { refusal: 'dns-failed' };
+    if (!addresses.every(a => privateIp(a.address))) return { refusal: 'remote-host' };
+    const list = addresses.map(a => ({ address: a.address, family: net.isIPv6(a.address) ? 6 : 4 }));
+    return { refusal: null, lookup: (_host, options, callback) => { const cb = typeof options === 'function' ? options : callback; (options && options.all) ? cb(null, list) : cb(null, list[0].address, list[0].family); } };
+}
+
+/**
+ * A minimal fetch over node:http(s) that honours a pinned `lookup` (global fetch cannot). Never
+ * follows redirects (a 3xx is just a non-ok response); TLS certificates are verified as usual.
+ */
+function pinnedFetch(url, { headers = {}, signal, lookup } = {}) {
+    return new Promise((resolve, reject) => {
+        const target = new URL(url);
+        const transport = target.protocol === 'https:' ? https : http;
+        const req = transport.request(target, { method: 'GET', headers, ...(lookup ? { lookup } : {}), signal }, res => {
+            const responseHeaders = new Headers();
+            for (const [key, value] of Object.entries(res.headers)) if (typeof value === 'string') responseHeaders.set(key, value);
+            const body = [204, 304].includes(res.statusCode) ? null : Readable.toWeb(res);
+            resolve(new Response(body, { status: res.statusCode, headers: responseHeaders }));
+        });
+        req.on('error', reject);
+        req.end();
+    });
+}
+
 function privateIp(ip) {
     const v4 = a => { const [x, y] = a.split('.').map(Number); return x === 127 || x === 10 || (x === 172 && y >= 16 && y <= 31) || (x === 192 && y === 168); };
     const address = ip.split('%')[0].toLowerCase();
@@ -267,16 +314,23 @@ function bounded(result) {
     return out;
 }
 
-function createFrigate({ config, fetchImpl = fetch, timeoutMs = 4000, now = () => Date.now() } = {}) {
+/**
+ * allowRemote: () => boolean (NODIE_ALLOW_REMOTE_AI); lookup: DNS resolver for the check (tests);
+ * trustedHosts: dotted names allowed when they resolve privately (the container's Docker host gateway).
+ * Every request re-runs the home-network check and is pinned to the checked addresses.
+ */
+function createFrigate({ config, fetchImpl = pinnedFetch, timeoutMs = 4000, now = () => Date.now(), allowRemote = () => false, lookup, trustedHosts = [] } = {}) {
     const settings = typeof config === 'function' ? config : () => config;
 
     async function request(cfg, pathname, params = {}, { max = MAX_EVENTS_BODY, signal, accept = 'application/json' } = {}) {
+        const checked = await checkedEndpoint(cfg.url, { allowRemote: allowRemote() === true, trustedHosts, ...(lookup ? { lookup } : {}) });
+        if (checked.refusal) throw new FrigateError(checked.refusal === 'remote-host' ? 'remote-host' : 'unreachable');
         const url = new URL(cfg.url + pathname);
         for (const [key, value] of Object.entries(params)) if (value !== undefined && value !== null && value !== '') url.searchParams.set(key, String(value));
         const timeout = AbortSignal.timeout(timeoutMs);
         let response;
         try {
-            response = await fetchImpl(url.toString(), { headers: { Accept: accept, ...(cfg.token ? { Authorization: `Bearer ${cfg.token}` } : {}) }, signal: signal ? AbortSignal.any([signal, timeout]) : timeout, redirect: 'error' });
+            response = await fetchImpl(url.toString(), { headers: { Accept: accept, ...(cfg.token ? { Authorization: `Bearer ${cfg.token}` } : {}) }, signal: signal ? AbortSignal.any([signal, timeout]) : timeout, redirect: 'error', ...(checked.lookup ? { lookup: checked.lookup } : {}) });
         } catch { throw new FrigateError(timeout.aborted ? 'timeout' : 'unreachable'); }
         if (response.status === 401 || response.status === 403) { await response.body?.cancel().catch(() => {}); throw new FrigateError('auth'); }
         if (response.status === 404) { await response.body?.cancel().catch(() => {}); throw new FrigateError('not-found'); }
@@ -360,7 +414,8 @@ const connection = Object.freeze({
         { key: 'quietHours', label: 'Quiet hours (no announcements)', type: 'time-range', required: false },
         { key: 'snapshotSeconds', label: 'Picture shown for (seconds)', type: 'number', required: false, default: 10 }
     ]),
-    probe: (config, { fetchImpl } = {}) => createFrigate({ config: () => validConfig(config), fetchImpl }).probe()
+    // The probe makes the same home-network check, pinned, as every other request.
+    probe: (config, { fetchImpl, allowRemote, lookup } = {}) => createFrigate({ config: () => validConfig(config), ...(fetchImpl ? { fetchImpl } : {}), ...(allowRemote ? { allowRemote } : {}), ...(lookup ? { lookup } : {}) }).probe()
 });
 
-module.exports = { DEFAULT_CONFIG_PATH, TOOLS, TRUST, PERIODS, MAX_SNAPSHOT, MAX_OUTPUT, FrigateError, createFrigate, loadConfig, configFromEnv, validConfig, validEvent, validArgs, normaliseArgs, inZone, matchCameras, periodWindow, localMidnight, clockTime, inQuietHours, announcement, literalHostRefusal, bounded, isJpeg, connection };
+module.exports = { DEFAULT_CONFIG_PATH, TOOLS, TRUST, PERIODS, MAX_SNAPSHOT, MAX_OUTPUT, FrigateError, createFrigate, loadConfig, configFromEnv, validConfig, validEvent, validArgs, normaliseArgs, inZone, matchCameras, periodWindow, localMidnight, clockTime, inQuietHours, announcement, literalHostRefusal, checkedEndpoint, pinnedFetch, privateIp, bounded, isJpeg, connection };

@@ -211,12 +211,12 @@ function start() {
         announce: doorAnnounce, logger, vision,
         here: () => !presenceGate.away && Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible()),
         show: ({ image, place, ms }) => mainWindow?.webContents.send('door-snapshot', { image, place, ms }),
-        hostCheck: url => { const { endpointRefusal, allowRemoteAi } = require('./lib/ai-endpoints'); return endpointRefusal(url, { allowRemote: allowRemoteAi(env.getConfig) }); }
+        allowRemote: () => require('./lib/ai-endpoints').allowRemoteAi(env.getConfig)
     });
     void frigate.start().catch(() => logger.write('warn', 'frigate.config', { code: 'start-failed' }));
     app.on('before-quit', () => frigate.stop());
     voice.door = frigate;
-    voice.frigate = require('./lib/frigate').createFrigateSkill();
+    voice.frigate = require('./lib/frigate').createFrigateSkill({ allowRemote: () => require('./lib/ai-endpoints').allowRemoteAi(env.getConfig) });
     handle('vision-analyse', presenceGate.guard('vision-analyse', OFF_SCREEN.vision, image => vision.analyse(image)));
     handle('vision-cancel', () => vision.cancel());
     app.on('before-quit', () => vision.cancel());

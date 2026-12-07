@@ -18,8 +18,11 @@ function createFrigateServer(frigate) {
 async function run() {
     let cached;
     // Validate lazily so a bad config yields a spoken "not set up" instead of a crashed bridge.
-    // The home-network check ran on the host in prepare-frigate.cjs, before this config was written.
-    const frigate = createFrigate({ config: () => cached || (cached = configFromEnv()) });
+    // prepare-frigate.cjs checked the address on the host; every request here is checked again and
+    // pinned to private addresses. FRIGATE_TRUSTED_HOST is the Docker host gateway name it wrote.
+    const trusted = /^[a-z0-9.-]{1,253}$/i.test(process.env.FRIGATE_TRUSTED_HOST || '') ? [process.env.FRIGATE_TRUSTED_HOST.toLowerCase()] : [];
+    const allowRemote = process.env.FRIGATE_ALLOW_REMOTE === '1';
+    const frigate = createFrigate({ config: () => cached || (cached = configFromEnv()), trustedHosts: trusted, allowRemote: () => allowRemote });
     const server = createFrigateServer(frigate);
     const close = () => process.exit(0);
     process.on('SIGTERM', close); process.on('SIGINT', close); process.stdin.on('end', close);

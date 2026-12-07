@@ -17,8 +17,11 @@ function frigateMcpServer({ configPath = process.env.FRIGATE_CONFIG_PATH || DEFA
     const refused = allowRemote ? null : literalHostRefusal(config.url);
     if (refused) throw new Error(`Frigate must be on this machine or the home network (${refused}); set NODIE_ALLOW_REMOTE_AI=1 to override. mcp.json was not changed.`);
     const url = new URL(config.url);
-    if (['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)) url.hostname = host || 'host.docker.internal';
+    let trustedHost = null;
+    if (['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)) url.hostname = trustedHost = host || 'host.docker.internal';
     const settings = { cameras: config.cameras, labels: config.labels, zones: config.zones, timeZone: config.timeZone };
-    return { command: 'node', args: ['/app/nodie/frigate-readonly.cjs'], env: { FRIGATE_URL: url.toString().replace(/\/$/, ''), FRIGATE_SETTINGS: JSON.stringify(settings), ...(config.token ? { FRIGATE_TOKEN: config.token } : {}) } };
+    return { command: 'node', args: ['/app/nodie/frigate-readonly.cjs'], env: { FRIGATE_URL: url.toString().replace(/\/$/, ''), FRIGATE_SETTINGS: JSON.stringify(settings), ...(config.token ? { FRIGATE_TOKEN: config.token } : {}),
+        // The bridge re-checks every request; it may reach this gateway name only if it resolves privately.
+        ...(trustedHost ? { FRIGATE_TRUSTED_HOST: trustedHost } : {}), ...(allowRemote ? { FRIGATE_ALLOW_REMOTE: '1' } : {}) } };
 }
 module.exports = { frigateMcpServer };
