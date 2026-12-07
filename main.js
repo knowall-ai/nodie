@@ -30,11 +30,17 @@ function start() {
     // Sofa Launcher's control socket is in this user's runtime dir; only this process opens it.
     // SOFA_SEARCH_ENABLED=false/0/no/off turns off app search on the TV (both voice modes).
     const sofaScreen = new (require('./lib/sofa-screen').SofaScreen)({ logger, searchEnabled: () => require('./lib/sofa-screen').searchSettingEnabled(env.getConfig('SOFA_SEARCH_ENABLED')) });
-    const voice = new LocalVoice({ logger, historyStore, journal, speakerRecognition, sofaScreen, avatarEnabled: () => config().AVATAR_ENABLED, diagnostics: () => diagnostics.status() });
+    // In Unmute mode LOCAL_LLM_MODEL may be unset; the voice service then answers with LLM_MODEL from Ollama.
+    const voiceConfig = (key, fallback = null) => key === 'LOCAL_LLM_MODEL' ? env.getConfig(key) || env.LLM_MODEL || fallback : env.getConfig(key, fallback);
+    const voice = new LocalVoice({ config: voiceConfig, logger, historyStore, journal, speakerRecognition, sofaScreen, avatarEnabled: () => config().AVATAR_ENABLED, diagnostics: () => diagnostics.status() });
     let windowMode;
     const launchFlags = require('./lib/launch-flags');
     // 'compact' | 'fullscreen' (Nod.ie owns full screen) | 'tv' (a TV launcher manages the window).
     const launchMode = launchFlags.windowMode(process.argv);
+    // --background: no window (so no mic, camera or Unmute session) until a launch or the tray shows her.
+    const startInBackground = launchFlags.background(process.argv);
+    // Whether Nod.ie's own window is in a voice conversation (reported by her renderer).
+    let conversationActive = false;
     const keepAwake = launchFlags.displayKeepAwake(powerSaveBlocker, app);
     let mainWindow, pointerTracker, settingsWindow, tray, monitor, dragTimer, dragDeadline, dragMoved = false, updateDrag;
     const stopDrag = () => { updateDrag?.(); clearInterval(dragTimer); clearTimeout(dragDeadline); dragTimer = null; updateDrag = null; return dragMoved; };
@@ -50,6 +56,9 @@ function start() {
     // On screen or not (--presence). Held here so a window reload while away keeps the mic off;
     // presenceGate.mayCapture(source) is the main-process gate (see lib/presence.js).
     const presenceGate = new PresenceGate({ onBlocked: source => logger.write('info', 'presence.blocked', { code: source }) });
+    // A --background start is away (no window, mic or camera) unless it explicitly says --presence=here;
+    // presence is not persisted, so a fresh process would otherwise start 'here'. showMain() sets here.
+    presenceGate.set(launchFlags.initialPresence(process.argv, parsePresence(process.argv)));
     const isLocalFrame = (event, file) => event.senderFrame === event.sender.mainFrame && event.senderFrame.url === pathToFileURL(path.join(__dirname, file)).href;
     const trusted = event => [mainWindow, settingsWindow].some(win => win && !win.isDestroyed() && event.sender === win.webContents) && (isLocalFrame(event, 'index.html') || isLocalFrame(event, 'settings.html'));
     const handle = (channel, callback, settingsOnly = false) => ipcMain.handle(channel, (event, ...args) => {
@@ -97,14 +106,14 @@ function start() {
         globalShortcut.unregisterAll();
         const hotkey = config().GLOBAL_HOTKEY;
         if (hotkey) {
-            try { if (!globalShortcut.register(hotkey, () => mainWindow.webContents.send('toggle-mute'))) console.warn('Mute shortcut unavailable'); }
+            try { if (!globalShortcut.register(hotkey, () => mainWindow?.webContents.send('toggle-mute'))) console.warn('Mute shortcut unavailable'); }
             catch { console.warn('Invalid mute shortcut'); }
         }
-        globalShortcut.register('CommandOrControl+Shift+A', () => mainWindow.show());
+        globalShortcut.register('CommandOrControl+Shift+A', () => showMain());
         globalShortcut.register('CommandOrControl+Shift+Q', () => app.quit());
         windowMode?.syncEscape();
     }
-    handle('window-action', value => windowMode.action(value));
+    handle('window-action', value => windowMode?.action(value));
     handle('get-config', config);
     handle('app-version', () => app.getVersion());
     handle('open-settings', section => { showSettings(section ?? null); return { status: 'opened' }; });
@@ -176,6 +185,19 @@ function start() {
         catch { return result; }
     });
     handle('now-playing', () => require('./lib/now-playing').readNowPlaying());
+    // Voice service for Sofa Launcher's mic button and keyboard dictation (docs/SOFA-VOICE.adoc).
+    // Up from launch, even with no window; Nod.ie speaks replies herself from this process.
+    const voiceService = new (require('./lib/voice-service').VoiceService)({
+        voice, sofaScreen, logger, debug,
+        // Busy while a local voice turn runs, or while she is here with her window on screen and its mic live.
+        // Away, hidden or minimised is never a conversation, even if her mic was left on.
+        // ask/transcribe are not gated on presenceGate.mayCapture: Sofa supplies the audio and her own devices stay closed.
+        isBusy: () => voice.busy ? 'busy' : !presenceGate.away && conversationActive && mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && !mainWindow.isMinimized() ? 'in-conversation' : null,
+        // Her speaker button's state, remembered across launches so a --background start honours it.
+        speakerMuted: () => store.get('speakerMuted') === true,
+        speak: (text, options) => require('./lib/audio-out').speak(text, { ...options, synthesize: (chunk, timeout) => require('./lib/announcement-tts').synthesize(chunk, timeout, { config: (key, fallback) => config()[key] ?? env.getConfig(key, fallback) }) })
+    });
+    voiceService.start().then(file => console.info(`Nod.ie voice service: ${file}`)).catch(() => logger.write('error', 'voice-service.failed', { code: 'start-failed' }));
     handle('voice-turn', async audio => {
         // While the enrolment guide is open, speech is only read as a name: no model turn, no history.
         try { return await voice.converse(audio, { transcribeOnly: Boolean(enrolment.session) }); }
@@ -270,7 +292,7 @@ function start() {
             store.set(Object.fromEntries(Object.keys(settings).map(key => [aliases[key], next[key]])));
             stage = 'apply';
             shortcuts();
-            mainWindow.webContents.send('config-changed', next);
+            mainWindow?.webContents.send('config-changed', next);
             logger.write('info', 'settings.saved', { count: Object.keys(settings).length });
             return next;
         } catch (error) {
@@ -282,8 +304,16 @@ function start() {
         if (!trusted(event) || event.sender !== mainWindow?.webContents) return;
         try { pointerTracker?.setRegions(value); } catch { logger.write('warn', 'overlay.invalid-hit-regions'); }
     });
+    ipcMain.on('conversation-state', (event, active) => {
+        if (!trusted(event) || event.sender !== mainWindow?.webContents) return;
+        conversationActive = active === true;
+    });
+    ipcMain.on('speaker-muted', (event, muted) => {
+        if (!trusted(event) || event.sender !== mainWindow?.webContents || typeof muted !== 'boolean') return;
+        if (store.get('speakerMuted') !== muted) store.set('speakerMuted', muted);
+    });
     ipcMain.on('begin-drag', event => {
-        if (!trusted(event) || event.sender !== mainWindow.webContents || dragTimer || windowMode?.isFullscreen() || launchMode === 'tv') return;
+        if (!trusted(event) || event.sender !== mainWindow?.webContents || dragTimer || windowMode?.isFullscreen() || launchMode === 'tv') return;
         const { screen } = require('electron');
         const origin = screen.getCursorScreenPoint();
         const start = mainWindow.getPosition();
@@ -306,7 +336,7 @@ function start() {
         dragTimer = setInterval(updateDrag, 16);
         dragDeadline = setTimeout(stopDrag, 30000);
     });
-    ipcMain.handle('end-drag', event => { if (!trusted(event) || event.sender !== mainWindow.webContents) throw new Error('Untrusted drag'); return stopDrag(); });
+    ipcMain.handle('end-drag', event => { if (!trusted(event) || event.sender !== mainWindow?.webContents) throw new Error('Untrusted drag'); return stopDrag(); });
     handle('security-status', () => monitor.status());
     handle('security-scan', () => monitor.scan(), true);
     handle('security-dismiss', id => monitor.dismiss(id), true);
@@ -337,18 +367,35 @@ function start() {
         // In TV mode the launcher owns the geometry (including screen-in-screen); never save it.
         win.on('moved', () => { if(windowMode.isFullscreen() || launchMode === 'tv')return; const [x, y] = win.getPosition(); store.set('position', { x, y }); });
         win.on('close', event => { if (!app.isQuitting) { event.preventDefault(); win.hide(); } });
-        const menu = Menu.buildFromTemplate([{ label: 'Show Nod.ie', click: () => mainWindow.show() }, { label: 'Settings and security updates', click: () => showSettings() }, { label: 'Reload', click: () => mainWindow.reload() }, { label: 'Developer tools', click: () => mainWindow.webContents.openDevTools({ mode: 'detach' }) }, { type: 'separator' }, { label: 'Quit', click: () => app.quit() }]);
+        const menu = appMenu();
         win.webContents.on('context-menu', () => menu.popup());
+        // A reload or crash ends any conversation until the renderer reports again.
+        win.webContents.on('did-start-loading', () => { conversationActive = false; });
+        if (launchMode === 'tv') win.webContents.on('did-finish-load', sendSofaAppearance);
         return menu;
+    }
+    function appMenu() {
+        return Menu.buildFromTemplate([{ label: 'Show Nod.ie', click: () => showMain() }, { label: 'Settings and security updates', click: () => showSettings() }, { label: 'Reload', click: () => mainWindow?.reload() }, { label: 'Developer tools', click: () => mainWindow?.webContents.openDevTools({ mode: 'detach' }) }, { type: 'separator' }, { label: 'Quit', click: () => app.quit() }]);
+    }
+    /** Show Nod.ie (she is here), creating her window first if she started with --background. */
+    function showMain() {
+        // Showing her is an explicit "here": set it before a new window loads and asks for it.
+        if (presenceGate.set('here')) {
+            logger.write('info', 'presence.here');
+            if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('presence', 'here');
+        }
+        if (!mainWindow || mainWindow.isDestroyed()) createMainWindow();
+        mainWindow.show();
+        return mainWindow;
     }
     // --tv only: paint Sofa Launcher's chosen background and accent (read-only; Sofa owns the file).
     let sofaAppearance = { theme: null, background: null }, sofaWatcher;
+    function sendSofaAppearance() {
+        for (const win of [mainWindow, settingsWindow]) if (win && !win.isDestroyed()) win.webContents.send('sofa-appearance', sofaAppearance);
+    }
     function followSofaAppearance() {
         const sofa = require('./lib/sofa-appearance');
-        const send = () => {
-            for (const win of [mainWindow, settingsWindow]) if (win && !win.isDestroyed()) win.webContents.send('sofa-appearance', sofaAppearance);
-        };
-        mainWindow.webContents.on('did-finish-load', send);
+        const send = sendSofaAppearance;
         sofaWatcher = sofa.watchSofaAppearance(sofa.sofaConfigPath(), next => {
             sofaAppearance = next;
             logger.write('info', 'desktop.sofa-appearance', { status: next.background ?? 'none', stage: next.theme ?? 'none' });
@@ -364,10 +411,10 @@ function start() {
             callback(contents === mainWindow?.webContents && contents.getURL() === pathToFileURL(path.join(__dirname, 'index.html')).href && permission === 'media' && presenceGate.mayCapture('permission'));
         });
         session.defaultSession.setPermissionCheckHandler((contents, permission, _origin, details) => contents === mainWindow?.webContents && permission === 'media' && contents.getURL() === pathToFileURL(path.join(__dirname, 'index.html')).href);
-        const menu = createMainWindow();
+        if (!startInBackground) createMainWindow();
         if (launchMode === 'tv') followSofaAppearance();
         const trayIcon = path.join(__dirname, 'assets/icons/tray.png');
-        if (fs.existsSync(trayIcon)) { tray = new Tray(trayIcon); tray.setToolTip('Nod.ie'); tray.setContextMenu(menu); tray.on('click', () => mainWindow.show()); }
+        if (fs.existsSync(trayIcon)) { tray = new Tray(trayIcon); tray.setToolTip('Nod.ie'); tray.setContextMenu(appMenu()); tray.on('click', () => showMain()); }
         shortcuts();
         monitor = new SecurityMonitor({ stateDir: path.join(app.getPath('userData'), 'security'), onChange: status => { if (settingsWindow && !settingsWindow.isDestroyed()) settingsWindow.webContents.send('security-status-changed', status); }, notify: count => { if (Notification.isSupported()) { const notice = new Notification({ title: 'Nod.ie: updates recommended', body: `${count} container update recommendation(s). Open Settings to review before applying.` }); notice.on('click', () => showSettings()); notice.show(); } } });
         diagnostics.start();
@@ -380,7 +427,7 @@ function start() {
         event.preventDefault();
         if (app.isQuitting) return;
         app.isQuitting = true;
-        stopDrag(); monitor?.stop(); diagnostics.stop(); voice.close().catch(() => {});
+        stopDrag(); monitor?.stop(); diagnostics.stop(); voiceService.close().catch(() => {}); voice.close().catch(() => {});
         mainWindow?.webContents.send('app-will-quit');
         (async () => {
             // enrolment.cancel() ran in an earlier before-quit handler and queued the lights' restore:
@@ -408,8 +455,11 @@ function start() {
             const command = parseSay(commandLine, additionalData);
             if (command) { announcements.offer(command.say); return; }
         } catch { logger.write('warn', 'announcement.dropped', { code: 'invalid-text' }); return; }
+        // A launch without --background (Sofa's tile, "open Nod.ie") shows her; Sofa restarting her
+        // with --background while she already runs changes nothing.
+        const show = !launchFlags.background(commandLine);
         void app.whenReady().then(() => launchFlags.applySecondLaunch(commandLine, {
-            window: mainWindow, mode: launchMode, keepAwake,
+            window: show ? showMain() : null, mode: launchMode, keepAwake,
             notify: message => {
                 console.info(message);
                 logger.write('info', 'desktop.window-mode-restart-required');
