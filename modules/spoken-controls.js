@@ -14,7 +14,7 @@ function addressedIntent(text) {
     if(/^(?:(?:go|enter|switch to|open in) full ?screen(?: mode)?|(?:maximi[sz]e|expand)(?: yourself)?|fill (?:the |my )?screen|make yourself (?:bigger|full ?screen))$/.test(request))return 'fullscreen';
     if(/^(?:minimi[sz]e(?: yourself)?|hide(?: yourself)?|(?:go|move) (?:to|into) (?:the )?(?:system )?tray)$/.test(request))return 'tray';
     if(/^(?:open|show)(?: me)?(?: (?:your|the))? settings$/.test(request))return 'settings';
-    if(/^(?:(?:add|create|set up|enrol+|register)(?: (?:a|my|me a))? (?:voice|speaker)(?: profile)?|(?:learn|remember) (?:my|what i sound like|how i sound)(?: voice)?|open (?:the )?(?:people|voice|voices|speaker)(?: settings)?|add me)$/.test(request))return 'settings-voices';
+    if(/^(?:(?:add|create|set up|enrol+|register)(?: (?:a|my|me a))? (?:voice(?: profile)?|speaker profile)|(?:learn|remember) (?:my voice|what i sound like|how i sound)|open (?:the )?(?:people|voice|voices)(?: settings)?)$/.test(request))return 'settings-voices';
     if(/^(?:(?:add|create|set up|enrol+|register)(?: (?:a|my|me a))? face(?: profile)?|(?:learn|remember) (?:my face|what i look like)|open (?:the )?faces?(?: settings)?)$/.test(request))return 'settings-faces';
     if(/^(?:open(?: yourself)?|show yourself|come back|reappear|bring yourself back)$/.test(request))return 'show';
     return null;

@@ -63,6 +63,7 @@ contextBridge.exposeInMainWorld('nodie', {
     getSystemPrompt: () => ipcRenderer.invoke('get-system-prompt'),
     openSettings: section => ipcRenderer.invoke('open-settings', section ?? null),
     onSettingsSection: callback => subscribe('settings-section', callback),
+    takeSettingsSection: () => ipcRenderer.invoke('take-settings-section'),
     settingsPresentation: () => ipcRenderer.invoke('settings-presentation'),
     saveSettings: (settings) => ipcRenderer.invoke('save-settings', settings),
     onToggleMute: (fn) => subscribe('toggle-mute', fn),

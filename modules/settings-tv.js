@@ -15,9 +15,18 @@
     const root = document.documentElement;
     root.classList.add('tv-pending');
     api.settingsPresentation()
-        .then(presentation => { if (presentation?.layout === 'tv') setup(presentation); })
+        .then(presentation => {
+            if (presentation?.layout !== 'tv') return;
+            setup(presentation);
+            // Opened by voice ("Nodie, add my voice"): go straight into that section.
+            return api.takeSettingsSection?.().then(section => { if (section) openAt(section); }).catch(() => {});
+        })
         .catch(() => {})
-        .finally(() => { root.classList.remove('tv-pending'); if (root.classList.contains('tv')) items[active]?.focus(); });
+        .finally(() => {
+            root.classList.remove('tv-pending');
+            // Focus only once the layout is visible, or the first remote key is lost.
+            if (root.classList.contains('tv')) (level === 'pane' ? controls()[0] || sections[active] : items[active])?.focus();
+        });
     const HINTS = { list: 'OK opens · Back closes settings', pane: 'Back returns to the list · Changes apply immediately' };
 
     const make = (tag, props = {}, ...children) => { const node = Object.assign(document.createElement(tag), props); node.append(...children); return node; };
@@ -76,13 +85,6 @@
         decorate(presentation);
         show(0);
         items[0].focus();
-        // Opened by voice ("Nodie, add my voice"): go straight into that section.
-        const SECTION_TITLES = { voices: 'People', faces: 'People — faces' };
-        const openAt = key => {
-            const index = sections.findIndex(section => section.querySelector('h2')?.textContent.trim() === SECTION_TITLES[key]);
-            if (index >= 0) { show(index); enterSection(); }
-        };
-        if (presentation.section) openAt(presentation.section);
         api.onSettingsSection?.(openAt);
         document.addEventListener('keydown', onKey, true);
         document.addEventListener('click', guard, true);
@@ -149,6 +151,14 @@
         hint.textContent = HINTS[next];
     }
     // The section must be on screen before its controls can be found (they must be visible).
+    // Spoken "add my voice/face": the People sections. A chooser or confirm left open is cancelled first.
+    const SECTION_TITLES = { voices: 'People', faces: 'People — faces' };
+    function openAt(key) {
+        const index = sections.findIndex(section => section.querySelector('h2')?.textContent.trim() === SECTION_TITLES[key]);
+        if (index < 0) return;
+        overlay?.cancel();
+        show(index); enterSection();
+    }
     function enterSection() { view('pane'); pane.scrollTop = 0; focusInPane(controls()[0] || sections[active]); }
     function toList() { view('list'); items[active].focus(); }
 

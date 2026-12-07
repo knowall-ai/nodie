@@ -76,8 +76,12 @@ test('settings presentation IPC restricts the sender and returns a whitelisted l
         const result = handler(sender(settingsWindow));
         assert.equal(result.layout, launchMode === 'compact' ? 'desktop' : 'tv');
         assert.equal(result.panel, launchMode !== 'compact', 'full-screen modes show settings as a side panel');
-        assert.equal(result.section, launchMode === 'tv' ? 'faces' : null, 'a pending section is handed over once');
-        assert.equal(handler(sender(settingsWindow)).section, null, 'and then cleared');
+        assert.equal('section' in result, false, 'the presentation no longer carries the section (settings-remote reads it too)');
+        vm.runInContext(source.split('\n').find(line => line.includes("handle('take-settings-section'")), context);
+        const take = handlers.get('take-settings-section');
+        assert.equal(take(sender(settingsWindow)), launchMode === 'tv' ? 'faces' : null, 'the pending section is handed over once');
+        assert.equal(take(sender(settingsWindow)), null, 'and then cleared');
+        assert.throws(() => take(sender(mainWindow)), /Untrusted IPC sender/);
         assert.throws(() => handler(sender(mainWindow)), /Untrusted IPC sender/);
         assert.throws(() => handler({ ...sender(settingsWindow), senderFrame: { url: 'https://example.com' } }), /Untrusted IPC sender/);
     }

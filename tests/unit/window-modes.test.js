@@ -232,3 +232,9 @@ test('full-screen modes open settings as a right-hand side panel on Nod.ie\'s di
         assert.equal(s.mainWindow.focused, 1);
     }
 });
+
+test('tray menu and notification open plain Settings, never passing Electron objects as a section', () => {
+    const source = require('node:fs').readFileSync('main.js', 'utf8');
+    assert.doesNotMatch(source, /click:\s*showSettings\b/, 'tray item must not pass its MenuItem as a section');
+    assert.doesNotMatch(source, /\.on\('click',\s*showSettings\)/, 'notification click must not pass its event as a section');
+});
