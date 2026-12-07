@@ -25,6 +25,7 @@ function setup({ debugOn = false } = {}) {
         scrollBy({ top }) { this.scrollTop = Math.max(0, Math.min(this.scrollHeight - this.clientHeight, this.scrollTop + top)); },
         contains(other) { for (let el = other; el; el = el.parent) if (el === this) return true; return false; },
         focus() { document.activeElement = this; },
+        blur() { if (document.activeElement === this) document.activeElement = null; },
         click() { this.clicks++; this.onclick?.(); },
         ...extra
     });
@@ -133,7 +134,35 @@ test('hidden and disabled controls are skipped', () => {
     const { document, press, mic, camera, speaker, debug } = setup();
     mic.disabled = true; camera.hidden = true;
     press('ArrowDown'); assert.equal(document.activeElement, speaker);
-    debug.hidden = true; press('ArrowUp'); assert.equal(document.activeElement, speaker, 'nothing above: focus stays');
+    debug.hidden = true; press('ArrowUp'); assert.equal(document.activeElement, null, 'nothing above: the highlight is put away');
+    press('ArrowRight'); assert.equal(document.activeElement, speaker, 'and comes back on the control it left');
+});
+
+test('Up from the device controls with nothing above puts the highlight away; Left/Right/Down/OK bring it back', () => {
+    const { document, press, mic, camera, speaker, debug } = setup();
+    debug.hidden = true; // As in the full-screen row today: nothing is above the device controls.
+    press('ArrowDown'); press('ArrowRight'); assert.equal(document.activeElement, camera);
+    const up = press('ArrowUp');
+    assert.equal(up.prevented, true);
+    assert.equal(document.activeElement, null, 'no control is focused, so none is highlighted');
+    assert.equal(press('ArrowUp').prevented, false, 'Up again keeps it away and is left to the page');
+    assert.equal(document.activeElement, null);
+    for (const key of ['ArrowLeft', 'ArrowRight', 'ArrowDown']) {
+        press(key); assert.equal(document.activeElement, camera, `${key} brings it back where it was, without moving on`);
+        press('ArrowUp'); assert.equal(document.activeElement, null);
+    }
+    const ok = press('Enter');
+    assert.equal(ok.prevented, true);
+    assert.equal(document.activeElement, camera, 'OK brings it back');
+    assert.equal(camera.clicks, 0, 'without pressing the control');
+    press('Enter'); assert.equal(camera.clicks, 1, 'the next OK presses it');
+    // Left/Right still move along the row, and Up from any of them puts the highlight away.
+    press('ArrowLeft'); assert.equal(document.activeElement, mic);
+    press('ArrowUp'); assert.equal(document.activeElement, null);
+    // A control that has gone since: the highlight returns to the row as before.
+    mic.hidden = true; press('ArrowDown'); assert.equal(document.activeElement, camera);
+    // Back is still the launcher's while the highlight is away.
+    press('ArrowUp'); assert.equal(press('Escape').prevented, false);
 });
 
 test('Sofa device shortcuts target only named controls, ignore repeats and do not interrupt editing', () => {

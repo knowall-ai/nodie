@@ -76,16 +76,18 @@ el('theme').append(...themes.CHOICES.map(id => make('option', { value: id, textC
 el('theme-options').append(...themes.options().map(option => {
     const select = make('select', { id: option.alias }, ...option.choices.map(choice => make('option', { value: choice.id, textContent: choice.name })));
     select.dataset.title = option.title;
-    const row = make('div', { className: 'setting-row' }, make('div', { className: 'setting-label' }, make('h3', {}, make('label', { htmlFor: option.alias, textContent: option.title })), make('p', { textContent: option.description })), select);
-    row.dataset.themeOptionOf = option.theme;
+    const row = make('div', { className: 'setting-row', hidden: true }, make('div', { className: 'setting-label' }, make('h3', {}, make('label', { htmlFor: option.alias, textContent: option.title })), make('p', { textContent: option.description })), select);
+    row.dataset.themeOption = option.alias;
     return row;
 }));
-/** A theme's options show only while it can: chosen, or in its season under Automatic. */
+/** A theme's options show only while it shows: chosen, or in its season under Automatic. Hidden until the config loads. */
 function themeOptionRows() {
-    const choice = el('theme').value;
-    for (const row of el('theme-options').children) row.hidden = !(choice === row.dataset.themeOptionOf || (choice === themes.AUTOMATIC && themes.byId(row.dataset.themeOptionOf).season));
+    const shown = themes.optionsShown(el('theme').value);
+    for (const row of el('theme-options').children) row.hidden = !shown.includes(row.dataset.themeOption);
 }
 el('theme').addEventListener('change', themeOptionRows);
+// The TV layout puts the theme back when it could not be saved (modules/settings-tv.js).
+el('theme').addEventListener('nodie-reverted', themeOptionRows);
 
 /* YouTube channels: one row each, with its own on/off switch and Remove. Adding needs typing (desktop or Sofa's keyboard). */
 function renderYouTube(info) {
@@ -289,7 +291,8 @@ function loadTypes() {
         const list = el('connections-list');
         for (const type of await api.connectionTypes()) {
             connectionTypes.set(type.id, type);
-            if (!list.querySelector(`[data-connection="${type.id}"]`)) list.append(connectionRow(type));
+            // Before the rows that are not manifests (Google account), which stay last.
+            if (!list.querySelector(`[data-connection="${type.id}"]`)) list.insertBefore(connectionRow(type), list.querySelector('[data-connection-local]'));
         }
     })().catch(() => { typesLoaded = null; });
     return typesLoaded;
