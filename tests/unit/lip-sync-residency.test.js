@@ -478,3 +478,15 @@ test('while lip sync is on, the health poll checks placement: a chat model found
     assert.equal(h.svc.loaded, false, 'MuseTalk unloaded');
     h.residency.stop();
 });
+
+test('an older MuseTalk without on-demand loading is only followed: the placement check never gives way or calls /unload', async () => {
+    const h = rig({ managed: false, loaded: true });
+    h.svc.placement = () => ({ sizeMiB: 3321, vramMiB: 2514 }); // chat model on the CPU: nothing Nod.ie can do here
+    h.residency.start(); await h.timers.advance(0);
+    assert.equal(h.residency.available, true);
+    await h.timers.advance(5 * 30000 + 1000);
+    assert.equal(h.residency.available, true, 'still followed');
+    assert.ok(!h.steps.some(step => step.startsWith('musetalk') || step.startsWith('ollama')), 'no /unload, no Ollama');
+    assert.ok(!h.logs.some(l => l.event === 'lipsync.yielded'));
+    h.residency.stop();
+});
