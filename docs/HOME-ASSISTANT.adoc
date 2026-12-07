@@ -63,6 +63,40 @@ Notes:
 * *Intent check:* it uses the backend's `KYUTAI_LLM_URL`, `KYUTAI_LLM_MODEL` and `OLLAMA_NUM_CTX` (default 8192). Override them with `NODIE_HA_INTENT_LLM_URL` and `NODIE_HA_INTENT_LLM_MODEL` when running the script. If these are empty, every device change is refused.
 . To remove the integration, delete the configuration file and run `node prepare-home-assistant.cjs --remove`. Regenerating the memory configuration also drops the entry once the file is gone.
 
+=== Music in any room
+
+Nod.ie can play and control music on the Home Assistant media players the owner allows, through the same Home Assistant connection (no second connection or token). Examples: "Nodie, play some jazz in the kitchen", "pause the music", "turn the kitchen speaker up", "what's playing in the kitchen?".
+
+`play_music`:: Searches Music Assistant (`music_assistant.search`) and starts the best match with `music_assistant.play_media`, using the URI from Music Assistant's own result. Nod.ie never builds provider URIs herself, so a Home Assistant without Music Assistant cannot play music this way (she says so and changes nothing).
+`control_music`:: Pause, resume, stop, next and previous track, set volume, volume up and down, mute and unmute. It only ever acts on allowed `media_player` entities, never on other domains.
+`get_music_status`:: Read-only. What each allowed player is doing, what is playing and the volume.
+
+The safeguards:
+
+* *Owner allow-list, fail closed.* Only `media_player` entities matching `music.players` are reachable. Until the list exists the music tools are not offered and a call is refused. The list also narrows `control_home_device`: once set, a media player that is not listed cannot be switched or changed by that tool either.
+* *Direct requests only.* Every change goes through the same real-turn intent check as device control (`turn-intent.cjs`). A changing call is refused without a current, direct request that addresses Nod.ie by name.
+* *Volume ceiling.* Volume never exceeds `music.maxVolume` (default 60 percent), whatever is asked, for both music and device control. A nudge ("turn it up") moves by 10 points and stops at the ceiling. A player that is already louder is lowered to the ceiling before music starts. When a request is limited, Nod.ie says so.
+* *Home network only.* The music tools refuse a Home Assistant URL that is not loopback, a private network, `.local` or a single-label host, unless `NODIE_ALLOW_REMOTE_AI=1` is set (it is passed to the bridge when the MCP entry is prepared).
+* *Untrusted text.* Track, artist and player names are cleaned, length-limited and returned as untrusted data. Only `library://artist/12`-style URIs from a search result are ever played. Search replies are capped at 300 kB, every request has a timeout and redirects are refused.
+* *Verification and privacy.* The player state is polled and music is reported as playing only when confirmed. Logs record the tool, action and status code only, never titles, names or queries.
+
+Configuration: add a `music` block to the private `home-assistant.json` described under Setup.
+
+[source,json]
+----
+{
+  "url": "http://<home-assistant-host>:8123",
+  "token": "<token>",
+  "music": { "players": ["media_player.kitchen_*", "media_player.<speaker_id>"], "maxVolume": 60 }
+}
+----
+
+Then run `node prepare-home-assistant.cjs` again and redeploy with `compose.home-assistant.yml`, which now also mounts `home-assistant-music.cjs`. In local voice mode the next turn picks the change up.
+
+Settings → Connections: `home-assistant-music.cjs` exports `connectionDescriptor` (`id`, `name`, `description`, `docs`, `fields`, and a read-only `probe(ha)` returning `not-configured`, `refused`, `unavailable` or `ready`). Register it with the Connections registry as the `ha-music` type, using the existing Home Assistant client for the probe (`HomeAssistantSkill.musicProbe()` in local voice mode).
+
+Limitations: searching needs Music Assistant. Browsing a provider through Home Assistant's `browse_media` (WebSocket only) is not implemented, so players without Music Assistant are not supported. Several playlists or artists match a loose query like "jazz": Nod.ie plays Music Assistant's top result and says what she chose.
+
 === Room lights while learning a face
 
 Guided enrolment (see VISION.adoc, _Lighting and the room setting_) is the one place Nod.ie changes a device without being asked in that moment. Choosing a room under *Settings > Faces > Which room is Nodie in?* is the permission. If a face is too dark to learn, the lights of that one Home Assistant area are turned up for the face step and then returned to exactly the state they were in. Only `light` entities in that area are used, the `exclude` list and the essential and security name checks above still apply, and the same private configuration and client are used; the token stays in the main process. Leave the setting at *Not set* to keep Nod.ie from touching the lights.
