@@ -10,7 +10,10 @@ class LocalVoiceSession {
         this.renderer.state.isConnected = health.ready;
         this.renderer.updateWSStatus(health.ready ? 'Local voice ready' : 'Unavailable');
         this.status(health.ready ? '' : `Unavailable: ${health.unavailable.join(', ')}`);
-        if (startListening && health.ready) await this.toggle();
+        if (!startListening || !health.ready) return;
+        // Off screen (--presence=away arrived during start-up): listen once she is back, not now.
+        if (this.renderer.presence?.away) { this.renderer.presence.remember('mic'); return; }
+        await this.toggle();
     }
     status(text) {
         this.renderer.setStatus(this.state === 'processing' ? 'thinking' : 'idle');
@@ -22,12 +25,13 @@ class LocalVoiceSession {
         if (this.state === 'starting') { this.cancel(); return; }
         if (this.state === 'recording') { this.finish(); return; }
         if (this.state === 'processing' || this.state === 'speaking') { this.cancel(); this.status(''); return; }
+        if (this.renderer.mayCapture?.('mic', 'local-voice') === false) return;
         this.listeningEnabled = true;
         const generation = ++this.generation;
         this.state = 'starting'; this.status('');
         try {
             const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, channelCount: 1 }, video: false });
-            if (generation !== this.generation) { stream.getTracks().forEach(t => t.stop()); return; }
+            if (generation !== this.generation || this.renderer.presence?.away) { stream.getTracks().forEach(t => t.stop()); if (generation === this.generation) { this.state = 'idle'; this.listeningEnabled = false; } return; }
             this.stream = stream;
             this.context = new AudioContext();
             this.source = this.context.createMediaStreamSource(stream);

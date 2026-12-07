@@ -25,6 +25,7 @@ contextBridge.exposeInMainWorld('nodie', {
     windowAction: action => ipcRenderer.invoke('window-action',action),
     onWindowMode: callback => subscribe('window-mode',callback),
     onPresence: callback => subscribe('presence', callback),
+    presence: () => ipcRenderer.invoke('presence-get'),
     onSofaAppearance: callback => subscribe('sofa-appearance',callback),
     transcriptSession: () => ipcRenderer.invoke('transcript-session'),
     saveTranscript: (epoch, turn) => ipcRenderer.invoke('transcript-save', epoch, turn),

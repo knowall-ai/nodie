@@ -433,6 +433,7 @@ Streaming voice trial: the speech transport is Unmute with Qwen. The current loc
 
     async startMicrophone() {
         if (this.state.isMuted || !this.state.isConnected || this.state.audioCapture) return;
+        if (this.mayCapture?.('mic', 'unmute') === false) return;
         const capture = new AudioCapture(audioData => {
             if (!this.announcements?.active && this.state.audioCapture === capture && !this.state.isMuted && this.state.isConnected && audioData.length >= 8) {
                 this.state.wsHandler?.send({ type: 'input_audio_buffer.append', audio: audioData });
@@ -441,7 +442,7 @@ Streaming voice trial: the speech transport is Unmute with Qwen. The current loc
         this.state.audioCapture = capture;
         try {
             await capture.start();
-            if (this.state.audioCapture !== capture || this.state.isMuted) { capture.stop(); return; }
+            if (this.state.audioCapture !== capture || this.state.isMuted || this.presence?.away) { capture.stop(); if (this.state.audioCapture === capture) this.state.audioCapture = null; return; }
             this.recognition?.start();
             this.state.analyser = capture.getAnalyser();
             this.controls?.update();
@@ -462,9 +463,11 @@ Streaming voice trial: the speech transport is Unmute with Qwen. The current loc
         this.controls?.update();
     },
     // Off screen (the TV launcher's --presence=away): microphone and camera off; back on with 'here'.
-    setupPresence() {
+    // The main process holds the value, so a reload while away comes back with the mic off.
+    async setupPresence() {
         if (!window.PresenceState || !window.nodie?.onPresence || this.presence) return;
         const camera = () => this.controls?.cameraSource;
+        const blockedSeen = new Set();
         this.presence = new window.PresenceState({
             micOn: () => this.localVoice ? this.localVoice.listeningEnabled || this.localVoice.state !== 'idle' : !this.state.isMuted,
             micOff: () => {
@@ -478,11 +481,35 @@ Streaming voice trial: the speech transport is Unmute with Qwen. The current loc
             cameraOn: () => Boolean(camera()?.active || camera()?.starting),
             cameraOff: () => camera()?.stop(),
             cameraRestore: () => { void camera()?.start(); },
+            blocked: (kind, source) => {
+                const key = `${kind}:${source}`;
+                if (!blockedSeen.has(key)) { blockedSeen.add(key); console.log(`👀 Off screen: ${source} may not open the ${kind}`); }
+            },
         });
-        window.nodie.onPresence(value => {
+        const apply = value => {
+            if (value === 'away') blockedSeen.clear();
             const changed = value === 'away' ? this.presence.setAway() : value === 'here' ? this.presence.setHere() : false;
             console.log(`👀 Presence ${value}${changed ? '' : ' (no change)'}`);
-        });
+            this.controls?.update();
+        };
+        let pushed = false;
+        window.nodie.onPresence(value => { pushed = true; apply(value); });
+        try {
+            const current = await window.nodie.presence?.();
+            // A push that arrived while asking is newer than this answer.
+            if (!pushed && current === 'away') apply(current);
+        } catch {}
+    },
+    /** The single gate: may `source` open the microphone or camera now? False while off screen. */
+    mayCapture(kind, source) { return this.presence ? this.presence.mayCapture(kind, source) : true; },
+    /** A user switching the mic or camera while off screen changes what 'here' turns back on. */
+    presenceUserToggle(kind) {
+        const next = this.presence?.userToggle(kind);
+        if (next === null || next === undefined) return false;
+        const what = kind === 'mic' ? 'Microphone' : 'Camera';
+        this.showNotification(`${what} stays off while Nod.ie is off screen${next ? '; it turns on when she is back' : ''}.`, 'info');
+        this.controls?.update();
+        return true;
     },
     stopPlayback() {
         const lipStop = this.streamingLips?.cancel();
@@ -495,7 +522,7 @@ Streaming voice trial: the speech transport is Unmute with Qwen. The current loc
     },
     toggleMute() {
         if (this.announcements?.active && this.state.isMuted) return;
-        this.presence?.userChangedMic();
+        if (this.presenceUserToggle('mic')) return;
         if (this.localVoice) {
             if (this.announcements?.active) { this.localVoice.cancel(); this.localVoice.status(''); }
             else this.localVoice.toggle();
@@ -643,7 +670,7 @@ Streaming voice trial: the speech transport is Unmute with Qwen. The current loc
         } catch (error) { this.showNotification(error.message, 'error'); }
         if (window.nodie) {
             window.nodie.onToggleMute(() => this.toggleMute());
-            this.setupPresence();
+            await this.setupPresence();
             // A subtle version number, bottom right on the full-screen (TV) layout.
             window.nodie.appVersion?.().then(version => { const label = document.getElementById('app-version'); if (label && typeof version === 'string' && /^[0-9][0-9A-Za-z.+-]{0,30}$/.test(version)) { label.textContent = `Nod.ie v${version}`; label.hidden = false; } }).catch(() => {});
             window.nodie.onQuit(() => this.cleanup());

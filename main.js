@@ -11,7 +11,7 @@ const { Logger } = require('./lib/logger');
 const { Diagnostics } = require('./lib/diagnostics');
 const { dragPosition } = require('./lib/window-drag');
 const { launch, parseSay, Announcements } = require('./lib/announcements');
-const { parsePresence } = require('./lib/presence');
+const { parsePresence, PresenceGate } = require('./lib/presence');
 launch(app, process.argv, start);
 function start() {
     const store = new Store();
@@ -47,6 +47,9 @@ function start() {
             if (code === 'unavailable' && Notification.isSupported()) new Notification({ title: 'Nod.ie', body: 'Announcement unavailable: speech backend could not be reached.' }).show();
         }
     });
+    // On screen or not (--presence). Held here so a window reload while away keeps the mic off;
+    // presenceGate.mayCapture(source) is the main-process gate (see lib/presence.js).
+    const presenceGate = new PresenceGate({ onBlocked: source => logger.write('info', 'presence.blocked', { code: source }) });
     const isLocalFrame = (event, file) => event.senderFrame === event.sender.mainFrame && event.senderFrame.url === pathToFileURL(path.join(__dirname, file)).href;
     const trusted = event => [mainWindow, settingsWindow].some(win => win && !win.isDestroyed() && event.sender === win.webContents) && (isLocalFrame(event, 'index.html') || isLocalFrame(event, 'settings.html'));
     const handle = (channel, callback, settingsOnly = false) => ipcMain.handle(channel, (event, ...args) => {
@@ -154,6 +157,7 @@ function start() {
     handle('vision-analyse' , image => vision.analyse(image));
     handle('vision-cancel', () => vision.cancel());
     app.on('before-quit', () => vision.cancel());
+    handle('presence-get', () => presenceGate.value);
     handle('announcement-pending', () => announcements.hasPending());
     handle('announcement-take', busy => announcements.take(busy));
     handle('voice-health', () => voice.health());
@@ -310,7 +314,8 @@ function start() {
     app.whenReady().then(() => {
         if (process.argv.includes('--keep-awake')) keepAwake();
         session.defaultSession.setPermissionRequestHandler((contents, permission, callback, details) => {
-            callback(contents === mainWindow?.webContents && contents.getURL() === pathToFileURL(path.join(__dirname, 'index.html')).href && permission === 'media');
+            // Backstop for the presence gate: no microphone or camera while Nod.ie is off screen.
+            callback(contents === mainWindow?.webContents && contents.getURL() === pathToFileURL(path.join(__dirname, 'index.html')).href && permission === 'media' && presenceGate.mayCapture('permission'));
         });
         session.defaultSession.setPermissionCheckHandler((contents, permission, _origin, details) => contents === mainWindow?.webContents && permission === 'media' && contents.getURL() === pathToFileURL(path.join(__dirname, 'index.html')).href);
         const menu = createMainWindow();
@@ -346,6 +351,7 @@ function start() {
         catch { logger.write('warn', 'presence.dropped', { code: 'invalid' }); return; }
         if (presence) {
             // The TV launcher says whether Nod.ie is on screen: no show/focus, unlike a bare second launch.
+            presenceGate.set(presence);
             logger.write('info', `presence.${presence}`);
             if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('presence', presence);
             return;
