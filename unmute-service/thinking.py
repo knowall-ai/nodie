@@ -287,7 +287,7 @@ def _spoken(content):
 
 def turn_plan(mode, messages, tools=None, address=None, model=None, follow_up=None):
     """Plan the reply to `messages` (the backend's request), given the offered tools (OpenAI schema),
-    the audio gate's address kind ('name', 'push-to-talk' or None) and whether it answers a tool result."""
+    the audio gate's address kind ('name', 'push-to-talk', 'on-screen' or None) and whether it answers a tool result."""
     follow = after_tool(messages, follow_up)
     last = messages[-1] if messages else {}
     text = _spoken(last.get('content')) if last.get('role') == 'user' and not follow else ''
@@ -299,7 +299,7 @@ def turn_plan(mode, messages, tools=None, address=None, model=None, follow_up=No
                   and _spoken(m.get('content'))), '') if answer else ''
     topic = (asked + ' ' + text).strip()
     offered = {str((t.get('function') or {}).get('name', '')).split('.')[0] for t in (tools or [])}
-    aimed = address in ('name', 'push-to-talk') or _gate.addressed(text) or _gate.looks_aimed(text) or answer
+    aimed = address in ('name', 'push-to-talk', 'on-screen') or _gate.addressed(text) or _gate.looks_aimed(text) or answer
     deep = (('homeassistant' in offered and bool(re.search(HOME_TOPIC, topic, re.I)))
             or ('reverie' in offered and bool(re.search(MEMORY_TOPIC, straight(topic), _F))))
     skill = (('weather' in offered and bool(re.search(WEATHER_TOPIC, topic, _F)))

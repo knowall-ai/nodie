@@ -285,9 +285,9 @@ test('local gate: with nothing playing, only longer un-named statements that are
     const statement = 'right that sounds lovely for the weekend with the kids';
     assert.equal(localTurnGate({ text: statement, mediaPlaying: false, now, lastReply: replyEnd('Shall I check?', now - 12000, 'addressed') }).reason, 'open');
     assert.equal(localTurnGate({ text: statement, mediaPlaying: false, now, lastReply: replyEnd('Sunny.', now - 1000, 'open', false) }).reason, 'unaddressed-idle');
-    // After "Was that for me?": a yes/no answer is heard; other longer statements are not.
+    // After "Was that for me?": a yes says it was for her (addressed, like her name); other longer statements are not heard.
     const asked = replyEnd('Was that for me?', now - 5000, 'open');
-    assert.equal(localTurnGate({ text: 'yes it was the one I meant the other day', mediaPlaying: false, now, lastReply: asked }).reason, 'open');
+    assert.equal(localTurnGate({ text: 'yes it was the one I meant the other day', mediaPlaying: false, now, lastReply: asked }).reason, 'addressed');
     assert.equal(localTurnGate({ text: 'anyway we went to the shop and it was shut', mediaPlaying: false, now, lastReply: asked }).reason, 'unaddressed-idle');
 });
 

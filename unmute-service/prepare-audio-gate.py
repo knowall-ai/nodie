@@ -29,7 +29,7 @@ for anchor in ('class SessionConfig(BaseModel):', 'ServerEvent = Union['):
         raise SystemExit('Unsupported Unmute session schema')
 events = events.replace('class SessionConfig(BaseModel):', '''class NodieTurn(BaseEvent[Literal["nodie.turn"]]):
     outcome: Literal["replied", "gated", "merged", "silent"]
-    reason: Literal["addressed", "follow-up", "push-to-talk", "interruption", "merged", "open", "media-unaddressed", "monologue", "unaddressed-idle"]
+    reason: Literal["addressed", "follow-up", "push-to-talk", "on-screen", "interruption", "merged", "open", "media-unaddressed", "monologue", "unaddressed-idle"]
     interrupted: bool = False
     tool: bool = False
     latency_ms: int | None = None
@@ -45,7 +45,8 @@ class NodieTrim(BaseEvent[Literal["nodie.trim"]]):
 
 
 class SessionConfig(BaseModel):
-    nodie_push_to_talk: bool | None = None''')
+    nodie_push_to_talk: bool | None = None
+    nodie_attention: Literal["on-screen", "window", "off"] | None = None''')
 events = events.replace('ServerEvent = Union[', 'ServerEvent = Union[\n    NodieTurn,\n    NodieTrim,')
 ast.parse(events)
 
@@ -148,6 +149,8 @@ if "'AVAILABLE TOOLS'" in ast.unparse(response):
     raise SystemExit('Unsupported per-turn tool prompt check')
 
 method('update_session').body += statements('if session.nodie_push_to_talk:\n    self._nodie_gate.push_to_talk()')
+# Her window says whether she is on screen (lib/attention.js): then speech needs no name (audio_gate.py ATTENTION).
+method('update_session').body += statements("if getattr(session, 'nodie_attention', None) is not None:\n    self._nodie_gate.set_attention(session.nodie_attention)")
 
 cls.body += statements('''
 async def _nodie_emit_turn(self, metrics):
@@ -275,7 +278,7 @@ def _nodie_reply_words(self, llm, messages):
     return guard_reply(lambda m: rechunk_to_words(llm.chat_completion(m)), messages,
                        previous_reply(self.chatbot.chat_history, INTERRUPTION_CHAR), repeated, silent,
                        allow_silence=gate.silence_allowed(),
-                       allow_clarify=gate.clarify_allowed() or gate.addressed_turn(),
+                       allow_clarify=gate.may_clarify(),
                        allow_repeat=asks_repeat(spoken_text))
 
 async def _nodie_silence(self):

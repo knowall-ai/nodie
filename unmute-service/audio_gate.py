@@ -40,6 +40,16 @@ IDLE_SHORT_WORDS = 6
 IDLE_MAX_WORDS = 20
 IDLE_FOLLOW_UP_SEC = 15.0
 CLARIFY_ANSWER_SEC = 10.0
+# Off screen she asks "Was that for me?" only about speech that clearly looks like a question or request
+# to her, and not again within CLARIFY_COOLDOWN_SEC unless she was addressed since (CLARIFY_COOLDOWN_MS in
+# lib/audio-gate.js). On screen (attention 'on-screen') she never asks: the turn is addressed.
+CLARIFY_COOLDOWN_SEC = 180.0
+# Attention (lib/attention.js, sent by her window as session.update nodie_attention): 'on-screen' (full
+# screen, here): every turn with nothing playing is addressed without her name. 'window' (visible on the
+# desktop, not full screen): only a turn starting within ON_SCREEN_FOLLOW_UP_SEC of her finishing a reply
+# given while visible. 'off' (away, hidden, Sofa's corner, or the setting off): her name is needed.
+ATTENTION = ('on-screen', 'window', 'off')
+ON_SCREEN_FOLLOW_UP_SEC = 20.0
 # Speech over Nodie's reply interrupts her only with this many meaningful words heard within
 # INTERRUPT_WINDOW_SEC, or her name, or a stop word. While media plays, or while a tool runs,
 # only her name does.
@@ -82,13 +92,20 @@ _CONTROL_TOKENS = re.compile(r"</?s>|<\|(?:im_start|im_end|endoftext|eot_id|end|
 _OPENERS = ('<', '[', '(', '*', '_', '{', '&')
 REPEAT_NUDGE = ('\nYour previous reply is already in this conversation; do not repeat it. If the latest '
                 'speech may be TV or background talk rather than someone speaking to you, reply only <silent>.')
-ADDRESSED_NUDGE = ('\nThe latest speech was meant for you (they used your name or pressed to talk to you): '
-                   'answer it in your own words. Do not reply <silent>.')
+ADDRESSED_NUDGE = ('\nThe latest speech was meant for you (they used your name, pressed to talk to you, or are '
+                   'talking with you while you are on screen): answer it in your own words. Do not reply <silent> '
+                   'and do not ask whether it was for you.')
 ASKS_REPEAT = re.compile(r"\b(?:again|repeat|pardon|come again|what did you say|say that)\b", re.I)
 # "Was that for me?", "Was that meant for me?", "Were you talking to me?", "Did you mean me?": a short
 # question (ending "?") with "for me", "to me" or ending "me?".
 CLARIFY = re.compile(r"\b(?:for me|to me)\b|\bme\s*\?\s*$", re.I)
 CLARIFY_MAX_WORDS = 8
+# "That wasn't for me.": the model's spoken refusal is never spoken; it becomes silence (REFUSAL in lib/audio-gate.js).
+REFUSAL = re.compile(r"^\W*(?:sorry\W+)?(?:that|this|it)(?:'s|\s+is|\s+was)(?:n't|\s+not)\s+(?:meant\s+)?for me\b", re.I)
+REFUSAL_MAX_WORDS = 10
+REFUSAL_STARTS = frozenset('sorry that this it'.split())
+# "Yes", "It is for you": soon after her "Was that for me?" or a turn she kept silent on, this addresses her.
+FOR_YOU = re.compile(r"^\W*(?:yes|yeah|yep|yup|sure|correct|it was|it is|it's|that was)\b(?!\W+not\b)|(?<!not )\bfor you\b", re.I)
 # A reply can only be a clarification if it starts like one; other replies are not held for it.
 CLARIFY_STARTS = frozenset('sorry was were did do are is am oh um hmm so just that wait who'.split())
 YES_NO = re.compile(r"^\W*(?:yes|yeah|yep|yup|no|nope|nah|it was|i was|i am|i'm|sure|correct|right)\b", re.I)
@@ -98,7 +115,10 @@ YES_NO = re.compile(r"^\W*(?:yes|yeah|yep|yup|no|nope|nah|it was|i was|i am|i'm|
 # are also ordinary words count only at the start of the utterance, followed by a pause or the end,
 # or as a vocative at the end (", naughty?"), so "nobody", "you're so naughty" do not.
 NAME = re.compile(r"\b(?:nod[.\-_ ]?ie|nodey|nodee|nody|noddy|noddie|nodi|no[ -]dee|nordie|nordy"
-                  r"|notey|noty|notie|nodia|knowdy)\b", re.I)
+                  r"|notey|noty|notie|nodia|knowdy|nogi|nadie)\b", re.I)
+# Real-word soundalikes (modules/name-variants.js SOUNDALIKE_PATTERNS): her name only at the very start,
+# then a command or question ("Hey Navy, remember ...", "Naughty, what's on?"); never mid-sentence.
+SOUNDALIKE = r"(?:navy|naughty|nadia|nerdy|nodding|nod[ -]?e|no[ -]?d(?:ee|y)?|knotty|notty|nottie)"
 _GREETING = r"^\W*(?:(?:hey|hi|ok|okay|oi)\W+)?"
 WEAK_NAME = r"(?:node[ -]?e|no[ -]d|naughty|nerdy)"
 WEAK_START = re.compile(_GREETING + WEAK_NAME + r"(?:\s*[,!?.:;]|\s*$)", re.I)
@@ -120,7 +140,7 @@ REQUEST = re.compile(r"\b(?:i need|i want|i'd like|i would like|can i|could i|ma
                      r"|my name is|call me|i'm called|good (?:morning|afternoon|evening|night))\b", re.I)
 SHORT_COMMAND = re.compile(r"\b(?:on|off|up|down|please)\W*$", re.I)
 SHORT_COMMAND_MAX_WORDS = 4
-IMPERATIVES = frozenset('''open play turn set tell show remind search put find start pause resume stop call
+IMPERATIVES = frozenset('''open play turn set tell show remind remember forget search put find start pause resume stop call
 check read give help switch close look explain describe say add make let go skip mute unmute record run
 take book order list count define spell translate'''.split())
 LEADING = frozenset('please hey hi ok okay so and um uh er'.split())
@@ -128,10 +148,15 @@ LEADING = frozenset('please hey hi ok okay so and um uh er'.split())
 GREETINGS = frozenset('hello hi hey hiya morning afternoon evening goodnight night thanks thank cheers'.split())
 GREETING_MAX_WORDS = 4
 OUTCOMES = ('replied', 'gated', 'merged', 'silent')
-REASONS = ('addressed', 'follow-up', 'push-to-talk', 'interruption', 'merged', 'open',
+REASONS = ('addressed', 'follow-up', 'push-to-talk', 'on-screen', 'interruption', 'merged', 'open',
            'media-unaddressed', 'monologue', 'unaddressed-idle')
 # Answering one of these opens the follow-up window while media plays.
-OPENS_FOLLOW_UP = ('addressed', 'push-to-talk', 'interruption')
+OPENS_FOLLOW_UP = ('addressed', 'push-to-talk', 'on-screen', 'interruption')
+# Turns that are for her whatever the model thinks: never silenced.
+PROTECTED = ('addressed', 'push-to-talk', 'on-screen')
+SOUNDALIKE_START = re.compile(_GREETING + SOUNDALIKE + r"\b[\s,.!?:;-]*(.*)$", re.I)
+WH_WORDS = frozenset("what what's whats who who's whos where where's when why how how's which whose".split())
+ASKS_FOR = re.compile(r"^\W*(?:please\W+)?(?:can|could|would|will) you\b", re.I)
 
 
 def words_of(text):
@@ -142,9 +167,40 @@ def meaningful_words(text):
     return sum(1 for w in words_of(text) if w not in FILLERS)
 
 
+def soundalike_addressed(text):
+    """A real-word soundalike at the very start, then a wh-word, an imperative, "can you ..." or a
+    yes/no question ending with "?" (soundalikeAddressed in lib/audio-gate.js)."""
+    match = SOUNDALIKE_START.search(text or '')
+    if not match:
+        return False
+    rest = match.group(1).strip()
+    first = next((w for w in words_of(rest) if w not in LEADING), '')
+    if not first:
+        return False
+    return (first in WH_WORDS or first in IMPERATIVES or bool(ASKS_FOR.search(rest))
+            or (first in QUESTION_WORDS and rest.endswith('?')))
+
+
 def addressed(text):
     text = text or ''
-    return bool(NAME.search(text) or WEAK_START.search(text) or WEAK_END.search(text) or START_NAME.search(text))
+    return bool(NAME.search(text) or WEAK_START.search(text) or WEAK_END.search(text) or START_NAME.search(text)
+                or soundalike_addressed(text))
+
+
+def is_request(text):
+    """A request or command, not a greeting or thanks (isRequest in lib/audio-gate.js)."""
+    plain = re.sub(r'^[\s,.!]+', '', NAME.sub(' ', text or ''))
+    words = words_of(plain)
+    first = next((w for w in words if w not in LEADING), '')
+    if not words or first in GREETINGS or first == 'good':
+        return False
+    return bool(first in IMPERATIVES or ASKS_FOR.search(plain) or REQUEST.search(plain)
+                or (len(words) <= SHORT_COMMAND_MAX_WORDS and SHORT_COMMAND.search(plain)))
+
+
+def is_refusal(text):
+    """"That wasn't for me": the model saying out loud that the speech was not for her."""
+    return len(words_of(text)) <= REFUSAL_MAX_WORDS and bool(REFUSAL.search(text or ''))
 
 
 def is_question(text):
@@ -174,6 +230,30 @@ def is_clarification(text):
     return text.endswith('?') and len(words_of(text)) <= CLARIFY_MAX_WORDS and bool(CLARIFY.search(text))
 
 
+def _refusal_forms():
+    forms = []
+    for subject in ('that', 'this', 'it'):
+        for verb in ("isn't", "wasn't"):
+            forms.append([subject, verb])
+        for verb in ('is', 'was'):
+            forms.append([subject, verb, 'not'])
+    forms += [[short, 'not'] for short in ("that's", "it's", "this's")]
+    return [f + meant + ['for', 'me'] for f in forms for meant in ([], ['meant'])]
+
+
+_REFUSALS = _refusal_forms()
+
+
+def could_be_refusal(text):
+    """The words so far could still become "That wasn't for me" (so they are held, not spoken yet)."""
+    words = words_of(text)
+    if words and words[0] == 'sorry':
+        words = words[1:]
+    if re.search(r'[.?!]\s*\S', text or '') and not is_refusal(text):
+        return False
+    return any(form[:len(words)] == words for form in _REFUSALS) if len(words) <= 7 else False
+
+
 def media_playing(relayed, now=None, summary=None):
     """True when Sofa's relayed report is fresh and something other than Nodie is playing.
     Missing, stale or invalid reports count as nothing playing (current behaviour)."""
@@ -199,6 +279,9 @@ def turn_context(messages, media, how=None):
         line += ' The latest speech used your name, so it is for you: answer it.'
     elif how == 'push-to-talk':
         line += ' The latest speech came from someone pressing to talk to you, so it is for you: answer it.'
+    elif how == 'on-screen':
+        line += (' You are on screen and in a conversation with them, so the latest speech is for you even without'
+                 ' your name: answer it, and do not ask whether it was meant for you.')
     result = [dict(m) for m in messages]
     result[0]['content'] += line
     return result
@@ -213,7 +296,10 @@ class AudioGate:
         self.window_open = False  # her last reply answered someone who addressed her
         self.idle_window_open = False  # ... or someone whose speech looked aimed at her (quiet room)
         self.last_clarifying = False  # her last reply was "Was that for me?"
-        self.clarified = False  # she asked "Was that for me?" since she was last addressed
+        self.clarified_at = None  # when she last asked "Was that for me?" (None once she is addressed)
+        self.silenced_at = None  # when she last kept silent on a turn (the model judged it not for her)
+        self.attention = 'off'  # lib/attention.js state from her window (session.update nodie_attention)
+        self.attention_replied_at = None  # when she finished a reply while visible ('on-screen' or 'window')
         self.ptt_until = float('-inf')
         self.accepted_at = None  # when the last accepted turn ended and its reply began
         self.pending = None  # metrics of the turn whose reply is in progress
@@ -245,6 +331,23 @@ class AudioGate:
 
     def push_to_talk(self):
         self.ptt_until = self.clock() + PUSH_TO_TALK_SEC
+
+    def set_attention(self, value):
+        """Her window's attention state; anything unknown is 'off' (her name needed)."""
+        self.attention = value if value in ATTENTION else 'off'
+        if self.attention == 'off':
+            self.attention_replied_at = None
+
+    @property
+    def clarified(self):
+        """She asked "Was that for me?" within CLARIFY_COOLDOWN_SEC and has not been addressed since."""
+        return self.clarified_at is not None and self.clock() - self.clarified_at < CLARIFY_COOLDOWN_SEC
+
+    def _attention_addresses(self, started):
+        if self.attention == 'on-screen':
+            return True
+        return (self.attention == 'window' and self.attention_replied_at is not None
+                and started - self.attention_replied_at <= ON_SCREEN_FOLLOW_UP_SEC)
 
     # --- Speech heard while Nodie is replying ---------------------------------------------------
     def hold(self, text, start, media, tool=False):
@@ -318,10 +421,17 @@ class AudioGate:
         aimed = False
         long_media = media and duration > FOLLOW_UP_MEDIA_MAX_SEC
         monologue = not media and duration >= MONOLOGUE_MIN_SEC and words >= MONOLOGUE_MIN_WORDS
+        # "Yes" / "It is for you" soon after her "Was that for me?" or a turn she kept silent on.
+        unanswered = ((self.last_clarifying and since <= CLARIFY_ANSWER_SEC)
+                      or (self.silenced_at is not None and started - self.silenced_at <= CLARIFY_ANSWER_SEC))
         if started <= self.ptt_until:
             reason = 'push-to-talk'
             self.ptt_until = float('-inf')
         elif addressed(text):
+            reason = 'addressed'
+        elif via != 'merged' and not media and not monologue and self._attention_addresses(started):
+            reason = 'on-screen'
+        elif via != 'merged' and not media and unanswered and FOR_YOU.search(text):
             reason = 'addressed'
         elif via == 'merged':
             reason = 'monologue' if monologue else 'merged'
@@ -345,17 +455,22 @@ class AudioGate:
             self.dropped = []
             self.last_turn['starts'] = turn['starts']
             return False, dict(metrics, outcome='gated')
-        if reason in ('addressed', 'push-to-talk'):
-            self.clarified = False
+        if reason in PROTECTED:
+            self.clarified_at = None
+            self.silenced_at = None
         self.last_turn['opens'] = reason in OPENS_FOLLOW_UP or (reason == 'merged' and turn['opens'])
-        protected = reason in ('addressed', 'push-to-talk') or (reason == 'merged' and turn['protected'])
-        how = 'push-to-talk' if reason == 'push-to-talk' else 'name' if protected else None
+        protected = reason in PROTECTED or (reason == 'merged' and turn['protected'])
+        how = (reason if reason in ('push-to-talk', 'on-screen') else turn.get('how') if reason == 'merged' and turn.get('how')
+               else 'name' if protected else None)
+        self.last_turn['how'] = how
+        # Off screen, "Was that for me?" only about speech that clearly looks like a question or request to her.
+        asks = looks_aimed(text) and (is_question(text) or is_request(text))
         self.accepted_at = now
         # Only a reply to speech that was for her (named, push-to-talk, interruption, merged, or aimed)
         # renews the quiet-room follow-up window.
         renews = reason in OPENS_FOLLOW_UP or reason in ('merged', 'follow-up') or aimed
         self.pending = dict(metrics, ended=now, opens=self.last_turn['opens'], protected=protected, how=how,
-                            replies=0, done=0, tool_pending=False, renews=renews)
+                            replies=0, done=0, tool_pending=False, renews=renews, asks=asks)
         return True, None
 
     # --- Nodie's reply --------------------------------------------------------------------------
@@ -394,8 +509,22 @@ class AudioGate:
             pending['thought'], pending['think_code'] = thought, code
 
     def clarify_allowed(self):
-        """She asks "Was that for me?" at most once until she is next addressed."""
+        """She asks "Was that for me?" at most once in CLARIFY_COOLDOWN_SEC, and not again until she is
+        next addressed."""
         return not self.clarified
+
+    def may_clarify(self):
+        """May the reply in progress be "Was that for me?"? Never on screen (the turn is for her); on a
+        turn that used her name or push-to-talk as before; otherwise only once in a while
+        (clarify_allowed) and only about speech that clearly looks like a question or request to her."""
+        pending = self.pending
+        if pending and pending.get('how') == 'on-screen':
+            return False
+        if self.addressed_turn():
+            return True
+        if pending is None:
+            return self.clarify_allowed()
+        return self.clarify_allowed() and bool(pending.get('asks'))
 
     def addressed_turn(self):
         """The reply in progress answers speech that used her name or push-to-talk."""
@@ -415,12 +544,14 @@ class AudioGate:
         final (and returned) once every reply it started has finished and no tool reply is due."""
         clarifying = is_clarification(text)
         if clarifying:
-            self.clarified = True
+            self.clarified_at = self.clock()
         self.last_clarifying = clarifying
         self.assistant_done_at = self.clock()
         self.window_open = bool(self.pending and self.pending.get('opens')) and not clarifying
         self.idle_window_open = bool(self.pending and self.pending.get('renews')) and not clarifying
         self.assistant_asked = (text or '').rstrip().endswith('?') and not clarifying
+        # The on-screen follow-up window (attention 'window'): only a reply given while she was visible.
+        self.attention_replied_at = self.assistant_done_at if self.attention != 'off' else None
         self.accepted_at = None
         self.held = []
         pending = self.pending
@@ -434,6 +565,8 @@ class AudioGate:
         """The model judged the turn not meant for her: nothing was spoken, the turn is dropped.
         Returns the turn's metrics (outcome 'silent'), or None if no user turn was pending."""
         metrics = self._finish()
+        if metrics is not None:
+            self.silenced_at = self.clock()
         return None if metrics is None else dict(metrics, outcome='silent')
 
     def dropped_starts(self):
@@ -445,7 +578,7 @@ class AudioGate:
         self.accepted_at = None
         if pending is None:
             return None
-        for key in ('ended', 'opens', 'protected', 'how', 'replies', 'done', 'tool_pending', 'renews'):
+        for key in ('ended', 'opens', 'protected', 'how', 'replies', 'done', 'tool_pending', 'renews', 'asks'):
             pending.pop(key, None)
         pending['interrupted'] = interrupted
         return pending
@@ -536,7 +669,8 @@ async def guard_reply(make_stream, messages, previous, on_repeat=None, on_silent
     - A sentinel reply is never spoken: the stream stops and on_silent() is called. When silence is
       not allowed (she was addressed by name), it is regenerated once with ADDRESSED_NUDGE and then
       replaced by ADDRESSED_FALLBACK.
-    - A second "Was that for me?" (allow_clarify False) is treated as silence.
+    - A disallowed "Was that for me?" (allow_clarify False) is treated as silence.
+    - "That wasn't for me" is always treated as silence: it is never spoken.
     - A reply repeating the previous one (unless allow_repeat) is cut before it is spoken,
       regenerated once with a nudge, and replaced by REPEAT_FALLBACK (or silence) if it repeats.
     - A sentinel later in the reply, even split over several words, is removed before speech.
@@ -547,7 +681,7 @@ async def guard_reply(make_stream, messages, previous, on_repeat=None, on_silent
     for attempt in range(2):
         stream = make_stream(messages if nudge is None else nudged(messages, nudge))
         held, released, outcome, tail = [], False, None, []
-        maybe_silent, maybe_repeat, maybe_clarify = True, guard_repeat, not allow_clarify
+        maybe_silent, maybe_repeat, maybe_clarify, maybe_refusal = True, guard_repeat, not allow_clarify, True
         try:
             async for delta in stream:
                 if released:
@@ -594,14 +728,19 @@ async def guard_reply(make_stream, messages, previous, on_repeat=None, on_silent
                     first = (words_of(text) or [''])[0]
                     maybe_clarify = (first in CLARIFY_STARTS and len(words_of(text)) <= CLARIFY_MAX_WORDS
                                      and not re.search(r'[.?!]\s*\S', text))
-                if not (maybe_silent or maybe_repeat or maybe_clarify):
+                if maybe_refusal:
+                    if is_refusal(text) and re.search(r'\bfor me\W*$', text):
+                        outcome = 'silent'
+                        break
+                    maybe_refusal = could_be_refusal(text)
+                if not (maybe_silent or maybe_repeat or maybe_clarify or maybe_refusal):
                     released = True
                     for out in _flush(held):
                         yield out
                     held = []
             if outcome is None and not released:
                 text = ''.join(held)
-                if is_silent(text) or (not allow_clarify and is_clarification(text)):
+                if is_silent(text) or is_refusal(text) or (not allow_clarify and is_clarification(text)):
                     outcome = 'silent'
                 elif maybe_repeat and words_of(text) == prev:
                     # A short previous reply counts as repeated only if this reply ends where it ended.

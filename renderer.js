@@ -289,7 +289,7 @@ ${window.PhotosNote}`;
             this.unmuteBasePrompt = config.SYSTEM_PROMPT;
             this.messageQueue = Promise.resolve();
             const handler = new window.WebSocketHandler(config, {
-                onConnect: () => { this.curiosity?.reset();this.state.isConnected = true; if(window.RecognitionSession&&window.nodie?.analyseSpeakers){this.recognition ||= new window.RecognitionSession(this);this.recognition.start();} this.updateWSStatus('Connected'); this.checkIfFullyLoaded(); if(this.visionContext)this.visionContext.memoryBlocked=false; this.visionContext?.update(); },
+                onConnect: () => { this.curiosity?.reset();this.state.isConnected = true; this.watchAttention(); if(window.RecognitionSession&&window.nodie?.analyseSpeakers){this.recognition ||= new window.RecognitionSession(this);this.recognition.start();} this.updateWSStatus('Connected'); this.checkIfFullyLoaded(); if(this.visionContext)this.visionContext.memoryBlocked=false; this.visionContext?.update(); },
                 onClose: () => { this.setAnnouncementUserSpeaking(false); this.transcript?.finish(); this.state.isConnected = false; this.stopMicrophone(); this.stopPlayback(); this.updateWSStatus('Reconnecting...'); },
                 onError: error => this.showNotification(error.message, 'error'),
                 onMessage: data => {
@@ -302,6 +302,20 @@ ${window.PhotosNote}`;
             this.state.wsHandler = handler;
             handler.connect();
         } catch (error) { this.updateWSStatus('Failed'); this.showNotification(error.message, 'error'); }
+    },
+
+    /**
+     * Unmute mode: tell the backend audio gate whether she is on screen in a conversation (lib/attention.js:
+     * 'on-screen', 'window' or 'off'), so speech then needs no name. Sent on every connect and change.
+     */
+    watchAttention() {
+        if (!window.nodie?.attention) return;
+        if (!this.attentionWatched && window.nodie.onAttention) { this.attentionWatched = true; window.nodie.onAttention(value => { this.attentionState = value; this.sendAttention(); }); }
+        window.nodie.attention().then(value => { this.attentionState = value; this.sendAttention(); }).catch(() => {});
+    },
+    sendAttention() {
+        if (this.localVoice || !this.state.isConnected || !this.state.wsHandler) return;
+        this.state.wsHandler.send({ type: 'session.update', session: { allow_recording: false, nodie_attention: ['on-screen', 'window'].includes(this.attentionState) ? this.attentionState : 'off' } });
     },
 
     /** Push-to-talk (Unmute mode): the backend audio gate accepts the next utterance even while media plays. */
@@ -325,6 +339,8 @@ ${window.PhotosNote}`;
                 await this.playbackStopping;
                 if (data.type === 'input_audio_buffer.speech_started') this.setAnnouncementUserSpeaking(true);
                 if (['input_audio_buffer.speech_stopped', 'response.done', 'error'].includes(data.type)) this.setAnnouncementUserSpeaking(false);
+                // She finished speaking a reply: the on-screen follow-up window starts (lib/attention.js).
+                if (data.type === 'response.audio.done') window.nodie?.attentionReplied?.();
                 if(['input_audio_buffer.speech_started','conversation.item.input_audio_transcription.delta','response.created','response.audio.delta'].includes(data.type)){this.lastUserSpeech=Date.now();if(!this.lastJournalCancel||Date.now()-this.lastJournalCancel>=1000){this.lastJournalCancel=Date.now();window.nodie?.cancelJournal?.().catch(()=>{});}}
                 // Guided enrolment pauses the conversation: read-aloud phrases and the spoken name are
                 // not requests, so replies are dropped and only the guide sees the transcript.

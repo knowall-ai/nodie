@@ -1,0 +1,243 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const { Attention, attentionState, FOLLOW_UP_MS } = require('../../lib/attention');
+const { addressed, isRefusal, localTurnGate, mayClarify, CLARIFY_COOLDOWN_MS, REPEAT_FALLBACK, ADDRESSED_FALLBACK } = require('../../lib/audio-gate');
+const { parseCommand } = require('../../lib/sofa-screen');
+const { parsePhotoCommand } = require('../../lib/immich');
+const { stripWake } = require('../../lib/voice-service');
+const { LocalVoice } = require('../../lib/local-voice');
+const { normalize, validateSettingsPatch } = require('../../lib/config-schema');
+
+const values = { LOCAL_STT_URL: 'http://stt', LOCAL_TTS_URL: 'http://tts', OLLAMA_URL: 'http://llm', LOCAL_LLM_MODEL: 'test-model' };
+const config = (key, fallback) => values[key] || fallback;
+const wav = () => { const b = Buffer.alloc(44); b.write('RIFF'); return new Response(b); };
+const QUIET = async () => ({ state: 'unavailable' });
+const PLAYING = async () => ({ state: 'reported', media: [{ state: 'playing', title: 'Synthetic' }] });
+const fixed = state => new Attention({ state: () => state });
+
+// ---- What "on screen" means --------------------------------------------------------------------
+test('attention: on screen is here, visible and full screen; the corner, away, hidden and Off need her name', () => {
+    assert.equal(attentionState({ here: true, visible: true, fullscreen: true, mode: 'tv' }), 'on-screen');
+    assert.equal(attentionState({ here: true, visible: true, fullscreen: true, mode: 'compact' }), 'on-screen');
+    // Sofa's screen-in-screen corner / picture-in-picture: --tv (or --fullscreen) and not full screen.
+    assert.equal(attentionState({ here: true, visible: true, fullscreen: false, mode: 'tv' }), 'off');
+    assert.equal(attentionState({ here: true, visible: true, fullscreen: false, mode: 'fullscreen' }), 'off');
+    // The desktop avatar: only the follow-up window.
+    assert.equal(attentionState({ here: true, visible: true, fullscreen: false, mode: 'compact' }), 'window');
+    // Away (launcher away, another app full screen) or hidden/minimised.
+    assert.equal(attentionState({ here: false, visible: true, fullscreen: true, mode: 'tv' }), 'off');
+    assert.equal(attentionState({ here: true, visible: false, fullscreen: true, mode: 'tv' }), 'off');
+    // Setting Off.
+    assert.equal(attentionState({ enabled: false, here: true, visible: true, fullscreen: true, mode: 'tv' }), 'off');
+    assert.equal(attentionState({ enabled: 'false', here: true, visible: true, fullscreen: true, mode: 'tv' }), 'off');
+});
+
+test('attention: on screen addresses every turn unless something is playing; Off and away never do', () => {
+    assert.equal(fixed('on-screen').addressed(), 'on-screen');
+    assert.equal(fixed('on-screen').addressed({ mediaPlaying: true }), null);
+    assert.equal(fixed('off').addressed(), null);
+    assert.equal(new Attention({ state: () => 'nonsense' }).addressed(), null);
+    assert.equal(new Attention({ state: () => { throw new Error('gone'); } }).addressed(), null);
+});
+
+test('attention: the follow-up window lasts 20 s after her reply and then expires', () => {
+    let now = 1000, state = 'window';
+    const attention = new Attention({ state: () => state, now: () => now });
+    assert.equal(attention.addressed(), null, 'no reply yet: her name is needed');
+    attention.replied();
+    now += FOLLOW_UP_MS - 1;
+    assert.equal(attention.addressed(), 'follow-up');
+    now += 2;
+    assert.equal(attention.addressed(), null, 'expired');
+    // A reply given while she was off screen opens no window.
+    state = 'off'; attention.replied(); state = 'window';
+    assert.equal(attention.addressed(), null);
+    // Moved into Sofa's corner straight after replying: her name is needed again.
+    attention.replied(); state = 'off';
+    assert.equal(attention.addressed(), null);
+});
+
+test('settings: "Listen without her name while she\'s on screen" defaults on; Off is saved as false', () => {
+    assert.equal(normalize({}).LISTEN_ON_SCREEN, true);
+    assert.equal(normalize({ listenOnScreen: false }).LISTEN_ON_SCREEN, false);
+    assert.doesNotThrow(() => validateSettingsPatch({ LISTEN_ON_SCREEN: false }));
+    assert.throws(() => validateSettingsPatch({ LISTEN_ON_SCREEN: 'no' }));
+    const html = fs.readFileSync('settings.html', 'utf8');
+    const privacy = html.slice(html.indexOf('id="sec-privacy"'));
+    assert.match(privacy.slice(0, privacy.indexOf('class="section"', 10)), /id="listenOnScreen" type="checkbox"/);
+});
+
+// ---- Fast commands keep their guards -------------------------------------------------------------
+test('on screen: screen and photo commands need no name, but negated, quoted and conditional ones still never fire', () => {
+    assert.equal(parseCommand('open Netflix'), null, 'off screen: her name is needed');
+    assert.deepEqual(parseCommand('open Netflix', { addressed: true }), { action: 'open', target: 'netflix' });
+    for (const text of ["don't open Netflix", 'never open Netflix', 'if you open Netflix I will be cross', 'he said "open Netflix"', 'what does open Netflix mean', 'open Netflix later'])
+        assert.equal(parseCommand(text, { addressed: true }), null, text);
+    assert.equal(parsePhotoCommand('show photos from last Christmas'), null);
+    assert.ok(parsePhotoCommand('show photos from last Christmas', { addressed: true }));
+});
+
+// ---- Local voice -------------------------------------------------------------------------------
+// A model turn may make two chat calls (tools, then a plain answer): replies key off the nudge and the words heard.
+const nudged = body => /do not ask whether it was for you/.test(body.messages[0].content);
+const heard = body => body.messages.at(-1).content;
+function local({ transcript, attention, reply = 'Okay.', call, sofaScreen, sofaIntent, nowPlaying = QUIET, ...options }) {
+    const chats = [], logs = [];
+    const voice = new LocalVoice({ ...options, config, sofaScreen, sofaIntent, nowPlaying, logger: { write: (level, event, fields) => logs.push([event, fields]) }, fetchImpl: async (url, request) => {
+        if (url.includes('transcriptions')) return Response.json({ text: typeof transcript === 'function' ? transcript() : transcript });
+        if (url.includes('/api/chat')) {
+            const body = JSON.parse(request.body); chats.push(body);
+            if (call && chats.length === 1) return Response.json({ message: { tool_calls: [{ function: call }] } });
+            return Response.json({ message: { content: typeof reply === 'function' ? reply(body, chats.length) : reply } });
+        }
+        return wav();
+    } });
+    if (attention) voice.attention = attention;
+    return { voice, chats, logs };
+}
+const fakeScreen = () => { const executed = []; return { executed, available: async () => true, execute: async (args, options) => { executed.push({ args, options }); return { status: 'done', say: 'Opening Netflix.' }; } }; };
+
+test('local mode: on screen, an un-named screen command runs after the intent check (told she is on screen)', async () => {
+    const screen = fakeScreen(); let intentOptions;
+    const t = local({ transcript: 'open Netflix', attention: fixed('on-screen'), call: { name: 'sofa_screen', arguments: { action: 'open', target: 'Netflix' } }, sofaScreen: screen, sofaIntent: async (_t, _p, _prev, options) => { intentOptions = options; return true; } });
+    const result = await t.voice.converse(new Uint8Array(200));
+    assert.equal(result.reply, 'Opening Netflix.');
+    assert.deepEqual(intentOptions, { onScreen: true });
+    assert.deepEqual(screen.executed[0].options, { utterance: 'open Netflix', addressed: true });
+    assert.match(t.chats[0].messages[0].content, /You are on screen and in a conversation with them/);
+    assert.equal(t.logs.find(([event]) => event === 'voice.turn')?.[1]?.code ?? 'on-screen', 'on-screen');
+});
+
+test('local mode: being on screen never bypasses the intent model (a refusal changes nothing)', async () => {
+    const screen = fakeScreen();
+    const t = local({ transcript: "don't open Netflix", attention: fixed('on-screen'), call: { name: 'sofa_screen', arguments: { action: 'open', target: 'Netflix' } }, sofaScreen: screen, sofaIntent: async () => false, reply: 'Okay, I will leave it.' });
+    const result = await t.voice.converse(new Uint8Array(200));
+    assert.equal(screen.executed.length, 0);
+    assert.equal(result.reply, 'Okay, I will leave it.');
+});
+
+test('local mode: away or in the corner, an un-named screen command needs her name (as before)', async () => {
+    for (const attention of [fixed('off'), undefined]) {
+        let intentArgs;
+        const t = local({ transcript: 'open Netflix', attention, call: { name: 'sofa_screen', arguments: { action: 'open', target: 'Netflix' } }, sofaScreen: fakeScreen(), sofaIntent: async (...args) => { intentArgs = args; return false; }, reply: 'Which one?' });
+        await t.voice.converse(new Uint8Array(200));
+        assert.equal(intentArgs.length, 3, 'the name-required intent check, with no on-screen option');
+        assert.doesNotMatch(t.chats[0].messages[0].content, /You are on screen/);
+    }
+});
+
+test('local mode: on screen with something playing is not addressed (TV dialogue)', async () => {
+    const t = local({ transcript: 'he never came back', attention: fixed('on-screen'), nowPlaying: PLAYING });
+    assert.equal((await t.voice.converse(new Uint8Array(200))).gated, 'media-unaddressed');
+});
+
+test('local mode: write tools get onScreen, not addressed; the recognised check is unchanged', async () => {
+    let ctx;
+    const homeAssistant = { tools: () => [{ type: 'function', function: { name: 'homeassistant.control', description: 'x', parameters: { type: 'object', properties: {} } } }], handles: name => name === 'homeassistant.control', call: async (_name, _args, context) => { ctx = context; return { status: 'refused' }; } };
+    const t = local({ transcript: 'turn the lights on in the lounge', attention: fixed('on-screen'), homeAssistant, call: { name: 'homeassistant.control', arguments: {} }, reply: 'I could not do that.' });
+    await t.voice.converse(new Uint8Array(200));
+    assert.equal(ctx.addressed, false, '"named" payments and similar still need her name');
+    assert.equal(ctx.onScreen, true);
+    assert.equal(ctx.recognised, false);
+    const named = local({ transcript: 'Nogi, turn the lights on in the lounge', attention: fixed('off'), homeAssistant, call: { name: 'homeassistant.control', arguments: {} }, reply: 'Done.' });
+    await named.voice.converse(new Uint8Array(200));
+    assert.equal(ctx.addressed, true, '"Nogi" is her name');
+    assert.equal(ctx.onScreen, false);
+});
+
+test('local mode: setting Off (attention off) restores name-required: idle un-named talk is dropped', async () => {
+    const t = local({ transcript: 'so then he told her everything about the trip', attention: new Attention({ state: () => attentionState({ enabled: false, here: true, visible: true, fullscreen: true, mode: 'tv' }) }) });
+    assert.equal((await t.voice.converse(new Uint8Array(200))).gated, 'unaddressed-idle');
+    const on = local({ transcript: 'so then he told her everything about the trip', attention: fixed('on-screen') });
+    assert.equal((await on.voice.converse(new Uint8Array(200))).reply, 'Okay.');
+});
+
+// ---- "Was that for me?" --------------------------------------------------------------------------
+test('on screen: she never asks "Was that for me?" (or says it was not for her); the reply is regenerated', async () => {
+    for (const first of ['Was that for me?', 'That was not for me.', '<silent>']) {
+        const t = local({ transcript: 'what about that one', attention: fixed('on-screen'), reply: body => nudged(body) ? 'That one is the blue one.' : first });
+        const result = await t.voice.converse(new Uint8Array(200));
+        assert.equal(result.reply, 'That one is the blue one.', first);
+        assert.ok(t.chats.some(nudged));
+    }
+    const stubborn = local({ transcript: 'what about that one', attention: fixed('on-screen'), reply: 'Was that for me?' });
+    assert.equal((await stubborn.voice.converse(new Uint8Array(200))).reply, ADDRESSED_FALLBACK);
+});
+
+test('follow-up window: the next turn after her reply is addressed, so no "Was that for me?"', async () => {
+    let now = Date.now();
+    const attention = new Attention({ state: () => 'window', now: () => now });
+    const said = ['Nodie, what is the capital of France', 'and Spain'];
+    let turn = 0;
+    const t = local({ transcript: () => said[turn++], attention, reply: body => /France/.test(heard(body)) ? 'Paris.' : nudged(body) ? 'Madrid.' : 'Was that for me?' });
+    assert.equal((await t.voice.converse(new Uint8Array(200))).reply, 'Paris.');
+    now += 5000;
+    assert.equal((await t.voice.converse(new Uint8Array(200))).reply, 'Madrid.');
+});
+
+test('off screen: "Was that for me?" only for an aimed question or request, at most once in a few minutes', async () => {
+    assert.equal(mayClarify('what about that one'), true);
+    assert.equal(mayClarify('open the other one'), true);
+    assert.equal(mayClarify('hmm'), false, 'not clearly aimed: silence instead');
+    assert.equal(mayClarify('what about that one', { lastAt: 0, now: CLARIFY_COOLDOWN_MS - 1 }), false);
+    assert.equal(mayClarify('what about that one', { lastAt: 0, now: CLARIFY_COOLDOWN_MS }), true);
+    assert.equal(mayClarify('what about that one', { addressedTurn: true }), false);
+    const said = ['what about that one', 'what about this one'];
+    let turn = 0;
+    const t = local({ transcript: () => said[turn++], attention: fixed('off'), reply: 'Was that for me?' });
+    assert.equal((await t.voice.converse(new Uint8Array(200))).reply, 'Was that for me?');
+    assert.equal((await t.voice.converse(new Uint8Array(200))).silent, true, 'not twice within the cooldown');
+    // Long after: allowed again.
+    t.voice.clarifiedAt -= CLARIFY_COOLDOWN_MS;
+    turn = 0;
+    // (The same words as her previous reply become the repeat guard's "Sorry, was that for me?".)
+    assert.match((await t.voice.converse(new Uint8Array(200))).reply, /was that for me\?/i);
+    // Not aimed: silence, never the question.
+    const vague = local({ transcript: 'mm right', attention: fixed('off'), reply: 'Was that for me?' });
+    assert.equal((await vague.voice.converse(new Uint8Array(200))).silent, true);
+    assert.equal(REPEAT_FALLBACK, 'Sorry, was that for me?');
+});
+
+// ---- Real TV transcripts -------------------------------------------------------------------------
+test('real transcripts: "Navy", "Nogi", "Nody" are her name at the start before a command or question', () => {
+    for (const text of ['Hey Navy, remember that the bins go out on Tuesday', 'Nogi, turn the lights on in the lounge', 'Hey Nogi, how many films do we have?', 'Nody, what time is it', 'Nadie, open YouTube', 'Nadia, can you pause it', 'Naughty, what is on?'])
+        assert.ok(addressed(text), text);
+    for (const text of ['the navy sailed at dawn', 'Navy is my favourite colour', 'Navy blue looks nice', 'Naughty boy', 'my friend Nadia is coming round', 'you are so naughty'])
+        assert.equal(addressed(text), false, text);
+    // The same list is stripped from a woken request.
+    assert.equal(stripWake('Hey Navy, what is the weather'), 'what is the weather');
+    // Sofa Launcher, as heard.
+    for (const text of ['Nodie, go to safe launch', 'Nodie, open the safer launcher', 'Nodie, back to safe launcher']) assert.deepEqual(parseCommand(text), { action: 'home' }, text);
+});
+
+test('real transcripts: "That was not for me" is never spoken; "It is for you" then counts as addressed', async () => {
+    assert.ok(isRefusal('That was not for me.')); assert.ok(isRefusal("That wasn't for me")); assert.equal(isRefusal('That is not for me to decide, but the forecast says rain all week long.'), false);
+    const said = ['the lights in the lounge', 'It is for you. Can you turn the lights on in the lounge?'];
+    let turn = 0;
+    const t = local({ transcript: () => said[turn++], attention: fixed('off'), reply: body => /It is for you/.test(heard(body)) ? 'Turning them on.' : 'That was not for me.' });
+    const first = await t.voice.converse(new Uint8Array(200));
+    assert.equal(first.silent, true, 'the refusal is silence');
+    const second = await t.voice.converse(new Uint8Array(200));
+    assert.equal(second.reply, 'Turning them on.');
+    assert.match(t.chats.at(-1).messages[0].content, /The latest speech used your name/);
+    // Not while something plays, and not "no" / "it was not".
+    const now = 100000;
+    assert.equal(localTurnGate({ text: 'yes it was', mediaPlaying: false, now, silencedAt: now - 2000 }).reason, 'addressed');
+    assert.equal(localTurnGate({ text: 'yes it was', mediaPlaying: true, now, silencedAt: now - 2000 }).accept, false);
+    assert.notEqual(localTurnGate({ text: 'no it was not', mediaPlaying: false, now, silencedAt: now - 2000 }).reason, 'addressed');
+    assert.notEqual(localTurnGate({ text: 'yes it was', mediaPlaying: false, now, silencedAt: now - 60000 }).reason, 'addressed');
+});
+
+// ---- Unmute wiring -------------------------------------------------------------------------------
+test('Unmute mode: main passes attention to screen and photo commands; her page tells the audio gate', () => {
+    const main = fs.readFileSync('main.js', 'utf8'), renderer = fs.readFileSync('renderer.js', 'utf8');
+    assert.match(main, /sofaScreen\.voiceCommand\(text, \{ addressed: await attentionAddressed\(\)/);
+    assert.match(main, /photoCommand\(text, \{ addressed: await attentionAddressed\(\) \}\)/);
+    assert.match(main, /attention\.addressed\(\{ mediaPlaying: await mediaPlayingNow\(\) \}\)/);
+    assert.match(renderer, /nodie_attention: \['on-screen', 'window'\]\.includes\(this\.attentionState\)/);
+    assert.match(renderer, /response\.audio\.done'\) window\.nodie\?\.attentionReplied/);
+    const adapter = fs.readFileSync('unmute-service/prepare-audio-gate.py', 'utf8');
+    assert.match(adapter, /nodie_attention: Literal\["on-screen", "window", "off"\] \| None = None/);
+    assert.match(adapter, /allow_clarify=gate\.may_clarify\(\)/);
+});

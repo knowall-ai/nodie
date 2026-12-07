@@ -40,7 +40,7 @@ The wake word means a microphone is open while Nod.ie is off screen. That is a d
 
 === After the wake word
 
-* The turn is addressed, like push-to-talk: screen commands, answers and watch history work without saying her name again. If the speech-to-text service writes the wake phrase as something other than her name ("Hey naughty, …"), it is removed before the request is parsed.
+* The turn is addressed, like push-to-talk: screen commands, answers and watch history work without saying her name again. If the speech-to-text service writes the wake phrase as something other than her name ("Hey naughty, …"), it is removed before the request is parsed. The soundalikes removed are the one shared list, `SOUNDALIKE_PATTERNS` in `modules/name-variants.js` ("naughty", "navy", "nadia", "nerdy", "no D", ...), which the audio gate also uses to recognise her name at the very start of a request.
 * The pause while the voice bar appears does not end listening; the quiet after the request does.
 * A "Hey Nodie" while another request is running is ignored, and Sofa's wake request stays armed.
 
