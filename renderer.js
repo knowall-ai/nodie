@@ -142,99 +142,125 @@ const NodieRenderer = {
 
         console.log('✅ Starting waveform visualization');
         const ctx = canvas.getContext('2d');
-        canvas.width = 300;
-        canvas.height = 300;
-
-        const centerX = canvas.width / 2;
-        const centerY = canvas.height / 2;
-        // Match the avatar diameter exactly (250px)
-        const radius = 125; // Avatar is 250px diameter, so radius is 125px
-
-        let animationId;
         // Same voice ring as knowall.ai's Sallie, in Nod.ie's orange: a smooth, symmetric wave that
         // bulges out from the avatar rim, the band between rim and wave filled, easing in when she
-        // hears or speaks and fading out in silence.
-        const POINTS = 120;
-        const reach = 24; // furthest the wave goes beyond the rim (canvas edge is 25px out)
+        // hears or speaks and fading out in silence. Its shaping and tuning (one INTENSITY knob)
+        // are in lib/voice-ring.js.
+        const { RING, createState, voiceBins, ease, reachFor, shape } = window.NodieVoiceRing;
+        const POINTS = RING.points;
+        const radius = RING.radius; // the avatar is 250px across
         const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
-        let radii = new Float32Array(POINTS).fill(radius);
+        const intensity = RING.intensity;
+        let animationId;
+        // Made once: drawing a frame allocates nothing.
+        const target = new Float32Array(POINTS), scratch = new Float32Array(POINTS);
+        const radii = new Float32Array(POINTS).fill(radius), echo = new Float32Array(POINTS).fill(radius);
+        const ring = createState();
         let dataArray = new Uint8Array(0);
         let alpha = 0;
         let lastFrame = performance.now();
 
+        // The canvas (sized in renderer.css) is centred on the avatar. How far the wave may go is
+        // the least of what the canvas holds and the room around the avatar: the window edge in the
+        // small window, the controls row on the full screen. Re-measured twice a second, as the
+        // avatar scale and layout change with the window.
+        let side = 0, center = 0, reach = 0, pixelRatio = 1, lastMeasure = -Infinity;
+        const circle = document.getElementById('circle'), controls = document.getElementById('avatar-controls');
+        const measure = (now) => {
+            lastMeasure = now;
+            side = canvas.offsetWidth || 460;
+            center = side / 2;
+            const box = (circle || canvas).getBoundingClientRect();
+            const scale = (circle ? box.width / (radius * 2) : 1) || 1;
+            const cx = box.left + box.width / 2, cy = box.top + box.height / 2;
+            let room = Math.min(cx, innerWidth - cx, cy, innerHeight - cy);
+            if (document.body.classList.contains('fullscreen') && controls) {
+                const row = controls.getBoundingClientRect();
+                if (row.height && row.top > cy) room = Math.min(room, row.top - cy - 6 * scale);
+            }
+            reach = Math.min(reachFor(room / scale - radius - RING.edgeWidth, { intensity, reduced: reduceMotion }), center - radius - RING.glowPad);
+            // Sharp on a scaled-up TV avatar, without an oversized backing store.
+            const ratio = Math.min(2, Math.max(1, scale * (window.devicePixelRatio || 1)));
+            const pixels = Math.round(side * ratio);
+            if (canvas.width !== pixels) { canvas.width = canvas.height = pixels; }
+            pixelRatio = pixels / side;
+        };
+
+        let rotation = 0;
+        const at = i => (i % POINTS) / POINTS * Math.PI * 2 + rotation;
+        const trace = (r) => {
+            // Closed curve through the midpoints, so there are no corners.
+            let a = at(0), r0 = r[0], b = at(1), r1 = r[1];
+            ctx.moveTo(center + (r0 * Math.cos(a) + r1 * Math.cos(b)) / 2, center + (r0 * Math.sin(a) + r1 * Math.sin(b)) / 2);
+            for (let i = 1; i <= POINTS; i++) {
+                const p = r[i % POINTS], q = r[(i + 1) % POINTS];
+                a = at(i); b = at(i + 1);
+                const px = center + p * Math.cos(a), py = center + p * Math.sin(a);
+                ctx.quadraticCurveTo(px, py, (px + center + q * Math.cos(b)) / 2, (py + center + q * Math.sin(b)) / 2);
+            }
+            ctx.closePath();
+        };
+
         const draw = () => {
             animationId = requestAnimationFrame(draw);
             const now = performance.now();
-            // Frame-rate-independent easing, so the shape eases rather than jumps between frames.
-            const easing = 1 - Math.exp(-Math.min(now - lastFrame, 100) / 60);
+            if (now - lastMeasure > 500) measure(now);
+            const dt = now - lastFrame;
             lastFrame = now;
+            // Frame-rate-independent easing, so the shape eases rather than jumps between frames.
+            const easing = ease(dt, reduceMotion ? RING.reduced.easeMs : RING.easeMs);
             const analyser = this.state.analyser;
             if (analyser) {
                 if (dataArray.length !== analyser.frequencyBinCount) dataArray = new Uint8Array(analyser.frequencyBinCount);
                 analyser.getByteFrequencyData(dataArray);
             }
-            // Voice lives in the lower half of the spectrum.
-            const bins = analyser ? Math.max(1, Math.floor(dataArray.length / 2)) : 0;
-            let sum = 0;
-            for (let i = 0; i < bins; i++) sum += dataArray[i];
-            const level = bins ? sum / bins / 255 : 0;
-            alpha += ((level > 0.02 ? 1 : 0) - alpha) * easing;
-
-            // Radius per point, walking the spectrum up and down four times around the loop so the
-            // ring stays symmetric (bass lobes at 0 and 180 degrees).
-            const target = new Float32Array(POINTS);
+            const bins = analyser ? voiceBins(dataArray.length, analyser.context?.sampleRate) : 0;
+            const level = shape(dataArray, bins, ring, dt, target, scratch, intensity);
+            alpha += ((level > RING.silence ? 1 : 0) - alpha) * easing;
+            const echoEasing = ease(dt, RING.echoMs);
             for (let i = 0; i < POINTS; i++) {
-                const seg = Math.floor(i / 30) % 4, pos = (i % 30) / 30;
-                const amp = bins ? dataArray[Math.floor((seg % 2 === 0 ? pos : 1 - pos) * (bins - 1))] / 255 : 0;
-                target[i] = radius + amp * reach * (0.4 + 0.6 * level);
+                radii[i] += (radius + target[i] * reach - radii[i]) * easing;
+                // The echo rises with the wave but falls more slowly, lingering just outside it.
+                echo[i] = radii[i] > echo[i] ? radii[i] : echo[i] + (radii[i] - echo[i]) * echoEasing;
             }
-            // Smooth around the loop: two passes of a 5-point average.
-            for (let pass = 0; pass < 2; pass++) {
-                const src = target.slice();
-                for (let i = 0; i < POINTS; i++) {
-                    let total = 0;
-                    for (let k = -2; k <= 2; k++) total += src[(i + k + POINTS) % POINTS];
-                    target[i] = total / 5;
-                }
-            }
-            for (let i = 0; i < POINTS; i++) radii[i] += (target[i] - radii[i]) * easing;
 
-            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            ctx.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
+            ctx.clearRect(0, 0, side, side);
             // The avatar's steady orange rim.
             ctx.shadowColor = 'rgba(247, 147, 26, 0.6)';
-            ctx.shadowBlur = 8;
+            ctx.shadowBlur = 8 * pixelRatio;
             ctx.strokeStyle = '#f7931a';
             ctx.lineWidth = 6;
             ctx.beginPath();
-            ctx.arc(centerX, centerY, radius, 0, Math.PI * 2);
+            ctx.arc(center, center, radius, 0, Math.PI * 2);
             ctx.stroke();
-            if (alpha < 0.01) { ctx.shadowBlur = 0; return; }
-
-            const rotation = reduceMotion ? 0 : (now % 10000) / 10000 * Math.PI * 2;
-            const pt = i => {
-                const angle = i / POINTS * Math.PI * 2 + rotation, r = radii[(i + POINTS) % POINTS];
-                return [centerX + r * Math.cos(angle), centerY + r * Math.sin(angle)];
-            };
-            // Closed curve through the midpoints, so there are no corners.
-            const loop = new Path2D();
-            const [sx, sy] = pt(0), [nx, ny] = pt(1);
-            loop.moveTo((sx + nx) / 2, (sy + ny) / 2);
-            for (let i = 1; i <= POINTS; i++) {
-                const [px, py] = pt(i), [qx, qy] = pt(i + 1);
-                loop.quadraticCurveTo(px, py, (px + qx) / 2, (py + qy) / 2);
-            }
-            loop.closePath();
-            // Fill rim to wave (the loop minus the circle), then edge the wave with a glow.
-            const band = new Path2D(loop);
-            band.arc(centerX, centerY, radius, 0, Math.PI * 2);
             ctx.shadowBlur = 0;
-            ctx.fillStyle = `rgba(247, 147, 26, ${(0.55 * alpha).toFixed(3)})`;
-            ctx.fill(band, 'evenodd');
-            ctx.lineWidth = 2;
-            ctx.strokeStyle = `rgba(247, 147, 26, ${(0.95 * alpha).toFixed(3)})`;
-            ctx.shadowColor = 'rgba(247, 147, 26, 0.9)';
-            ctx.shadowBlur = 10;
-            ctx.stroke(loop);
+            if (alpha < 0.01) return;
+
+            rotation = reduceMotion ? 0 : (now % 10000) / 10000 * Math.PI * 2;
+            // Fill rim to wave (the loop minus the circle).
+            ctx.beginPath();
+            trace(radii);
+            ctx.moveTo(center + radius, center);
+            ctx.arc(center, center, radius, 0, Math.PI * 2);
+            ctx.fillStyle = `rgba(247, 147, 26, ${(RING.bandAlpha * alpha).toFixed(3)})`;
+            ctx.fill('evenodd');
+            // A faint echo ring, lagging the wave (not under reduced motion).
+            if (!reduceMotion) {
+                ctx.beginPath();
+                trace(echo);
+                ctx.lineWidth = RING.echoWidth;
+                ctx.strokeStyle = `rgba(255, 190, 110, ${(RING.echoAlpha * alpha).toFixed(3)})`;
+                ctx.stroke();
+            }
+            // Edge the wave with a glow.
+            ctx.beginPath();
+            trace(radii);
+            ctx.lineWidth = RING.edgeWidth;
+            ctx.strokeStyle = `rgba(255, 170, 60, ${(0.95 * alpha).toFixed(3)})`;
+            ctx.shadowColor = 'rgba(247, 147, 26, 0.95)';
+            ctx.shadowBlur = RING.glow * pixelRatio;
+            ctx.stroke();
             ctx.shadowBlur = 0;
         };
 
