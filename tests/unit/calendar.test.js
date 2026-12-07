@@ -688,3 +688,17 @@ test('a parse error is remembered after one strike', async () => {
         assert.equal(runs(), 1, 'answered without starting another worker');
     });
 });
+
+test('one failing question adds only one strike, even when the cached copy is the same text', async () => {
+    const hang = ics(vevent({ UID: 'a', SUMMARY: 'S', DTSTART: '20200101T000000Z', RRULE: 'FREQ=DAILY;BYMONTH=2;BYMONTHDAY=30' }));
+    let now = NOW;
+    const cal = createCalendar({ config: settings(), fetchImpl: async () => new Response(hang), lookup: lan, now: () => now, workerDeadlineMs: 800 });
+    await countingWorkers(async runs => {
+        assert.equal((await cal.probe()).status, 'ok'); // caches the text (it counts fine)
+        now += 11 * 60000; // past the cache time: the next question downloads the same text again
+        assert.deepEqual((await cal.call('calendar_events', { when: 'tomorrow' })).problems, [{ calendar: 'Family', code: 'timeout' }]);
+        assert.equal(runs(), 2, 'the failed text was not read a second time as its own fallback');
+        await cal.call('calendar_events', { when: 'tomorrow' });
+        assert.equal(runs(), 3, 'one strike so far, so the next question still tries');
+    });
+});

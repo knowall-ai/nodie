@@ -325,7 +325,9 @@ function createCalendar({ config, fetchImpl, lookup, allowRemote = () => false, 
         const hit = cache.get(id), t = now();
         if (hit && t - hit.fetchedAt < cacheMs) return work({ ...input, text: hit.text }, dl);
         const fallback = async error => {
-            if (!hit || t - hit.fetchedAt >= MAX_STALE_MS || FINAL_CODES.has(error.code)) throw error;
+            // The cached copy is no fallback when it is the very text that just failed: reading it again
+            // would only fail again and add a second strike for one question.
+            if (!hit || t - hit.fetchedAt >= MAX_STALE_MS || FINAL_CODES.has(error.code) || hit.text === text) throw error;
             return { ...(await work({ ...input, text: hit.text }, dl)), stale: true };
         };
         let text;
