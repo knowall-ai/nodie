@@ -539,7 +539,7 @@ function start() {
     void roomLights.recover();
     handle('room-options', async () => ({ ...(await roomLights.rooms()), room: config().NODIE_ROOM || '' }), true);
     const enrolment = new (require('./lib/enrolment').Enrolment)({
-        lights: roomLights, cameraMirrored: () => config().CAMERA_MIRRORED,
+        lights: roomLights, cameraMirrored: () => config().CAMERA_MIRRORED, log: (event, fields) => logger.write('info', event, fields),
         faceStore: faces.store, speakerStore: speakerRecognition.store, people, memoryOptions, serial: identityChange, record: event => recorder.record(event),
         analyseFace: (image, signal) => (enrolWorker ||= new (require('./lib/face-worker').FaceWorker)()).analyse(image, signal),
         closeFace: () => { enrolWorker?.close(); enrolWorker = null; },
@@ -547,7 +547,7 @@ function start() {
         // Timed out in main: tell the guide so it closes its camera and microphone too.
         onExpire: () => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('enrolment-expired'); }
     });
-    handleAvatar('enrol-begin', mode => enrolment.begin(mode));
+    handleAvatar('enrol-begin', (mode, person) => enrolment.begin(mode, { person: typeof person === 'string' ? person : null }));
     handleAvatar('enrol-consent', token => enrolment.consent(token));
     handleAvatar('enrol-face-frame', presenceGate.guard('enrol-face-frame', OFF_SCREEN.enrolment, (token, image) => enrolment.faceFrame(token, image)));
     handleAvatar('enrol-voice-clip', presenceGate.guard('enrol-voice-clip', OFF_SCREEN.enrolment, (token, audio) => enrolment.voiceClip(token, audio)));
@@ -555,17 +555,20 @@ function start() {
     handleAvatar('enrol-suggest', token => enrolment.suggest(token));
     handleAvatar('enrol-check', (token, name) => enrolment.check(token, name));
     handleAvatar('enrol-commit', (token, name, replace) => enrolment.commit(token, name, replace === true));
+    handleAvatar('enrol-redo', token => enrolment.redo(token));
     handleAvatar('enrol-link-memory', token => enrolment.linkMemory(token));
     handleAvatar('enrol-cancel', () => enrolment.cancel());
     app.on('before-quit', () => enrolment.cancel());
     // Settings only asks the avatar window to start; it never sees frames, clips or samples.
-    handle('enrol-open', mode => {
+    // With a person (a person-link id), "Redo face" / "Redo voice" for that person only.
+    handle('enrol-open', (mode, person = null) => {
         if (!['face', 'voice', 'both'].includes(mode)) throw new Error('Invalid enrolment mode');
+        if (person !== null && (mode === 'both' || typeof person !== 'string' || !/^[a-f0-9-]{36}$/.test(person))) throw new Error('Invalid enrolment mode');
         if (!mainWindow || mainWindow.isDestroyed()) throw new Error('Nod.ie is not available');
         // Off screen (the launcher says away) the guide could not open the camera or microphone; say so
         // instead of failing silently. A hidden window is shown first, which makes her here again.
         if (presenceGate.launcher === 'away') { presenceGate.mayCapture('enrolment'); throw new Error('Nodie is off screen. Open her from the launcher first, then try again.'); }
-        mainWindow.show(); syncWindowPresence(); mainWindow.webContents.send('enrolment-open', mode);
+        mainWindow.show(); syncWindowPresence(); mainWindow.webContents.send('enrolment-open', person ? { mode, person } : mode);
         // Closing Settings hands the remote back to Nod.ie, where the guide is shown.
         setImmediate(() => { if (settingsWindow && !settingsWindow.isDestroyed()) settingsWindow.close(); if (!mainWindow.isDestroyed()) mainWindow.focus(); });
         return { status: 'opened' };

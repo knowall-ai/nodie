@@ -9,6 +9,10 @@
  * and local-voice-session.js ask `active`) and, on the name step, the microphone transcript is
  * read here as the answer to "What should I call you?".
  *
+ * A redo (Settings → People → "Redo face" / "Redo voice") opens with `{ person }`: the same consent
+ * and capture screens for that one half, then the new samples replace the person's old ones. Back
+ * before the save keeps the old ones.
+ *
  * Left alone, the guide closes itself: 90 seconds with no key press, no face in view and no
  * speech heard discards everything and gives the screen back (the main process has its own timer).
  */
@@ -60,11 +64,12 @@ class EnrolmentOverlay {
     // ---- lifecycle ----------------------------------------------------------------------
     /** The presence gate (renderer.js): false while Nodie is off screen. */
     mayCapture(kind) { return this.renderer?.mayCapture?.(kind, 'enrolment') !== false; }
-    async open(mode = 'both') {
+    /** @param options.person  a person-link id: learn `mode` ('face' or 'voice') again for them */
+    async open(mode = 'both', { person = null } = {}) {
         if (this.active || !this.available) return false;
         if (!this.mayCapture('camera') || !this.mayCapture('mic')) return false;
         const generation = ++this.generation;
-        this.state = this.flow.create(mode); this.session = null; this.saved = false;
+        this.state = this.flow.create(mode, { redo: typeof person === 'string' }); this.session = null; this.saved = false;
         this.returnFocus = document.activeElement;
         this.root = this.el('div', { id: 'enrolment', tabindex: '-1', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Learn a face and voice' });
         this.trailNode = this.el('ol', { class: 'enrol-trail' });
@@ -96,10 +101,13 @@ class EnrolmentOverlay {
             this.forcedFullscreen = borrowed;
         }
         try {
-            const session = await this.api.enrolBegin(mode);
+            const session = await (this.state.redo ? this.api.enrolBegin(mode, person) : this.api.enrolBegin(mode));
             // Closed while this was in flight: close()'s cancel ran first, so drop the session it missed.
             if (generation !== this.generation) { if (!this.active) this.api.enrolCancel?.().catch(() => {}); return false; }
-            this.session = session; this.render();
+            this.session = session;
+            // A redo already knows who this is: the stored name, from main.
+            if (this.state.redo) this.state = { ...this.state, name: session?.redo?.name || null };
+            this.render();
         } catch {
             if (generation !== this.generation) return false;
             this.problem('Nodie can’t learn faces or voices on this computer right now.', []);
@@ -173,7 +181,9 @@ class EnrolmentOverlay {
     // ---- rendering ----------------------------------------------------------------------
     render() {
         const { step } = this.state, order = this.flow.trail(this.state);
-        const index = Math.max(0, order.findIndex(([id]) => id === (['confirm', 'replace', 'saving', 'done'].includes(step) ? 'name' : step)));
+        // Steps after the last one in the trail (a redo has no name step) show the whole trail done.
+        const found = order.findIndex(([id]) => id === (['confirm', 'replace', 'saving', 'done'].includes(step) ? 'name' : step));
+        const index = found >= 0 ? found : ['saving', 'done'].includes(step) ? order.length : 0;
         this.capturing = false; this.touch(); delete this.root.dataset.view;
         this.root.dataset.step = step;
         this.trailNode.replaceChildren(...order.map(([id, label], i) => this.el('li', { class: step === 'done' || i < index ? 'done' : i === index ? 'current' : '', 'aria-current': i === index && step !== 'done' ? 'step' : null }, this.el('span', { class: 'enrol-trail-dot', text: step === 'done' || i < index ? '✓' : String(i + 1) }), label)));
@@ -200,6 +210,7 @@ class EnrolmentOverlay {
     }
 
     showConsent() {
+        if (this.state.redo) return this.showRedoConsent();
         const { want } = this.state, s = this.session;
         const what = want.face && want.voice ? 'your face and your voice' : want.face ? 'your face' : 'your voice';
         const off = s ? [want.face && !s.faceEnabled ? 'face' : null, want.voice && !s.voiceEnabled ? 'voice' : null].filter(Boolean) : [];
@@ -216,6 +227,24 @@ class EnrolmentOverlay {
             this.actions(this.el('button', { type: 'button', class: 'enrol-button enrol-primary', text: s ? 'Yes, start' : 'Getting ready…', disabled: !s, onclick: () => this.consent() }), this.button('Not now', () => this.go('back'))));
         this.setRing(0);
     }
+    /** Redo: the same privacy promises, and plainly what changes: the old face (or voice) is replaced. */
+    showRedoConsent() {
+        const s = this.session, kind = this.redoKind(), name = this.state.name;
+        const row = (icon, title, text) => this.el('li', {}, this.svg(EnrolmentOverlay.ICONS[icon], 'enrol-row-icon'), this.el('div', {}, this.el('strong', { text: title }), this.el('span', { text })));
+        const off = s && !(kind === 'face' ? s.faceEnabled : s.voiceEnabled);
+        this.layout(
+            this.el('div', { class: 'enrol-disc enrol-disc-hello' }, this.svg(EnrolmentOverlay.ICONS.shield, 'enrol-glyph'), this.ring(1)),
+            name ? this.el('h1', {}, `Learn `, this.el('em', { text: name }), `’s ${kind} again?`) : this.el('h1', { text: `Learn this ${kind} again?` }),
+            this.el('p', { class: 'enrol-lead', text: `I’ll learn ${name ? `${name}’s` : 'the'} ${kind} afresh and replace the one I have. It takes about a minute.` }),
+            this.el('ul', { class: 'enrol-rows' },
+                row('numbers', 'What I keep', 'A few numbers that describe you. No photos, no recordings.'),
+                row('home', 'Where it stays', 'Only on this computer. Nothing is sent anywhere.'),
+                row('undo', 'Changing your mind', `Press Back any time and the ${kind} I have now is kept.`)),
+            off ? this.el('p', { class: 'enrol-note', text: `${kind === 'face' ? 'Face' : 'Voice'} recognition is off just now. Finishing switches it on.` }) : null,
+            this.actions(this.el('button', { type: 'button', class: 'enrol-button enrol-primary', text: s ? 'Yes, start' : 'Getting ready…', disabled: !s, onclick: () => this.consent() }), this.button('Not now', () => this.go('back'))));
+        this.setRing(0);
+    }
+    redoKind() { return this.state?.want?.face ? 'face' : 'voice'; }
     async consent() {
         try { await this.api.enrolConsent(this.session.token); this.go('start'); }
         catch { this.problem('Nodie can’t learn faces or voices on this computer right now.'); }
@@ -357,7 +386,11 @@ class EnrolmentOverlay {
         this.guidance.textContent = text;
         this.disc.dataset.state = 'done'; if (this.disc.dataset.outline) this.disc.dataset.outline = 'good';
         if (this.cue?.isConnected) this.cue.dataset.active = 'false';
-        this.advanceTimer = setTimeout(() => this.go('captured'), 1500);
+        this.advanceTimer = setTimeout(() => {
+            this.go('captured');
+            // A redo goes straight from its one capture to the save (the flow is now on 'saving').
+            if (this.state?.redo && this.state.step === 'saving') void this.saveRedo();
+        }, 1500);
     }
 
     // ---- voice --------------------------------------------------------------------------
@@ -542,11 +575,23 @@ class EnrolmentOverlay {
             if (generation === this.generation) this.go('failed', String(error?.message || '').replace(/^.*?Error: /, '') || 'That could not be saved.');
         }
     }
+    /** Redo: replace the person's samples with the ones just captured. A failure keeps the old ones. */
+    async saveRedo() {
+        const token = this.session.token, generation = this.generation;
+        try {
+            const result = await this.api.enrolRedo(token);
+            if (generation !== this.generation) return;
+            this.saved = true; this.go('saved', result);
+        } catch (error) {
+            if (generation === this.generation) this.go('failed', String(error?.message || '').replace(/^.*?Error: /, '') || 'That could not be saved.');
+        }
+    }
     showSaving() {
         this.layout(this.el('div', { class: 'enrol-disc enrol-disc-name', 'data-state': 'saving' }, this.svg(EnrolmentOverlay.ICONS.person, 'enrol-glyph'), this.ring(1)),
             this.el('h1', { text: 'Saving…' }), this.el('p', { class: 'enrol-lead', text: 'One moment.' }));
     }
     showDone() {
+        if (this.state.redo) return this.showRedoDone();
         const { result } = this.state, learned = [result.face ? 'face' : null, result.voice ? 'voice' : null].filter(Boolean).join(' and ');
         this.memoryNote = this.el('p', { class: 'enrol-small', text: result.memory ? `I also have memories about someone called ${result.memory}. Is that you?` : '' , hidden: !result.memory });
         this.disc = this.el('div', { class: 'enrol-disc enrol-disc-name', 'data-state': 'done' }, this.ring(1));
@@ -557,6 +602,20 @@ class EnrolmentOverlay {
             this.el('p', { class: 'enrol-small', text: 'To make me forget, open Settings, then Voices or Faces.' }), this.memoryNote,
             this.actions(this.button('Done', () => this.go('back'), true), result.memory ? this.button(`Yes, link my memories`, event => this.linkMemory(event.currentTarget)) : null));
         this.setRing(1);
+        this.closeTimer = setTimeout(() => this.close(), 45000);
+    }
+    /** "Ben's voice updated", or plainly that nothing changed. */
+    showRedoDone() {
+        const { result, error } = this.state, kind = this.redoKind(), name = result?.name || this.state.name;
+        const whose = name ? `${name}’s` : 'The';
+        this.disc = this.el('div', { class: result ? 'enrol-disc enrol-disc-name' : 'enrol-disc enrol-disc-off', 'data-state': result ? 'done' : null }, result ? this.ring(1) : this.svg(EnrolmentOverlay.ICONS.alert, 'enrol-glyph'));
+        this.layout(this.disc,
+            this.el('h1', { text: result ? `${whose} ${kind} updated` : 'Nothing was changed' }),
+            this.el('p', { class: 'enrol-lead', text: result ? `I’ll use the new ${kind} from now on; the old one is gone.` : `${whose} ${kind} I had before is kept.` }),
+            error ? this.el('p', { class: 'enrol-error', role: 'alert', text: error }) : null,
+            result?.problem ? this.el('p', { class: 'enrol-error', role: 'alert', text: result.problem }) : null,
+            this.actions(this.button('Done', () => this.go('back'), true)));
+        if (result) { this.setRing(1); this.renderer?.showNotification?.(`${whose} ${kind} updated`, 'info'); }
         this.closeTimer = setTimeout(() => this.close(), 45000);
     }
     async linkMemory(button) {
@@ -604,8 +663,12 @@ if (typeof window !== 'undefined') {
         const renderer = window.NodieRenderer;
         if (!renderer || !window.nodie?.enrolBegin) return;
         renderer.enrolment ||= new EnrolmentOverlay(renderer);
-        // Settings' "Add a person" button asks the avatar window to start the guide.
-        window.nodie.onEnrolmentOpen?.(mode => { void renderer.enrolment.open(['face', 'voice', 'both'].includes(mode) ? mode : 'both'); });
+        // Settings' "Add a person" button asks the avatar window to start the guide; "Redo face" /
+        // "Redo voice" sends { mode, person } for that person only.
+        window.nodie.onEnrolmentOpen?.(detail => {
+            if (detail && typeof detail === 'object') { if (['face', 'voice'].includes(detail.mode) && typeof detail.person === 'string') void renderer.enrolment.open(detail.mode, { person: detail.person }); return; }
+            void renderer.enrolment.open(['face', 'voice', 'both'].includes(detail) ? detail : 'both');
+        });
     });
 }
 if (typeof module !== 'undefined') module.exports = { EnrolmentOverlay };
