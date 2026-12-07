@@ -530,6 +530,7 @@ function start() {
             }),
             service: residency.museTalkService({ url: env.getConfig('LOCAL_LIP_SYNC_URL') }),
             busy: () => voice.busy || rendererTurnActive || llmCalls.active() > 0,
+            ...residency.gpuBudget(key => env.getConfig(key)),
             log: (level, event, fields) => logger.write(level, event, fields),
             onAvailable: available => {
                 logger.write('info', 'lipsync.available', { status: available ? 'on' : 'off' });
@@ -833,6 +834,7 @@ function start() {
     ipcMain.on('voice-activity', (event, active) => {
         if (!trusted(event) || event.sender !== mainWindow?.webContents) return;
         rendererTurnActive = active === true;
+        lipResidency?.sampleBusy();
     });
     ipcMain.on('speaker-muted', (event, muted) => {
         if (!trusted(event) || event.sender !== mainWindow?.webContents || typeof muted !== 'boolean') return;
