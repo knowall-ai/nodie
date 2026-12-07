@@ -23,12 +23,12 @@ import re
 from pathlib import Path
 
 try:  # In the Unmute container both files sit in the unmute package.
-    from unmute.audio_gate import NAME, NAME_LEAD, SOUNDALIKE
+    from unmute.audio_gate import NAME, NAME_LEAD, SOUNDALIKE, START_NAME
 except ImportError:  # Tests and tools load this file on its own: use the audio gate beside it.
     _spec = importlib.util.spec_from_file_location('nodie_audio_gate_names', Path(__file__).with_name('audio_gate.py'))
     _gate = importlib.util.module_from_spec(_spec)
     _spec.loader.exec_module(_gate)
-    NAME, NAME_LEAD, SOUNDALIKE = _gate.NAME, _gate.NAME_LEAD, _gate.SOUNDALIKE
+    NAME, NAME_LEAD, SOUNDALIKE, START_NAME = _gate.NAME, _gate.NAME_LEAD, _gate.SOUNDALIKE, _gate.START_NAME
 # A greeting and her name or a misheard one ("Hey nerdy, back please"): the only words allowed before a bare navigation word.
 # Then an opener it may follow: "please home", "back to home", "my home please".
 BARE_LEAD = r"(?:(?:i want|i'd like|i would like|can you|could you|please)\b\W*)?(?:(?:back\s+)?to\b\W*)?(?:(?:some|my|our|your|a|an|this|that)\b\W*)?"
@@ -236,6 +236,9 @@ def looks_like_request(text, names=()):
     navigation word needs no verb: "Nodie, home"."""
     said = straight(text)
     rest = NAME_LEAD.sub('', said, count=1)
+    start = START_NAME.match(said) if rest == said else None
+    if start:  # "Node E, home": a start-only spelling of her name, as modules/name-variants.js ADDRESS accepts.
+        rest = re.sub(r"^[\s,:;!.-]*", '', said[start.end():])
     return (bool(_REQUEST.search(rest)) and _actionable_request(rest, names)) or (rest != said and _bare_request(rest, names, True))
 
 

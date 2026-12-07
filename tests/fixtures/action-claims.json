@@ -110,7 +110,9 @@
     "Nodie, home",
     "Nodie, back",
     "Nodie, back to the home screen",
-    "Hey Nodie, YouTube"
+    "Hey Nodie, YouTube",
+    "Node E, home",
+    "Node E, YouTube"
   ],
   "notRequests": [
     "What's good for concentration?",
