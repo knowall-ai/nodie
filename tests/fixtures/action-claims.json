@@ -385,6 +385,14 @@
     [
       "Can you show the heating status please",
       "The heating is on."
+    ],
+    [
+      "Did you turn the lights off?",
+      "The lights are off."
+    ],
+    [
+      "Nodie, have you switched the heating on?",
+      "The heating's on."
     ]
   ]
 }
