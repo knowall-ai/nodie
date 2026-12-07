@@ -1458,6 +1458,16 @@ test('local mode: camera picture-in-picture is a fast path with no model call; o
         // Not a picture-in-picture request: left to the model and its sofa_screen tool.
         assert.equal(await screen.cameraCommand('Nodie, open Netflix'), null);
         assert.equal(await screen.cameraCommand('can I see the baby?'), null);
+        // "Which one?" then "cancel": the question is over, so a later "cot" changes nothing.
+        pip = null;
+        assert.equal((await screen.cameraCommand('Nodie, put the camera in the corner')).status, 'ambiguous');
+        assert.equal(await screen.cameraCommand('cancel'), null);
+        const sent = sofa.requests.filter(r => r.cmd !== 'list').length;
+        assert.equal(await screen.cameraCommand('cot'), null);
+        assert.equal(sofa.requests.filter(r => r.cmd !== 'list').length, sent);
+        // A direct answer still picks one.
+        await screen.cameraCommand('Nodie, put the camera in the corner');
+        assert.equal((await screen.cameraCommand('the cot')).say, 'Cot camera on.');
         assert.match(sofaTool.function.description, /can I see the baby/);
     } finally { await sofa.close(); }
 });
