@@ -9,7 +9,7 @@ import toolbench as t
 
 d = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parent / "results"
 labels = sys.argv[2:] or [p.name[:-6] for p in sorted(d.glob("*.jsonl"))]
-cols = ["tool_correct", "args_valid", "false_calls_on_negatives", "refusals_when_tool_needed", "claimed_or_guessed_without_tool", "unprefixed_name",
+cols = ["tool_correct", "args_valid", "false_calls_on_negatives", "refusals_when_tool_needed", "fabricated_without_tool", "stalled_without_tool", "extra_calls_with_right_tool", "serious_extra_write_calls", "unprefixed_name",
         "tool_call_as_text", "multi_turn_ok", "context_answers_ok", "followup_ok", "false_silence_on_requests", "gate_silent_ok",
         "gate_unclear_not_silenced", "gate_unclear_asked", "first_token_p50", "first_token_p95", "total_p50", "total_p95", "tok_per_s_p50", "prompt_tokens_max"]
 
@@ -17,15 +17,18 @@ cols = ["tool_correct", "args_valid", "false_calls_on_negatives", "refusals_when
 def load(label):
     recs = [json.loads(l) for l in (d / f"{label}.jsonl").read_text().splitlines() if l.strip()]
     for r in recs:
-        if "tool_ok" in r and "claimed_without_tool" not in r:
-            r["claimed_without_tool"] = not r["calls"] and bool(t.CLAIM.search(r["content"]))
+        if "tool_ok" in r:  # always re-score with the current heuristic; old records carry the old "claimed_without_tool"
+            kind = t.classify_no_tool(r["content"]) if not r["calls"] and not r["tool_ok"] else None
+            r["fabricated"] = kind == "fabricated"; r["stalled"] = kind == "stalled"
+            r.setdefault("extra_calls", [])  # old records only list calls other than the expected tools
+            r["serious_extra_calls"] = [n for n in r["extra_calls"] if t.SERIOUS_WRITE.match(n)]
         r.setdefault("silenced", not r.get("calls") and bool(t.SILENT.match(r.get("content", ""))))
     return recs
 
 
 runs = {l: load(l) for l in labels}
 print("| metric | " + " | ".join(labels) + " |"); print("|---" * (len(labels) + 1) + "|")
-sums = {l: t.summarise([r for r in recs if "error" not in r]) for l, recs in runs.items()}
+sums = {l: t.summarise([r for r in recs if "error" not in r], sum(1 for r in recs if "error" in r)) for l, recs in runs.items()}
 for c in ["runs"] + cols:
     if any(sums[l].get(c) not in (None, "-") for l in labels):
         print(f"| {c} | " + " | ".join(str(sums[l].get(c)) for l in labels) + " |")
