@@ -73,6 +73,7 @@ contextBridge.exposeInMainWorld('nodie', {
     announcementWaiting: () => ipcRenderer.invoke('announcement-waiting'),
     voiceHealth: () => ipcRenderer.invoke('voice-health'),
     sofaVoiceCommand: text => ipcRenderer.invoke('sofa-voice-command', text),
+    sofaScreenAvailable: () => ipcRenderer.invoke('sofa-screen-available'),
     // Tells main whether this window is in a voice conversation, so the Sofa voice service stays out of it.
     reportConversation: active => ipcRenderer.send('conversation-state', active === true),
     // Her speaker button, so replies spoken for Sofa (from main) honour a mute.

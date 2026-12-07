@@ -93,7 +93,8 @@ CLARIFY_MAX_WORDS = 8
 CLARIFY_STARTS = frozenset('sorry was were did do are is am oh um hmm so just that wait who'.split())
 YES_NO = re.compile(r"^\W*(?:yes|yeah|yep|yup|no|nope|nah|it was|i was|i am|i'm|sure|correct|right)\b", re.I)
 
-# Her name and its common mis-transcriptions (kept in step with lib/audio-gate.js). Variants that
+# Her name and its common mis-transcriptions: a copy of modules/name-variants.js NAME_PATTERNS, which
+# lib/audio-gate.js uses (tests/unit/sofa-screen.test.js checks the two are identical). Variants that
 # are also ordinary words count only at the start of the utterance, followed by a pause or the end,
 # or as a vocative at the end (", naughty?"), so "nobody", "you're so naughty" do not.
 NAME = re.compile(r"\b(?:nod[.\-_ ]?ie|nodey|nodee|nody|noddy|noddie|nodi|no[ -]dee|nordie|nordy"

@@ -202,11 +202,15 @@ function start() {
     // address and executes it here. The backend container never sees the Sofa socket.
     handle('sofa-voice-command', async text => {
         if (typeof text !== 'string' || text.length > 1000) return { handled: false };
-        const result = await sofaScreen.voiceCommand(text);
+        // Why a window transcript did not change the screen, as codes only (no text): not-addressed, not-command, echo, fell-through.
+        const result = await sofaScreen.voiceCommand(text, { report: (status, code) => logger.write('info', 'sofa.voice', { status, ...(code ? { code: String(code) } : {}) }) });
         if (!result.handled || !result.say) return result;
         try { return { ...result, audio: new Uint8Array(await require('./lib/announcement-tts').synthesize(result.say, 6000, { config: (key, fallback) => config()[key] ?? env.getConfig(key, fallback) })) }; }
         catch { return result; }
     });
+    // Whether Sofa Launcher's control socket is there and trusted (the same owner and permission check as
+    // every request), so the Unmute prompt can say screen changes are made for her. Checked each session.
+    handle('sofa-screen-available', () => sofaScreen.available());
     handle('now-playing', () => require('./lib/now-playing').readNowPlaying());
     // Unmute mode: text-free per-turn metrics from the backend audio gate (outcome, reason, flags, counts).
     handle('turn-metrics', metrics => {
