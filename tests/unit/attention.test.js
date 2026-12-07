@@ -527,3 +527,17 @@ test('"Nodie, it is for you" or push-to-talk "yes" after a silenced request stil
     await t.voice.converse(new Uint8Array(200));
     assert.ok(!chats.at(-1).messages.some(m => m.content === said[0]));
 });
+
+test('forgetHeld closes the answer window after "Was that for me?" (local); the ask cooldown is kept', async () => {
+    const said = ['what about that one', 'Yes'];
+    let turn = 0;
+    const systems = [];
+    const t = local({ transcript: () => said[turn++], attention: fixed('off'), reply: body => { systems.push(body.messages[0].content); return heard(body) === 'Yes' ? 'Sure.' : 'Was that for me?'; } });
+    assert.equal((await t.voice.converse(new Uint8Array(200))).reply, 'Was that for me?');
+    await t.voice.clearHistory();
+    assert.equal(t.voice.lastReply, null);
+    assert.ok(t.voice.clarifiedAt, 'cooldown kept');
+    systems.length = 0;
+    await t.voice.converse(new Uint8Array(200));
+    assert.ok(!systems.some(text => /just told you the speech is for you/.test(text)), 'an unrelated "Yes" is not a confirmation');
+});

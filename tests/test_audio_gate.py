@@ -432,6 +432,19 @@ class AttentionTests(unittest.TestCase):
         self.end('yes it was')
         self.assertEqual(self.gate.pending['reason'], 'confirmed')
 
+    def test_forget_closes_the_answer_window_after_was_that_for_me(self):
+        for forget in (lambda g: g.forget(), lambda g: (g.set_attention('window'), g.set_attention('off'))):
+            gate = AudioGate(clock=self.clock)
+            speak(gate, self.clock, 'what about that one')
+            gate.end_turn('what about that one', False)
+            gate.assistant_finished('Was that for me?')
+            forget(gate)
+            self.assertTrue(gate.clarified, 'the ask cooldown is kept')
+            self.clock.t += 2
+            speak(gate, self.clock, 'Yes')
+            gate.end_turn('Yes', False)
+            self.assertNotEqual((gate.pending or {}).get('reason'), 'confirmed')
+
     def test_silenced_words_and_windows_are_forgotten(self):
         for forget in (lambda g: g.forget(), lambda g: g.set_attention('off')):
             gate = AudioGate(clock=self.clock)

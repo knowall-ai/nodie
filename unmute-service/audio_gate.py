@@ -384,6 +384,7 @@ class AudioGate:
         self.silenced_at = None
         self.silenced_text = None
         self.confirmed_text = None
+        self.last_clarifying = False  # a "Yes" no longer answers her "Was that for me?"
         self.attention_replied_at = None
 
     @property
