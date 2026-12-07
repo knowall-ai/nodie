@@ -120,10 +120,13 @@ function start() {
     }
     handle('window-action', value => windowMode?.action(value));
     handle('get-config', config);
-    handle('memory-settings',()=>memorySettings.status(),true);
-    handle('memory-test',input=>memorySettings.test(input),true);
-    handle('memory-save',input=>memorySettings.save(input),true);
-    handle('memory-reset',()=>memorySettings.reset(),true);
+    // Memory connection: desktop window only. The TV layouts (a shared screen) never get it.
+    const desktopOnly=work=>(...args)=>{if(launchMode!=='compact')throw new Error('Memory connection is only available in Settings on the desktop');return work(...args);};
+    handle('memory-settings',desktopOnly(()=>memorySettings.status()),true);
+    handle('memory-test',desktopOnly(input=>memorySettings.test(input)),true);
+    handle('memory-removal-offer',desktopOnly(input=>memorySettings.offersRemoval(input)),true);
+    handle('memory-save',desktopOnly((input,options)=>memorySettings.save(input,{removeFromFile:options?.removeFromFile===true})),true);
+    handle('memory-reset',desktopOnly(()=>memorySettings.reset()),true);
     handle('app-version', () => app.getVersion());
     handle('open-settings', section => { showSettings(section ?? null); return { status: 'opened' }; });
     // Both full-screen modes get the remote-friendly settings layout; only --tv follows Sofa's look.

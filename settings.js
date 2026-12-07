@@ -360,9 +360,16 @@ async function memoryAction(action) {
     try {
         if (action === 'test') message = (await api.testMemoryConnection(input)).message;
         else {
-            const result = action === 'save' ? await api.saveMemoryConnection(input) : await api.resetMemoryConnection();
+            let removeFromFile = false;
+            if (action === 'save') {
+                // The setup file may belong to another program: only take the password out when asked to.
+                const offer = await api.memoryRemovalOffer?.(input);
+                if (offer?.file) removeFromFile = await ui.confirm(`Remove the password from ${offer.file}? Other programs using that file will need it set another way.`, 'Remove it', 'Leave it');
+            }
+            const result = action === 'save' ? await api.saveMemoryConnection(input, { removeFromFile }) : await api.resetMemoryConnection();
             message = action === 'reset' ? 'Back to the setup file. Restart Nodie to use it.'
-                : result?.imported ? 'Saved, and the password was moved out of the setup file into the keyring. Restart Nodie to use it.'
+                : result?.removedFromFile ? 'Saved, and the password was taken out of the setup file. Restart Nodie to use it.'
+                : result?.keptInFile ? 'Saved. The setup file still has the password in plain text. Restart Nodie to use it.'
                 : 'Saved. Restart Nodie to use it.';
         }
     } catch (err) { message = String(err.message || err).replace(/^Error invoking remote method '[^']+': (Error: )?/, '') || "Nodie couldn't do that right now."; }

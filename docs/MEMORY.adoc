@@ -55,7 +55,7 @@ No profiles are automatically enrolled or associated with household members. Rec
 
 == Memory connection (desktop Settings)
 
-Desktop Settings -> Advanced -> _Memory connection_ takes a Neo4j address, database, username and password for desktop local voice. The section is desktop only: it is never shown on the TV (`data-tv-hide`). Supported schemes are `neo4j`, `neo4j+s`, `bolt` and `bolt+s`. Credentials embedded in the address, URL paths, query strings and self-signed-certificate bypass schemes are rejected. To share long-term memories, point each computer at the same reachable database. This does not install or expose a database server, and it does not synchronise transcripts, event journals or recognition profiles.
+Desktop Settings -> Advanced -> _Memory connection_ takes a Neo4j address, database, username and password for desktop local voice. The section is desktop only: it is never shown on the TV (`data-tv-hide`), and the main process refuses its IPC in the TV layouts. Supported schemes are `neo4j`, `neo4j+s`, `bolt` and `bolt+s`. Credentials embedded in the address, URL paths, query strings and self-signed-certificate bypass schemes are rejected. To share long-term memories, point each computer at the same reachable database. This does not install or expose a database server, and it does not synchronise transcripts, event journals or recognition profiles.
 
 _Test_ starts the pinned Reverie MCP package, checks its tools, then makes one bounded read-only search. It does not save anything or change memories, and the result is a status only.
 
@@ -65,10 +65,12 @@ _Save_ stores the target locally and encrypts the password with Electron `safeSt
 
 Before this setting existed, the password lived in plain text in the setup file named by `REVERIE_CONFIG_PATH` and `REVERIE_CONFIG_SERVER` (for example `~/.config/nodie/memory/reverie.json`).
 
-* With nothing saved yet, Settings shows the setup file's address, database and username. Saving that same target with the password left blank imports the file's password.
-* Once the keyring save succeeds, `NEO4J_PASSWORD` is removed from the setup file. The file is rewritten atomically, the rest is kept, and the mode is set to 0600. An encrypted copy stays in the keyring for that target, so _Go back to the setup file_ and local voice in that mode still connect.
-* A different target, or a different typed password, leaves the setup file untouched.
+* With nothing saved yet, Settings shows the setup file's address, database and username. Saving that same target with the password left blank imports the file's password into the keyring. An encrypted copy is kept for the file's target, so _Go back to the setup file_ and local voice in that mode keep working.
+* The setup file may belong to another program, so Nodie never changes it without asking. On Save, Settings asks: "Remove the password from <file name>? Other programs using that file will need it set another way." Only an explicit _Remove it_ passes `removeFromFile: true` to `save()`. Otherwise the file is left untouched, and Settings says that the file still has the password in plain text.
+* When removal is confirmed, `NEO4J_PASSWORD` is taken out of the file. A symlinked setup file is resolved (`realpath`) first, so it is the real file that changes and the link stays. The new content is written to a 0600 temporary file in the same directory, flushed to disk and renamed over the file. The rest of the file is kept.
+* A different target, or a different typed password, never touches the setup file.
 * With no usable keyring (`basic_text`), nothing can be saved. Settings then makes the setup file owner-only (0600) and shows a warning that the password is in a plain file.
+* *If the keyring is locked or reset*, the saved password can't be unlocked, and Settings says "The saved password can't be unlocked. Enter it again." Type the password again and save. If the setup file's password was removed, either do the same in Settings or put `NEO4J_PASSWORD` back in the setup file by hand.
 * Unmute's `prepare-memory.cjs` reads the same file but cannot read the keyring. If the password has moved, run it with `NEO4J_PASSWORD=... node unmute-service/prepare-memory.cjs ...` for that run. Without it, the script stops with that instruction.
 
 Saved changes apply after Nodie restarts. Active local voice keeps its launch-time target, so the database never changes halfway through a turn. _Go back to the setup file_ removes the Settings override. The setup file's MCP command is never executed: only its four `NEO4J_*` variables are read.

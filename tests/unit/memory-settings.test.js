@@ -70,31 +70,61 @@ async function setupFile(t,env,mode=0o644){
  const {LegacySetupFile}=require('../../lib/memory-settings');
  return {file,legacy:new LegacySetupFile({file:()=>file,server:()=>'reverie'}),read:()=>JSON.parse(fs.readFileSync(file,'utf8')),mode:()=>fs.statSync(file).mode&0o777};
 }
-test('saving the same connection imports the setup file password and removes it from the file',async t=>{
+test('without the owner confirming, Save keeps a keyring copy and leaves the setup file untouched',async t=>{
  const f=await setupFile(t);const {settings,data}=fixture({legacy:f.legacy});
  const before=settings.status();
- assert.equal(before.uri,input.uri);assert.equal(before.legacyImport,true);assert.match(before.warning,/plain file/);assert.ok(!JSON.stringify(before).includes(input.password));
+ assert.equal(before.uri,input.uri);assert.equal(before.legacyImport,true);assert.match(before.warning,/plain file on this computer \(reverie\.json\)/);assert.ok(!JSON.stringify(before).includes(input.password));
+ assert.deepEqual(settings.offersRemoval({...input,password:''}),{file:'reverie.json'},'Settings asks, naming the file only');
+ const original=JSON.stringify(f.read()),mode=f.mode();
  const result=settings.save({...input,password:''});
- assert.equal(result.imported,true);assert.equal(result.warning,null);
- assert.equal(settings.credentials().NEO4J_PASSWORD,input.password,'imported into the keyring');
+ assert.equal(result.removedFromFile,false);assert.equal(result.keptInFile,true,'the result says the file still has it');
+ assert.equal(JSON.stringify(f.read()),original,'file untouched');assert.equal(f.mode(),mode);
+ assert.equal(settings.credentials().NEO4J_PASSWORD,input.password,'imported into the keyring');assert.ok(data.reverieLegacyPassword);
+ assert.equal(settings.save({...input,password:''},{removeFromFile:'yes'}).keptInFile,true,'only an explicit true removes');
+});
+test('confirmed: Save removes the password from the setup file and the keyring copy keeps the file usable',async t=>{
+ const f=await setupFile(t);const {settings,data}=fixture({legacy:f.legacy});
+ const result=settings.save({...input,password:''},{removeFromFile:true});
+ assert.equal(result.removedFromFile,true);assert.equal(result.keptInFile,false);assert.equal(result.warning,null);
  const json=f.read();assert.equal(json.mcpServers.reverie.env.NEO4J_PASSWORD,undefined,'gone from the file');
  assert.equal(json.mcpServers.reverie.env.NEO4J_URI,input.uri);assert.equal(json.mcpServers.reverie.command,'npx');assert.ok(json.mcpServers.other,'the rest of the file is kept');
- assert.equal(f.mode(),0o600);
- // "Go back to the setup file" (and local voice in that mode) still get the password, from the keyring.
+ assert.equal(f.mode(),0o600);assert.equal(settings.offersRemoval({...input,password:''}),null,'nothing left to offer');
  settings.reset();assert.ok(data.reverieLegacyPassword);
  const {legacyCredentials}=require('../../lib/reverie-connection');
  const creds=await legacyCredentials(key=>({REVERIE_CONFIG_PATH:f.file,REVERIE_CONFIG_SERVER:'reverie'}[key]),{passwordFor:c=>settings.legacyPassword(c)});
  assert.equal(creds.NEO4J_PASSWORD,input.password);
  assert.equal(settings.legacyPassword({...creds,NEO4J_USERNAME:'someone-else'}),null,'only for the same target');
 });
-test('a different connection leaves the setup file alone; a typed password is still required',async t=>{
+test('a symlinked setup file really loses the password: the real file is rewritten, the link kept',async t=>{
+ const fs=require('node:fs'),path=require('node:path');
+ const f=await setupFile(t);const link=path.join(path.dirname(f.file),'link-to-reverie.json');fs.symlinkSync(f.file,link);
+ const {LegacySetupFile}=require('../../lib/memory-settings');
+ const {settings}=fixture({legacy:new LegacySetupFile({file:()=>link,server:()=>'reverie'})});
+ assert.deepEqual(settings.offersRemoval({...input,password:''}),{file:'link-to-reverie.json'});
+ assert.equal(settings.save({...input,password:''},{removeFromFile:true}).removedFromFile,true);
+ assert.ok(fs.lstatSync(link).isSymbolicLink(),'the link is still a link');
+ assert.equal(f.read().mcpServers.reverie.env.NEO4J_PASSWORD,undefined,'the real file lost the password');
+ assert.ok(!fs.readFileSync(f.file,'utf8').includes(input.password));
+ assert.equal(fs.readdirSync(path.dirname(f.file)).filter(n=>n.endsWith('.tmp')).length,0,'no temp file left');
+});
+test('a different connection, or a different typed password, never touches the setup file',async t=>{
  const f=await setupFile(t);const {settings,data}=fixture({legacy:f.legacy});
  const other={...input,uri:'neo4j+s://elsewhere.example:7687'};
  assert.throws(()=>settings.save({...other,password:''}),/Enter the password/);
- const result=settings.save({...other,password:'other-secret'});
- assert.equal(result.imported,false);assert.equal(f.read().mcpServers.reverie.env.NEO4J_PASSWORD,input.password);assert.equal(data.reverieLegacyPassword,undefined);
- // A different password typed for the file's own target is saved, but does not strip the file's.
- assert.equal(settings.save({...input,password:'new-secret'}).imported,false);assert.equal(f.read().mcpServers.reverie.env.NEO4J_PASSWORD,input.password);
+ assert.equal(settings.offersRemoval(other),null);
+ const result=settings.save({...other,password:'other-secret'},{removeFromFile:true});
+ assert.equal(result.removedFromFile,false);assert.equal(result.keptInFile,false);assert.equal(f.read().mcpServers.reverie.env.NEO4J_PASSWORD,input.password);assert.equal(data.reverieLegacyPassword,undefined);
+ assert.equal(settings.offersRemoval({...input,password:'new-secret'}),null);
+ assert.equal(settings.save({...input,password:'new-secret'},{removeFromFile:true}).removedFromFile,false);assert.equal(f.read().mcpServers.reverie.env.NEO4J_PASSWORD,input.password);
+});
+test('main refuses the memory connection IPC in the TV layouts; Settings asks before removing',()=>{
+ const fs=require('node:fs');const main=fs.readFileSync('main.js','utf8');
+ assert.match(main,/const desktopOnly=work=>\(\.\.\.args\)=>\{if\(launchMode!=='compact'\)throw/);
+ for(const channel of ['memory-settings','memory-test','memory-removal-offer','memory-save','memory-reset'])assert.match(main,new RegExp(`handle\\('${channel}',desktopOnly\\(`),channel);
+ assert.match(main,/memorySettings\.save\(input,\{removeFromFile:options\?\.removeFromFile===true\}\)/);
+ const settingsJs=fs.readFileSync('settings.js','utf8');
+ assert.match(settingsJs,/ui\.confirm\(`Remove the password from \$\{offer\.file\}\? Other programs using that file will need it set another way\.`/);
+ assert.match(settingsJs,/saveMemoryConnection\(input, \{ removeFromFile \}\)/);
 });
 test('no keyring: nothing can be saved, the setup file becomes owner-only and Settings warns',async t=>{
  const f=await setupFile(t,{},0o644);const {settings,safeStorage}=fixture({legacy:f.legacy});
