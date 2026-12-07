@@ -356,6 +356,8 @@ function start() {
         logger.write('info', `presence.${value}`, { code: reason });
         // Times the absence exactly, so a flap is not "While you were away:" (lib/announcements.js).
         announcements.presenceChanged(value);
+        // Away or hidden drops a held door snapshot at once (lib/frigate.js), not at the next poll.
+        frigate.presenceChanged();
         if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('presence', value);
     };
     const voiceService = new (require('./lib/voice-service').VoiceService)({

@@ -49,7 +49,7 @@ test('config: the kit field vocabulary, defaults, private file and the front-doo
         { ...RAW, cameras: [RAW.cameras[0], RAW.cameras[0]] }, { ...RAW, token: 'short' }, { ...RAW, labels: ['Person; drop'] }, { ...RAW, quietHours: '25:00-07:00' }, { ...RAW, cooldownMinutes: -1 }, { ...RAW, timeZone: 'Mars/Base' }, { ...RAW, unknown: 1 },
         { ...RAW, cameras: [{ camera: 'front_door', place: 'the front door', dedupeKey: 'Front Door' }] }])
         assert.throws(() => validConfig(bad), e => e.code === 'invalid-config' && !String(e.message).includes(TOKEN));
-    assert.throws(() => loadConfig(privateConfig(t, RAW, 0o644)), { code: 'not-private' });
+    if (process.platform !== 'win32') assert.throws(() => loadConfig(privateConfig(t, RAW, 0o644)), { code: 'not-private' });
     assert.throws(() => loadConfig(path.join(os.tmpdir(), 'nodie-frigate-missing.json')), { code: 'not-configured' });
     assert.equal(loadConfig(privateConfig(t, RAW)).url, 'http://192.168.1.20:5000');
     // The bridge receives the setup as one variable and removes every FRIGATE_ variable after reading.
@@ -111,6 +111,8 @@ test('snapshots: JPEG only (content type and first bytes), size-capped, ids vali
     await assert.rejects(frigate.snapshot(cfg, '../../api/config'), { code: 'invalid' });
     await assert.rejects(createFrigate({ config: cfg, fetchImpl: async () => new Response('<html>', { headers: { 'content-type': 'image/jpeg' } }) }).snapshot(cfg, id), { code: 'invalid-response' });
     await assert.rejects(createFrigate({ config: cfg, fetchImpl: async () => new Response(JPEG, { headers: { 'content-type': 'text/html' } }) }).snapshot(cfg, id), { code: 'invalid-response' });
+    const truncated = JPEG.slice(0, -2);
+    await assert.rejects(createFrigate({ config: cfg, fetchImpl: async () => new Response(truncated, { headers: { 'content-type': 'image/jpeg' } }) }).snapshot(cfg, id), { code: 'invalid-response' }, 'a truncated JPEG is never shown');
     await assert.rejects(createFrigate({ config: cfg, fetchImpl: async () => new Response(new Uint8Array(600000), { headers: { 'content-type': 'image/jpeg' } }) }).snapshot(cfg, id), { code: 'oversized' });
 });
 
@@ -145,6 +147,12 @@ test('Unmute MCP config and manifest: opt-in, loopback through the Docker host g
     assert.equal(setup.url, 'http://host.docker.internal:5000'); assert.equal(setup.token, TOKEN); assert.equal(server.env.NODIE_ALLOW_REMOTE_AI, undefined);
     assert.equal(configFromEnv({ ...server.env }).cameras.front_door, 'the front door');
     assert.throws(() => frigateMcpServer(key => ({ FRIGATE_CONFIG_PATH: privateConfig(t, { ...RAW, cameras: [] }) })[key]), /could not be used/);
+    // A pre-kit setup file gets a message that names the new shape, never its values.
+    const old = privateConfig(t, { url: RAW.url, token: TOKEN, cameras: { front_door: 'the front door' }, quietHours: { start: '22:30', end: '07:00' } });
+    assert.throws(() => frigateMcpServer(key => ({ FRIGATE_CONFIG_PATH: old })[key]), e => /old format/.test(e.message) && !e.message.includes(TOKEN) && !e.message.includes('front_door'));
+    // main.js drops a held snapshot as soon as presence changes.
+    const main = fs.readFileSync(path.join(__dirname, '../../main.js'), 'utf8');
+    assert.match(main.slice(main.indexOf('presenceGate.onChange = '), main.indexOf('const voiceService = new')), /frigate\.presenceChanged\(\)/);
     const manifest = registry.byId('frigate');
     assert.equal(manifest.bridge.server, 'frigate'); assert.deepEqual(manifest.bridge.tools(), ['door_activity']);
     assert.ok(registry.condensePrefixes().includes('frigate.'));

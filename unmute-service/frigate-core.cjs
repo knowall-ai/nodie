@@ -224,7 +224,11 @@ function createFrigate({ config, now = () => Date.now(), allowRemote = () => fal
         const url = `${cfg.url}/api/events/${encodeURIComponent(id)}/snapshot.jpg?bbox=0&crop=0&h=480&quality=70`;
         // The declared content type and the file's own first bytes must both say JPEG (kit.safeBinary).
         const { bytes } = await kit.safeBinary(url, { types: ['image/jpeg'], ...net(cfg, { maxBytes: MAX_SNAPSHOT, ...budget(time) }) }).catch(rethrow);
-        return new Uint8Array(bytes);
+        const image = new Uint8Array(bytes);
+        // A whole JPEG ends with the end-of-image marker (FF D9): a truncated picture is never shown,
+        // and the vision path (lib/vision-analysis.js) accepts exactly what this returns.
+        if (image.length < 4 || image.at(-2) !== 0xff || image.at(-1) !== 0xd9) throw new FrigateError('invalid-response');
+        return image;
     }
 
     /** Connection probe for Settings → Connections: a status code only, never a body. */
