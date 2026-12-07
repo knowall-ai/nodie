@@ -29,7 +29,7 @@ for anchor in ('class SessionConfig(BaseModel):', 'ServerEvent = Union['):
         raise SystemExit('Unsupported Unmute session schema')
 events = events.replace('class SessionConfig(BaseModel):', '''class NodieTurn(BaseEvent[Literal["nodie.turn"]]):
     outcome: Literal["replied", "gated", "merged", "silent"]
-    reason: Literal["addressed", "follow-up", "push-to-talk", "on-screen", "interruption", "merged", "open", "media-unaddressed", "monologue", "unaddressed-idle"]
+    reason: Literal["addressed", "follow-up", "push-to-talk", "on-screen", "confirmed", "interruption", "merged", "open", "media-unaddressed", "monologue", "unaddressed-idle"]
     interrupted: bool = False
     tool: bool = False
     latency_ms: int | None = None

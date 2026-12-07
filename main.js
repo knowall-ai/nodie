@@ -340,7 +340,7 @@ function start() {
     handle('voice-health', () => voice.health());
     // Unmute mode: the renderer forwards each real speech transcript; main parses, gates on direct
     // address and executes it here. The backend container never sees the Sofa socket.
-    handle('sofa-voice-command', async text => {
+    handle('sofa-voice-command', async (text, heard) => {
         if (typeof text !== 'string' || text.length > 1000) return { handled: false };
         // "Who is it?" just after a Frigate announcement: the held snapshot goes to the local vision model only.
         const door = await frigate.describeVisitor(text);
@@ -350,7 +350,7 @@ function start() {
         }
         // Why a window transcript did not change the screen, as codes only (no text): not-addressed, not-command, echo, fell-through.
         // On screen in a conversation (lib/attention.js), her name is optional; the parser's guards still apply.
-        const result = await sofaScreen.voiceCommand(text, { addressed: await attentionAddressed(), report: (status, code) => logger.write('info', 'sofa.voice', { status, ...(code ? { code: String(code) } : {}) }) });
+        const result = await sofaScreen.voiceCommand(text, { addressed: await attentionAddressed(heard), report: (status, code) => logger.write('info', 'sofa.voice', { status, ...(code ? { code: String(code) } : {}) }) });
         if (!result.handled || !result.say) return result;
         try { return { ...result, audio: new Uint8Array(await require('./lib/announcement-tts').synthesize(result.say, 6000, { config: (key, fallback) => config()[key] ?? env.getConfig(key, fallback) })) }; }
         catch { return result; }
@@ -383,8 +383,8 @@ function start() {
     }
     // Unmute mode: her window forwards each real transcript, as for Sofa commands; main parses and gates it.
     // Photo channels answer her own window only: photo-slide returns image bytes.
-    handleAvatar('photo-voice-command', async text => {
-        const result = await photoCommand(text, { addressed: await attentionAddressed() });
+    handleAvatar('photo-voice-command', async (text, heard) => {
+        const result = await photoCommand(text, { addressed: await attentionAddressed(heard) });
         if (!result.handled || !result.say) return result;
         try { return { ...result, audio: new Uint8Array(await require('./lib/announcement-tts').synthesize(result.say, 6000, { config: (key, fallback) => config()[key] ?? env.getConfig(key, fallback) })) }; }
         catch { return result; }
@@ -475,7 +475,11 @@ function start() {
     });
     // Something playing on Sofa (its now-playing report): speech is never addressed by attention alone.
     const mediaPlayingNow = async () => { try { const np = require('./lib/now-playing'); return np.somethingPlaying(await np.nowPlaying()); } catch { return false; } };
-    const attentionAddressed = async () => Boolean(attention.addressed({ mediaPlaying: await mediaPlayingNow() }));
+    // heard.sinceMs: how long ago the turn's speech began (her page); the follow-up window is judged from then.
+    const attentionAddressed = async heard => {
+        const since = Number.isFinite(heard?.sinceMs) ? Math.min(Math.max(heard.sinceMs, 0), 120000) : 0;
+        return Boolean(attention.addressed({ mediaPlaying: await mediaPlayingNow(), at: Date.now() - since }));
+    };
     handle('voice-turn', presenceGate.guard('voice-turn', OFF_SCREEN.voiceTurn, async audio => {
         // While the enrolment guide is open, speech is only read as a name: no model turn, no history.
         try { return await voice.converse(audio, { transcribeOnly: Boolean(enrolment.session) }); }

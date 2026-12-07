@@ -148,12 +148,13 @@ LEADING = frozenset('please hey hi ok okay so and um uh er'.split())
 GREETINGS = frozenset('hello hi hey hiya morning afternoon evening goodnight night thanks thank cheers'.split())
 GREETING_MAX_WORDS = 4
 OUTCOMES = ('replied', 'gated', 'merged', 'silent')
-REASONS = ('addressed', 'follow-up', 'push-to-talk', 'on-screen', 'interruption', 'merged', 'open',
+REASONS = ('addressed', 'follow-up', 'push-to-talk', 'on-screen', 'confirmed', 'interruption', 'merged', 'open',
            'media-unaddressed', 'monologue', 'unaddressed-idle')
 # Answering one of these opens the follow-up window while media plays.
-OPENS_FOLLOW_UP = ('addressed', 'push-to-talk', 'on-screen', 'interruption')
-# Turns that are for her whatever the model thinks: never silenced.
-PROTECTED = ('addressed', 'push-to-talk', 'on-screen')
+OPENS_FOLLOW_UP = ('addressed', 'push-to-talk', 'on-screen', 'confirmed', 'interruption')
+# Turns that are for her whatever the model thinks: never silenced. 'confirmed' ("It is for you" after her
+# "Was that for me?") is answered like this but is not her name.
+PROTECTED = ('addressed', 'push-to-talk', 'on-screen', 'confirmed')
 SOUNDALIKE_START = re.compile(_GREETING + SOUNDALIKE + r"\b[\s,.!?:;-]*(.*)$", re.I)
 WH_WORDS = frozenset("what what's whats who who's whos where where's when why how how's which whose".split())
 ASKS_FOR = re.compile(r"^\W*(?:please\W+)?(?:can|could|would|will) you\b", re.I)
@@ -279,6 +280,9 @@ def turn_context(messages, media, how=None):
         line += ' The latest speech used your name, so it is for you: answer it.'
     elif how == 'push-to-talk':
         line += ' The latest speech came from someone pressing to talk to you, so it is for you: answer it.'
+    elif how == 'confirmed':
+        line += (' They have just told you the speech is for you: answer it, and do not ask again whether it was'
+                 ' meant for you.')
     elif how == 'on-screen':
         line += (' You are on screen and in a conversation with them, so the latest speech is for you even without'
                  ' your name: answer it, and do not ask whether it was meant for you.')
@@ -432,7 +436,7 @@ class AudioGate:
         elif via != 'merged' and not media and not monologue and self._attention_addresses(started):
             reason = 'on-screen'
         elif via != 'merged' and not media and unanswered and FOR_YOU.search(text):
-            reason = 'addressed'
+            reason = 'confirmed'
         elif via == 'merged':
             reason = 'monologue' if monologue else 'merged'
         elif via == 'interruption':
@@ -460,7 +464,7 @@ class AudioGate:
             self.silenced_at = None
         self.last_turn['opens'] = reason in OPENS_FOLLOW_UP or (reason == 'merged' and turn['opens'])
         protected = reason in PROTECTED or (reason == 'merged' and turn['protected'])
-        how = (reason if reason in ('push-to-talk', 'on-screen') else turn.get('how') if reason == 'merged' and turn.get('how')
+        how = (reason if reason in ('push-to-talk', 'on-screen', 'confirmed') else turn.get('how') if reason == 'merged' and turn.get('how')
                else 'name' if protected else None)
         self.last_turn['how'] = how
         # Off screen, "Was that for me?" only about speech that clearly looks like a question or request to her.
@@ -518,7 +522,7 @@ class AudioGate:
         turn that used her name or push-to-talk as before; otherwise only once in a while
         (clarify_allowed) and only about speech that clearly looks like a question or request to her."""
         pending = self.pending
-        if pending and pending.get('how') == 'on-screen':
+        if pending and pending.get('how') in ('on-screen', 'confirmed'):
             return False
         if self.addressed_turn():
             return True
@@ -531,7 +535,7 @@ class AudioGate:
         return bool(self.pending and self.pending.get('protected'))
 
     def address_kind(self):
-        """'name', 'push-to-talk' or None for the reply in progress."""
+        """'name', 'push-to-talk', 'on-screen', 'confirmed' or None for the reply in progress."""
         return self.pending.get('how') if self.pending else None
 
     def silence_allowed(self):

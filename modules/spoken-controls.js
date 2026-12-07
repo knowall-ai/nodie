@@ -30,12 +30,15 @@ class SpokenControls {
     constructor(renderer){this.renderer=renderer;this.text='';this.pendingControl=false;}
     async event(data){
         if(data.type==='nodie.turn'&&['gated','silent'].includes(data.outcome)){this.text='';this.pendingControl=false;return false;}
-        if(data.type==='conversation.item.input_audio_transcription.delta')this.text=(this.text+' '+(data.delta||'')).trim().slice(-1000);
-        if(data.type==='conversation.item.input_audio_transcription.completed'){const text=data.transcript||this.text;this.text='';this.pendingControl=await this.accept(text);return this.pendingControl;}
-        if(data.type==='response.created'){const text=this.text;this.text='';const handled=this.pendingControl;this.pendingControl=false;return handled || this.accept(text);}
+        // When this turn's speech began: main judges the on-screen follow-up window (lib/attention.js) from then.
+        if(data.type==='conversation.item.input_audio_transcription.delta'){if(!this.text)this.startedAt=Date.now();this.text=(this.text+' '+(data.delta||'')).trim().slice(-1000);}
+        if(data.type==='conversation.item.input_audio_transcription.completed'){const text=data.transcript||this.text;const heard=this.heard();this.text='';this.pendingControl=await this.accept(text,heard);return this.pendingControl;}
+        if(data.type==='response.created'){const text=this.text;const heard=this.heard();this.text='';const handled=this.pendingControl;this.pendingControl=false;return handled || this.accept(text,heard);}
     }
-    async accept(text){
-        const intent=addressedIntent(text);if(!intent)return await this.photos(text)||this.sofa(text);
+    /** How long ago this turn's speech began ({ sinceMs }), or undefined if unknown. */
+    heard(){const at=this.startedAt;this.startedAt=null;return Number.isFinite(at)?{sinceMs:Math.max(0,Date.now()-at)}:undefined;}
+    async accept(text,heard){
+        const intent=addressedIntent(text);if(!intent)return await this.photos(text,heard)||this.sofa(text,heard);
         const r=this.renderer;
         if(intent==='speaker-off'||intent==='speaker-on')r.controls.setSpeakerMuted(intent==='speaker-off');
         else if(intent.startsWith('enrol-')){
@@ -56,20 +59,20 @@ class SpokenControls {
         return true;
     }
     /** Unmute mode: an addressed photo request ("Nodie, show photos from last Christmas") is found and shown by main (lib/immich.js). */
-    async photos(text){
+    async photos(text,heard){
         const r=this.renderer;
         if(r.localVoice||typeof window==='undefined'||!window.nodie?.photoVoiceCommand||typeof text!=='string'||!text.trim())return false;
         let result;
-        try{result=await window.nodie.photoVoiceCommand(text);}catch{return false;}
+        try{result=await (heard?window.nodie.photoVoiceCommand(text,heard):window.nodie.photoVoiceCommand(text));}catch{return false;}
         return this.speak(result);
     }
     /** Unmute mode: main parses, gates and runs addressed Sofa screen commands from the real transcript. */
     // Unmute never sends input_audio_transcription.completed, so this runs on response.created: only after
     // #121's audio gate has accepted the turn. With media playing, a name with no pause after it may be gated first.
-    async sofa(text){
+    async sofa(text,heard){
         const r=this.renderer;
         if(r.localVoice||typeof window==='undefined'||!window.nodie?.sofaVoiceCommand||typeof text!=='string'||!text.trim())return false;
-        const result=await window.nodie.sofaVoiceCommand(text);
+        const result=await (heard?window.nodie.sofaVoiceCommand(text,heard):window.nodie.sofaVoiceCommand(text));
         return this.speak(result);
     }
     speak(result){

@@ -6,7 +6,8 @@ const { addressed, isRefusal, localTurnGate, mayClarify, CLARIFY_COOLDOWN_MS, RE
 const { parseCommand } = require('../../lib/sofa-screen');
 const { parsePhotoCommand } = require('../../lib/immich');
 const { stripWake } = require('../../lib/voice-service');
-const { LocalVoice } = require('../../lib/local-voice');
+const { LocalVoice, wavDurationMs } = require('../../lib/local-voice');
+const { SpokenControls } = require('../../modules/spoken-controls');
 const { normalize, validateSettingsPatch } = require('../../lib/config-schema');
 
 const values = { LOCAL_STT_URL: 'http://stt', LOCAL_TTS_URL: 'http://tts', OLLAMA_URL: 'http://llm', LOCAL_LLM_MODEL: 'test-model' };
@@ -220,24 +221,90 @@ test('real transcripts: "That was not for me" is never spoken; "It is for you" t
     assert.equal(first.silent, true, 'the refusal is silence');
     const second = await t.voice.converse(new Uint8Array(200));
     assert.equal(second.reply, 'Turning them on.');
-    assert.match(t.chats.at(-1).messages[0].content, /The latest speech used your name/);
+    assert.match(t.chats.at(-1).messages[0].content, /They have just told you the speech is for you/);
     // Not while something plays, and not "no" / "it was not".
     const now = 100000;
-    assert.equal(localTurnGate({ text: 'yes it was', mediaPlaying: false, now, silencedAt: now - 2000 }).reason, 'addressed');
+    assert.equal(localTurnGate({ text: 'yes it was', mediaPlaying: false, now, silencedAt: now - 2000 }).reason, 'confirmed');
     assert.equal(localTurnGate({ text: 'yes it was', mediaPlaying: true, now, silencedAt: now - 2000 }).accept, false);
-    assert.notEqual(localTurnGate({ text: 'no it was not', mediaPlaying: false, now, silencedAt: now - 2000 }).reason, 'addressed');
-    assert.notEqual(localTurnGate({ text: 'yes it was', mediaPlaying: false, now, silencedAt: now - 60000 }).reason, 'addressed');
+    assert.notEqual(localTurnGate({ text: 'no it was not', mediaPlaying: false, now, silencedAt: now - 2000 }).reason, 'confirmed');
+    assert.notEqual(localTurnGate({ text: 'yes it was', mediaPlaying: false, now, silencedAt: now - 60000 }).reason, 'confirmed');
 });
 
 // ---- Unmute wiring -------------------------------------------------------------------------------
 test('Unmute mode: main passes attention to screen and photo commands; her page tells the audio gate', () => {
     const main = fs.readFileSync('main.js', 'utf8'), renderer = fs.readFileSync('renderer.js', 'utf8');
-    assert.match(main, /sofaScreen\.voiceCommand\(text, \{ addressed: await attentionAddressed\(\)/);
-    assert.match(main, /photoCommand\(text, \{ addressed: await attentionAddressed\(\) \}\)/);
-    assert.match(main, /attention\.addressed\(\{ mediaPlaying: await mediaPlayingNow\(\) \}\)/);
+    assert.match(main, /sofaScreen\.voiceCommand\(text, \{ addressed: await attentionAddressed\(heard\)/);
+    assert.match(main, /photoCommand\(text, \{ addressed: await attentionAddressed\(heard\) \}\)/);
+    assert.match(main, /attention\.addressed\(\{ mediaPlaying: await mediaPlayingNow\(\), at: Date\.now\(\) - since \}\)/);
     assert.match(renderer, /nodie_attention: \['on-screen', 'window'\]\.includes\(this\.attentionState\)/);
     assert.match(renderer, /response\.audio\.done'\) window\.nodie\?\.attentionReplied/);
     const adapter = fs.readFileSync('unmute-service/prepare-audio-gate.py', 'utf8');
     assert.match(adapter, /nodie_attention: Literal\["on-screen", "window", "off"\] \| None = None/);
     assert.match(adapter, /allow_clarify=gate\.may_clarify\(\)/);
+});
+
+// ---- Review follow-ups ---------------------------------------------------------------------------
+test('a confirmation ("Yes, what is my wallet balance?") is answered but is not her name: skills never see addressed', async () => {
+    let ctx;
+    const payments = { tools: () => [{ type: 'function', function: { name: 'payments.balance', description: 'x', parameters: { type: 'object', properties: {} } } }], handles: name => name === 'payments.balance', call: async (_name, _args, context) => { ctx = context; return { status: 'withheld' }; } };
+    const said = ['what about the money one', 'Yes, what is my wallet balance?'];
+    let turn = 0;
+    const t = local({ transcript: () => said[turn++], attention: fixed('off'), payments, reply: body => /wallet/.test(heard(body)) ? 'I can tell you when you ask me by name.' : 'Was that for me?' });
+    t.voice.skills.find(entry => entry.id === 'payments').topic = null;
+    assert.equal((await t.voice.converse(new Uint8Array(200))).reply, 'Was that for me?');
+    const first = t.chats.length;
+    // The model calls the payments tool on the confirmation turn.
+    const calls = [];
+    t.voice.fetch = async (url, request) => {
+        if (url.includes('transcriptions')) return Response.json({ text: said[1] });
+        if (url.includes('/api/chat')) { const body = JSON.parse(request.body); calls.push(body); return Response.json(calls.length === 1 ? { message: { tool_calls: [{ function: { name: 'payments.balance', arguments: {} } }] } } : { message: { content: 'I can tell you when you ask me by name.' } }); }
+        return wav();
+    };
+    const result = await t.voice.converse(new Uint8Array(200));
+    assert.ok(first > 0);
+    assert.equal(result.reply, 'I can tell you when you ask me by name.');
+    assert.equal(ctx.addressed, false, 'payments "named" mode keeps withholding amounts');
+    assert.equal(ctx.confirmed, true);
+    assert.equal(ctx.onScreen, false);
+    assert.equal(localTurnGate({ text: 'Yes, what is my wallet balance?', mediaPlaying: false, now: 10000, silencedAt: 9000 }).reason, 'confirmed');
+});
+
+const wavOf = ms => { const rate = 16000, data = Math.round(rate * 2 * ms / 1000), b = Buffer.alloc(44 + data); b.write('RIFF'); b.writeUInt32LE(36 + data, 4); b.write('WAVE', 8); b.write('fmt ', 12); b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20); b.writeUInt16LE(1, 22); b.writeUInt32LE(rate, 24); b.writeUInt32LE(rate * 2, 28); b.writeUInt16LE(2, 32); b.writeUInt16LE(16, 34); b.write('data', 36); b.writeUInt32LE(data, 40); return new Uint8Array(b); };
+
+test('follow-up window is judged at speech onset: started at 15 s, spoke for 6 s, still addressed', async () => {
+    assert.equal(wavDurationMs(wavOf(6000)), 6000);
+    assert.equal(wavDurationMs(new Uint8Array(200)), 0);
+    const statement = 'so then he told her everything about the trip we took last summer';
+    const attention = new Attention({ state: () => 'window' });
+    attention.replied(Date.now() - 21000);
+    const t = local({ transcript: statement, attention });
+    assert.equal((await t.voice.converse(wavOf(6000))).reply, 'Okay.', 'onset 15 s after her reply');
+    const late = new Attention({ state: () => 'window' });
+    late.replied(Date.now() - 25000);
+    const l = local({ transcript: statement, attention: late });
+    assert.equal((await l.voice.converse(wavOf(2000))).gated, 'unaddressed-idle', 'onset 23 s after: expired');
+    // An explicit start time wins.
+    const given = new Attention({ state: () => 'window' });
+    given.replied(Date.now() - 40000);
+    const g = local({ transcript: statement, attention: given });
+    assert.equal((await g.voice.converse(wavOf(1000), { startedAt: Date.now() - 25000 })).reply, 'Okay.');
+});
+
+test('Unmute: her page sends how long ago the turn began, so main judges the window at speech onset', async () => {
+    const sent = [];
+    global.window = { nodie: { sofaVoiceCommand: async (text, heard) => { sent.push({ text, heard }); return { handled: false }; }, photoVoiceCommand: async () => ({ handled: false }) } };
+    try {
+        const controls = new SpokenControls({ state: {} });
+        const realNow = Date.now;
+        let now = 1000;
+        Date.now = () => now;
+        try {
+            await controls.event({ type: 'conversation.item.input_audio_transcription.delta', delta: 'open' });
+            now += 6000;
+            await controls.event({ type: 'conversation.item.input_audio_transcription.delta', delta: 'Netflix' });
+            now += 500;
+            await controls.event({ type: 'response.created' });
+        } finally { Date.now = realNow; }
+        assert.deepEqual(sent, [{ text: 'open Netflix', heard: { sinceMs: 6500 } }]);
+    } finally { delete global.window; }
 });

@@ -357,8 +357,19 @@ class AttentionTests(unittest.TestCase):
         self.gate.silenced()
         self.clock.t += 2
         self.assertTrue(self.end('It is for you. Can you turn the lights on in the lounge?')[0])
-        self.assertEqual(self.gate.pending['reason'], 'addressed')
+        self.assertEqual(self.gate.pending['reason'], 'confirmed')
         self.assertFalse(self.gate.silence_allowed())
+        self.assertFalse(self.gate.may_clarify(), 'she does not ask again')
+        self.assertEqual(self.gate.address_kind(), 'confirmed')
+
+    def test_follow_up_is_judged_at_speech_onset(self):
+        self.gate.set_attention('window')
+        self.end('Nodie, what is the capital of France')
+        self.gate.assistant_finished('Paris.')
+        self.clock.t += 15
+        # Starts 15 s after her reply and lasts about 6 s: still addressed (the turn's start counts).
+        self.assertTrue(self.end(' '.join(['and what about the capital city of Spain then'] * 2), spacing=0.3)[0])
+        self.assertEqual(self.gate.pending['reason'], 'on-screen')
 
     def test_session_flag_wiring_tolerates_older_clients(self):
         self.gate.set_attention('on-screen')

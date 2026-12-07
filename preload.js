@@ -93,10 +93,10 @@ contextBridge.exposeInMainWorld('nodie', {
     youtubeRemove: id => ipcRenderer.invoke('youtube-remove', id),
     youtubeEnable: (id, enabled) => ipcRenderer.invoke('youtube-enable', id, enabled),
     voiceHealth: () => ipcRenderer.invoke('voice-health'),
-    sofaVoiceCommand: text => ipcRenderer.invoke('sofa-voice-command', text),
+    sofaVoiceCommand: (text, heard) => ipcRenderer.invoke('sofa-voice-command', text, heard),
     sofaScreenAvailable: () => ipcRenderer.invoke('sofa-screen-available'),
     // Photos (Immich): main finds them and keeps the ids and key; the page gets a session token and image bytes only.
-    photoVoiceCommand: text => ipcRenderer.invoke('photo-voice-command', text),
+    photoVoiceCommand: (text, heard) => ipcRenderer.invoke('photo-voice-command', text, heard),
     photosAvailable: () => ipcRenderer.invoke('photos-available'),
     photoSlide: (session, index) => ipcRenderer.invoke('photo-slide', session, index),
     photosStop: session => ipcRenderer.invoke('photos-stop', session),
