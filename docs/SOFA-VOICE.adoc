@@ -2,7 +2,7 @@
 
 Nod.ie runs a small voice service so that Sofa Launcher can use her voice from its Home screen without opening her window. Pressing the mic button on Sofa's Home screen and saying "open Netflix" works even when Nod.ie is hidden. Sofa's on-screen keyboard uses the same service for dictation.
 
-* `ask`: Sofa streams the user's speech. Nod.ie transcribes it. A screen command (open, picture-in-picture, close picture-in-picture, home, or search YouTube, Netflix or Prime) runs through Sofa's own control socket, as for her other screen commands. Anything else is answered by her local voice pipeline, which can use weather, now playing, server health, Jellyfin and Home Assistant where they are configured. Nod.ie speaks the reply herself. Sofa shows only a listening ring and a caption.
+* `ask`: Sofa streams the user's speech. Nod.ie transcribes it. A screen command (open, picture-in-picture, close picture-in-picture, home, search YouTube, Netflix or Prime, or watch history: "what was I watching?", "put the second one back on") runs through Sofa's own control socket, as for her other screen commands. Anything else is answered by her local voice pipeline, which can use weather, now playing, server health, Jellyfin and Home Assistant where they are configured. Nod.ie speaks the reply herself. Sofa shows only a listening ring and a caption.
 * `transcribe`: Sofa streams speech and gets the text back for its keyboard. There are no actions and no speech.
 * `ping`: checks that the service is up and whether it is busy.
 
@@ -53,7 +53,7 @@ One request per connection:
 |===
 |`{"type":"status","state","level","caption"}` |About 30 times a second while a request is active, for Sofa's ring. `state` is `listening`, `thinking`, `speaking` or `idle`. `level` is loudness from 0 to 1: the mic while listening, Nod.ie's voice while speaking. `caption` is empty while listening, the transcript while thinking (`ask` only) and the reply while speaking. A final `idle` status comes just before the result or error.
 |`{"type":"result","text","final":true}` |`transcribe` result.
-|`{"type":"result","transcript","reply","action"?,"spoken"}` |`ask` result, sent after Nod.ie has finished speaking. `action` is present when the screen was changed or a change was attempted, for example `{"kind":"sofa","action":"open","status":"done"}` or `{"kind":"sofa","action":"search","status":"confirm"}` (she asked first; see Follow-up presses). Sofa has already received the real request on its control socket. `spoken` is false if her speech output failed; the reply text is still valid.
+|`{"type":"result","transcript","reply","action"?,"spoken"}` |`ask` result, sent after Nod.ie has finished speaking. `action` is present when the screen was changed or a change was attempted, for example `{"kind":"sofa","action":"open","status":"done"}` or `{"kind":"sofa","action":"search","status":"confirm"}` (she asked first; see Follow-up presses). `action` is one of `open`, `pip`, `pip_close`, `home`, `search`, `recent` (she read out the watch history; `status` `ok`) or `resume` (put something back on; `status` `done`, `confirm`, `not-found`, `expired` and so on). Sofa has already received the real request on its control socket. `spoken` is false if her speech output failed; the reply text is still valid.
 |`{"type":"pong","v":1,"busy"}` |`ping` result. It never counts as the one active request.
 |`{"type":"error","code","message"}` |`message` is a short line that Sofa may show. Codes are listed below.
 |===
@@ -82,6 +82,7 @@ Every other guard still applies:
 * Conditional, hypothetical, reported and explanatory wording is ignored ("if", "said", "how", "what", "later", "tomorrow" and so on).
 * Negation is ignored ("don't open Netflix").
 * Broad verbs such as "watch" or "show me" act only when they name a real tile.
+* Watch history uses the same parsers and guards as her own conversations. Reading the household's watch history aloud normally needs her name so that TV dialogue never triggers it. From Sofa's mic, the button press stands in for the name, so "what was I watching?" is read out. Titles are untrusted labels; she speaks the cleaned list herself and the model never reads them.
 * When the model answers instead, its `sofa_screen` intent check gets a push-to-talk instruction that drops only the name requirement. Microphone and speaker controls are not offered for push-to-talk turns.
 
 === When Nod.ie's window is open
@@ -100,6 +101,7 @@ Each press is one request, but Nod.ie remembers enough for the next press to ans
 
 * Screen questions ("Which one: Garden or Front door?", "Want it full screen instead?") are held by her Sofa screen control for 20 s and 8 s, as in her own conversations. The next press can answer "the garden" or "yes".
 * Search confirmation: when something is playing, she asks before searching ("Search YouTube for bluey?"), because the words might have come from the TV. A "yes" on the next press within 15 s sends the search. A later "yes" gets "That search timed out. Say it again?". Anything else drops the search. Repeating the same search request on the next press also confirms it.
+* Watch history: after "what was I watching?", the titles she read out stay numbered for two minutes. The next press can say "the second one", "put that back on" or "the Minecraft one". If a reference fits several, she asks "Which one: …?" and the next press within 20 s can answer with words from a title. Putting something back on while something else is playing asks "Put X back on?" first, and a "yes" on the next press within 15 s sends it.
 * Answers keep the last three `ask` turns in memory for two minutes, so "the kitchen" can answer "Which room?". This context is never written to disk and is separate from her saved conversation history.
 
 === Background start (`--background`)

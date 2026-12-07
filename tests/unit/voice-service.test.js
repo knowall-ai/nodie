@@ -487,3 +487,55 @@ test('main: in-conversation only while her window is visible with a live mic; sp
     assert.match(source, /speakerMuted: \(\) => store\.get\('speakerMuted'\) === true/);
     assert.match(source, /TODO\(#92\)/);
 });
+
+test('watch history over push-to-talk: no name needed, the next press can pick from the list, guards still apply', async () => {
+    const { validateReply } = require('../../lib/sofa-screen');
+    const NOW = new Date(2026, 11, 7, 20, 0).getTime(), at = (h, m = 0) => new Date(2026, 11, 7, h, m).toISOString();
+    const items = [
+        { id: 'yt-1', appId: 'youtube', appName: 'YouTube', title: 'Volcanoes of Iceland explained', at: at(19), resume: 'exact' },
+        { id: 'yt-2', appId: 'youtube', appName: 'YouTube', title: 'Bluey Sleepytime full episode', at: at(17, 30), resume: 'exact' }
+    ];
+    const sent = [];
+    const makeScreen = () => {
+        const screen = new SofaScreen({ file: '/unused', now: () => NOW });
+        screen.send = async message => { sent.push(message); return validateReply(message.cmd, message.cmd === 'recent' ? { ok: true, items } : message.cmd === 'list' ? { ok: true, screen: 'home', pip: null, tiles: [{ appId: 'youtube', name: 'YouTube', type: 'app', running: false }] } : { ok: true }); };
+        screen.tvPlaying = async () => false;
+        return screen;
+    };
+    let transcript;
+    const s = await service({ fakes: { transcribe: async () => transcript } });
+    s.svc.sofaScreen = makeScreen();
+    const ask = async text => { transcript = text; return (await client(s.file, [header('ask'), ...audio(0.5), END])).final; };
+    try {
+        const list = await ask('what was I watching?');
+        assert.deepEqual(list.action, { kind: 'sofa', action: 'recent', status: 'ok' });
+        assert.match(list.reply, /Volcanoes of Iceland explained/);
+        assert.equal(list.spoken, true, 'the read-out is spoken: the user pressed the button');
+        const resume = await ask('put the second one back on');
+        assert.deepEqual(resume.action, { kind: 'sofa', action: 'resume', status: 'done' });
+        assert.equal(resume.reply, 'Putting Bluey Sleepytime full episode back on.');
+        assert.deepEqual(sent.filter(m => m.cmd === 'resume'), [{ v: 1, cmd: 'resume', id: 'yt-2' }]);
+        for (const text of ["don't put the last one back on", 'he said put the last one back on', '"what was I watching"']) {
+            const r = await ask(text);
+            assert.equal(r.action, undefined, text);
+        }
+        assert.equal(sent.filter(m => m.cmd === 'resume').length, 1, 'guarded requests never reach Sofa');
+        assert.equal(s.calls.converse.length, 3, 'they fall through to the model instead');
+    } finally { await s.svc.close(); }
+});
+
+test('LocalVoice push-to-talk: watch-history read-out and resume through the model carry the action', async () => {
+    const values = { LOCAL_STT_URL: 'http://stt', LOCAL_TTS_URL: 'http://tts', OLLAMA_URL: 'http://llm', LOCAL_LLM_MODEL: 'm' };
+    for (const [args, expected] of [[{ action: 'recent' }, { kind: 'sofa', action: 'recent', status: 'ok' }], [{ action: 'resume', which: 'last' }, { kind: 'sofa', action: 'resume', status: 'done' }]]) {
+        let executed, intentOptions;
+        const sofaScreen = { available: async () => true, execute: async (screen, options) => { executed = { screen, options }; return screen.action === 'recent' ? { status: 'ok', say: 'Earlier today on YouTube: Bluey.', note: 'I read out 1 recent title.' } : { status: 'done', say: 'Putting Bluey back on.' }; } };
+        const voice = new LocalVoice({ config: (k, f) => values[k] || f, sofaScreen, sofaIntent: async (_t, _p, _prev, options) => { intentOptions = options; return true; }, homeAssistant: { tools: () => [], handles: () => false }, jellyfin: null, fetchImpl: async url => {
+            if (url.includes('/api/chat')) return Response.json({ message: { tool_calls: [{ function: { name: 'sofa_screen', arguments: args } }] } });
+            throw Error('unexpected ' + url);
+        } });
+        const result = await voice.converse(null, { text: 'what was I watching', persist: false, speak: false, pushToTalk: true, history: [] });
+        assert.deepEqual(result.action, expected);
+        assert.deepEqual(intentOptions, { pushToTalk: true });
+        if (args.action === 'resume') assert.equal(executed.options.addressed, true);
+    }
+});
