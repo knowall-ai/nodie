@@ -8,4 +8,5 @@ services:
     volumes:
       - ${NODIE_UNMUTE_DIR:?}/home-assistant.cjs:/app/nodie/home-assistant.cjs:ro
       - ${NODIE_UNMUTE_DIR:?}/home-assistant-mcp.cjs:/app/nodie/home-assistant-mcp.cjs:ro
+      - ${NODIE_UNMUTE_DIR:?}/home-assistant-music.cjs:/app/nodie/home-assistant-music.cjs:ro
       - ${NODIE_UNMUTE_DIR:?}/turn-intent.cjs:/app/nodie/turn-intent.cjs:ro
