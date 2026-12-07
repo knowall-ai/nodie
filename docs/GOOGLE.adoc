@@ -1,0 +1,67 @@
+== Google account
+
+Settings → *Google account* signs Nodie in to a Google account so she can read the family's YouTube subscriptions. You pick which of those channels she tells you about when they post new videos. YouTube has no API for its notification bell, so Nodie keeps her own list of channels.
+
+Nodie asks for one permission only: *YouTube read-only* (`https://www.googleapis.com/auth/youtube.readonly`). She reads the list of subscriptions and nothing else: not watch history, not email, and she can't post or change anything. On screen she shows "Signed in as <first name>" (from the YouTube channel name), never an email address.
+
+=== How signing in works
+
+Nodie uses Google's sign-in for TVs and limited-input devices (the OAuth 2.0 device flow, https://developers.google.com/identity/protocols/oauth2/limited-input-device). Google lists `youtube.readonly` among the scopes this flow allows.
+
+. With the remote, open Settings → Google account and choose *Sign in*.
+. Nodie shows `google.com/device` and a code such as `ABCD-EFGH`.
+. On a phone or computer, go to google.com/device, enter the code, choose the account and allow access.
+. Nodie notices within a few seconds and shows "Signed in". The code lasts about 30 minutes; *Cancel* stops waiting. Closing Settings doesn't stop it: Nodie keeps waiting until the code runs out, and reopening Settings shows the same code.
+. Choose *Choose channels*, tick up to 30 channels to hear about and choose *Save channels*. Nodie only announces them once *New YouTube videos* is on, in Settings → Advanced → Announcements, where each channel can also be switched off on its own.
+
+*Sign out* asks first, then revokes Nodie's access at Google and deletes it from this computer. If Google can't be reached, Nodie is still signed out on this computer. You can also remove access yourself at https://myaccount.google.com/permissions.
+
+=== Setup (once, by whoever looks after Nodie)
+
+You need your own Google Cloud OAuth client. Nodie's repository never contains one.
+
+. Go to https://console.cloud.google.com and create a project, for example `nodie-home`.
+. *APIs & Services → Library*: find *YouTube Data API v3* and choose *Enable*.
+. *Google Auth Platform* (shown as *APIs & Services → OAuth consent screen* in older consoles), *Get started*:
+.. *App information*: app name `Nodie`, and your email as the support email.
+.. *Audience*: *External*.
+.. *Contact information*: your email. Accept the policy and choose *Create*.
+. *Data Access → Add or remove scopes*: add `.../auth/youtube.readonly` and save. Nothing else is needed.
+. *Audience → Test users → Add users*: add the Google account of each family member who will sign in (up to 100). Leave the publishing status as *Testing* to start with (read "Staying signed in" below).
+. *Clients → Create client*: application type *TVs and Limited Input devices*, name `Nodie TV`. Choose *Create*, then copy the *Client ID* and *Client secret*.
+. Give them to Nodie in the `.env` file next to `main.js`. That file is git-ignored; never commit these values:
++
+[source,bash]
+----
+GOOGLE_OAUTH_CLIENT_ID=<client id>.apps.googleusercontent.com
+GOOGLE_OAUTH_CLIENT_SECRET=<client secret>
+----
++
+You can set them as environment variables for the Nodie process instead. Google treats a TV client's secret as not truly secret, because the app is installed on a device, but keep it private anyway.
+. Restart Nodie. Settings → Google account now shows *Sign in* instead of "isn't set up".
+
+=== Staying signed in
+
+* *Testing* (the setup above): Google ends test users' access *7 days* after they sign in, because YouTube is more than basic profile information. Nodie then says "Nodie no longer has access to this Google account. Sign in again to carry on." Signing in again takes a minute, and the channels you chose stay saved.
+* *In production*, not verified: under *Audience*, choose *Publish app*. Sign-ins then last until someone signs out or removes access. The person signing in sees a "Google hasn't verified this app" screen; choose *Advanced → Go to Nodie (unsafe)* to continue. That is expected for a private family app. Google allows up to 100 users over the project's lifetime this way.
+* Either way, Google also ends access after six months unused, when access is removed at myaccount.google.com/permissions, or when one account has signed in to the same client more than 100 times (the oldest sign-in is dropped).
+
+=== What is stored, and where
+
+[cols="1,2"]
+|===
+|Refresh token |Encrypted with the operating system's keyring (Electron `safeStorage`) and kept in Nodie's settings store under `googleAccount`. Without a usable keyring, Nodie won't sign in.
+|Access token |In the main process's memory only, about an hour at a time.
+|Followed channels |Channel id and name only, in the settings store under `youtubeChannels`: the same list the YouTube announcer uses (`lib/youtube-channels.js`). Nodie follows up to 30 channels.
+|Logs |Short codes only (for example `google.signin code-shown`, `google.refresh ok`). Never a token, code, name or channel.
+|===
+
+No token or client secret ever reaches the Settings page: it sees only the sign-in state, a first name, the code to type, and channel ids and titles.
+
+=== For developers
+
+* `lib/google-account.js`: device flow, refresh, revoke and `subscriptions.list` (paged, 50 a page, at most 500 channels). Each request uses `redirect: 'error'`, a 10-second timeout and a response size cap. Responses are validated strictly. The code to visit must be on `https://google.com` or `https://www.google.com`. When Google says `slow_down`, polling waits 5 seconds longer, as RFC 8628 asks. Scopes are in `SCOPES`. Adding one later (for example Calendar read-only, `https://www.googleapis.com/auth/calendar.readonly`, which the device flow doesn't currently allow) means signing in again.
+* If *Choose channels* says the YouTube Data API isn't turned on, enable *YouTube Data API v3* in the Cloud project (setup step 2).
+* `lib/youtube-channels.js`: applies a choice from the imported subscriptions to `youtubeChannels` (`[{ id, name, enabled, addedAt }]`, as the YouTube announcer stores it). New channels start at `addedAt` = now, so older videos are never announced. The announcer checks each channel's public feed (`https://www.youtube.com/feeds/videos.xml?channel_id=<id>`), which needs no Google token. After a save, `main.js` calls the announcer's `reconcile()`, so polling starts or stops straight away.
+* `modules/google-settings.js` and `#sec-google` in `settings.html`: the Settings section, for the desktop window and the TV panel.
+* Tests: `tests/unit/google-account.test.js` runs every flow against a fake Google.

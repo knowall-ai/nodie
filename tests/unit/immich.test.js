@@ -260,9 +260,10 @@ test('connection descriptor for the Settings registry: fixed codes only', async 
     assert.equal(immichConnection.id, 'immich');
     assert.equal(immichConnection.doc, 'docs/IMMICH.adoc');
     assert.ok(immichConnection.fields.some(f => f.key === 'apiKey' && f.kind === 'secret'));
+    assert.ok(require('../../lib/connections').CONNECTION_TYPES.includes(immichConnection));
     assert.deepEqual(await immichConnection.probe({}), { state: 'not-set-up', place: 'here' });
     assert.deepEqual(await immichConnection.probe({ immich: library().immich }), { state: 'connected', place: 'here' });
-    assert.deepEqual(await immichConnection.probe({ immich: library({ fake: fakeImmich({ permissions: ['all'] }) }).immich }), { state: 'needs-fixing', detail: 'invalid', place: 'here' });
+    assert.deepEqual(await immichConnection.probe({ immich: library({ fake: fakeImmich({ permissions: ['all'] }) }).immich }), { state: 'needs-fixing', detail: 'not-read-only', place: 'here' });
     const remote = library({ config: validConfig({ ...base, url: 'http://203.0.113.10:2283' }), endpointCheck: url => endpointRefusal(url) });
     assert.deepEqual(await immichConnection.probe({ immich: remote.immich }), { state: 'needs-fixing', detail: 'bad-address', place: 'here' });
     const down = library({ fake: { impl: async () => { throw new TypeError('fetch failed'); }, calls: [] } });

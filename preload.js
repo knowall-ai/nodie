@@ -78,6 +78,13 @@ contextBridge.exposeInMainWorld('nodie', {
     announcementPlayed: id => ipcRenderer.invoke('announcement-played', id),
     // Settings only: how many announcements are waiting for her to be on screen (a count, never the text).
     announcementWaiting: () => ipcRenderer.invoke('announcement-waiting'),
+    // Settings only: whether the Sonarr/Radarr listener is on, and when it last heard something (never titles).
+    mediaAnnouncementsStatus: () => ipcRenderer.invoke('media-announcements-status'),
+    // Settings only: YouTube channels followed for new-video announcements.
+    youtubeChannels: () => ipcRenderer.invoke('youtube-channels'),
+    youtubeAdd: input => ipcRenderer.invoke('youtube-add', input),
+    youtubeRemove: id => ipcRenderer.invoke('youtube-remove', id),
+    youtubeEnable: (id, enabled) => ipcRenderer.invoke('youtube-enable', id, enabled),
     voiceHealth: () => ipcRenderer.invoke('voice-health'),
     sofaVoiceCommand: text => ipcRenderer.invoke('sofa-voice-command', text),
     sofaScreenAvailable: () => ipcRenderer.invoke('sofa-screen-available'),
@@ -107,6 +114,23 @@ contextBridge.exposeInMainWorld('nodie', {
     memoryRemovalOffer:input=>ipcRenderer.invoke('memory-removal-offer',input),
     saveMemoryConnection:(input,options)=>ipcRenderer.invoke('memory-save',input,{removeFromFile:options?.removeFromFile===true}),
     resetMemoryConnection:()=>ipcRenderer.invoke('memory-reset'),
+    // Settings only: fixed status codes for each connection (lib/connections.js), never addresses or keys.
+    connectionsStatus:()=>ipcRenderer.invoke('connections-status'),
+    connectionTypes:()=>ipcRenderer.invoke('connection-types'),
+    connectionSettings:id=>ipcRenderer.invoke('connection-settings',id),
+    testConnection:(id,input)=>ipcRenderer.invoke('connection-test',id,input),
+    saveConnection:(id,input)=>ipcRenderer.invoke('connection-save',id,input),
+    removeConnection:id=>ipcRenderer.invoke('connection-remove',id),
+    applyConnections:()=>ipcRenderer.invoke('connections-apply'),
+    // Google account (Settings only): status and channel ids/titles, never a token.
+    googleStatus:()=>ipcRenderer.invoke('google-status'),
+    googleSignIn:()=>ipcRenderer.invoke('google-sign-in'),
+    googleCancelSignIn:()=>ipcRenderer.invoke('google-cancel'),
+    googleSignOut:()=>ipcRenderer.invoke('google-sign-out'),
+    onGoogleStatus:callback=>subscribe('google-status',callback),
+    googleSubscriptions:()=>ipcRenderer.invoke('google-subscriptions'),
+    googleFollowedChannels:()=>ipcRenderer.invoke('google-followed-channels'),
+    googleFollowChannels:(shown,ticked)=>ipcRenderer.invoke('google-follow-channels',shown,ticked),
     getConfig: () => ipcRenderer.invoke('get-config'),
     getSystemPrompt: () => ipcRenderer.invoke('get-system-prompt'),
     appVersion: () => ipcRenderer.invoke('app-version'),

@@ -47,7 +47,7 @@ Optional fields: `smartSearch` (default `true`; set `false` to allow searches by
 
 === Settings → Connections
 
-`lib/immich.js` exports `immichConnection` in the same shape as the Settings → Connections registry (`id`, `name`, `description`, `doc`, `fields`, `probe`). Its fields are the address, the read-only key, the family albums and the people. The probe returns fixed codes only: `connected`, `not-set-up`, `unreachable`, or `needs-fixing` with `not-private`, `invalid` (for example, a key that is too broad, rejected, or has no family albums) or `bad-address` (not on the home network). Until the registry is on master, use the private config file described above.
+Immich has a row in *Settings → Connections* (`immichConnection` in `lib/immich.js`, registered in `lib/connections.js`). It reports *Connected*, *Not set up*, *Can't reach*, or *Needs fixing*: the key is not read-only, Immich refused the key, the file is not private, there are no family albums, or the address is not on the home network. You still edit the private setup file by hand. The albums and people lists cannot be changed in Settings yet.
 
 === Troubleshooting
 

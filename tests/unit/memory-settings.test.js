@@ -146,11 +146,11 @@ test('Unmute prepare-memory takes NEO4J_PASSWORD when the setup file no longer h
  run({NEO4J_PASSWORD:'from-env'});
  assert.equal(JSON.parse(fs.readFileSync(path.join(work,'generated/mcp.json'),'utf8')).mcpServers.reverie.env.NEO4J_PASSWORD,'from-env');
 });
-test('Memory connection fits the settings structure: desktop only, under Advanced, plain words, no id clash with the Memory overview',()=>{
+test('Memory connection fits the settings structure: inside Connections, desktop only, plain words, no id clash with the Memory overview',()=>{
  const html=require('node:fs').readFileSync('settings.html','utf8');
- const section=html.match(/<div class="section" id="sec-brain"[^>]*>[^]*?\n    <\/div>\n/)[0];
- assert.match(section,/data-tv-name="Memory connection" data-tv-group="advanced" data-tv-hide/);
- assert.match(section,/<h2>Memory connection<\/h2>/);
- assert.doesNotMatch(section.replace(/<[^>]+>/g,' '),/Reverie|brain|MCP|safeStorage|credential/i);
- assert.doesNotMatch(section,/id="memory-/,'ids are brain-*, so they never clash with the Memory overview (#100)');
+ const row=html.match(/<li class="connection" data-connection="memory">[^]*?\n        <\/li>\n/)[0];
+ const fields=row.match(/<div class="connection-fields" id="sec-brain" data-tv-hide>[^]*?\n            <\/div>\n/)[0];
+ assert.match(fields,/id="brain-uri"/);assert.match(fields,/id="brain-password" type="password"/);
+ assert.doesNotMatch(row.replace(/<!--[^]*?-->/g,'').replace(/<[^>]+>/g,' '),/Reverie|brain|MCP|safeStorage|credential/i);
+ assert.doesNotMatch(row,/id="memory-/,'ids are brain-*, so they never clash with the Memory overview (#100)');
 });

@@ -154,8 +154,13 @@ deadlines and the first carries a fixed "While you were away:" lead-in when more
 one was held through a real absence (`ABSENT_MS`, 3 s, timed from `presenceGate.onChange`
 via `presenceChanged()`, so a flap does not count). Each handed-over item carries an id;
 on `away` the page gives back one it holds unplayed (`away`, held again) or cuts off
-mid-sentence (`interrupted`, held again once). Put-back items go to the front and the
-five-item cap still holds by dropping the newest. A desktop-only output player polls
+mid-sentence (`interrupted`, held again once). Put-back items go to the front (an ordinary
+one behind any urgent ones) and the five-item cap still holds by dropping the newest ordinary
+one. Urgent offers (doorbell, Frigate person at the door) skip the admission limit, are
+inserted after the urgent ones already waiting and, when the queue is full, evict the oldest
+ordinary item (`evicted`) instead of being refused; at most `MAX_URGENT` (3) urgent items wait,
+so urgent never evicts urgent. Because urgent items lead the queue, the away pop-up drain offers
+them first, within the same sliding-window budget. A desktop-only output player polls
 availability (doing nothing while the page's presence is away),
 claims only between conversation utterances, and rechecks busy/expiry/settings after
 synthesis. Playback starts are also spaced by at least five seconds so deferral cannot
@@ -171,3 +176,51 @@ selected voice and 24 kHz PCM converted to WAV. The announcement never enters ST
 LLM, memory, transcript or lip-sync paths. The small protocol codec accepts only the
 bounded string/map/array/numeric subset needed for speech packets. Failed synthesis
 produces a text-free diagnostic and a small availability notice.
+
+=== New episodes and films (Sonarr/Radarr webhook)
+
+`lib/media-announcements.js` keeps three parts apart. Formatting is pure: `parseSonarr` /
+`parseRadarr` read only the fields needed (event type, upgrade flag, series title with season
+and episode numbers, film title and year) and `episodeLine` / `filmLine` produce one line.
+`MediaBatcher` merges episodes of one series within two minutes and suppresses repeats for an
+hour, then hands `{ source, kind, count, text }` to a delivery function. `MediaWebhook` is the
+optional listener. Delivery today is `SpokenDelivery`, which spaces lines to the announcement
+queue's five-second admission (`Announcements.admitIn()`) and calls `offer()`, so the queue's
+switch and lead-in apply unchanged, and while she is away each line goes out as a silent Sofa
+banner or is held, per `ANNOUNCEMENTS_AWAY`. Turning the setting off clears lines still waiting
+in `SpokenDelivery` as well as unsent batches.
+
+The listener is in-process (Node `http`, no dependency) rather than a companion service: it is
+small, shares the queue directly and starts and stops with the setting. It runs only when the
+persisted, default-off `MEDIA_ANNOUNCEMENTS_ENABLED` setting is on and `MEDIA_WEBHOOK_SECRET`
+(`.env`, at least 16 characters, never logged or sent to a page) is set. The address is
+loopback unless `MEDIA_WEBHOOK_HOST` names a private IPv4 address; wildcards and public
+addresses are refused. Secrets are compared as SHA-256 digests with `timingSafeEqual`.
+Bodies over 64 KB (declared or streamed), non-JSON, wrong methods and unknown paths are
+refused. The secret is checked before any limit: wrong secrets are limited to five in ten
+minutes per remote address, so they cannot lock out the right one, and authenticated requests to
+30 a minute. Header (5 s) and request (10 s) timeouts are checked every second
+(`connectionsCheckingInterval`, which Node otherwise sets to 30 s) and connections are capped at eight.
+
+The wording is fixed, deterministic text rather than composed by the model: the titles come
+from outside metadata and must never reach the model as instructions, and the line is a plain
+factual notice like a `--say` from another app.
+
+=== New YouTube videos (channel feeds)
+
+`lib/youtube-announcements.js` follows the same split: `parseFeed` and `videoLine` are pure, and
+`YouTubeAnnouncer` polls and hands `{ source: 'youtube', kind: 'videos', count, text }` to the
+same `SpokenDelivery`, so the away banner or hold applies as for every announcement. The public
+Atom feed needs no key. Parsing refuses DOCTYPE/ENTITY declarations and anything whose `<feed>`
+start tag is not Atom, reads only the channel name and each entry's `yt:videoId`, `title`,
+`published`, alternate link and `media:statistics` view count, decodes only the XML and numeric
+entities, and skips malformed entries. It runs in the main process on up to 1 MB of remote
+input, so it scans with `indexOf` and bounded patterns only (no regex that rescans to the end
+from every candidate); a test holds 1 MB of hostile input to well under 200 ms. Entries with no
+views or a future date (premieres, upcoming streams) are left unseen until they can be watched.
+Results for a channel removed or switched off during a check are dropped. Abort and stream
+errors while reading become `timeout` / `network` codes with a plain message for Settings. Seen video IDs (up to 100 a channel) are stored with the channel
+list (`youtubeChannels`, `youtubeSeen` in the settings store); on adding a channel everything
+already in its feed is marked seen, and anything published before the channel was added or more
+than 48 hours ago is never announced. Channel lookup by `@handle` was left out: it needs the
+channel page, which redirects to a cookie-consent page in the UK and EU.
