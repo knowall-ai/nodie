@@ -90,13 +90,20 @@ function argsMatch(expected, actual) {
     });
 }
 
-/** The first tool a model answer calls ({ name, args }), or the spoken reply when it calls none. */
+/**
+ * The first tool a model answer calls ({ name, args }); a plain text answer is the spoken reply. An answer with nothing
+ * to say (empty, thinking only, or respond_to_user with no reply) is 'empty', which never scores: silence is not a reply.
+ */
 function firstCall(message) {
     const call = Array.isArray(message?.tool_calls) ? message.tool_calls[0] : null;
-    if (!call) return { name: REPLY, args: {} };
+    const spoken = text => typeof text === 'string' && text.replace(/<think>[\s\S]*?<\/think>/g, '').trim().length > 0;
+    if (!call) return spoken(message?.content) ? { name: REPLY, args: {} } : { name: 'empty', args: {} };
     let args = call.function?.arguments;
     if (typeof args === 'string') { try { args = JSON.parse(args); } catch { args = {}; } }
-    return { name: String(call.function?.name || '?'), args: args && typeof args === 'object' ? args : {} };
+    args = args && typeof args === 'object' ? args : {};
+    const name = String(call.function?.name || '?');
+    if (name === REPLY && !spoken(args.reply)) return { name: 'empty', args: {} };
+    return { name, args };
 }
 
 function score(c, call) {

@@ -45,6 +45,12 @@ test('tool eval: scores the model\'s first answer, and never runs the tool it ca
     assert.ok(seen[0].tools.some(t => t.function.name === 'search_library'), 'the Jellyfin tools are offered on the wake turn');
     const wrong = await runCase(c, 'baseline', opts, {}, async () => ({ role: 'assistant', content: 'I can only count if you ask me to look.' }));
     assert.equal(wrong.toolOk, false); assert.equal(wrong.call.name, 'respond_to_user');
+    // A no-tool case is not passed by a silent answer (a thinking pass that ran out of tokens).
+    const time = { id: 'time', say: 'Hey Nodie, what time is it?', tool: null, args: {} };
+    const silent = await runCase(time, 'baseline', opts, {}, async () => ({ role: 'assistant', content: '', thinking: '...' }));
+    assert.equal(silent.toolOk, false); assert.equal(silent.call.name, 'empty');
+    const spoken = await runCase(time, 'baseline', opts, {}, async () => ({ role: 'assistant', content: "It's ten past nine." }));
+    assert.equal(spoken.toolOk, true);
     const described = [];
     await runCase(c, 'described', opts, { search_library: 'REPLACED' }, async body => { described.push(body); return {}; });
     assert.equal(described[0].tools.find(t => t.function.name === 'search_library').function.description, 'REPLACED');
@@ -58,4 +64,6 @@ test('tool eval: argument matching is a case-insensitive substring for text, exa
     assert.equal(argsMatch({ area: 'kitchen' }, {}), false);
     assert.deepEqual(firstCall({ tool_calls: [{ function: { name: 'x', arguments: '{"a":1}' } }] }), { name: 'x', args: { a: 1 } });
     assert.deepEqual(firstCall({ content: 'hi' }), { name: 'respond_to_user', args: {} });
+    // Silence is not a reply: empty, thinking only, or respond_to_user with nothing to say.
+    for (const message of [{ content: '' }, { content: '<think>hmm</think>' }, { content: '', thinking: 'long thoughts' }, null, { tool_calls: [{ function: { name: 'respond_to_user', arguments: { reply: '  ' } } }] }]) assert.equal(firstCall(message).name, 'empty', JSON.stringify(message));
 });
