@@ -2,7 +2,7 @@
 require('../../unmute-service/kit/testing.cjs');
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { wakeLeads } = require('../../lib/home-command');
+const { wakeLeads, nameLed } = require('../../lib/home-command');
 const { LocalVoice } = require('../../lib/local-voice');
 
 test('wake leads: a misheard wake phrase is offered dropped; never a question word, article, negation or prohibition', () => {
@@ -18,6 +18,9 @@ test('wake leads: a misheard wake phrase is offered dropped; never a question wo
     assert.deepEqual(wakeLeads('Hey Nodie. Bedroom. Lights off'), ['Bedroom. Lights off'], 'the lead stops at its first full stop');
     assert.deepEqual(wakeLeads('Hey Nod.ie, lights off'), ['lights off']);
     assert.deepEqual(wakeLeads('Hey Nodie kitchen, lights off'), ['kitchen, lights off'], 'her name ends the lead: the kitchen is kept');
+    // Whether the dropped lead was her name: only then may a roomless reading take this TV's room (lib/home-assist.js).
+    assert.equal(nameLed('Hey Nodie, lights off'), true); assert.equal(nameLed('Hey kitchen, lights off'), false);
+    assert.equal(nameLed('Hey no dear lights off'), false); assert.equal(nameLed('lights off'), false); assert.equal(nameLed(null), false);
     for (const text of ["Hey, no dear, don't turn off the lights", 'Hey nobody, never switch off the lamp', 'turn off the lights', '', null]) assert.deepEqual(wakeLeads(text), [], String(text));
 });
 
@@ -73,6 +76,9 @@ test('local voice: her name is not sent to Assist; a wake turn carries its readi
     await v.push('Hey, no dear, turn off the lights in the lounge.', { woken: true, wakeScore: 0.9 });
     assert.deepEqual(skill.calls.at(-1).ctx.leads, ['turn off the lights in the lounge.']);
     assert.equal(skill.calls.at(-1).ctx.how, 'wake'); assert.equal(skill.calls.at(-1).ctx.wakeScore, 0.9);
+    assert.equal(skill.calls.at(-1).ctx.nameLed, false, 'an unknown lead is not her name');
+    await v.push('Hey kitchen, lights off', { woken: true });
+    assert.deepEqual(skill.calls.at(-1).ctx.leads, ['lights off']); assert.equal(skill.calls.at(-1).ctx.nameLed, false);
     await v.push('Hey Nodie, turn off the lights in the lounge.', { woken: true });
     assert.equal(skill.calls.at(-1).text, 'turn off the lights in the lounge.'); assert.equal(skill.calls.at(-1).ctx.wakeScore, null);
     const roomed = localVoice({ homeAssistant: skill, values: { NODIE_ROOM: 'Lounge' } });

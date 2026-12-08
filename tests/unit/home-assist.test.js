@@ -278,6 +278,17 @@ test('"lights off" with no room: this TV\'s room (NODIE_ROOM), never the whole h
     assert.deepEqual(await here.ask('lights off', { room: 'Living Room' }), { say: 'Turned off the lights' });
     assert.deepEqual(here.sent.previews.map(p => p.sentences[0]), ['lights off', 'lights off in the Living Room']);
     assert.equal(here.sent.processed[0].text, 'lights off in the Living Room');
+    // A dropped lead that was not her name may have been the room ("Hey kitchen, lights off"): never this TV's room,
+    // room set or not; her own name in front ("Hey Nodie, lights off") still means this TV's room.
+    for (const room of ['Living Room', '']) {
+        const lead = assistant();
+        assert.equal(await lead.ask('Hey kitchen, lights off', { how: 'wake', wakeScore: 0.9, room, leads: ['lights off'] }), null, `room "${room}"`);
+        assert.equal(lead.sent.processed.length, 0); assert.equal(lead.intents.length, 0);
+        assert.ok(lead.logs.some(l => l.code === 'fallback' && l.outcome === 'lead-no-room'));
+    }
+    const named = assistant();
+    assert.deepEqual(await named.ask('Hey Nodie, lights off', { how: 'wake', wakeScore: 0.9, room: 'Living Room', leads: ['lights off'], nameLed: true }), { say: 'Turned off the lights' });
+    assert.equal(named.sent.processed[0].text, 'lights off in the Living Room');
     // A room that Assist does not know: nothing is sent.
     const unknown = assistant();
     assert.equal(await unknown.ask('lights off', { room: 'Attic' }), null);
