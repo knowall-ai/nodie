@@ -1471,16 +1471,16 @@ test('wake: Home Assistant\'s Assist gets the command and the misheard lead as h
             return c.messages.filter(m => m.type === 'result').at(-1);
         } finally { await s.svc.close(); }
     };
-    // "No dear" is her name misheard: VoiceService leaves it (it may be a real "no"); Assist gets the reading without it.
+    // "No dear" is her name misheard: VoiceService leaves it (it may be a real "no"); Assist gets the words after it.
     let result = await turn('Hey, no dear, turn off the lights in the lounge.');
     assert.equal(result?.reply, 'Turned off the lights', JSON.stringify(result));
-    assert.deepEqual(assisted.at(-1), { text: 'no dear, turn off the lights in the lounge.', leads: ['turn off the lights in the lounge.'], nameLed: false, how: 'wake', room: 'Lounge', heard: 'Hey, no dear, turn off the lights in the lounge.' });
-    // An unknown word in front may be the room: the reading without it goes with nameLed false, so it never takes the Lounge.
+    assert.deepEqual(assisted.at(-1), { text: 'turn off the lights in the lounge.', leads: [], nameLed: true, how: 'wake', room: 'Lounge', heard: 'Hey, no dear, turn off the lights in the lounge.' });
+    // An unknown word in front is never dropped: Assist gets the words and the heard lead, and refuses it (lib/home-assist.js).
     await turn('Hey kitchen, lights off');
-    assert.deepEqual(assisted.at(-1), { text: 'kitchen, lights off', leads: ['lights off'], nameLed: false, how: 'wake', room: 'Lounge', heard: 'Hey kitchen, lights off' });
+    assert.deepEqual(assisted.at(-1), { text: 'kitchen, lights off', leads: [], nameLed: false, how: 'wake', room: 'Lounge', heard: 'Hey kitchen, lights off' });
     // Her name (a known soundalike) in front: stripped by VoiceService, and marked as her name for Assist.
     await turn('Hey naughty, lights off');
-    assert.deepEqual(assisted.at(-1), { text: 'lights off', leads: ['lights off'], nameLed: true, how: 'wake', room: 'Lounge', heard: 'Hey naughty, lights off' });
+    assert.deepEqual(assisted.at(-1), { text: 'lights off', leads: [], nameLed: true, how: 'wake', room: 'Lounge', heard: 'Hey naughty, lights off' });
 });
 
 test('a Home Assistant change waiting for "yes" is taken at the start of every turn, so a fast path in between leaves nothing to confirm', { skip: socketSkip }, async () => {

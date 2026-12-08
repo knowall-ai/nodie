@@ -2,26 +2,27 @@
 require('../../unmute-service/kit/testing.cjs');
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { wakeLeads, nameLed, wakeReading } = require('../../lib/home-command');
+const { nameLed, wakeReading, wakeRefusal } = require('../../lib/home-command');
 const { LocalVoice } = require('../../lib/local-voice');
 
-test('wake leads: a misheard wake phrase is offered dropped; never a question word, article, negation or prohibition', () => {
-    assert.deepEqual(wakeLeads('Hey, no dear, turn off the lights in the lounge.'), ['turn off the lights in the lounge.']);
-    assert.deepEqual(wakeLeads('Hey naughty, turn off the lights in the lounge'), ['turn off the lights in the lounge']);
-    assert.deepEqual(wakeLeads('Hey Nadia lights off in the lounge'), ['lights off in the lounge']);
-    // Unmarked and unknown: every reading, so Assist must agree on them (lib/home-assist.js).
-    assert.deepEqual(wakeLeads('Hey no dear lights off'), ['lights off', 'no dear lights off'], 'never a lone "no" dropped');
-    assert.deepEqual(wakeLeads('Hey kitchen lights off'), ['lights off', 'kitchen lights off']);
-    assert.deepEqual(wakeLeads('Hey the kitchen lights off'), ['the kitchen lights off']);
-    assert.deepEqual(wakeLeads('Hey Nodie, who switched the lights off'), ['who switched the lights off']);
-    assert.deepEqual(wakeLeads('Hey no, turn off the lights in the lounge'), [], 'a lone "no" is an answer');
-    assert.deepEqual(wakeLeads('Hey Nodie. Bedroom. Lights off'), ['Bedroom. Lights off'], 'the lead stops at its first full stop');
-    assert.deepEqual(wakeLeads('Hey Nod.ie, lights off'), ['lights off']);
-    assert.deepEqual(wakeLeads('Hey Nodie kitchen, lights off'), ['kitchen, lights off'], 'her name ends the lead: the kitchen is kept');
-    // Whether the dropped lead was her name: only then may a roomless reading take this TV's room (lib/home-assist.js).
-    assert.equal(nameLed('Hey Nodie, lights off'), true); assert.equal(nameLed('Hey kitchen, lights off'), false);
-    assert.equal(nameLed('Hey no dear lights off'), false); assert.equal(nameLed('lights off'), false); assert.equal(nameLed(null), false);
-    for (const text of ["Hey, no dear, don't turn off the lights", 'Hey nobody, never switch off the lamp', 'turn off the lights', '', null]) assert.deepEqual(wakeLeads(text), [], String(text));
+test('wake reading: only her name or a known misheard form of it is dropped; any other lead is refused', () => {
+    // Her name and its misheard forms: dropped, and the turn may go on to Assist.
+    for (const heard of ['Hey, no dear, turn off the lights in the lounge.', 'Hey naughty, turn off the lights in the lounge', 'Hey Nadia lights off in the lounge', 'Hey Nod.ie, lights off', 'Hey Nody, lights off', 'Hey nerdy, lights off', 'Hey knotty, lights off', 'Hey no dee, lights off']) {
+        assert.equal(nameLed(heard), true, heard); assert.equal(wakeRefusal('x', heard), null, heard);
+    }
+    assert.deepEqual(wakeReading('no dear, turn off the lights in the lounge.', 'Hey, no dear, turn off the lights in the lounge.'), { text: 'turn off the lights in the lounge.', leads: [], nameLed: true, dropped: false });
+    // No lead at all: the words as they are.
+    assert.equal(wakeRefusal('turn off the lights in the lounge', 'Hey, turn off the lights in the lounge'), null);
+    assert.equal(wakeRefusal('kitchen lights off', 'Hey kitchen lights off'), null, 'nothing dropped, nothing guessed');
+    // Any other lead, marked off by punctuation or dropped by the voice service, is refused: never a guess at a name.
+    for (const lead of ['mum', 'oh', 'well', 'naw', 'nay', 'nowhere', 'noone', 'nought', 'nix', 'negative', 'cancel', 'wait', 'nuh-uh', 'kitchen', 'north']) {
+        assert.equal(wakeRefusal('turn off the lights in the lounge', `Hey ${lead}, turn off the lights in the lounge`), 'unknown-lead', lead);
+        assert.equal(nameLed(`Hey ${lead}, lights off`), false, lead);
+    }
+    assert.equal(wakeRefusal('lights off', 'Hey north lights off'), 'unknown-lead', 'a word the voice service dropped by sound');
+    // A negation or refusal in the first three words after the greeting, her name or not.
+    for (const heard of ['Hey oh nothing, turn off the lights', 'Hey okay no thanks, turn off the lights', 'Hey Nodie, never turn off the lights', 'Hey, no dear, don′t turn off the lights', 'Hey isn t, turn off the lights']) assert.equal(wakeRefusal('turn off the lights', heard), 'negated-lead', heard);
+    assert.equal(nameLed('lights off'), false); assert.equal(nameLed(null), false); assert.equal(wakeRefusal('x', null), null);
 });
 
 const wav = () => { const b = Buffer.alloc(44); b.write('RIFF'); return b; };
@@ -74,11 +75,12 @@ test('local voice: her name is not sent to Assist; a wake turn carries its readi
     await v.voice.converse(null, { text: 'Nodie, switch on the kitchen lamp', speak: false, persist: false });
     assert.equal(skill.calls.at(-1).text, 'switch on the kitchen lamp'); assert.equal(skill.calls.at(-1).ctx.how, 'named');
     await v.push('Hey, no dear, turn off the lights in the lounge.', { woken: true, wakeScore: 0.9 });
-    assert.deepEqual(skill.calls.at(-1).ctx.leads, ['turn off the lights in the lounge.']);
+    assert.equal(skill.calls.at(-1).text, 'turn off the lights in the lounge.'); assert.deepEqual(skill.calls.at(-1).ctx.leads, []);
     assert.equal(skill.calls.at(-1).ctx.how, 'wake'); assert.equal(skill.calls.at(-1).ctx.wakeScore, 0.9);
-    assert.equal(skill.calls.at(-1).ctx.nameLed, false, 'an unknown lead is not her name');
+    assert.equal(skill.calls.at(-1).ctx.nameLed, true, '"no dear" is a heard form of her name');
     await v.push('Hey kitchen, lights off', { woken: true });
-    assert.deepEqual(skill.calls.at(-1).ctx.leads, ['lights off']); assert.equal(skill.calls.at(-1).ctx.nameLed, false);
+    assert.deepEqual(skill.calls.at(-1).ctx.leads, []); assert.equal(skill.calls.at(-1).ctx.nameLed, false);
+    assert.equal(skill.calls.at(-1).ctx.heard, 'Hey kitchen, lights off', 'Assist reads the lead from the words as heard');
     await v.push('Hey Nodie, turn off the lights in the lounge.', { woken: true });
     assert.equal(skill.calls.at(-1).text, 'turn off the lights in the lounge.'); assert.equal(skill.calls.at(-1).ctx.wakeScore, null);
     const roomed = localVoice({ homeAssistant: skill, values: { NODIE_ROOM: 'Lounge' } });
@@ -156,23 +158,16 @@ test('the trace logs a called tool only by an offered name: a made-up name is "?
     assert.doesNotMatch(JSON.stringify(logs.filter(l => l.event === 'voice.model-tools')), /secret|birthday/);
 });
 
-test('wake reading: a word the voice service dropped that is not her name stays as heard, and never takes this TV\'s room', async () => {
-    assert.deepEqual(wakeReading('lights off', 'Hey north, lights off'), { text: 'north, lights off', leads: ['lights off'], nameLed: false, dropped: true });
-    assert.deepEqual(wakeReading('lights off', 'Hey Nodie, lights off'), { text: 'lights off', leads: ['lights off'], nameLed: true, dropped: false });
-    assert.deepEqual(wakeReading('lights off', 'Hey naughty, lights off'), { text: 'lights off', leads: ['lights off'], nameLed: true, dropped: false });
-    // A curly apostrophe (as the voice service leaves it) compares equal to the straight one: "north" is still seen as dropped.
-    const curly = wakeReading('let’s dim the lights', 'Hey north, let’s dim the lights');
-    assert.equal(curly.dropped, true); assert.equal(curly.text, "north, let's dim the lights");
-    // Both ways through LocalVoice and the real Assist checks: only her own name lets the room-less words take the room.
-    const { HomeAssistantSkill } = require('../../lib/home-assistant-skill');
+test('wake reading: a word the voice service dropped that is not her name keeps the turn from Home Assistant', async () => {
+    assert.deepEqual(wakeReading('lights off', 'Hey north, lights off'), { text: 'lights off', leads: [], nameLed: false, dropped: false });
+    assert.equal(wakeRefusal('lights off', 'Hey north, lights off'), 'unknown-lead');
+    assert.deepEqual(wakeReading('lights off', 'Hey Nodie, lights off'), { text: 'lights off', leads: [], nameLed: true, dropped: false });
+    // LocalVoice hands Assist the words as heard, so its check (lib/home-assist.js handle) sees the lead.
     const asked = [];
-    const skill = { ...fakeSkill(null), assist: async (text, ctx) => { asked.push({ text, leads: ctx.leads, nameLed: ctx.nameLed, droppedWord: ctx.droppedWord, room: ctx.room }); return null; } };
+    const skill = { ...fakeSkill(null), assist: async (text, ctx) => { asked.push({ text, heard: ctx.heard, leads: ctx.leads }); return null; } };
     const v = localVoice({ homeAssistant: skill, values: { NODIE_ROOM: 'Lounge' } });
     await v.push('lights off', { woken: true, heard: 'Hey north, lights off' });
-    assert.deepEqual(asked.at(-1), { text: 'north, lights off', leads: ['lights off'], nameLed: false, droppedWord: true, room: 'Lounge' });
-    await v.push('Hey Nodie, lights off', { woken: true, heard: 'Hey Nodie, lights off' });
-    assert.deepEqual(asked.at(-1), { text: 'lights off', leads: ['lights off'], nameLed: true, droppedWord: false, room: 'Lounge' });
-    assert.ok(HomeAssistantSkill);
+    assert.deepEqual(asked.at(-1), { text: 'lights off', heard: 'Hey north, lights off', leads: [] });
 });
 
 test('negated reads every phrasing of a negation, whatever stands in the apostrophe or between the words', () => {
