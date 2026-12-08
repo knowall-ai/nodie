@@ -363,3 +363,13 @@ test('preview failures (timeout, auth_invalid, success false, socket closed): th
         if (name === 'auth_invalid') assert.ok(logs.some(l => l.code === 'preview-unauthorized'));
     }
 });
+
+test('a floor ("the lights downstairs") is a place of its own: never narrowed to this TV\'s room, and not sent to the model for want of one', async () => {
+    const downstairs = { results: [{ intent: { name: 'HassTurnOff' }, slots: { floor: 'Downstairs', domain: 'light' }, details: {}, targets: { 'light.sofa': { matched: true }, 'light.corner': { matched: true } }, match: true }] };
+    for (const room of ['Bedroom', '']) {
+        const a = assistant({ preview: () => downstairs, process: () => ({ response: { response_type: 'action_done', speech: { plain: { speech: 'Turned off the lights' } }, data: { success: [{ type: 'entity', id: 'light.sofa' }, { type: 'entity', id: 'light.corner' }], failed: [] } } }) });
+        assert.deepEqual(await a.ask('turn off the lights downstairs', { room }), { say: 'Turned off the lights' }, `room "${room}"`);
+        assert.equal(a.sent.previews.length, 1, 'previewed once, never again "in the" room');
+        assert.equal(a.sent.processed[0].text, 'turn off the lights downstairs');
+    }
+});
