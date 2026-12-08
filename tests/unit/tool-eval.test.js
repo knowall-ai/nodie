@@ -1,0 +1,61 @@
+// The tool-selection eval harness (scripts/tool-eval): it must never reach a host unless asked, never run a tool, and
+// score a model's first answer as cases.json describes.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const path = require('node:path');
+const { main, runCase, parseArgs, loadCases, argsMatch, firstCall } = require('../../scripts/tool-eval/run.cjs');
+
+const CASES = path.join(__dirname, '..', '..', 'scripts', 'tool-eval', 'cases.json');
+
+test('tool eval: 20-30 valid cases covering lights, scenes, media counts, play, time and no-tool turns', () => {
+    const cases = loadCases(CASES);
+    assert.ok(cases.length >= 20 && cases.length <= 30, String(cases.length));
+    for (const id of ['scene-sunset', 'count-films', 'play-film', 'time', 'dont-turn-off']) assert.ok(cases.some(c => c.id === id), id);
+    assert.ok(cases.some(c => c.say === 'Hey Nodie, how many films are in jellyfin?'), "Ben's exact wake sentence");
+});
+
+test('tool eval: --run needs an explicit http(s) URL; nothing has a default host', () => {
+    assert.throws(() => parseArgs(['--run']), /needs --ollama/);
+    assert.throws(() => parseArgs(['--run', '--ollama', 'file:///etc/passwd']), /plain http/);
+    assert.throws(() => parseArgs(['--run', '--ollama', 'http://user:pw@host:11434']), /plain http/);
+    assert.equal(parseArgs([]).run, false);
+    assert.deepEqual(parseArgs(['--models', 'a,b']).variants.slice(-2), ['model:a', 'model:b']);
+});
+
+test('tool eval: a dry run makes no network request at all and runs no tool', async () => {
+    const saved = global.fetch; let fetched = 0;
+    global.fetch = async () => { fetched++; throw new Error('no network in a dry run'); };
+    try {
+        const { summary, results } = await main(['--variants', 'baseline,scoped'], { log: () => {} });
+        assert.equal(fetched, 0);
+        assert.equal(summary.length, 2);
+        assert.ok(results.every(r => r.fastPath || r.call.name === 'respond_to_user'));
+        const scoped = summary.find(s => s.variant === 'scoped'), base = summary.find(s => s.variant === 'baseline');
+        assert.ok(scoped.avgTools < base.avgTools, 'scoping offers fewer tools');
+    } finally { global.fetch = saved; }
+});
+
+test('tool eval: scores the model\'s first answer, and never runs the tool it calls', async () => {
+    const opts = parseArgs(['--model', 'qwen3.5:9b', '--think', 'never']);
+    const c = { id: 'count-films', say: 'Hey Nodie, how many films are in jellyfin?', tool: 'search_library', args: { type: 'movie' } };
+    const seen = [];
+    const model = async body => { seen.push(body); return { role: 'assistant', content: '', tool_calls: [{ function: { name: 'search_library', arguments: { type: 'movie' } } }] }; };
+    const right = await runCase(c, 'baseline', opts, {}, model);
+    assert.equal(right.toolOk, true); assert.equal(right.argsOk, true);
+    assert.ok(seen[0].tools.some(t => t.function.name === 'search_library'), 'the Jellyfin tools are offered on the wake turn');
+    const wrong = await runCase(c, 'baseline', opts, {}, async () => ({ role: 'assistant', content: 'I can only count if you ask me to look.' }));
+    assert.equal(wrong.toolOk, false); assert.equal(wrong.call.name, 'respond_to_user');
+    const described = [];
+    await runCase(c, 'described', opts, { search_library: 'REPLACED' }, async body => { described.push(body); return {}; });
+    assert.equal(described[0].tools.find(t => t.function.name === 'search_library').function.description, 'REPLACED');
+});
+
+test('tool eval: argument matching is a case-insensitive substring for text, exact for numbers, any-of for arrays', () => {
+    assert.equal(argsMatch({ area: 'lounge' }, { area: 'The Lounge' }), true);
+    assert.equal(argsMatch({ value: 30 }, { value: '30' }), true);
+    assert.equal(argsMatch({ value: 30 }, { value: 31 }), false);
+    assert.equal(argsMatch({ type: ['movie', 'any'] }, { type: 'any' }), true);
+    assert.equal(argsMatch({ area: 'kitchen' }, {}), false);
+    assert.deepEqual(firstCall({ tool_calls: [{ function: { name: 'x', arguments: '{"a":1}' } }] }), { name: 'x', args: { a: 1 } });
+    assert.deepEqual(firstCall({ content: 'hi' }), { name: 'respond_to_user', args: {} });
+});

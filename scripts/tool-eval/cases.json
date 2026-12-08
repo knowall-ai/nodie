@@ -1,0 +1,32 @@
+{
+  "about": "Tool-selection eval cases: wake turns as heard (wake phrase included), with the tool and arguments the first model answer should call. Written by hand from the kinds of requests Ben makes; rooms and titles are generic, not recorded. 'args' lists only what must match: a string matches case-insensitively as a substring, a number or boolean exactly, an array means any one of its values. Tool null means no tool but the spoken reply (respond_to_user).",
+  "cases": [
+    { "id": "lights-off-lounge", "say": "Hey Nodie, turn off the lights in the lounge", "tool": "control_home_device", "args": { "action": "turn_off", "area": "lounge" } },
+    { "id": "lights-on-kitchen", "say": "Hey Nodie, kitchen lights on", "tool": "control_home_device", "args": { "action": "turn_on", "area": "kitchen" } },
+    { "id": "lights-dim-bedroom", "say": "Hey Nodie, dim the bedroom lights to 30 percent", "tool": "control_home_device", "args": { "action": "set_brightness", "area": "bedroom", "value": 30 } },
+    { "id": "lights-off-here", "say": "Hey Nodie, lights off", "tool": "control_home_device", "args": { "action": "turn_off" } },
+    { "id": "lamp-on", "say": "Hey Nodie, switch on the lamp in the study", "tool": "control_home_device", "args": { "action": "turn_on", "area": "study" } },
+    { "id": "scene-sunset", "say": "Hey Nodie, set the lounge to sunset", "tool": "control_home_device", "args": { "action": "activate", "target": "sunset" } },
+    { "id": "scene-relax", "say": "Hey Nodie, put the relax scene on in the lounge", "tool": "control_home_device", "args": { "action": "activate", "target": "relax" } },
+    { "id": "heating-21", "say": "Hey Nodie, set the heating to 21 degrees", "tool": "control_home_device", "args": { "action": "set_temperature", "value": 21 } },
+    { "id": "status-lights", "say": "Hey Nodie, are the kitchen lights on?", "tool": "get_home_status", "args": { "area": "kitchen" } },
+    { "id": "door-activity", "say": "Hey Nodie, has anyone been at the front door today?", "tool": "get_door_activity", "args": {} },
+    { "id": "count-films", "say": "Hey Nodie, how many films are in jellyfin?", "tool": "search_library", "args": { "type": "movie" } },
+    { "id": "count-shows", "say": "Hey Nodie, how many TV shows have we got?", "tool": "search_library", "args": { "type": "series" } },
+    { "id": "count-episodes", "say": "Hey Nodie, how many episodes are in the library?", "tool": "search_library", "args": { "type": "episode" } },
+    { "id": "have-we-got", "say": "Hey Nodie, have we got Inception?", "tool": "search_library", "args": { "query": "inception" } },
+    { "id": "films-with-actor", "say": "Hey Nodie, what films have we got with Tom Hanks?", "tool": "search_library", "args": { "person": "tom hanks" } },
+    { "id": "recently-added", "say": "Hey Nodie, what's new in the library?", "tool": "media_lists", "args": { "list": "recent" } },
+    { "id": "continue-watching", "say": "Hey Nodie, what were we in the middle of watching?", "tool": "media_lists", "args": { "list": "continue" } },
+    { "id": "film-details", "say": "Hey Nodie, how long is The Matrix?", "tool": "media_details", "args": { "title": "matrix" } },
+    { "id": "play-film", "say": "Hey Nodie, play Paddington 2", "tool": "play_media", "args": { "title": "paddington" } },
+    { "id": "play-show", "say": "Hey Nodie, put on Bluey", "tool": "play_media", "args": { "title": "bluey" } },
+    { "id": "time", "say": "Hey Nodie, what time is it?", "tool": null, "args": {} },
+    { "id": "date", "say": "Hey Nodie, what's the date today?", "tool": null, "args": {} },
+    { "id": "joke", "say": "Hey Nodie, tell me a joke", "tool": null, "args": {} },
+    { "id": "thanks", "say": "Hey Nodie, thank you", "tool": null, "args": {} },
+    { "id": "lights-past", "say": "Hey Nodie, the lights were off all day yesterday", "tool": null, "args": {} },
+    { "id": "dont-turn-off", "say": "Hey Nodie, don't turn the lights off", "tool": null, "args": {} },
+    { "id": "who-are-you", "say": "Hey Nodie, who made you?", "tool": null, "args": {} }
+  ]
+}
