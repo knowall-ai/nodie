@@ -5,10 +5,10 @@
                  planner) becomes _nodie_action_inner; the new chat_completion returns honest_stream() over it,
                  told whether the reply answers a tool result (thinking.after_tool, from the handler's own
                  nodie_after_tool flag), whether tools were offered and whether
-                 the user's words looked like a request; a reply to a press-button tool result (a cover asked
-                 for without the push-to-talk button) is PRESS_BUTTON, said as it is: only when the reply
-                 answers a tool result (the handler's flag; without it, the messages) and that result is the
-                 last one since the latest fresh user turn.
+                 the user's words looked like a request. A reply to the turn's tool results (the handler's flag;
+                 without it, the messages) is replaced by action_claims.turn_line when a cover result was not
+                 confirmed and nothing else was: PRESS_BUTTON, a refusal's own text, or "I couldn't move the
+                 <device> from here.", said as it is.
 Run by prepare-backend.py right after prepare-thinking.py; rerun prepare-backend.py rather than this script.
 """
 import ast
@@ -16,15 +16,14 @@ from pathlib import Path
 
 WRAPPER = '''
 def chat_completion(self, messages, *args, **kwargs):
-    from unmute.action_claims import PRESS_BUTTON, button_refused, cover_called, honest_stream, looks_like_request, request_of
+    from unmute.action_claims import honest_stream, looks_like_request, request_of, turn_line
     from unmute.thinking import after_tool
     inner = self._nodie_action_inner(messages, *args, **kwargs)
     request = request_of(messages)
     follow_up = after_tool(messages, getattr(self, 'nodie_after_tool', None))
     return honest_stream(inner, follow_up=follow_up, tools=getattr(self, 'tools', None),
                          requested=looks_like_request(request), request=request,
-                         fixed=PRESS_BUTTON if follow_up and button_refused(messages) else None,
-                         cover=follow_up and cover_called(messages))
+                         fixed=turn_line(messages) if follow_up else None)
 '''
 
 

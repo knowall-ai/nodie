@@ -709,4 +709,9 @@ test('a control result names the domains it touched, so the Unmute reply after a
     assert.equal(blind.results[0].domain, 'cover');
     const warmer = await client(fake).control({ action: 'set_temperature', target: 'hall thermostat', value: 21 }, { authorize: allow });
     assert.equal(warmer.results[0].domain, 'climate');
+    // Not found for open: only a cover could be meant. Unavailable: the device's own domain.
+    const missing = await client(fake).control({ action: 'open', target: 'attic hatch' }, { authorize: allow, how: 'push-to-talk' });
+    assert.equal(missing.status, 'not-found'); assert.deepEqual(missing.domains, ['cover']);
+    const lamp = await client(fake).control({ action: 'turn_on', target: 'reading lamp' }, { authorize: allow });
+    assert.equal(lamp.status, 'unavailable'); assert.deepEqual(lamp.domains, ['light']);
 });

@@ -320,25 +320,26 @@ class HomeAssistant {
         // the devices are read and before the intent check or any change. A device that is refused anyway (a garage,
         // gate or door cover, a lock) is not offered the button: it gets its own refusal below.
         if (!pushed && found.some(e => e.domain === 'cover' || (Array.isArray(e.attributes?.entity_id) && e.attributes.entity_id.some(id => typeof id === 'string' && id.startsWith('cover.'))))) return PRESS_BUTTON;
-        const label = e => ({ name: e.name, ...(e.area ? { area: e.area } : {}), id: e.id });
+        const label = e => ({ name: e.name, ...(e.area ? { area: e.area } : {}), id: e.id, domain: e.domain });
         if (!found.length) {
             if (risks.includes('security')) return { status: 'refused', reason: 'Locks, alarms, doors, gates, garage doors, windows and scenes that could affect them cannot be controlled by voice. Nothing was changed.', domains: [...new Set(named.filter((e, i) => risks[i]).map(e => e.domain))] };
-            if (risks.includes('essential')) return { status: 'refused', reason: 'Cameras, detection, fridges, freezers, network and other essential equipment cannot be switched by voice. Nothing was changed.' };
+            if (risks.includes('essential')) return { status: 'refused', reason: 'Cameras, detection, fridges, freezers, network and other essential equipment cannot be switched by voice. Nothing was changed.', domains: [...new Set(named.filter((e, i) => risks[i]).map(e => e.domain))] };
             if (named.length) return { status: 'unsupported', reason: `That device does not support ${action.replace(/_/g, ' ')}.`, devices: named.slice(0, 5).map(e => ({ name: e.name, area: e.area, domain: e.domain })) };
             const domains = Object.keys(ACTIONS[action]);
-            return { status: 'not-found', reason: 'No matching device. Ask which device is meant; do not guess.', suggestions: entities.filter(e => domains.includes(e.domain) && !this.risk(e, byId) && (!area || this.match([e], { area }).length)).slice(0, 8).map(e => e.area ? `${e.name} (${e.area})` : e.name) };
+            // domains: the kinds of device the action could have meant (["cover"] for open or close).
+            return { status: 'not-found', reason: 'No matching device. Ask which device is meant; do not guess.', domains: onlyDomain ? domains.filter(d => d === onlyDomain) : domains, suggestions: entities.filter(e => domains.includes(e.domain) && !this.risk(e, byId) && (!area || this.match([e], { area }).length)).slice(0, 8).map(e => e.area ? `${e.name} (${e.area})` : e.name) };
         }
-        const ambiguous = reason => ({ status: 'ambiguous', reason, candidates: found.slice(0, 6).map(label), more: Math.max(0, found.length - 6) });
+        const ambiguous = reason => ({ status: 'ambiguous', reason, domains: [...new Set(found.map(e => e.domain))], candidates: found.slice(0, 6).map(label), more: Math.max(0, found.length - 6) });
         if (found.length > 1 && !all) return ambiguous('Several devices match. Ask the person which one they mean; nothing was changed.');
         if (found.length > 1 && new Set(found.map(e => e.domain)).size > 1) return ambiguous('These are different kinds of device. Ask which kind or which device is meant; nothing was changed.');
         if (found.length > 1 && found[0].domain === 'switch' && !found.every(e => e.attributes.device_class === 'outlet')) return ambiguous('Switches are only changed one at a time. Ask which one is meant; nothing was changed.');
-        if (found.length > 10) return { status: 'too-many', reason: 'More than ten devices match; ask the person to narrow it to a room or device. Nothing was changed.' };
+        if (found.length > 10) return { status: 'too-many', reason: 'More than ten devices match; ask the person to narrow it to a room or device. Nothing was changed.', domains: [...new Set(found.map(e => e.domain))] };
         const unavailable = found.filter(e => ['unavailable', 'unknown'].includes(e.state));
-        if (unavailable.length === found.length) return { status: 'unavailable', reason: 'Home Assistant reports the device as unavailable. Nothing was sent.', devices: unavailable.map(e => e.name) };
+        if (unavailable.length === found.length) return { status: 'unavailable', reason: 'Home Assistant reports the device as unavailable. Nothing was sent.', devices: unavailable.map(e => e.name), domains: [...new Set(unavailable.map(e => e.domain))] };
         const targets = found.filter(e => !unavailable.includes(e));
         let plans;
         try { plans = targets.map(e => ({ e, domain: e.domain, service: ACTIONS[action][e.domain], data: this.serviceData(e, action, value), capped: action === 'set_volume' && e.domain === 'media_player' && value > this.volumeCap() })); }
-        catch (error) { return { status: 'invalid', reason: error instanceof HomeAssistantError ? error.message : 'Invalid value.' }; }
+        catch (error) { return { status: 'invalid', reason: error instanceof HomeAssistantError ? error.message : 'Invalid value.', domains: [...new Set(targets.map(e => e.domain))] }; }
         // Device names are untrusted: quotes and brackets are stripped before they reach the checker.
         // Each device carries its kind and room from Home Assistant, and the proposal carries how the request was read
         // (target, area, all): without them the checker saw only names ("Sofa (Lounge)") for "turn the lounge lights
@@ -346,12 +347,12 @@ class HomeAssistant {
         const proposal = { action, ...(value !== undefined ? { value } : {}), devices: targets.map(e => clean(`${e.name} (${[KINDS[e.domain] || e.domain, e.area].filter(Boolean).join(', ')})`, 80).replace(/["'\\{}[\]]/g, '')),
             requested: { target, ...(area ? { area } : {}), all: all === true, matchedBy: matchedBy(targets, { target, area }, entities) } };
         let allowed = false;
-        try { allowed = (await authorize(proposal)) === true; } catch (error) { const unchecked = notChecked(error); if (unchecked) return unchecked; allowed = false; }
-        if (!allowed) return { status: 'not-authorized', reason: 'This was not a clear, direct request to you for this device change, so nothing was changed. Ask a brief clarification if a change is still wanted.' };
-        if (left() < 1500) return { status: 'not-sent', reason: 'Checking took too long, so nothing was changed. Ask the person to try again.' };
+        try { allowed = (await authorize(proposal)) === true; } catch (error) { const unchecked = notChecked(error); if (unchecked) return { ...unchecked, domains: [...new Set(targets.map(e => e.domain))] }; allowed = false; }
+        if (!allowed) return { status: 'not-authorized', reason: 'This was not a clear, direct request to you for this device change, so nothing was changed. Ask a brief clarification if a change is still wanted.', domains: [...new Set(targets.map(e => e.domain))] };
+        if (left() < 1500) return { status: 'not-sent', reason: 'Checking took too long, so nothing was changed. Ask the person to try again.', domains: [...new Set(targets.map(e => e.domain))] };
         // Send everything at once, then verify all targets in one shared window; never act after the deadline.
         // The caller's signal (the tool host's deadline): once it fires nothing more is sent.
-        if (signal?.aborted) return { status: 'not-sent', reason: 'Checking took too long, so nothing was changed. Ask the person to try again.' };
+        if (signal?.aborted) return { status: 'not-sent', reason: 'Checking took too long, so nothing was changed. Ask the person to try again.', domains: [...new Set(targets.map(e => e.domain))] };
         const abort = new AbortController(), timer = setTimeout(() => abort.abort(), Math.max(0, left()));
         signal?.addEventListener?.('abort', () => abort.abort(), { once: true });
         try {
@@ -387,7 +388,7 @@ class HomeAssistant {
             }
             this.cache = null;
             const list = plans.map(plan => ({ name: plan.e.name, ...(plan.e.area ? { area: plan.e.area } : {}), domain: plan.e.domain, ...(results.get(plan) || { outcome: 'unconfirmed' }), state: latest.get(plan).state }));
-            unavailable.forEach(e => list.push({ name: e.name, outcome: 'unavailable' }));
+            unavailable.forEach(e => list.push({ name: e.name, domain: e.domain, outcome: 'unavailable' }));
             const outcomes = new Set(list.map(r => r.outcome));
             const capped = plans.some(plan => plan.capped);
             return { status: outcomes.size === 1 ? [...outcomes][0] : 'mixed', results: list, ...(capped ? { volumeLimitPercent: this.volumeCap() } : {}), note: 'Say a change worked only for confirmed results. Pending means Home Assistant accepted it but the device has not finished; unconfirmed means the new state was not observed in time.' + (capped ? ` The volume was limited to the safe maximum of ${this.volumeCap()} percent; say so.` : '') };
