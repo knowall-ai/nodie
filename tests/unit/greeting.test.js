@@ -153,6 +153,35 @@ test('logs carry event names and reason codes only: no name, face numbers or ima
     }
 });
 
+test('a queued greeting is never held or shown as a pop-up once she has gone away', async () => {
+    const { Announcements } = require('../../lib/announcements');
+    const logs = [], banners = [];
+    let away = false, clock = 0;
+    const queue = new Announcements({ enabled: () => true, synthesize: async () => new Uint8Array(44), away: () => away, now: () => clock, log: code => logs.push(code), banner: text => { banners.push(text); return Promise.resolve(); } });
+    assert.equal(queue.offer('Hello Ben', { eligible: () => true }), true);
+    away = true; queue.presenceChanged();
+    assert.equal(queue.waiting(), 0);
+    assert.deepEqual(banners, [], 'no pop-up with the name');
+    assert.ok(logs.includes('not-eligible'));
+    away = false; clock += 6000;
+    assert.equal(queue.offer('Hello Ben', { eligible: () => true }), true);
+    away = true;
+    assert.equal(queue.offer('Hello Ben', { eligible: () => true }), false, 'refused while away');
+});
+
+test('the hand-over gates are read again after the media check, not only before it', async t => {
+    const r = await rig(t);
+    let answer, reached;
+    r.greeter.mediaPlaying = () => { reached?.(); return new Promise(resolve => { answer = resolve; }); };
+    const started = new Promise(resolve => { reached = resolve; });
+    const check = r.greeter.stillAllowed();
+    await started;
+    r.state.away = true; answer(false);
+    assert.equal(await check, false, 'she went away while the check was pending');
+    r.state.away = false; r.greeter.mediaPlaying = async () => false;
+    assert.equal(await r.greeter.stillAllowed(), true);
+});
+
 test('a queued greeting is dropped at hand-over if its gate has closed since it was offered', async () => {
     const { Announcements } = require('../../lib/announcements');
     const logs = [];
