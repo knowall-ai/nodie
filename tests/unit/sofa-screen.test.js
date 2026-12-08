@@ -397,6 +397,28 @@ test('search: after "Search Netflix for what?", a question or filler is not the 
     } finally { await sofa.close(); }
 });
 
+test('search: after the Netflix question, a media word is not a title; titles that look like a decline or a command still search', { skip: socketSkip }, async () => {
+    const sofa = await searchSofa();
+    try {
+        const screen = new SofaScreen({ file: sofa.file });
+        for (const reply of ['pause', 'Pause.', 'play', 'resume', 'carry on', 'Nodie, pause']) {
+            await screen.voiceCommand('Nodie, search Netflix for');
+            assert.equal(sofa.requests.filter(r => r.cmd === 'search').length, 0, reply);
+            await screen.voiceCommand(reply);
+        }
+        assert.equal(sofa.requests.filter(r => r.cmd === 'search').length, 0, 'no media word is searched');
+        for (const [title, want] of [['Stop Making Sense', 'Stop Making Sense'], ['No Country for Old Men', 'No Country for Old Men'], ['Show Me Love', 'Show Me Love']]) {
+            await screen.voiceCommand('Nodie, search Netflix for');
+            const answer = await screen.voiceCommand(title, { addressed: true });
+            assert.match(answer.say, new RegExp(`Searching Netflix for ${want}`, 'i'), title);
+        }
+        await screen.voiceCommand('Nodie, search Netflix for');
+        assert.equal((await screen.voiceCommand('Star Wars. Then pause it.')).handled, false, 'several sentences are not a title');
+        await screen.voiceCommand('Nodie, search Netflix for');
+        assert.equal((await screen.voiceCommand('no')).handled, false, 'a bare decline is not a title');
+    } finally { await sofa.close(); }
+});
+
 test('search: spoken requests send the user\'s own words to Sofa and confirm them', { skip: socketSkip }, async () => {
     const sofa = await searchSofa();
     try {
