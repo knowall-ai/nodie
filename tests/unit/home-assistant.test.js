@@ -637,21 +637,20 @@ test('kit intent check: push-to-talk and wake turns count as address by name; no
     assert.equal(turn.how, 'push-to-talk');
 });
 
-test('a cover is opened or closed by the model only from the push-to-talk button; other turns are refused before Home Assistant is asked', async () => {
+test('a cover is opened or closed by the model only from the push-to-talk button; other turns are refused before the intent check or any change', async () => {
     const blind = () => [S('cover.lounge_blind', 'closed', { friendly_name: 'Lounge blind', device_class: 'blind' }), S('light.hall', 'off', { friendly_name: 'Hall' })];
     for (const action of ['open', 'close']) {
         // Push-to-talk: the change is sent.
         const pushed = probe(blind(), { onService: (_b, s) => { s.state = action === 'open' ? 'opening' : 'closing'; } });
         const sent = await ha.runTool(pushed.ha, 'control_home_device', { action, target: 'lounge blind' }, { authorize: allow, how: 'push-to-talk' });
         assert.deepEqual(pushed.calls, [`cover/${action}_cover:cover.lounge_blind`], action); assert.notEqual(sent.status, 'press-button');
-        // Wake, named (no how) and anything else: refused before any request to Home Assistant, the intent check never asked.
+        // Wake, named (no how) and anything else: refused with no change sent, the intent check never asked.
         for (const how of ['wake', null, undefined, 'other']) {
-            const requests = [];
             let asked = 0;
-            const h = new ha.HomeAssistant({ url: 'http://192.168.1.21:8123', token: TOKEN, fetchImpl: async url => { requests.push(url); throw new Error('never asked'); } });
-            const out = await ha.runTool(h, 'control_home_device', { action, target: 'lounge blind' }, { authorize: async () => { asked++; return true; }, how });
+            const p = probe(blind());
+            const out = await ha.runTool(p.ha, 'control_home_device', { action, target: 'lounge blind' }, { authorize: async () => { asked++; return true; }, how });
             assert.equal(out.status, 'press-button', `${action} ${how}`);
-            assert.deepEqual(requests, [], `${action} ${how}: Home Assistant never asked`); assert.equal(asked, 0);
+            assert.deepEqual(p.calls, [], `${action} ${how}: nothing sent`); assert.equal(asked, 0);
         }
     }
     // Setting a position, stopping a blind, or a scene that moves one: the same, with no write.
@@ -672,10 +671,32 @@ test('a cover is opened or closed by the model only from the push-to-talk button
 
 test('the skill passes the turn\'s trusted how to the tool: a wake turn\'s cover call is refused, a push-to-talk one is not', async () => {
     const { HomeAssistantSkill } = require('../../lib/home-assistant-skill');
-    const requests = [];
-    const skill = new HomeAssistantSkill({ load: () => ({ url: 'http://127.0.0.1:8123', token: TOKEN, exclude: [] }), fetchImpl: async url => { requests.push(String(url)); throw new Error('offline'); }, intent: async () => true, logger: { write: () => {} } });
+    const states = [S('cover.lounge_blind', 'closed', { friendly_name: 'Lounge blind', device_class: 'blind' })];
+    const writes = [];
+    const fetchImpl = async (url, options = {}) => {
+        const p = new URL(url).pathname;
+        if (p === '/api/states') return new Response(JSON.stringify(states));
+        if (p === '/api/template') return new Response('[]');
+        if (p.startsWith('/api/services/')) { writes.push(p); states[0].state = 'opening'; return new Response('[]'); }
+        if (p.startsWith('/api/states/')) return new Response(JSON.stringify(states[0]));
+        return new Response('', { status: 404 });
+    };
+    const skill = new HomeAssistantSkill({ load: () => ({ url: 'http://127.0.0.1:8123', token: TOKEN, exclude: [] }), fetchImpl, intent: async () => true, logger: { write: () => {} } });
     const wake = JSON.parse(await skill.call('control_home_device', { action: 'open', target: 'lounge blind' }, { turn: { utterance: 'open the lounge blind', how: 'wake' } }));
-    assert.equal(wake.status, 'press-button'); assert.deepEqual(requests, []);
+    assert.equal(wake.status, 'press-button'); assert.deepEqual(writes, []);
     const pushed = JSON.parse(await skill.call('control_home_device', { action: 'open', target: 'lounge blind' }, { turn: { utterance: 'open the lounge blind', how: 'push-to-talk' } }));
-    assert.notEqual(pushed.status, 'press-button'); assert.ok(requests.length > 0, 'push-to-talk goes on to Home Assistant');
+    assert.notEqual(pushed.status, 'press-button'); assert.deepEqual(writes, ['/api/services/cover/open_cover'], 'push-to-talk sends the change');
+});
+
+test('a garage, gate or door cover on a wake turn is refused as such, never offered the button', async () => {
+    for (const [state, target] of [[S('cover.garage', 'closed', { friendly_name: 'Garage', device_class: 'garage' }), 'garage'], [S('cover.front_door', 'closed', { friendly_name: 'Front door', device_class: 'door' }), 'front door'], [S('cover.drive_gate', 'closed', { friendly_name: 'Drive gate', device_class: 'gate' }), 'drive gate']]) {
+        for (const how of ['wake', null, 'push-to-talk']) {
+            let asked = 0;
+            const p = probe([state]);
+            const out = await ha.runTool(p.ha, 'control_home_device', { action: 'open', target }, { authorize: async () => { asked++; return true; }, how });
+            assert.equal(out.status, 'refused', `${target} ${how}`);
+            assert.doesNotMatch(out.reason, /press the button/i, `${target} ${how}`);
+            assert.deepEqual(p.calls, []); assert.equal(asked, 0);
+        }
+    }
 });

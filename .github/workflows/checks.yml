@@ -37,6 +37,7 @@ jobs:
           python tests/test_audio_gate.py
           python tests/test_thinking.py
           python tests/test_person_recall.py
+          python tests/test_action_claims.py
           python tests/test_recognition_context.py
           python tests/test_speaker_intervals.py
       - name: Check neural service and model setup syntax

@@ -128,6 +128,10 @@ _DOING, _FINITE, _HERE, _LEAD, _NEGATED, _REQUEST, _CLAUSE = (re.compile(p, _F) 
 _SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
 
 NOT_DONE = "Sorry, I didn't manage to do that, so nothing has changed."
+# A cover asked for without the push-to-talk button (home-assistant.cjs, status press-button): this line is the whole
+# reply, said as it is (the same line as lib/local-voice.js PRESS_BUTTON_REPLY).
+PRESS_BUTTON = "Please press the button to ask for that."
+_PRESS_STATUS = re.compile(r'"status"\s*:\s*"press-button"')
 CANT_YET = "I can't do that from here yet."
 # An unfinished sentence is held until it ends; one longer than this is judged and released up to its last clause
 # boundary (never mid-clause: "Playing a friendly game of chess" is a claim until "... can help you relax").
@@ -253,6 +257,15 @@ def request_of(messages):
     return content.strip()
 
 
+def button_refused(messages):
+    """A tool result since her last reply (a tool message, or one the fork merged into a user message) says a cover
+    was asked for without the push-to-talk button."""
+    msgs = messages or []
+    last = max((n for n, m in enumerate(msgs) if m.get('role') == 'assistant'), default=-1)
+    return any(isinstance(m.get('content'), str) and (m.get('role') == 'tool' or '[TOOL RESULT' in m['content'])
+               and _PRESS_STATUS.search(m['content']) for m in msgs[last + 1:])
+
+
 def _ack_only(sentence):
     """Nothing but an acknowledgement ("Sure!", "Okay.")."""
     return not _LEAD.sub('', straight(sentence), count=1).strip(' .!,')
@@ -322,13 +335,19 @@ class _Judge:
             self.claimed = True
 
 
-async def honest_stream(stream, follow_up=False, tools=None, requested=True, request=''):
+async def honest_stream(stream, follow_up=False, tools=None, requested=True, request='', fixed=None):
     """The reply stream with an action claim made without a tool replaced by an honest line (see module doc).
     requested: the user's turn looked like a request (looks_like_request); otherwise nothing is checked.
     request: the user's words, so "Opening it" counts when they named a target ("open YouTube").
     Every sentence is checked: each one that ends without a claim is released at once (an acknowledgement waits
     for the sentence after it), so "Great question. Opening YouTube now." is caught at its second sentence.
-    What is said never depends on how the reply was chunked (_Judge reads it one character at a time)."""
+    What is said never depends on how the reply was chunked (_Judge reads it one character at a time).
+    fixed: a line that is the whole reply, said as it is (button_refused: PRESS_BUTTON); the model's words are dropped."""
+    if fixed:
+        await _close(stream)
+        _log.info('nodie.action_claim code=press-button')
+        yield fixed
+        return
     if follow_up or not requested:
         async for item in stream:
             yield item
