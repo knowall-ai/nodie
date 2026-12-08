@@ -304,7 +304,19 @@ function start() {
     const faces = new (require('./lib/face-recognition').FaceRecognition)();
     const recorder=new(require('./lib/journal-recorder').JournalRecorder)(journal,debug);
     const faceDebug=require('./lib/repeat-limiter').repeatLimiter(text=>debug('Face',text),{key:require('./lib/face-recognition').faceLineKind});
-    handle('face-analyse',presenceGate.guard('face-analyse',OFF_SCREEN.faces,image=>recorder.capture(()=>faces.analyse(image),result=>{faceDebug(result.state==='ready'?result.faces.map(f=>f.name?`Possible match: ${f.name}`:'Unknown person').join('; ')||`No usable face: ${result.reason||'no face detected'}`:result.state);return result.state==='ready'?result.faces.map(f=>({source:'face',kind:f.name?'recognised':'observed',subject:f.name||'Unknown person',uncertain:true})):[];})));
+    // "Hello Ben" (lib/greeting.js): fed only the on-screen face result below. Speech goes through the
+    // announcement queue, so its mute, busy and rate rules apply; media playing on Sofa is checked here.
+    const greeter = new (require('./lib/greeting').Greeter)({
+        enabled: () => config().GREETINGS_ENABLED,
+        announcementsOn: () => config().ANNOUNCEMENTS_ENABLED,
+        muted: () => store.get('speakerMuted') === true,
+        away: () => presenceGate.away,
+        busy: () => voice?.busy || rendererTurnActive || llmCalls.active() > 0 ? 'busy' : conversationActive ? 'listening' : null,
+        mediaPlaying: async () => require('./lib/now-playing').somethingPlaying(await require('./lib/now-playing').nowPlaying()),
+        offer: (text, options) => announcements.offer(text, options),
+        log: (event, fields) => logger.write('info', event, fields)
+    });
+    handle('face-analyse',presenceGate.guard('face-analyse',OFF_SCREEN.faces,image=>recorder.capture(()=>faces.analyse(image),result=>{faceDebug(result.state==='ready'?result.faces.map(f=>f.name?`Possible match: ${f.name}`:'Unknown person').join('; ')||`No usable face: ${result.reason||'no face detected'}`:result.state);return result.state==='ready'?result.faces.map(f=>({source:'face',kind:f.name?'recognised':'observed',subject:f.name||'Unknown person',uncertain:true})):[];}).then(result=>{void greeter.consider(result).catch(()=>{});return result;})));
     handle('face-cancel', () => faces.cancel());
     handle('face-status', () => faces.store.status(), true);
     handle('face-enabled', enabled => { faces.cancel(); return faces.store.configure(enabled); }, true);
