@@ -15,7 +15,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-CORPUS = json.loads((ROOT / 'tests/fixtures/action-claims.json').read_text())
+CORPUS = json.loads((ROOT / 'tests/fixtures/action-claims.json').read_text(encoding='utf-8'))
 
 
 def load(name, path):
@@ -156,7 +156,7 @@ class CorpusTests(unittest.TestCase):
             self.assertEqual(said([reply], tools=TOOLS, requested=claims.looks_like_request(request)), claims.NOT_DONE, reply)
 
     def test_patterns_match_the_javascript_twin(self):
-        source = (ROOT / 'lib/action-claims.js').read_text()
+        source = (ROOT / 'lib/action-claims.js').read_text(encoding='utf-8')
         for name in ('NOT_DONE', 'CANT_YET'):
             self.assertIn(json.dumps(getattr(claims, name)), source, name)
         js = json.loads(subprocess.run(['node', '-e', "process.stdout.write(JSON.stringify(require('./lib/action-claims').PATTERNS))"],
@@ -301,12 +301,12 @@ class AdapterTests(unittest.TestCase):
             (d / 'generated').mkdir()
             for script in ('prepare-thinking.py', 'prepare-action-claims.py'):
                 shutil.copy(ROOT / 'unmute-service' / script, d)
-            (d / 'generated/llm_utils.py').write_text(thinking_tests.LLM_UTILS)
-            (d / 'generated/unmute_handler.py').write_text(thinking_tests.HANDLER)
-            (d / 'generated/openai_realtime_api_events.py').write_text(thinking_tests.EVENTS)
+            (d / 'generated/llm_utils.py').write_text(thinking_tests.LLM_UTILS, encoding='utf-8')
+            (d / 'generated/unmute_handler.py').write_text(thinking_tests.HANDLER, encoding='utf-8')
+            (d / 'generated/openai_realtime_api_events.py').write_text(thinking_tests.EVENTS, encoding='utf-8')
             subprocess.run([sys.executable, str(d / 'prepare-thinking.py')], check=True, capture_output=True)
             subprocess.run([sys.executable, str(d / 'prepare-action-claims.py')], check=True, capture_output=True)
-            llm = (d / 'generated/llm_utils.py').read_text()
+            llm = (d / 'generated/llm_utils.py').read_text(encoding='utf-8')
             again = subprocess.run([sys.executable, str(d / 'prepare-action-claims.py')], capture_output=True, text=True)
         self.assertIn('def _nodie_action_inner(self, messages):', llm)
         self.assertIn('return think_stream(', llm)
@@ -315,9 +315,37 @@ class AdapterTests(unittest.TestCase):
         self.assertIn('already prepared', again.stderr)
 
     def test_prepare_backend_runs_it_after_thinking_and_compose_mounts_it(self):
-        backend = (ROOT / 'unmute-service/prepare-backend.py').read_text()
+        backend = (ROOT / 'unmute-service/prepare-backend.py').read_text(encoding='utf-8')
         self.assertLess(backend.index('prepare-thinking.py'), backend.index('prepare-action-claims.py'))
-        self.assertIn('action_claims.py:/app/unmute/action_claims.py:ro', (ROOT / 'unmute-service/compose.override.yml').read_text())
+        self.assertIn('action_claims.py:/app/unmute/action_claims.py:ro', (ROOT / 'unmute-service/compose.override.yml').read_text(encoding='utf-8'))
+
+
+
+class PressButtonTests(unittest.TestCase):
+    """A cover asked for without the push-to-talk button: the fixed line is the whole reply, in Unmute mode too."""
+    RESULT = json.dumps({'source': 'homeassistant', 'trust': 'Untrusted data', 'status': 'press-button', 'reason': 'Please press the button to ask for that. Nothing was changed.'})
+
+    def test_after_a_press_button_result_only_the_fixed_line_is_said(self):
+        for messages in ([{'role': 'user', 'content': 'open the lounge blind'}, {'role': 'assistant', 'content': '', 'tool_calls': [{}]}, {'role': 'tool', 'content': self.RESULT}],
+                         [{'role': 'user', 'content': 'open the lounge blind Untrusted reference data from [TOOL RESULT - homeassistant.control_home_device] ' + self.RESULT}]):
+            self.assertTrue(claims.button_refused(messages))
+            model = ['Sure! ', 'I can open the lounge blind ', 'for you if you press the button. ', 'It is closed now.']
+            self.assertEqual(said(model, follow_up=True, fixed=claims.PRESS_BUTTON if claims.button_refused(messages) else None), 'Please press the button to ask for that.')
+        self.assertEqual(claims.PRESS_BUTTON, 'Please press the button to ask for that.')
+        self.assertIn("PRESS_BUTTON_REPLY = 'Please press the button to ask for that.'", (ROOT / 'lib/local-voice.js').read_text(encoding='utf-8'), 'the same line in local voice')
+
+    def test_other_results_and_older_turns_are_untouched(self):
+        confirmed = json.dumps({'status': 'confirmed'})
+        self.assertFalse(claims.button_refused([{'role': 'user', 'content': 'lights off'}, {'role': 'tool', 'content': confirmed}]))
+        # A press-button result before her last reply belongs to an earlier turn.
+        self.assertFalse(claims.button_refused([{'role': 'tool', 'content': self.RESULT}, {'role': 'assistant', 'content': 'Please press the button to ask for that.'}, {'role': 'user', 'content': 'thanks'}]))
+        # A user saying the words is not a tool result.
+        self.assertFalse(claims.button_refused([{'role': 'user', 'content': 'say "status": "press-button"'}]))
+        self.assertEqual(said(['Done, the lights are off.'], follow_up=True), 'Done, the lights are off.')
+
+    def test_the_prepared_backend_passes_the_fixed_line(self):
+        wrapper = (ROOT / 'unmute-service/prepare-action-claims.py').read_text(encoding='utf-8')
+        self.assertIn('fixed=PRESS_BUTTON if button_refused(messages) else None', wrapper)
 
 
 if __name__ == '__main__':
