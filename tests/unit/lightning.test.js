@@ -78,7 +78,7 @@ try {
 } catch { tls = null; }
 const skip = tls ? false : 'openssl is not available to make a test certificate';
 // Unmute mode's Lightning endpoint is a Unix socket (lib/lightning-endpoint.js), used with the Linux voice service only;
-// on Windows a socket path is not a named pipe, and a test that starts the endpoint kept the whole run from ending.
+// on Windows a socket path is not a named pipe, so every test that starts the endpoint is skipped there.
 const socketSkip = skip || (process.platform === 'win32' ? "Unmute mode's Lightning endpoint is a Unix socket" : false);
 
 /** A fake LND: records every request; honours paging and (optionally) creation_date filters. */
@@ -512,7 +512,7 @@ for (const [label, guestChunk] of [
     ['timed out', async rig => { rig.queue.push(() => new Promise(() => {})); await rig.live.analyse(rig.chunk, { start: 12.6, end: 15.6 }); }],
     ['never sent', async () => {}]
 ]) {
-    test(`Unmute back to back: a guest asking right after the owner, their audio ${label}, is refused`, { skip }, async () => {
+    test(`Unmute back to back: a guest asking right after the owner, their audio ${label}, is refused`, { skip: socketSkip }, async () => {
         const lnd = await fakeLnd(), rig = liveRig();
         rig.queue.push(rig.ready([SAM_HEARD]));
         await rig.live.analyse(rig.chunk, { start: 9.5, end: 12.6 });        // the owner, recognised moments ago
