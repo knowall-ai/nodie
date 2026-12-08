@@ -13,7 +13,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-CASES = json.loads((ROOT / 'tests/fixtures/thinking-cases.json').read_text())
+CASES = json.loads((ROOT / 'tests/fixtures/thinking-cases.json').read_text(encoding='utf-8'))
 
 
 def load(name, file):
@@ -416,9 +416,9 @@ class AdapterTests(unittest.TestCase):
         (d / 'generated/unmute_handler.py').write_text(HANDLER)
         (d / 'generated/openai_realtime_api_events.py').write_text(EVENTS)
         subprocess.run([sys.executable, str(d / 'prepare-thinking.py')], check=True, capture_output=True)
-        cls.llm = (d / 'generated/llm_utils.py').read_text()
-        cls.handler = (d / 'generated/unmute_handler.py').read_text()
-        cls.events = (d / 'generated/openai_realtime_api_events.py').read_text()
+        cls.llm = (d / 'generated/llm_utils.py').read_text(encoding='utf-8')
+        cls.handler = (d / 'generated/unmute_handler.py').read_text(encoding='utf-8')
+        cls.events = (d / 'generated/openai_realtime_api_events.py').read_text(encoding='utf-8')
         cls.again = subprocess.run([sys.executable, str(d / 'prepare-thinking.py')], capture_output=True, text=True)
 
     @classmethod
@@ -509,10 +509,10 @@ class AdapterTests(unittest.TestCase):
                 sys.modules.pop(name, None)
 
     def test_prepare_backend_runs_it_after_the_audio_gate_and_compose_mounts_it(self):
-        backend = (ROOT / 'unmute-service/prepare-backend.py').read_text()
+        backend = (ROOT / 'unmute-service/prepare-backend.py').read_text(encoding='utf-8')
         self.assertLess(backend.index('prepare-audio-gate.py'), backend.index('prepare-thinking.py'))
-        self.assertIn('thinking.py:/app/unmute/thinking.py:ro', (ROOT / 'unmute-service/compose.override.yml').read_text())
-        gate = (ROOT / 'unmute-service/prepare-audio-gate.py').read_text()
+        self.assertIn('thinking.py:/app/unmute/thinking.py:ro', (ROOT / 'unmute-service/compose.override.yml').read_text(encoding='utf-8'))
+        gate = (ROOT / 'unmute-service/prepare-audio-gate.py').read_text(encoding='utf-8')
         self.assertIn('thought: Literal["none", "auto", "retry", "always"] | None = None', gate)
 
 
