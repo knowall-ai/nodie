@@ -63,13 +63,13 @@ test('legacy credentials import only fixed Neo4j variables without executing con
 });
 
 // The setup file (REVERIE_CONFIG_PATH): its plain-text password moves into the keyring on Save.
-async function setupFile(t,env,mode=0o644){
+async function setupFile(t,env,mode=0o644,options={}){
  const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
  const dir=privateTempDir(path.join(os.tmpdir(),'nodie-legacy-'));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
  const file=path.join(dir,'reverie.json');
  fs.writeFileSync(file,JSON.stringify({mcpServers:{reverie:{command:'npx',env:{NEO4J_URI:input.uri,NEO4J_DATABASE:input.database,NEO4J_USERNAME:input.username,NEO4J_PASSWORD:input.password,...env}},other:{command:'x'}}}));fs.chmodSync(file,mode);
  const {LegacySetupFile}=require('../../lib/memory-settings');
- return {file,legacy:new LegacySetupFile({file:()=>file,server:()=>'reverie'}),read:()=>JSON.parse(fs.readFileSync(file,'utf8')),mode:()=>fs.statSync(file).mode&0o777};
+ return {file,legacy:new LegacySetupFile({file:()=>file,server:()=>'reverie',...options}),read:()=>JSON.parse(fs.readFileSync(file,'utf8')),mode:()=>fs.statSync(file).mode&0o777};
 }
 test('without the owner confirming, Save keeps a keyring copy and leaves the setup file untouched',async t=>{
  const f=await setupFile(t);const {settings,data}=fixture({legacy:f.legacy});
@@ -127,9 +127,8 @@ test('main refuses the memory connection IPC in the TV layouts; Settings asks be
  assert.match(settingsJs,/ui\.confirm\(`Remove the password from \$\{offer\.file\}\? Other programs using that file will need it set another way\.`/);
  assert.match(settingsJs,/saveMemoryConnection\(input, \{ removeFromFile \}\)/);
 });
-// Needs a decision for Windows: stat.mode is always 0666 there, so LegacySetupFile.protect chmods (a no-op) on every
-// call and the warning always says "only you can read it now", never "readable only by you".
-test('no keyring: nothing can be saved, the setup file becomes owner-only and Settings warns',{skip:process.platform==='win32'?'owner-only is chmod-based; Windows needs an ACL decision (see PR #233)':false},async t=>{
+// chmod makes the file owner-only on Linux and macOS; Windows has its own honest warning (next test).
+test('no keyring: nothing can be saved, the setup file becomes owner-only and Settings warns',{skip:process.platform==='win32'?'chmod cannot restrict a file on Windows; the Windows warning is tested below':false},async t=>{
  const f=await setupFile(t,{},0o644);const {settings,safeStorage}=fixture({legacy:f.legacy});
  safeStorage.getSelectedStorageBackend=()=> 'basic_text';
  const status=settings.status();
@@ -137,6 +136,18 @@ test('no keyring: nothing can be saved, the setup file becomes owner-only and Se
  assert.match(status.warning,/only you can read it now.*keyring/);
  assert.throws(()=>settings.save({...input,password:''}),/no keyring/);assert.equal(f.read().mcpServers.reverie.env.NEO4J_PASSWORD,input.password);
  assert.match(settings.status().warning,/readable only by you/);
+});
+test('no keyring on Windows: Settings never claims the setup file is owner-only, and nothing pretends to restrict it',async t=>{
+ const f=await setupFile(t,{},0o644,{platform:'win32'});const {settings,safeStorage}=fixture({legacy:f.legacy});
+ safeStorage.getSelectedStorageBackend=()=> 'basic_text';
+ const before=f.mode();
+ for(const status of [settings.status(),settings.status()]){
+  assert.equal(status.secureStorage,false);
+  assert.match(status.warning,/plain file on this computer, and Nodie has not set that file's permissions, so other accounts on this computer may be able to read it\. Set up a keyring/);
+  assert.doesNotMatch(status.warning,/only you|only by you/);
+ }
+ assert.equal(f.legacy.protect(),false,'no chmod claimed on Windows');assert.equal(f.mode(),before,'the file is left as it was');
+ assert.throws(()=>settings.save({...input,password:''}),/no keyring/);assert.equal(f.read().mcpServers.reverie.env.NEO4J_PASSWORD,input.password);
 });
 test('Unmute prepare-memory takes NEO4J_PASSWORD when the setup file no longer has one',async t=>{
  const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),{execFileSync}=require('node:child_process');
