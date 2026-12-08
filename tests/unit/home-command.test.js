@@ -157,17 +157,20 @@ test('the trace logs a called tool only by an offered name: a made-up name is "?
 });
 
 test('wake reading: a word the voice service dropped that is not her name stays as heard, and never takes this TV\'s room', async () => {
-    assert.deepEqual(wakeReading('lights off', 'Hey north, lights off'), { text: 'north, lights off', leads: ['lights off'], nameLed: false });
-    assert.deepEqual(wakeReading('lights off', 'Hey Nodie, lights off'), { text: 'lights off', leads: ['lights off'], nameLed: true });
-    assert.deepEqual(wakeReading('lights off', 'Hey naughty, lights off'), { text: 'lights off', leads: ['lights off'], nameLed: true });
+    assert.deepEqual(wakeReading('lights off', 'Hey north, lights off'), { text: 'north, lights off', leads: ['lights off'], nameLed: false, dropped: true });
+    assert.deepEqual(wakeReading('lights off', 'Hey Nodie, lights off'), { text: 'lights off', leads: ['lights off'], nameLed: true, dropped: false });
+    assert.deepEqual(wakeReading('lights off', 'Hey naughty, lights off'), { text: 'lights off', leads: ['lights off'], nameLed: true, dropped: false });
+    // A curly apostrophe (as the voice service leaves it) compares equal to the straight one: "north" is still seen as dropped.
+    const curly = wakeReading('let’s dim the lights', 'Hey north, let’s dim the lights');
+    assert.equal(curly.dropped, true); assert.equal(curly.text, "north, let's dim the lights");
     // Both ways through LocalVoice and the real Assist checks: only her own name lets the room-less words take the room.
     const { HomeAssistantSkill } = require('../../lib/home-assistant-skill');
     const asked = [];
-    const skill = { ...fakeSkill(null), assist: async (text, ctx) => { asked.push({ text, leads: ctx.leads, nameLed: ctx.nameLed, room: ctx.room }); return null; } };
+    const skill = { ...fakeSkill(null), assist: async (text, ctx) => { asked.push({ text, leads: ctx.leads, nameLed: ctx.nameLed, droppedWord: ctx.droppedWord, room: ctx.room }); return null; } };
     const v = localVoice({ homeAssistant: skill, values: { NODIE_ROOM: 'Lounge' } });
     await v.push('lights off', { woken: true, heard: 'Hey north, lights off' });
-    assert.deepEqual(asked.at(-1), { text: 'north, lights off', leads: ['lights off'], nameLed: false, room: 'Lounge' });
+    assert.deepEqual(asked.at(-1), { text: 'north, lights off', leads: ['lights off'], nameLed: false, droppedWord: true, room: 'Lounge' });
     await v.push('Hey Nodie, lights off', { woken: true, heard: 'Hey Nodie, lights off' });
-    assert.deepEqual(asked.at(-1), { text: 'lights off', leads: ['lights off'], nameLed: true, room: 'Lounge' });
+    assert.deepEqual(asked.at(-1), { text: 'lights off', leads: ['lights off'], nameLed: true, droppedWord: false, room: 'Lounge' });
     assert.ok(HomeAssistantSkill);
 });

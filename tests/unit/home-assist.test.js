@@ -396,3 +396,24 @@ test('a light colour or colour temperature is never set through Assist: the inte
     assert.deepEqual(await dim.ask('dim the lounge lights to 30 percent'), { say: 'Brightness set' });
     assert.equal(dim.intents[0].proposal.action, 'set_light'); assert.equal(dim.intents[0].proposal.value, 30);
 });
+
+test('a word the voice service dropped ("Hey north, lights off"): even when the words as heard match with no room, never this TV\'s room', async () => {
+    // Assist matches "north, lights off" itself, with no area or name: the reading as heard, yet still never the Lounge.
+    const roomless = { results: [{ intent: { name: 'HassTurnOff' }, slots: { domain: 'light' }, details: {}, targets: { 'light.sofa': { matched: true } }, match: true }] };
+    const a = assistant({ preview: () => roomless });
+    assert.equal(await a.ask('north, lights off', { how: 'wake', wakeScore: 0.95, room: 'Living Room', leads: ['lights off'], nameLed: false, droppedWord: true }), null);
+    assert.equal(a.sent.previews.length, 1, 'never re-asked "in the" room');
+    assert.equal(a.sent.processed.length, 0); assert.equal(a.intents.length, 0);
+    assert.ok(a.logs.some(l => l.code === 'fallback' && l.outcome === 'lead-no-room'));
+    // Without the dropped word the same room-less match takes the room.
+    const b = assistant({ preview: text => /in the Living Room$/.test(text) ? { results: [{ ...roomless.results[0], slots: { domain: 'light', area: 'Living Room' } }] } : roomless, process: () => ({ response: { response_type: 'action_done', speech: { plain: { speech: 'Turned off the lights' } }, data: { success: [{ type: 'entity', id: 'light.sofa' }], failed: [] } } }) });
+    assert.deepEqual(await b.ask('lights off', { room: 'Living Room' }), { say: 'Turned off the lights' });
+});
+
+test('a light setting readPreview drops (an object colour, an odd slot name) still sends the change to the model', async () => {
+    for (const slots of [{ color: { r: 255, g: 0, b: 0 } }, { 'Color-Name': 'red' }]) {
+        const a = assistant({ preview: () => ({ results: [{ intent: { name: 'HassLightSet' }, slots: { area: 'Living Room', ...slots }, details: {}, targets: { 'light.sofa': { matched: true } }, match: true }] }) });
+        assert.equal(await a.ask('make the lounge lights red'), null, JSON.stringify(slots));
+        assert.equal(a.sent.processed.length, 0); assert.equal(a.intents.length, 0);
+    }
+});
