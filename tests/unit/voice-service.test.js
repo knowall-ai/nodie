@@ -2082,3 +2082,28 @@ test('not woken: "no, don\'t go home" stays negated (push-to-talk), and the wake
         assert.equal(s.calls.converse.length, 2, 'both went to the model, neither ran "go home"');
     } finally { await s.svc.close(); }
 });
+
+test('a wake-only turn ("Hey Nodie.") keeps a change waiting for "yes", so the answer after the prompt still confirms it', { skip: socketSkip }, async () => {
+    let pending = { text: 'open the blind in the lounge', intent: 'HassTurnOn', ids: ['cover.lounge_blind'], value: null, at: Date.now() };
+    const assisted = [];
+    const homeAssistant = { tools: () => [], handles: () => false, call: async () => '{}', takePending: () => { const p = pending; pending = null; return p; }, assist: async (text, ctx) => { assisted.push({ text, pending: ctx.pending }); return { say: 'Opened the blind' }; } };
+    const config = { LOCAL_STT_URL: 'http://stt', LOCAL_TTS_URL: 'http://tts', OLLAMA_URL: 'http://127.0.0.1:11434', LOCAL_LLM_MODEL: 'test-model', THINK_MODE: 'never' };
+    const local = new LocalVoice({ config: (k, d) => config[k] ?? d, logger: { write: () => {} }, homeAssistant, fetchImpl: async () => { throw new Error('no model or speech in this test'); } });
+    const turn = async transcript => {
+        const wake = fakeWake({ wakeAt: { start: 16000, end: 25600, after: 32000 } });
+        const s = await service({ service: { wake }, fakes: { transcript, converse: (audioIn, options) => local.converse(audioIn, options) } });
+        s.svc.voice.takeAssistPending = () => local.takeAssistPending();
+        try {
+            const c = armedClient(s.file, audioFrames(Buffer.concat([tone(1, 0), tone(0.6), tone(0.4)])));
+            await c.until(m => m.some(x => x.state === 'wake'));
+            c.send(audioFrames(Buffer.concat([tone(0.3), tone(1.3, 0)]))[0]); c.send(audioFrames(Buffer.concat([tone(0.3), tone(1.3, 0)]))[1]);
+            await c.closed;
+            return c.messages.filter(m => m.type === 'result').at(-1);
+        } finally { await s.svc.close(); }
+    };
+    await turn('Hey Nodie.');
+    assert.equal(assisted.length, 0, 'the wake-only prompt never reaches Assist');
+    assert.ok(pending, 'the waiting change is kept for the answer');
+    await turn('Hey Nodie, yes');
+    assert.equal(assisted.at(-1).pending?.ids?.[0], 'cover.lounge_blind', 'the answer gets the waiting change');
+});
