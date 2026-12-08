@@ -107,6 +107,23 @@ test('muted, busy, listening, announcements off or media playing: not spoken now
     assert.deepEqual(r.offered, ['Hello Ben'], 'the arrival was not used up by the skips');
 });
 
+test('she goes away, or greetings are switched off, while the media check is pending: nothing is offered', async t => {
+    const r = await rig(t);
+    let answer, reached;
+    r.greeter.mediaPlaying = () => { reached?.(); return new Promise(resolve => { answer = resolve; }); };
+    const pending = () => new Promise(resolve => { reached = resolve; });
+    const away = pending(), seen = r.see(0); await away;
+    r.state.away = true; answer(false); await seen;
+    assert.deepEqual(r.offered, [], 'no pop-up or held greeting after she left');
+    assert.equal(r.logs.at(-1)[1].code, 'off-screen');
+    r.state.away = false;
+    const again = pending(), off = r.see(0); await again;
+    r.state.enabled = false; answer(false); await off;
+    assert.deepEqual(r.offered, [], 'switched off during the check');
+    r.state.enabled = true; r.greeter.mediaPlaying = async () => false; await r.see(0);
+    assert.deepEqual(r.offered, ['Hello Ben']);
+});
+
 test('a media check that fails is treated as playing (fails closed)', async t => {
     const r = await rig(t);
     r.greeter.mediaPlaying = async () => { throw new Error('no report'); };
