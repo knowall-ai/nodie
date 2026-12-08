@@ -6,8 +6,9 @@
                  told whether the reply answers a tool result (thinking.after_tool, from the handler's own
                  nodie_after_tool flag), whether tools were offered and whether
                  the user's words looked like a request; a reply to a press-button tool result (a cover asked
-                 for without the push-to-talk button; only when the handler's own post-tool flag is set, so
-                 a fresh user turn is never refused again) is PRESS_BUTTON, said as it is.
+                 for without the push-to-talk button) is PRESS_BUTTON, said as it is: only when the reply
+                 answers a tool result (the handler's flag; without it, the messages) and that result is the
+                 last one since the latest fresh user turn.
 Run by prepare-backend.py right after prepare-thinking.py; rerun prepare-backend.py rather than this script.
 """
 import ast
@@ -19,9 +20,10 @@ def chat_completion(self, messages, *args, **kwargs):
     from unmute.thinking import after_tool
     inner = self._nodie_action_inner(messages, *args, **kwargs)
     request = request_of(messages)
-    return honest_stream(inner, follow_up=after_tool(messages, getattr(self, 'nodie_after_tool', None)),
-                         tools=getattr(self, 'tools', None), requested=looks_like_request(request), request=request,
-                         fixed=PRESS_BUTTON if getattr(self, 'nodie_after_tool', None) is True and button_refused(messages) else None)
+    follow_up = after_tool(messages, getattr(self, 'nodie_after_tool', None))
+    return honest_stream(inner, follow_up=follow_up, tools=getattr(self, 'tools', None),
+                         requested=looks_like_request(request), request=request,
+                         fixed=PRESS_BUTTON if follow_up and button_refused(messages) else None)
 '''
 
 

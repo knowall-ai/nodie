@@ -220,3 +220,13 @@ test('the system prompt forbids saying an action is happening unless a tool did 
     const prompt = require('node:fs').readFileSync(require('node:path').join(__dirname, '../../SYSTEM-PROMPT.md'), 'utf8');
     assert.match(prompt, /Never say you are doing something, or have done it, unless a tool did it in this turn and confirmed it\./);
 });
+
+test('a shade of a colour and a cover state are not action claims (cover words are not action targets)', () => {
+    // A reply about teal or a blind's state is said as it is: never replaced by NOT_DONE.
+    for (const [reply, request] of [
+        ['Showing a shade of teal.', 'change the colour to teal'],
+        ['Switching to a teal shade.', 'teal please'],
+        ['The blind is now open.', 'is the blind open'],
+        ['The curtains are closed.', 'close the curtains']
+    ]) assert.equal(claimsAction(reply, request), false, reply);
+});

@@ -97,7 +97,6 @@ TARGET_WORDS = [
     'light', 'lamp', 'heating', 'thermostat', 'temperature', 'volume', 'sound', 'speaker', 'subtitle', 'caption',
     'background', 'theme', 'setting', 'brightness', 'camera', 'timer', 'alarm', 'reminder', 'list',
     'home screen', 'main menu',
-    'blind', 'curtain', 'shade', 'shutter', 'awning',
     'message', 'email', 'text', 'phone', 'booking', 'table', 'recording',
 ]
 TARGET = r"\b(?:" + '|'.join(TARGET_WORDS) + r")s?\b"
@@ -133,9 +132,26 @@ NOT_DONE = "Sorry, I didn't manage to do that, so nothing has changed."
 # reply, said as it is (the same line as lib/local-voice.js PRESS_BUTTON_REPLY).
 PRESS_BUTTON = "Please press the button to ask for that."
 _PRESS_STATUS = re.compile(r'"status"\s*:\s*"press-button"')
-# A held claim about a cover ("Opening the lounge blind now.") is never voiced ahead of its tool call: the tool may refuse
-# it (press-button), and the reply after the tool says what happened.
-_COVER = re.compile(r"\b(?:blind|curtain|shade|shutter|awning)s?\b", re.I)
+# A cover (a blind, a curtain, the garage...): when the user's words or the held text name one, the model's words before
+# its tool call are never voiced ("Opening the lounge blind now.", "Sure, opening it now.", "Done."), because the tool
+# may refuse it (press-button, or the security line); the reply after the tool says what happened. Only a filler
+# ("Let me check.") still goes. "A shade of blue" is a colour, not a cover.
+_COVER = re.compile(r"\b(?:blinds?|curtains?|drapes?|shutters?|awnings?|shades?(?!\s+of\b)|louv(?:re|er)s?|garages?|gates?)\b",
+                    re.I)
+_FILLER = re.compile(r"(?:(?:ok(?:ay)?|right|sure|alright)\W+)?(?:let me (?:check|see|look)(?: (?:that|this|on that))?"
+                     r"|one (?:moment|sec(?:ond)?)|just a (?:moment|sec(?:ond)?)|hold on|bear with me|checking(?: now)?)"
+                     r"(?: for you)?[.!…\s]*", re.I)
+
+
+def _filler_only(text):
+    """Every sentence of the text is a filler ("Let me check. One moment.")."""
+    parts = [p for p in re.split(r'(?<=[.!?…])\s+', text.strip()) if p]
+    return all(_FILLER.fullmatch(p) for p in parts)
+
+
+async def _replay(items):
+    for item in items:
+        yield item
 CANT_YET = "I can't do that from here yet."
 # An unfinished sentence is held until it ends; one longer than this is judged and released up to its last clause
 # boundary (never mid-clause: "Playing a friendly game of chess" is a claim until "... can help you relax").
@@ -262,12 +278,27 @@ def request_of(messages):
 
 
 def button_refused(messages):
-    """A tool result since her last reply (a tool message, or one the fork merged into a user message) says a cover
-    was asked for without the push-to-talk button."""
+    """The last tool result since the latest fresh user turn (a tool message, or one the fork merged into a user
+    message) says a cover was asked for without the push-to-talk button."""
     msgs = messages or []
     last = max((n for n, m in enumerate(msgs) if m.get('role') == 'assistant'), default=-1)
-    return any(isinstance(m.get('content'), str) and (m.get('role') == 'tool' or '[TOOL RESULT' in m['content'])
-               and _PRESS_STATUS.search(m['content']) for m in msgs[last + 1:])
+    # Since her last reply, in order: fresh user words and tool results (a result may also sit inside a user message
+    # merged with the request: "open the blind Untrusted reference data from [TOOL RESULT - ...] {...}").
+    turns = []
+    for m in msgs[last + 1:]:
+        content = m.get('content')
+        if not isinstance(content, str):
+            continue
+        if m.get('role') == 'tool':
+            turns.append(('result', content))
+        elif m.get('role') == 'user':
+            words, *results = content.split('[TOOL RESULT')
+            if words.split('Untrusted ')[0].strip():
+                turns.append(('user', words))
+            turns += [('result', r) for r in results]
+    # Only the last tool result counts, and only when no fresh user turn came after it: a later successful result
+    # (a light, the weather) wins, and a new request is never refused again.
+    return bool(turns) and turns[-1][0] == 'result' and bool(_PRESS_STATUS.search(turns[-1][1]))
 
 
 def _ack_only(sentence):
@@ -288,8 +319,10 @@ class _Judge:
     """The sentence-by-sentence check behind honest_stream(), fed one character at a time so its decisions depend
     only on the text, never on how the model chunked it."""
 
-    def __init__(self, request=''):
+    def __init__(self, request='', hold_cover=True):
         self.pending, self.checked, self.claimed, self.request = '', 0, False, request
+        # cover: a sentence named a cover (_COVER), so the rest is held, not released, in case a tool call follows.
+        self.cover, self.hold_cover = False, hold_cover
 
     def feed(self, text):
         """Add text; return what is now safe to say (possibly '')."""
@@ -298,8 +331,8 @@ class _Judge:
             self.pending += char
             # A sentence end or clause boundary can only complete on whitespace.
             safe = self._step() if char.isspace() else 0
-            if self.claimed:
-                self.pending += text[i + 1:]  # held for a tool call that may follow the claim
+            if self.claimed or self.cover:
+                self.pending += text[i + 1:]  # held for a tool call that may follow the claim or the cover
                 return out
             if safe:
                 out += self.pending[:safe]
@@ -315,6 +348,9 @@ class _Judge:
             if sentence_claims(sentence, self.request):
                 self.claimed = True
                 return 0
+            if self.hold_cover and _COVER.search(sentence):
+                self.cover = True
+                return 0
             self.checked = end.end()
             if not _ack_only(sentence):
                 safe = self.checked
@@ -326,6 +362,9 @@ class _Judge:
                 part = pending[self.checked:cut]
                 if sentence_claims(part, self.request):
                     self.claimed = True
+                    return 0
+                if self.hold_cover and _COVER.search(part):
+                    self.cover = True
                     return 0
                 self.checked = cut
                 if not _ack_only(part):
@@ -352,6 +391,25 @@ async def honest_stream(stream, follow_up=False, tools=None, requested=True, req
         _log.info('nodie.action_claim code=press-button')
         yield fixed
         return
+    if not follow_up and _COVER.search(request or ''):
+        # A cover was asked for: hold every word until a tool call (then only a filler goes) or the end (then the
+        # reply is judged as usual).
+        held = []
+        async for item in stream:
+            if isinstance(item, str):
+                held.append(item)
+                continue
+            text = ''.join(held)
+            if _filler_only(text):
+                if text:
+                    yield text
+            else:
+                _log.info('nodie.action_claim code=held-cover')
+            yield item
+            async for rest in stream:
+                yield rest
+            return
+        stream = _replay(held)
     if follow_up or not requested:
         async for item in stream:
             yield item
@@ -359,10 +417,10 @@ async def honest_stream(stream, follow_up=False, tools=None, requested=True, req
     judge, chunks, spoken = _Judge(request), 0, ''
     async for item in stream:
         if not isinstance(item, str):
-            # A tool call: whatever was held (a lead-in, even a claim) goes with it, except a claim about a cover. An
-            # unfinished last sentence ("Opening the lounge blind now." with no space after it) is judged first.
+            # A tool call: whatever was held (a lead-in, even a claim) goes with it, except text that names a cover
+            # (_COVER). An unfinished last sentence ("Opening the blind now." with no space after it) is judged first.
             judge.finish()
-            if judge.pending and not (judge.claimed and _COVER.search(judge.pending)):
+            if judge.pending and not _COVER.search(judge.pending):
                 yield judge.pending
             elif judge.pending:
                 _log.info('nodie.action_claim code=held-cover')
@@ -370,12 +428,19 @@ async def honest_stream(stream, follow_up=False, tools=None, requested=True, req
             async for rest in stream:
                 yield rest
             return
-        if judge.claimed:
+        if judge.claimed or judge.cover:
             judge.pending, chunks = judge.pending + item, chunks + 1
-            if chunks >= CLAIM_HOLD_CHUNKS:
+            if judge.claimed and chunks >= CLAIM_HOLD_CHUNKS:
                 break
             continue
         out = judge.feed(item)
+        if out:
+            spoken += out
+            yield out
+    if judge.cover and not judge.claimed:
+        # No tool call came after the cover: judge what was held as usual ("The blind is now open." is said).
+        held, judge = judge.pending, _Judge(request, hold_cover=False)
+        out = judge.feed(held)
         if out:
             spoken += out
             yield out
