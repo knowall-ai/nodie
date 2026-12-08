@@ -382,6 +382,18 @@ test('search: "Search Netflix for" with no title asks what to search for, and th
     } finally { await sofa.close(); }
 });
 
+test('search: after "Search Netflix for what?", a question or filler is not the title', { skip: socketSkip }, async () => {
+    const sofa = await searchSofa();
+    try {
+        const screen = new SofaScreen({ file: sofa.file });
+        for (const reply of ['what time is it', 'um', 'hang on a second', 'yes']) {
+            await screen.voiceCommand('Nodie, search Netflix for');
+            assert.deepEqual(await screen.voiceCommand(reply), { handled: false }, reply);
+        }
+        assert.equal(sofa.requests.filter(r => r.cmd === 'search').length, 0, 'none of them sent a search');
+    } finally { await sofa.close(); }
+});
+
 test('search: spoken requests send the user\'s own words to Sofa and confirm them', { skip: socketSkip }, async () => {
     const sofa = await searchSofa();
     try {
