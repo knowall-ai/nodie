@@ -156,7 +156,11 @@ test('covers: opening needs push-to-talk or a yes, and never an unsure wake', as
     // The yes itself on an unsure wake is not enough.
     const unsureYes = assistant();
     await unsureYes.ask('open the blind', { how: 'named' });
-    assert.match((await unsureYes.ask('yes', { how: 'wake', wakeScore: null })).say, /press the button/);
+    // Nothing is kept for a retry, so she asks for the whole request again, never just "press the button to confirm".
+    assert.match((await unsureYes.ask('yes', { how: 'wake', wakeScore: null })).say, /nothing was changed\. Press the button and ask again/);
+    assert.equal(unsureYes.sent.processed.length, 0);
+    assert.equal(unsureYes.skill.takePending(), null, 'no change left waiting');
+    assert.equal(await unsureYes.ask('yes', { how: 'push-to-talk' }), null, 'a pressed yes afterwards confirms nothing');
     assert.equal(unsureYes.sent.processed.length, 0);
 });
 
