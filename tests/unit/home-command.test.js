@@ -175,3 +175,21 @@ test('negated reads every phrasing of a negation, whatever stands in the apostro
     for (const text of ["don't", 'don′t', 'don‛t', 'don＇t', 'donʹt', 'don t', 'don-t', 'dont', "do n't", 'mustn′t', 'won t', "needn't", "shan't", "shouldn't", "can't", 'cannot', "didn't", 'should not', 'need not', "let's not", "you're not to", 'please not', 'under no circumstances', 'avoid', 'avoiding', 'stop turning', 'nobody', 'no need', 'no need, to', 'Do. Not.', 'do - not', 'do... not', 'do  not', 'do\nnot', 'do\u00a0not', 'no\u00a0need', 'must\u00a0not', 'you must, not', 'never', 'not now']) assert.equal(negated(`${text} turn the lights off`), true, JSON.stringify(text));
     for (const text of ['turn off the lights in the lounge', 'no dear, turn off the lights', 'stop the blind', 'open the blind', 'dot the lights', 'turn on the lights at noon']) assert.equal(negated(text), false, text);
 });
+
+test('local voice: a model cover call on a wake turn is answered "Please press the button to ask for that." with no second model turn', async () => {
+    const callTool = () => Response.json({ message: { tool_calls: [{ function: { name: 'control_home_device', arguments: { action: 'open', target: 'lounge blind' } } }] } });
+    const run = async extra => {
+        const seen = [];
+        const skill = { ...fakeSkill(null), call: async (name, args, ctx) => { seen.push(ctx.turn.how); return JSON.stringify({ source: 'homeassistant', status: ctx.turn.how === 'push-to-talk' ? 'confirmed' : 'press-button', reason: 'x' }); } };
+        const v = localVoice({ homeAssistant: skill, chat: body => (body.messages.some(m => m.role === 'tool') ? Response.json({ message: { content: 'Opened the blind.' } }) : callTool()) });
+        const out = await v.push('open the lounge blind', extra);
+        return { out, seen, chats: v.requests.filter(r => !r.format).length };
+    };
+    const woken = await run({ woken: true, heard: 'Hey Nodie, open the lounge blind' });
+    assert.deepEqual(woken.seen, ['wake']);
+    assert.equal(woken.out.reply, 'Please press the button to ask for that.');
+    assert.equal(woken.chats, 1, 'no model turn after the refusal');
+    const pushed = await run({});
+    assert.deepEqual(pushed.seen, ['push-to-talk']);
+    assert.equal(pushed.out.reply, 'Opened the blind.');
+});
