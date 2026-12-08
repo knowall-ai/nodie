@@ -409,13 +409,16 @@ test('search: after the Netflix question, a media word is not a title; titles th
         assert.equal(sofa.requests.filter(r => r.cmd === 'search').length, 0, 'no media word is searched');
         for (const [title, want] of [['Stop Making Sense', 'Stop Making Sense'], ['No Country for Old Men', 'No Country for Old Men'], ['Show Me Love', 'Show Me Love']]) {
             await screen.voiceCommand('Nodie, search Netflix for');
-            const answer = await screen.voiceCommand(title, { addressed: true });
+            const answer = await screen.voiceCommand(title);
             assert.match(answer.say, new RegExp(`Searching Netflix for ${want}`, 'i'), title);
         }
         await screen.voiceCommand('Nodie, search Netflix for');
         assert.equal((await screen.voiceCommand('Star Wars. Then pause it.')).handled, false, 'several sentences are not a title');
         await screen.voiceCommand('Nodie, search Netflix for');
         assert.equal((await screen.voiceCommand('no')).handled, false, 'a bare decline is not a title');
+        const searchesBefore = sofa.requests.filter(r => r.cmd === 'search').length;
+        for (const decline of ['No.', 'Never mind.', 'Nope!', 'no thanks.']) { await screen.voiceCommand('Nodie, search Netflix for'); assert.equal((await screen.voiceCommand(decline)).handled, false, decline); }
+        assert.equal(sofa.requests.filter(r => r.cmd === 'search').length, searchesBefore, 'a punctuated decline sends no search');
     } finally { await sofa.close(); }
 });
 
