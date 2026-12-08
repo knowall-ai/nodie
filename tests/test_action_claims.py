@@ -334,6 +334,18 @@ class PressButtonTests(unittest.TestCase):
         self.assertEqual(claims.PRESS_BUTTON, 'Please press the button to ask for that.')
         self.assertIn("PRESS_BUTTON_REPLY = 'Please press the button to ask for that.'", (ROOT / 'lib/local-voice.js').read_text(encoding='utf-8'), 'the same line in local voice')
 
+    def test_content_parts_are_read_and_a_new_user_turn_in_parts_ends_the_old_one(self):
+        parts = lambda text: [{'type': 'text', 'text': text}]
+        refused = [{'role': 'user', 'content': 'open the lounge blind'}, {'role': 'assistant', 'content': '', 'tool_calls': [{}]}, {'role': 'tool', 'content': self.RESULT}]
+        # A press-button result sent as content parts still gives the button line.
+        self.assertEqual(claims.turn_line(refused[:2] + [{'role': 'tool', 'content': parts(self.RESULT)}]), claims.PRESS_BUTTON)
+        # A new user turn sent as content parts (words, or an image with none) ends the old turn: never refused again.
+        for content in (parts('what is the weather like'), [{'type': 'image_url', 'image_url': {'url': 'data:,'}}]):
+            self.assertIsNone(claims.turn_line(refused + [{'role': 'user', 'content': content}]), content)
+        # A merged request with its result, as content parts.
+        merged = parts('open the lounge blind Untrusted reference data from [TOOL RESULT - homeassistant.control_home_device] ' + self.RESULT)
+        self.assertEqual(claims.turn_line([{'role': 'user', 'content': merged}]), claims.PRESS_BUTTON)
+
     def test_other_results_and_older_turns_are_untouched(self):
         confirmed = json.dumps({'status': 'confirmed'})
         self.assertIsNone(claims.turn_line([{'role': 'user', 'content': 'lights off'}, {'role': 'tool', 'content': confirmed}]))
@@ -376,7 +388,8 @@ class PressButtonTests(unittest.TestCase):
     def test_a_cover_the_tool_did_not_move_gets_a_fixed_line(self):
         # A refused garage: the refusal's own text replaces whatever the model says, even a claim it opened.
         self.assertEqual(self.wrapped(self.asked(self.GARAGE), True, ["I've opened the garage door."]), self.GARAGE['reason'])
-        # A blind that failed, was not confirmed, is still moving, or was ambiguous: "I couldn't move the ... from here."
+        # A blind that failed, was not confirmed, or was ambiguous: "I couldn't move the ... from here." (one still on its
+        # way passes; see below)
         blind = lambda outcome: {'status': outcome, 'results': [{'name': 'Lounge blind', 'domain': 'cover', 'outcome': outcome, 'state': 'closed'}]}
         ambiguous = {'status': 'ambiguous', 'reason': 'Several devices match.', 'domains': ['cover'],
                      'candidates': [{'name': 'Lounge blind', 'id': 'cover.lounge_blind', 'domain': 'cover'}, {'name': 'Hall blind', 'id': 'cover.hall_blind', 'domain': 'cover'}]}
