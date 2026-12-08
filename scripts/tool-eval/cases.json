@@ -1,5 +1,5 @@
 {
-  "about": "Tool-selection eval cases: wake turns as heard (wake phrase included), with the tool and arguments the first model answer should call. Written by hand from the kinds of requests Ben makes; rooms and titles are generic, not recorded. 'args' lists only what must match: a string matches case-insensitively as a substring, a number or boolean exactly, an array means any one of its values. Tool null means no tool but the spoken reply (respond_to_user).",
+  "about": "Tool-selection eval cases: wake turns as heard (wake phrase included), with the tool and arguments the first model answer should call. Written by hand from the kinds of requests Ben makes; rooms and titles are generic, not recorded. 'args' lists only what must match: a string matches case-insensitively as a substring, a number or boolean exactly, an array means any one of its values. Tool null means no tool but the spoken reply (respond_to_user). 'history' (optional) is the conversation before the turn. A spoken deferral (\"I can check that when you ask me directly\") never scores, whatever the case expects.",
   "cases": [
     { "id": "lights-off-lounge", "say": "Hey Nodie, turn off the lights in the lounge", "tool": "control_home_device", "args": { "action": "turn_off", "area": "lounge" } },
     { "id": "lights-on-kitchen", "say": "Hey Nodie, kitchen lights on", "tool": "control_home_device", "args": { "action": "turn_on", "area": "kitchen" } },
@@ -12,6 +12,9 @@
     { "id": "status-lights", "say": "Hey Nodie, are the kitchen lights on?", "tool": "get_home_status", "args": { "area": "kitchen" } },
     { "id": "door-activity", "say": "Hey Nodie, has anyone been at the front door today?", "tool": "get_door_activity", "args": {} },
     { "id": "count-films", "say": "Hey Nodie, how many films are in jellyfin?", "tool": "search_library", "args": { "type": "movie" } },
+    { "id": "count-films-nody", "say": "Hey Nody, how many films do I have in Jellyfin?", "tool": "search_library", "args": { "type": "movie" } },
+    { "id": "count-films-jelly-fin", "say": "how many jelly fin films do we have?", "tool": "search_library", "args": { "type": "movie" } },
+    { "id": "count-films-after-deferral", "say": "yes, check it", "history": [{ "role": "user", "content": "Hey Nodie, how many films are in jellyfin?" }, { "role": "assistant", "content": "I can check our Jellyfin library for you when you ask me directly." }], "tool": "search_library", "args": { "type": "movie" } },
     { "id": "count-shows", "say": "Hey Nodie, how many TV shows have we got?", "tool": "search_library", "args": { "type": "series" } },
     { "id": "count-episodes", "say": "Hey Nodie, how many episodes are in the library?", "tool": "search_library", "args": { "type": "episode" } },
     { "id": "have-we-got", "say": "Hey Nodie, have we got Inception?", "tool": "search_library", "args": { "query": "inception" } },

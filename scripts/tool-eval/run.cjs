@@ -42,6 +42,9 @@ const { stripThinking } = require(path.join(ROOT, 'lib', 'thinking'));
 
 const HOME_TOPIC = /\b(lights?|lamps?|scenes?|sunset|relax|heating|thermostat|temperature|degrees|blinds?|curtains?|door|doorbell|plugs?|switch(?:ed)?|turn(?:ed)?|dim|brighten)\b/i;
 const REPLY = 'respond_to_user';
+// A spoken promise to look something up later instead of looking now ("I can check our Jellyfin library for you when you
+// ask me directly"): never a pass, whatever the case expects.
+const DEFERRAL = /\b(?:when|if|once) you ask me\b|\bask me directly\b|\b(?:i can|i could|i'll|i will|happy to) (?:check|look|search|find)\b[^.?!]*\b(?:when|if) you\b|\bwant me to (?:check|look|search)\b/i;
 
 function parseArgs(argv) {
     const out = { run: false, ollama: null, model: 'qwen3.5:9b', think: 'auto', thinkBudgetMs: 12000, variants: ['baseline', 'think-off', 'think-long', 'scoped', 'described'], models: [], out: null, cases: path.join(__dirname, 'cases.json'), descriptions: path.join(__dirname, 'descriptions.json'), timeoutMs: 120000 };
@@ -80,6 +83,7 @@ function loadCases(file) {
         if (typeof c.say !== 'string' || !c.say.trim()) throw new Error(`${c.id}: say is required`);
         if (c.tool !== null && typeof c.tool !== 'string') throw new Error(`${c.id}: tool must be a name or null`);
         if (!c.args || typeof c.args !== 'object') throw new Error(`${c.id}: args must be an object`);
+        if (c.history !== undefined && !(Array.isArray(c.history) && c.history.every(m => m && ['user', 'assistant'].includes(m.role) && typeof m.content === 'string'))) throw new Error(`${c.id}: history must be user and assistant turns`);
     }
     return cases;
 }
@@ -102,12 +106,14 @@ function firstCall(message) {
     const call = Array.isArray(message?.tool_calls) ? message.tool_calls[0] : null;
     // The app's own stripper (unclosed blocks, other tag names and casing), so reasoning is never scored as speech.
     const spoken = text => typeof text === 'string' && stripThinking(text).trim().length > 0;
-    if (!call) return spoken(message?.content) ? { name: REPLY, args: {} } : { name: 'empty', args: {} };
+    const said = text => stripThinking(String(text ?? '')).trim();
+    if (!call) return !spoken(message?.content) ? { name: 'empty', args: {} } : DEFERRAL.test(said(message.content)) ? { name: 'deferral', args: {} } : { name: REPLY, args: {} };
     let args = call.function?.arguments;
     if (typeof args === 'string') { try { args = JSON.parse(args); } catch { args = {}; } }
     args = args && typeof args === 'object' ? args : {};
     const name = String(call.function?.name || '?');
     if (name === REPLY && !spoken(args.reply)) return { name: 'empty', args: {} };
+    if (name === REPLY && DEFERRAL.test(said(args.reply))) return { name: 'deferral', args: {} };
     return { name, args };
 }
 
@@ -174,7 +180,7 @@ async function runCase(c, variant, opts, descriptions, modelFetch) {
     // The weather prefetch does not use fetchImpl: stubbed, so a weather case never reaches the Met Office.
     voice.weather = async () => ({ status: 'unavailable', note: 'tool-selection eval' });
     if (variant === 'think-long') voice.thinkBudgetMs = opts.thinkBudgetMs;
-    if (text) await voice.converse(null, { text, heard, pushToTalk: true, woken: true, persist: false, speak: false, controls: false, history: [], commandTried: true, recall: false }).catch(() => {});
+    if (text) await voice.converse(null, { text, heard, pushToTalk: true, woken: true, persist: false, speak: false, controls: false, history: c.history || [], commandTried: true, recall: false }).catch(() => {});
     // fastPath: in the app, LocalVoice's own light fast path would have answered this turn; here it fell through to the model.
     const fastPath = fastCalls.length > 0;
     if (!calls.length) return { id: c.id, variant, model, think, fastPath, offered: 0, passes: [], ms: 0, call: { name: 'no-call', args: {} }, toolOk: false, argsOk: false };
@@ -186,7 +192,7 @@ async function runCase(c, variant, opts, descriptions, modelFetch) {
 function summarise(results, variants) {
     return variants.map(v => {
         const rows = results.filter(r => r.variant === v), n = rows.length || 1;
-        return { variant: v, fastPath: rows.filter(r => r.fastPath).length, cases: rows.length, tool: rows.filter(r => r.toolOk).length, full: rows.filter(r => r.argsOk).length, toolPct: Math.round(100 * rows.filter(r => r.toolOk).length / n), fullPct: Math.round(100 * rows.filter(r => r.argsOk).length / n), avgMs: Math.round(rows.reduce((s, r) => s + r.ms, 0) / n), avgTools: Math.round(10 * rows.reduce((s, r) => s + r.offered, 0) / n) / 10 };
+        return { variant: v, fastPath: rows.filter(r => r.fastPath).length, cases: rows.length, tool: rows.filter(r => r.toolOk).length, full: rows.filter(r => r.argsOk).length, toolPct: Math.round(100 * rows.filter(r => r.toolOk).length / n), fullPct: Math.round(100 * rows.filter(r => r.argsOk).length / n), deferrals: rows.filter(r => r.call.name === 'deferral').length, avgMs: Math.round(rows.reduce((s, r) => s + r.ms, 0) / n), avgTools: Math.round(10 * rows.reduce((s, r) => s + r.offered, 0) / n) / 10 };
     });
 }
 
@@ -213,7 +219,7 @@ async function evaluate(opts, cases, descriptions, realFetch, log) {
     const results = [];
     for (const variant of opts.variants) for (const c of cases) results.push(await runCase(c, variant, opts, descriptions, modelFetch));
     const summary = summarise(results, opts.variants);
-    for (const s of summary) log(`${s.variant.padEnd(22)} tool ${String(s.tool).padStart(2)}/${s.cases} (${s.toolPct}%)  tool+args ${String(s.full).padStart(2)}/${s.cases} (${s.fullPct}%)  avg ${s.avgMs} ms  avg tools offered ${s.avgTools}${s.fastPath ? `  (${s.fastPath} a fast path answers in the app)` : ''}`);
+    for (const s of summary) log(`${s.variant.padEnd(22)} tool ${String(s.tool).padStart(2)}/${s.cases} (${s.toolPct}%)  tool+args ${String(s.full).padStart(2)}/${s.cases} (${s.fullPct}%)${s.deferrals ? `  ${s.deferrals} deferred` : ''}  avg ${s.avgMs} ms  avg tools offered ${s.avgTools}${s.fastPath ? `  (${s.fastPath} a fast path answers in the app)` : ''}`);
     if (opts.out) fs.writeFileSync(opts.out, JSON.stringify({ when: new Date().toISOString(), options: { ...opts, ollama: opts.ollama ? new URL(opts.ollama).host : null }, summary, results }, null, 2));
     return { summary, results };
 }

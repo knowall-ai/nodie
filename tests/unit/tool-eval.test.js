@@ -45,7 +45,7 @@ test('tool eval: scores the model\'s first answer, and never runs the tool it ca
     assert.equal(right.toolOk, true); assert.equal(right.argsOk, true);
     assert.ok(seen[0].tools.some(t => t.function.name === 'search_library'), 'the Jellyfin tools are offered on the wake turn');
     const wrong = await runCase(c, 'baseline', opts, {}, async () => ({ role: 'assistant', content: 'I can only count if you ask me to look.' }));
-    assert.equal(wrong.toolOk, false); assert.equal(wrong.call.name, 'respond_to_user');
+    assert.equal(wrong.toolOk, false); assert.equal(wrong.call.name, 'deferral');
     // A no-tool case is not passed by a silent answer (a thinking pass that ran out of tokens).
     const time = { id: 'time', say: 'Hey Nodie, what time is it?', tool: null, args: {} };
     const silent = await runCase(time, 'baseline', opts, {}, async () => ({ role: 'assistant', content: '', thinking: '...' }));
@@ -94,4 +94,27 @@ test('tool eval: a thinking pass over budget falls back to the fast pass as in t
     const r = await runCase(c, 'baseline', opts, {}, model);
     assert.deepEqual(r.passes, ['think', 'fast'], 'the fast pass ran after the thinking pass timed out');
     assert.equal(r.toolOk, true); assert.equal(r.argsOk, true);
+});
+
+test('tool eval: the Jellyfin film-count phrasings and the follow-up after a deferral; a deferral never scores', async () => {
+    const cases = loadCases(CASES);
+    for (const say of ['Hey Nodie, how many films are in jellyfin?', 'Hey Nody, how many films do I have in Jellyfin?', 'how many jelly fin films do we have?', 'yes, check it']) {
+        const c = cases.find(x => x.say === say);
+        assert.ok(c, say); assert.equal(c.tool, 'search_library', say); assert.deepEqual(c.args, { type: 'movie' }, say);
+    }
+    const follow = cases.find(x => x.say === 'yes, check it');
+    assert.deepEqual(follow.history.map(m => m.role), ['user', 'assistant']);
+    // The history reaches the model before the follow-up.
+    const opts = parseArgs(['--model', 'qwen3.5:9b', '--think', 'never']);
+    const seen = [];
+    const right = await runCase(follow, 'baseline', opts, {}, async body => { seen.push(body); return { role: 'assistant', content: '', tool_calls: [{ function: { name: 'search_library', arguments: { type: 'movie' } } }] }; });
+    assert.ok(seen[0].messages.some(m => m.role === 'assistant' && /when you ask me directly/.test(m.content)), 'the deferral is in the history sent');
+    assert.equal(right.argsOk, true);
+    // A deferral, as text or as the spoken-reply tool, fails even a no-tool case.
+    for (const answer of [{ role: 'assistant', content: 'I can check our Jellyfin library for you when you ask me directly.' }, { role: 'assistant', content: '', tool_calls: [{ function: { name: 'respond_to_user', arguments: { reply: 'I can check our Jellyfin library for you when you ask me directly.' } } }] }]) {
+        assert.equal(firstCall(answer).name, 'deferral');
+        assert.equal((await runCase(follow, 'baseline', opts, {}, async () => answer)).toolOk, false);
+        assert.equal((await runCase({ id: 'chat', say: 'Hey Nodie, who made you?', tool: null, args: {} }, 'baseline', opts, {}, async () => answer)).toolOk, false);
+    }
+    assert.equal(firstCall({ role: 'assistant', content: 'You have 214 films.' }).name, 'respond_to_user');
 });
