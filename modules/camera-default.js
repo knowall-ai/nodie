@@ -8,9 +8,10 @@
  * is full screen again. Off screen, PresenceState (modules/presence-state.js) turns every device
  * off as before, and nothing here may reopen it (the camera's own presence gate still applies).
  *
- * A camera this turns on is for face recognition only (modules/avatar-controls.js): no picture
- * goes to the conversation model and no curiosity snapshot is taken, so it never counts as a scene
- * snapshot and never pauses her tools (unmute-service/prepare-backend.py `_scene_tools_blocked`).
+ * A camera this turns on works as one the person turns on (modules/avatar-controls.js): pictures go
+ * to the conversation model, so she can see the room. A scene snapshot pauses her tools for the
+ * session (unmute-service/prepare-backend.py `_scene_tools_blocked`); her activity log and curiosity
+ * stay off for it. If its stream ends while she is still on screen, it is reopened a few times.
  *
  * The person's choice wins for the visit: switching the camera off by hand (or while she is away)
  * keeps it off until she next comes on screen. A camera that cannot be opened is not retried
@@ -20,7 +21,9 @@
  *   cameraOn(): open or opening; cameraAuto(): the open camera was started here (recognition only).
  */
 class CameraDefault {
-    constructor(target) { this.target = target; this.visiting = false; this.userOff = false; this.offWhileAway = false; this.failed = false; }
+    /** Reopens after its stream ends in one visit, so a device reset does not leave her without a camera. */
+    static MAX_REOPENS = 3;
+    constructor(target) { this.target = target; this.visiting = false; this.userOff = false; this.offWhileAway = false; this.failed = false; this.reopens = 0; }
     /** Should the camera be on now, by default? */
     get wanted() {
         const t = this.target;
@@ -39,7 +42,7 @@ class CameraDefault {
     }
     /** She is on screen (presence here). A new visit starts afresh, keeping a choice made while away. */
     arrive() {
-        if (!this.visiting) { this.visiting = true; this.userOff = this.offWhileAway; this.offWhileAway = false; this.failed = false; }
+        if (!this.visiting) { this.visiting = true; this.userOff = this.offWhileAway; this.offWhileAway = false; this.failed = false; this.reopens = 0; }
         return this.evaluate();
     }
     /** She is off screen: the visit is over. PresenceState has already turned the camera off. */
@@ -48,6 +51,12 @@ class CameraDefault {
     userSwitched(on) {
         if (!this.visiting) { this.offWhileAway = !on; return; }
         this.userOff = !on;
+    }
+    /** Its stream ended (the device went or was reset) while she is on screen: reopen it after a short wait. */
+    streamLost() {
+        if (!this.wanted || this.reopens >= CameraDefault.MAX_REOPENS) return;
+        this.reopens++;
+        this.target.retryLater(() => this.evaluate());
     }
     /** The default camera could not be opened (no camera, in use, refused): not retried this visit. */
     startFailed() { this.failed = true; }

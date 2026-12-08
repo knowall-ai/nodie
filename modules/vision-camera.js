@@ -19,7 +19,7 @@ class VisionCamera {
         }
         return null;
     }
-    constructor({ onFrame, wantsFaces = () => false, wantsScene = () => true, canAnalyse = () => true, mayStart = () => true, onError = () => {}, onState = () => {}, preview = null, mediaDevices = navigator.mediaDevices, document = globalThis.document, clock = () => performance.now(), startupTimeoutMs = 10000, selector = new window.VisionFrameSelector() } = {}) {
+    constructor({ onFrame, wantsFaces = () => false, wantsScene = () => true, canAnalyse = () => true, mayStart = () => true, onError = () => {}, onState = () => {}, onEnded = () => {}, preview = null, mediaDevices = navigator.mediaDevices, document = globalThis.document, clock = () => performance.now(), startupTimeoutMs = 10000, selector = new window.VisionFrameSelector() } = {}) {
         if (typeof onFrame !== 'function') throw new Error('An analysis callback is required');
         Object.assign(this, { onFrame, wantsFaces, wantsScene, canAnalyse, mayStart, onError, onState, preview, mediaDevices, document, clock, selector, startupTimeoutMs });
         this.generation = 0; this.active = false; this.starting = false;
@@ -51,7 +51,7 @@ class VisionCamera {
             this.smallContext = this.small.getContext('2d', { willReadFrequently: true });
             this.fullContext = this.full.getContext('2d');
             this.controller = new AbortController(); this.selector.reset();
-            for (const track of stream.getVideoTracks()) track.addEventListener('ended', () => { if (generation === this.generation) this.stop(); }, { once: true });
+            for (const track of stream.getVideoTracks()) track.addEventListener('ended', () => { if (generation === this.generation) { this.stop(); this.onEnded(); } }, { once: true });
             await Promise.race([this.video.play(), interrupted]);
             if (generation !== this.generation) return;
             this.active = true; this.starting = false; this.onState();

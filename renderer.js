@@ -695,6 +695,7 @@ ${window.VolumeNote}`;
             cameraAuto: () => this.controls.cameraAuto,
             startAuto: () => this.controls.startCamera(true),
             stop: () => this.controls.cameraSource.stop(),
+            retryLater: run => setTimeout(run, 3000),
         });
         window.nodie.onWindowMode?.(() => this.cameraDefault.evaluate());
     },

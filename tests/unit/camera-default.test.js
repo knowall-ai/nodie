@@ -11,12 +11,13 @@ const schema = require('../../lib/config-schema');
 // A camera and the on-screen facts CameraDefault reads.
 function rig({ enabled = true, here = true, corner = false } = {}) {
     const cam = { on: false, auto: false, starts: [], stops: 0 };
-    const world = { enabled, here, corner };
+    const world = { enabled, here, corner, later: [] };
     const target = {
         enabled: () => world.enabled, here: () => world.here, corner: () => world.corner,
         cameraOn: () => cam.on, cameraAuto: () => cam.auto,
         startAuto: () => { cam.on = true; cam.auto = true; cam.starts.push('auto'); },
         stop: () => { cam.on = false; cam.stops++; },
+        retryLater: run => world.later.push(run),
     };
     const person = on => { def.userSwitched(on); if (on) { cam.on = true; cam.auto = false; cam.starts.push('person'); } else { cam.on = false; cam.stops++; } };
     const def = new CameraDefault(target);
@@ -196,7 +197,7 @@ test('recognition only: curiosity holds back', () => {
     assert.equal(session.reason(), 'camera or conversation unavailable');
 });
 
-test('avatar controls: her camera sends frames to face recognition only; the person\'s also to the scene, log and curiosity', async () => {
+test('avatar controls: her camera sends scene pictures as the person\'s does; only the person\'s also feeds the log and curiosity', async () => {
     const elements = Object.fromEntries(['mic', 'speaker', 'camera'].map(name => [`control-${name}`, { dataset: {}, attrs: {}, handlers: {}, image: {}, addEventListener(type, fn) { this.handlers[type] = fn; }, setAttribute(k, v) { this.attrs[k] = v; }, querySelector(q) { return q === 'video' ? (this.video ||= {}) : this.image; } }]));
     const calls = []; let options;
     class FakeCamera { constructor(o) { options = o; this.active = false; } start() { this.active = true; options.onState(); } stop() { this.active = false; options.onState(); } }
@@ -207,11 +208,11 @@ test('avatar controls: her camera sends frames to face recognition only; the per
     const controls = new window.AvatarControls(renderer);
     const frame = () => ({ image: new Blob([jpeg]), capturedAt: new Date().toISOString(), signal: new AbortController().signal });
     controls.startCamera(true);
-    assert.equal(calls.at(-1), 'setActive:true:true');
+    assert.match(calls.at(-1), /^setActive:true/);
     assert.equal(elements['control-camera'].dataset.on, 'true'); assert.equal(elements['control-camera'].dataset.mode, 'faces');
-    assert.match(elements['control-camera'].title, /Camera on — recognising faces only/);
+    assert.doesNotMatch(elements['control-camera'].title, /recognising faces only/);
     calls.length = 0; await options.onFrame(frame()); await new Promise(r => setTimeout(r, 10));
-    assert.deepEqual(calls, ['faces']);
+    assert.deepEqual(calls.sort(), ['faces', 'scene']);
     controls.cameraSource.stop(); controls.startCamera(false);
     assert.equal(elements['control-camera'].dataset.mode, 'vision');
     calls.length = 0; await options.onFrame(frame()); await new Promise(r => setTimeout(r, 10));
@@ -221,6 +222,21 @@ test('avatar controls: her camera sends frames to face recognition only; the per
     controls.cameraSource.stop(); controls.cameraAuto = true; calls.length = 0;
     const warn = console.warn; console.warn = () => {}; try { options.onError('Camera could not be opened.'); } finally { console.warn = warn; }
     assert.equal(failed, 1); assert.deepEqual(calls, []);
+});
+
+test('a default camera whose stream ended is reopened while she is on screen, a few times a visit', () => {
+    const { def, cam, world } = rig();
+    def.arrive(); assert.equal(cam.on, true);
+    const runLater = () => { while (world.later.length) world.later.shift()(); };
+    // The device resets: the stream ends, and the camera goes off under her.
+    cam.on = false; def.streamLost(); assert.equal(world.later.length, 1, 'retry scheduled');
+    runLater(); assert.equal(cam.on, true, 'reopened');
+    for (let i = 0; i < 5; i++) { cam.on = false; def.streamLost(); runLater(); }
+    assert.equal(cam.starts.filter(s => s === 'auto').length, 1 + CameraDefault.MAX_REOPENS, 'capped per visit');
+    // Once she has left, nothing reopens it.
+    def.leave(); cam.on = false; def.streamLost(); assert.equal(world.later.length, 0);
+    // A new visit starts the count again.
+    world.here = true; def.arrive(); cam.on = false; def.streamLost(); assert.equal(world.later.length, 1);
 });
 
 test('the camera button has no extra live dot: the live preview itself shows the camera is on', () => {

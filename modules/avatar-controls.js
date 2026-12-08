@@ -1,10 +1,11 @@
 /**
  * Visible device controls, including the camera preview.
- * The camera runs in one of two ways (cameraAuto):
- *  - switched on by the person (button, remote, shortcut): full vision, as before. Selected frames
- *    go to the conversation model as a scene snapshot, the activity log and curiosity.
- *  - switched on by Nod.ie because she is on screen (modules/camera-default.js): recognition only.
- *    Selected frames go to local face recognition and nowhere else, so her tools stay available.
+ * The camera is the same however it was started (cameraAuto):
+ *  - switched on by the person (button, remote, shortcut): selected frames go to the conversation
+ *    model as a scene snapshot, the activity log and curiosity.
+ *  - switched on by Nod.ie because she is on screen (modules/camera-default.js): selected frames go
+ *    to the conversation model as a scene snapshot too, so she can see the room. Her activity log
+ *    and curiosity stay off for it. Like a snapshot from the person, that pauses her tools for the session.
  */
 class AvatarControls {
     static speakerStorageKey = 'nodie.speaker-muted';
@@ -38,14 +39,12 @@ class AvatarControls {
                 preview: this.preview,
                 canAnalyse: () => renderer.visionContext.canAnalyse(),
                 wantsFaces: () => typeof window.nodie?.analyseFaces === 'function',
-                // Her own camera (recognition only) never builds a scene frame; only the face frame exists.
-                wantsScene: () => !this.cameraAuto,
+                wantsScene: () => true,
                 mayStart: () => renderer.mayCapture?.('camera', 'camera') ?? true,
                 onFrame: async frame => {
-                    // Recognition only: the frame goes to face recognition alone. No scene snapshot,
-                    // no activity-log note and no curiosity, so tools are never paused by it.
-                    if (this.cameraAuto && !renderer.visionContext.recognitionFrame()) return;
-                    const analysis = this.cameraAuto || !frame.image ? undefined : renderer.visionContext.analyse(frame);
+                    // The default camera's frames also feed her picture of the room. Only the person's camera
+                    // adds activity-log notes and curiosity.
+                    const analysis = !frame.image ? undefined : renderer.visionContext.analyse(frame);
                     if(!this.cameraAuto && frame.image && window.nodie?.journalFrame && !renderer.streamingLips?.sources.size && Date.now()-(renderer.lastUserSpeech||0)>5000){
                         void frame.image.arrayBuffer().then(buffer=>{if(!frame.signal.aborted)return window.nodie.journalFrame(new Uint8Array(buffer),frame.capturedAt);}).then(candidate=>{if(!frame.signal.aborted)return renderer.curiosity?.consider(candidate,frame);}).catch(()=>{});
                     }
@@ -66,7 +65,9 @@ class AvatarControls {
                     if (this.cameraAuto && !this.cameraSource?.active) { console.warn('📷 Camera on screen: could not be opened'); renderer.cameraDefault?.startFailed(); return; }
                     renderer.showNotification(message, 'error');
                 },
-                onState: () => { renderer.curiosity?.reset();if(!this.cameraSource?.active){window.nodie?.cancelJournal?.(true).catch(()=>{});renderer.recognition?.faces(null);window.nodie?.cancelFaces?.().catch(()=>{});} renderer.visionContext.setActive(Boolean(this.cameraSource?.active), this.cameraAuto); this.updateCamera(); }
+                onState: () => { renderer.curiosity?.reset();if(!this.cameraSource?.active){window.nodie?.cancelJournal?.(true).catch(()=>{});renderer.recognition?.faces(null);window.nodie?.cancelFaces?.().catch(()=>{});} renderer.visionContext.setActive(Boolean(this.cameraSource?.active)); this.updateCamera(); },
+                // A camera Nod.ie started herself whose stream ended (device reset, stream dropped): reopen it while she is on screen.
+                onEnded: () => { if (this.cameraAuto) renderer.cameraDefault?.streamLost(); }
             });
             window.addEventListener('pagehide', () => this.cameraSource.stop());
         }
@@ -95,8 +96,8 @@ class AvatarControls {
         this.camera.dataset.mode = active || starting ? (this.cameraAuto ? 'faces' : 'vision') : 'off';
         this.camera.setAttribute('aria-pressed', String(active));
         this.camera.setAttribute('aria-busy', String(starting));
-        this.camera.setAttribute('aria-label', active ? (this.cameraAuto ? 'Camera on, recognising faces only. Turn camera off' : 'Turn camera preview off') : starting ? 'Cancel opening camera' : 'Turn camera preview on');
-        this.camera.title = active && this.cameraAuto ? 'Camera on — recognising faces only (no pictures go to the conversation). Click to turn it off' : active ? (this.renderer.localVoice ? 'Camera preview on — scene analysis requires Unmute voice mode' : (this.renderer.visionContext?.status === 'snapshot' ? 'Camera on — a recent snapshot is available' : 'Camera on — awaiting a camera image')) : starting ? 'Opening camera — click to cancel' : 'Camera off';
+        this.camera.setAttribute('aria-label', active ? 'Turn camera preview off' : starting ? 'Cancel opening camera' : 'Turn camera preview on');
+        this.camera.title = active ? (this.renderer.localVoice ? 'Camera preview on — scene analysis requires Unmute voice mode' : (this.renderer.visionContext?.status === 'snapshot' ? 'Camera on — a recent snapshot is available' : 'Camera on — awaiting a camera image')) : starting ? 'Opening camera — click to cancel' : 'Camera off';
         this.preview.hidden = !active;
         this.camera.querySelector('img').src = this.icon(active ? 'camera' : 'camera-off');
         this.camera.querySelector('img').hidden = active;

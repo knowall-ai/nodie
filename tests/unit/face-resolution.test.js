@@ -79,7 +79,7 @@ test('recognition only: no scene frame is drawn, encoded or delivered; faces sti
     assert.deepEqual(idle.draws, [[64, 48]]); assert.equal(idle.delivered.length, 0);
 });
 
-test('avatar controls: her recognition-only camera sends the 1080p face frame to faces and nothing to vision', async () => {
+test('avatar controls: her camera sends the 1080p face frame to faces and a scene picture to vision; only the person\'s also feeds the journal', async () => {
     const vm = require('node:vm');
     const elements = Object.fromEntries(['mic', 'speaker', 'camera'].map(name => [`control-${name}`, { dataset: {}, attrs: {}, handlers: {}, image: {}, addEventListener(type, fn) { this.handlers[type] = fn; }, setAttribute(k, v) { this.attrs[k] = v; }, querySelector(q) { return q === 'video' ? (this.video ||= {}) : this.image; } }]));
     const calls = [], sent = []; let options;
@@ -90,11 +90,11 @@ test('avatar controls: her recognition-only camera sends the 1080p face frame to
     const controls = new window.AvatarControls({ state: {}, showNotification: m => calls.push(m), lastUserSpeech: 0, recognition: { faces() {} } });
     const signal = new AbortController().signal, face = new Blob([new Uint8Array(4000)]), scene = new Blob([new Uint8Array(900)]);
     controls.startCamera(true);
-    assert.equal(options.wantsScene(), false, 'her camera asks the source for no scene frame');
+    assert.equal(options.wantsScene(), true, 'her camera asks the source for scene frames too');
     assert.equal(options.wantsFaces(), true);
-    await options.onFrame({ image: null, faceImage: face, capturedAt: '', signal }); await new Promise(r => setTimeout(r, 10));
-    assert.deepEqual(sent, [4000], 'the full-resolution face frame'); assert.deepEqual(calls, [], 'no scene, journal or curiosity');
-    controls.cameraSource.stop(); controls.startCamera(false); sent.length = 0;
+    await options.onFrame({ image: scene, faceImage: face, capturedAt: '', signal }); await new Promise(r => setTimeout(r, 10));
+    assert.deepEqual(sent, [4000], 'the full-resolution face frame'); assert.deepEqual(calls, ['scene'], 'a scene picture, but no journal or curiosity');
+    controls.cameraSource.stop(); controls.startCamera(false); sent.length = 0; calls.length = 0;
     assert.equal(options.wantsScene(), true, 'the person\'s camera: full vision');
     await options.onFrame({ image: scene, faceImage: face, capturedAt: '', signal }); await new Promise(r => setTimeout(r, 10));
     assert.deepEqual(sent, [4000], 'faces still get the 1080p frame, not the 768 one'); assert.deepEqual(calls.sort(), ['journal', 'scene']);
