@@ -10,8 +10,8 @@
  *   - the skills are fakes that carry the real tool definitions (Home Assistant, Jellyfin) and never connect anywhere.
  * Without --run a stub model answers: that checks the cases and shows how many tools each turn is offered.
  *
- * The light fast path is scored too: its stub reports "nothing was sent", so the turn falls through to the model, and
- * the result notes fastPath (in the app that fast path would answer).
+ * Home Assistant's Assist (lib/home-assist.js), which answers a matched home command first in the app, is stubbed as
+ * "not handled", so every case, the light cases too, reaches the model and is scored on its tool choice.
  *
  * Variants (each changes only the request, in the proxy, or the LocalVoice settings):
  *   baseline       THINK_MODE as given (--think, default auto), the tools LocalVoice offers
@@ -144,10 +144,9 @@ function scope(text, history = []) {
     }) : tools;
 }
 
-// A skill with the real tool definitions that never connects anywhere. A call (only ever LocalVoice's own light fast path:
-// model answers are never run) reports Home Assistant's "nothing was sent", which LocalVoice passes on to the model, and is
-// noted so the report can say a fast path would have answered that turn in the app.
-const stubSkill = (tools, calls = []) => ({ tools: () => tools, handles: name => tools.some(t => t.function.name === name), call: async name => { calls.push(name); return JSON.stringify({ status: 'unavailable', reason: 'Nothing was sent (tool-selection eval).' }); } });
+// A skill with the real tool definitions that never connects anywhere: a call (model answers are never run) reports
+// "nothing was sent".
+const stubSkill = tools => ({ tools: () => tools, handles: name => tools.some(t => t.function.name === name), call: async () => { return JSON.stringify({ status: 'unavailable', reason: 'Nothing was sent (tool-selection eval).' }); } });
 const inert = () => new Proxy({}, { get: (target, key) => key === 'then' ? undefined : async () => ({ handled: false, status: 'unavailable' }) });
 
 /** One case under one variant: the request(s) LocalVoice sends, the model's first answer, and its score. */
@@ -178,24 +177,21 @@ async function runCase(c, variant, opts, descriptions, modelFetch) {
         // LocalVoice gets a fixed spoken reply whatever the model said: no tool call is ever run.
         return Response.json({ message: { role: 'assistant', content: '', tool_calls: [{ function: { name: REPLY, arguments: { reply: 'OK.' } } }] } });
     };
-    const fastCalls = [];
-    const voice = new LocalVoice({ config: (k, d) => config[k] ?? d, logger: { write: () => {} }, fetchImpl, homeAssistant: { ...stubSkill(haCore.openAiTools('', { music: false }), fastCalls), assist: async () => null, takePending: () => null }, jellyfin: stubSkill(jellyfinCore.createJellyfinHost({ call: async () => ({}) }).localTools), sofaScreen: inert(), volume: inert(), nodeSnapshot: async () => ({ status: 'unavailable' }), dockerStatus: async () => ({ status: 'unavailable' }), nowPlaying: async () => ({ status: 'nothing' }), serverHealth: async () => ({ status: 'unavailable' }) });
+    const voice = new LocalVoice({ config: (k, d) => config[k] ?? d, logger: { write: () => {} }, fetchImpl, homeAssistant: { ...stubSkill(haCore.openAiTools('', { music: false })), assist: async () => null, takePending: () => null }, jellyfin: stubSkill(jellyfinCore.createJellyfinHost({ call: async () => ({}) }).localTools), sofaScreen: inert(), volume: inert(), nodeSnapshot: async () => ({ status: 'unavailable' }), dockerStatus: async () => ({ status: 'unavailable' }), nowPlaying: async () => ({ status: 'nothing' }), serverHealth: async () => ({ status: 'unavailable' }) });
     // The weather prefetch does not use fetchImpl: stubbed, so a weather case never reaches the Met Office.
     voice.weather = async () => ({ status: 'unavailable', note: 'tool-selection eval' });
     if (variant === 'think-long') voice.thinkBudgetMs = opts.thinkBudgetMs;
     if (text) await voice.converse(null, { text, heard, pushToTalk: true, woken: true, persist: false, speak: false, controls: false, history: c.history || [], commandTried: true, recall: false }).catch(() => {});
-    // fastPath: in the app, LocalVoice's own light fast path would have answered this turn; here it fell through to the model.
-    const fastPath = fastCalls.length > 0;
-    if (!calls.length) return { id: c.id, variant, model, think, fastPath, offered: 0, passes: [], ms: 0, call: { name: 'no-call', args: {} }, toolOk: false, argsOk: false };
+    if (!calls.length) return { id: c.id, variant, model, think, offered: 0, passes: [], ms: 0, call: { name: 'no-call', args: {} }, toolOk: false, argsOk: false };
     const first = calls.find(x => x.message) || calls[0];
     const call = first.message ? firstCall(first.message) : { name: first.error || 'no-call', args: {} };
-    return { id: c.id, variant, model, think, fastPath, offered: first.offered.length, missing: (c.offer || []).filter(name => !first.offered.includes(name)), passes: calls.map(x => x.pass), ms: calls.reduce((n, x) => n + x.ms, 0), call, ...score(c, call, first.offered) };
+    return { id: c.id, variant, model, think, offered: first.offered.length, missing: (c.offer || []).filter(name => !first.offered.includes(name)), passes: calls.map(x => x.pass), ms: calls.reduce((n, x) => n + x.ms, 0), call, ...score(c, call, first.offered) };
 }
 
 function summarise(results, variants) {
     return variants.map(v => {
         const rows = results.filter(r => r.variant === v), n = rows.length || 1;
-        return { variant: v, fastPath: rows.filter(r => r.fastPath).length, cases: rows.length, tool: rows.filter(r => r.toolOk).length, full: rows.filter(r => r.argsOk).length, toolPct: Math.round(100 * rows.filter(r => r.toolOk).length / n), fullPct: Math.round(100 * rows.filter(r => r.argsOk).length / n), deferrals: rows.filter(r => r.call.name === 'deferral').length, avgMs: Math.round(rows.reduce((s, r) => s + r.ms, 0) / n), avgTools: Math.round(10 * rows.reduce((s, r) => s + r.offered, 0) / n) / 10 };
+        return { variant: v, cases: rows.length, tool: rows.filter(r => r.toolOk).length, full: rows.filter(r => r.argsOk).length, toolPct: Math.round(100 * rows.filter(r => r.toolOk).length / n), fullPct: Math.round(100 * rows.filter(r => r.argsOk).length / n), deferrals: rows.filter(r => r.call.name === 'deferral').length, avgMs: Math.round(rows.reduce((s, r) => s + r.ms, 0) / n), avgTools: Math.round(10 * rows.reduce((s, r) => s + r.offered, 0) / n) / 10 };
     });
 }
 
@@ -222,7 +218,7 @@ async function evaluate(opts, cases, descriptions, realFetch, log) {
     const results = [];
     for (const variant of opts.variants) for (const c of cases) results.push(await runCase(c, variant, opts, descriptions, modelFetch));
     const summary = summarise(results, opts.variants);
-    for (const s of summary) log(`${s.variant.padEnd(22)} tool ${String(s.tool).padStart(2)}/${s.cases} (${s.toolPct}%)  tool+args ${String(s.full).padStart(2)}/${s.cases} (${s.fullPct}%)${s.deferrals ? `  ${s.deferrals} deferred` : ''}  avg ${s.avgMs} ms  avg tools offered ${s.avgTools}${s.fastPath ? `  (${s.fastPath} a fast path answers in the app)` : ''}`);
+    for (const s of summary) log(`${s.variant.padEnd(22)} tool ${String(s.tool).padStart(2)}/${s.cases} (${s.toolPct}%)  tool+args ${String(s.full).padStart(2)}/${s.cases} (${s.fullPct}%)${s.deferrals ? `  ${s.deferrals} deferred` : ''}  avg ${s.avgMs} ms  avg tools offered ${s.avgTools}`);
     if (opts.out) fs.writeFileSync(opts.out, JSON.stringify({ when: new Date().toISOString(), options: { ...opts, ollama: opts.ollama ? new URL(opts.ollama).host : null }, summary, results }, null, 2));
     return { summary, results };
 }

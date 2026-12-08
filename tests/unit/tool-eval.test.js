@@ -30,7 +30,7 @@ test('tool eval: a dry run makes no network request at all and runs no tool', as
         assert.equal(fetched, 0);
         assert.equal(summary.length, 2);
         assert.ok(results.every(r => r.call.name === 'respond_to_user'), 'every case reaches the model, the light cases too');
-        assert.ok(results.some(r => r.id === 'lights-off-lounge' && r.fastPath && r.offered > 0), 'a light case falls through to the model');
+        assert.ok(results.some(r => r.id === 'lights-off-lounge' && r.offered > 0 && r.call.name === 'respond_to_user'), 'a light case reaches the model');
         const scoped = summary.find(s => s.variant === 'scoped'), base = summary.find(s => s.variant === 'baseline');
         assert.ok(scoped.avgTools < base.avgTools, 'scoping offers fewer tools');
     } finally { global.fetch = saved; }
