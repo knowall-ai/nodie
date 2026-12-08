@@ -490,3 +490,32 @@ test('"that’s right" with a curly apostrophe confirms like "that\'s right"', a
         assert.equal(a.sent.processed.length, 1, `${yes}: the confirmed change is sent`);
     }
 });
+
+test('a negation anywhere in the words or a reading of them goes to the model: never previewed, never processed', async () => {
+    const { addressRest } = require('../../modules/name-variants');
+    const inputs = ["Hey Nodie, don't turn the lounge lights off, leave them on", "Hey Nodie, don't turn the lounge lights off, can you?", "Hey Nodie, don't open the blind, will you", "Hey Nodie, don't turn the lounge lights off then go to bed", "Hey Nodie, don't you dare turn the lounge lights off", "Hey Nodie, the lights in the lounge, don't turn them off", 'Hey Nodie, whatever you do tonight please don’t turn the lounge lights off', "don't, turn the lounge lights off", "Don't. Turn the lounge lights off.", 'Never, Nodie, turn the lounge lights off', "Please don't, Nodie, turn the lounge lights off", "you mustn't turn the lounge lights off", 'don`t turn the lounge lights off', 'don´t turn the lounge lights off', 'dont turn the lounge lights off', 'do not turn the lounge lights off', "you won't turn the lounge lights off", 'no need to turn the lounge lights off', 'you must not open the blind'];
+    for (const heard of inputs) {
+        // As LocalVoice hands it over (her name removed) and as heard: neither is ever previewed.
+        for (const text of [addressRest(heard) || heard, heard]) {
+            const a = assistant();
+            assert.equal(await a.ask(text, { how: 'named' }), null, text);
+            assert.equal(a.sent.previews.length, 0, `${text}: never previewed`);
+            assert.equal(a.sent.processed.length, 0, `${text}: never processed`);
+        }
+    }
+    // A negation in any reading (lead) stops the turn too.
+    const lead = assistant();
+    assert.equal(await lead.ask('something', { how: 'wake', wakeScore: 0.95, leads: ['turn off the lights in the lounge', "don't, turn the lights off"] }), null);
+    assert.equal(lead.sent.previews.length, 0);
+    // Valid commands are unchanged.
+    const ok = assistant();
+    assert.deepEqual(await ok.ask('turn off the lights in the lounge'), { say: 'Turned off the lights' });
+});
+
+test('more time, date and weather phrasings never reach the preview; "for the time being" goes to the model too', async () => {
+    for (const text of ["what's the current time", 'what is the current time', 'tell me the current time', 'current time', 'time please', "what's the current date", 'what is today', 'what year is it', 'what month is it', 'how hot is it outside', 'will it be cloudy', 'is there a storm coming', 'turn the lights off for the time being']) {
+        const a = assistant();
+        assert.equal(await a.ask(text), null, text);
+        assert.equal(a.sent.previews.length, 0, `${text}: never previewed`);
+    }
+});
