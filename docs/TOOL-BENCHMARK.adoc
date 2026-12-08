@@ -96,7 +96,7 @@ These runs used the first version of the harness (no seed, no warm-up, the old h
 |ornith-1.5:9b (Q4_K_M), 9c82c43 |85/93 (91%) |27/27 |16/18 |21/24 |12/87 |4 |0 |3 |18/18 |0.45 / 0.92 |6.7 GB
 |mimo-v2.6:9b-q4_K_M, 9c82c43 |74/93 (80%) |27/27 |9/18 |16/24 |8/87 |11 |1 |5 |15/18 |0.52 / 1.03 |6.7 GB
 |gemma4:e4b-it-qat, 9c82c43 |40/93 (43%) |16/27 |2/18 |9/24 |3/87 |24 |1 |0 |16/18 |0.27 / 1.03 |4.5 GB
-|gemma4:12b-it-qat |colspan="11"|Not run: it spilled to the CPU even at 8k context (7.5 GB on the GPU).
+|gemma4:12b-it-qat 11+|Not run: it spilled to the CPU even at 8k context (7.5 GB on the GPU).
 |===
 
 On every run, argument validity was 90% or better (`mimo` was lowest at 63/71). No run wrote a tool call as text or called a tool by its unprefixed name. The current model ran at about 93 to 99 tokens per second.

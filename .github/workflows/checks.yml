@@ -12,6 +12,8 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
+    # A test that never ends fails the job in 20 minutes instead of GitHub's 6-hour limit.
+    timeout-minutes: 20
     defaults:
       run:
         shell: bash

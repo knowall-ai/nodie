@@ -73,10 +73,13 @@ const INFO = { alias: ALIAS, identity_pubkey: PUBKEY, num_peers: 7, synced_to_ch
 let tls = null;
 try {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nodie-lnd-tls-'));
-    execFileSync('openssl', ['req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes', '-days', '1', '-subj', '/CN=localhost', '-addext', 'subjectAltName=IP:127.0.0.1', '-keyout', path.join(dir, 'key.pem'), '-out', path.join(dir, 'tls.cert')], { stdio: 'ignore' });
+    execFileSync('openssl', ['req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes', '-days', '1', '-subj', '/CN=localhost', '-addext', 'subjectAltName=IP:127.0.0.1', '-keyout', path.join(dir, 'key.pem'), '-out', path.join(dir, 'tls.cert')], { stdio: 'ignore', timeout: 20000 });
     tls = { dir, key: fs.readFileSync(path.join(dir, 'key.pem')), cert: fs.readFileSync(path.join(dir, 'tls.cert')) };
 } catch { tls = null; }
 const skip = tls ? false : 'openssl is not available to make a test certificate';
+// Unmute mode's Lightning endpoint is a Unix socket (lib/lightning-endpoint.js), used with the Linux voice service only;
+// on Windows a socket path is not a named pipe, and a test that starts the endpoint kept the whole run from ending.
+const socketSkip = skip || (process.platform === 'win32' ? "Unmute mode's Lightning endpoint is a Unix socket" : false);
 
 /** A fake LND: records every request; honours paging and (optionally) creation_date filters. */
 async function fakeLnd({ honourFilters = true } = {}) {
@@ -254,7 +257,7 @@ test('the macaroon and certificate come from the files at call time; a writing m
         fs.writeFileSync(lnd.config.macaroonPath, BAKED);
         // A different certificate: the TLS pin fails.
         const other = fs.mkdtempSync(path.join(os.tmpdir(), 'nodie-lnd-other-'));
-        execFileSync('openssl', ['req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes', '-days', '1', '-subj', '/CN=localhost', '-addext', 'subjectAltName=IP:127.0.0.1', '-keyout', path.join(other, 'k.pem'), '-out', path.join(other, 'c.pem')], { stdio: 'ignore' });
+        execFileSync('openssl', ['req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes', '-days', '1', '-subj', '/CN=localhost', '-addext', 'subjectAltName=IP:127.0.0.1', '-keyout', path.join(other, 'k.pem'), '-out', path.join(other, 'c.pem')], { stdio: 'ignore', timeout: 20000 });
         const wrong = { ...lnd.config, certificatePath: path.join(other, 'c.pem') };
         const out = await lightning.createLightning({ client: () => nodes.lndClient(wrong), people: async () => ({ people: [] }), timeZone: () => TZ, now: () => NOW }).call('lightning_summary', { topic: 'balance' }, desktop());
         assert.equal(out.status, 'unavailable');
@@ -489,7 +492,7 @@ function liveRig() {
 const SAM_HEARD = { id: OWNER.voices[0], name: 'Sam', uncertain: false };
 const OWNER_Q = { start: 10, end: 12.5 }, GUEST_Q = { start: 13, end: 15.5 };
 
-test('Unmute back to back: the owner\'s own question, fully analysed, gets the figures', { skip }, async () => {
+test('Unmute back to back: the owner\'s own question, fully analysed, gets the figures', { skip: socketSkip }, async () => {
     const lnd = await fakeLnd(), rig = liveRig();
     rig.queue.push(rig.ready([SAM_HEARD]));
     await rig.live.analyse(rig.chunk, { start: 9.5, end: 12.6 });
@@ -557,7 +560,7 @@ async function windowRig({ desktop = true } = {}) {
 const figures = out => /1400000/.test(JSON.stringify(out));
 const refused = out => !figures(out) && /I only share that with Sam/.test(JSON.stringify(out));
 
-test('Unmute: another client on the same voice service (the web page) is refused while the desktop window talks, even at clock times where Nodie\'s own window heard the owner', { skip }, async () => {
+test('Unmute: another client on the same voice service (the web page) is refused while the desktop window talks, even at clock times where Nodie\'s own window heard the owner', { skip: socketSkip }, async () => {
     const d = await windowRig();
     try {
         d.token.issue();                                             // her desktop window is connected and talking
@@ -568,7 +571,7 @@ test('Unmute: another client on the same voice service (the web page) is refused
     } finally { await d.close(); }
 });
 
-test('Unmute: her own window\'s turn: the desktop exemption, or the owner\'s recognised voice on the TV; a stale token after a reconnect is refused', { skip }, async () => {
+test('Unmute: her own window\'s turn: the desktop exemption, or the owner\'s recognised voice on the TV; a stale token after a reconnect is refused', { skip: socketSkip }, async () => {
     const d = await windowRig();
     try {
         const first = d.token.issue();
@@ -585,7 +588,7 @@ test('Unmute: her own window\'s turn: the desktop exemption, or the owner\'s rec
     } finally { await d.close(); }
 });
 
-test('Unmute: the window token is never logged', { skip }, async () => {
+test('Unmute: the window token is never logged', { skip: socketSkip }, async () => {
     const lnd = await fakeLnd(), token = createWindowToken(), logs = [];
     const ep = await endpoint(lnd, { logs, context: createTurnContext({ desktopActive: () => true, token, read: () => ({ observations: [], gaps: [] }) }) });
     try {
@@ -626,7 +629,7 @@ async function endpoint(lnd, { context = async () => ({}), logs = [], people = [
 }
 const freshTurn = utterance => ({ utterance, at: Date.now() / 1000 });
 
-test('Unmute: the socket folder and token are private, the token is fresh each start and checked', { skip }, async () => {
+test('Unmute: the socket folder and token are private, the token is fresh each start and checked', { skip: socketSkip }, async () => {
     const lnd = await fakeLnd();
     const ep = await endpoint(lnd, { context: async () => ({ recognised: true, voices: [OWNER.voices[0]] }) });
     try {
@@ -653,7 +656,7 @@ test('Unmute: the socket folder and token are private, the token is fresh each s
     } finally { await ep.close(); lnd.close(); }
 });
 
-test('Unmute: amounts only for the recognised owner of the turn; otherwise the refusal, with no fetch', { skip }, async () => {
+test('Unmute: amounts only for the recognised owner of the turn; otherwise the refusal, with no fetch', { skip: socketSkip }, async () => {
     const lnd = await fakeLnd();
     let who = {};
     const logs = [];
@@ -722,7 +725,7 @@ test('capped paging says the totals are a minimum ("at least")', { skip }, async
     } finally { lnd.close(); }
 });
 
-test('Unmute: an endpoint that never started removes nothing (another instance owns the socket, or a stop before start)', { skip }, async () => {
+test('Unmute: an endpoint that never started removes nothing (another instance owns the socket, or a stop before start)', { skip: socketSkip }, async () => {
     const lnd = await fakeLnd();
     const owner = await endpoint(lnd, { context: async () => ({ desktop: true }) });
     try {
@@ -768,7 +771,7 @@ test('transcript: the reply after an answer with figures is saved as the placeho
     assert.equal(r.redact(reply('a3', 'Hello.')).content, 'Hello.');
 });
 
-test('Unmute "repeat that": the saved transcript holds no figures, so local voice reading it never sees them', { skip }, async () => {
+test('Unmute "repeat that": the saved transcript holds no figures, so local voice reading it never sees them', { skip: socketSkip }, async () => {
     const StreamingTranscript = require('../../modules/streaming-transcript');
     const { ConversationHistory } = require('../../lib/conversation-history');
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nodie-transcript-'));
