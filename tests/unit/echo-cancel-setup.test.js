@@ -69,7 +69,8 @@ test('with Sofa: its drop-in is detected, no second one is added, and the script
     }
 });
 
-test('refuses on a computer without PipeWire and changes nothing', () => {
+// PipeWire echo cancellation is Linux-only; this case runs /bin/bash with an empty PATH, which Windows does not have.
+test('refuses on a computer without PipeWire and changes nothing', { skip: process.platform === 'win32' ? 'the PipeWire setup script is Linux-only (/bin/bash, no PATH)' : false }, () => {
     const h = home();
     try {
         const result = spawnSync('/bin/bash', [SCRIPT, '--no-restart'], { encoding: 'utf8', env: { PATH: '/nonexistent', HOME: h.dir } });
