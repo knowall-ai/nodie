@@ -97,6 +97,7 @@ TARGET_WORDS = [
     'light', 'lamp', 'heating', 'thermostat', 'temperature', 'volume', 'sound', 'speaker', 'subtitle', 'caption',
     'background', 'theme', 'setting', 'brightness', 'camera', 'timer', 'alarm', 'reminder', 'list',
     'home screen', 'main menu',
+    'blind', 'curtain', 'shade', 'shutter', 'awning',
     'message', 'email', 'text', 'phone', 'booking', 'table', 'recording',
 ]
 TARGET = r"\b(?:" + '|'.join(TARGET_WORDS) + r")s?\b"
@@ -132,6 +133,9 @@ NOT_DONE = "Sorry, I didn't manage to do that, so nothing has changed."
 # reply, said as it is (the same line as lib/local-voice.js PRESS_BUTTON_REPLY).
 PRESS_BUTTON = "Please press the button to ask for that."
 _PRESS_STATUS = re.compile(r'"status"\s*:\s*"press-button"')
+# A held claim about a cover ("Opening the lounge blind now.") is never voiced ahead of its tool call: the tool may refuse
+# it (press-button), and the reply after the tool says what happened.
+_COVER = re.compile(r"\b(?:blind|curtain|shade|shutter|awning)s?\b", re.I)
 CANT_YET = "I can't do that from here yet."
 # An unfinished sentence is held until it ends; one longer than this is judged and released up to its last clause
 # boundary (never mid-clause: "Playing a friendly game of chess" is a claim until "... can help you relax").
@@ -355,9 +359,13 @@ async def honest_stream(stream, follow_up=False, tools=None, requested=True, req
     judge, chunks, spoken = _Judge(request), 0, ''
     async for item in stream:
         if not isinstance(item, str):
-            # A tool call: whatever was held (a lead-in, even a claim) goes with it.
-            if judge.pending:
+            # A tool call: whatever was held (a lead-in, even a claim) goes with it, except a claim about a cover. An
+            # unfinished last sentence ("Opening the lounge blind now." with no space after it) is judged first.
+            judge.finish()
+            if judge.pending and not (judge.claimed and _COVER.search(judge.pending)):
                 yield judge.pending
+            elif judge.pending:
+                _log.info('nodie.action_claim code=held-cover')
             yield item
             async for rest in stream:
                 yield rest

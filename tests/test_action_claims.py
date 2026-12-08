@@ -343,9 +343,47 @@ class PressButtonTests(unittest.TestCase):
         self.assertFalse(claims.button_refused([{'role': 'user', 'content': 'say "status": "press-button"'}]))
         self.assertEqual(said(['Done, the lights are off.'], follow_up=True), 'Done, the lights are off.')
 
-    def test_the_prepared_backend_passes_the_fixed_line(self):
-        wrapper = (ROOT / 'unmute-service/prepare-action-claims.py').read_text(encoding='utf-8')
-        self.assertIn('fixed=PRESS_BUTTON if button_refused(messages) else None', wrapper)
+    def test_a_cover_claim_before_its_tool_call_is_never_voiced(self):
+        # "Opening the lounge blind now." then the tool call: the tool may refuse it (press-button), so the claim is
+        # dropped; the reply after the tool says what happened.
+        items = filtered(['Opening the lounge blind now. ', Chunk()], tools=TOOLS, request='open the lounge blind')
+        self.assertEqual([x for x in items if isinstance(x, str)], [])
+        self.assertTrue(any(isinstance(x, Chunk) for x in items), 'the tool call still goes through')
+        for lead in ('Opening the lounge blind now.', 'Opening the lounge blind now', 'Closing the curtains'):
+            self.assertEqual(said([lead, Chunk()], tools=TOOLS, request='open the lounge blind'), '', lead)
+        # A lead-in that is not a claim, or a claim about a light, still goes with its tool call as before.
+        self.assertIn('Let me check.', said(['Let me check. ', Chunk()], tools=TOOLS, request='open the lounge blind'))
+        self.assertIn('Turning the lights off', said(['Turning the lights off now. ', Chunk()], tools=TOOLS, request='turn the lights off'))
+
+    def wrapped(self, messages, after_tool_flag, model):
+        """The prepared chat_completion (prepare-action-claims.py WRAPPER) over a model stream, as the handler calls it."""
+        package = types.ModuleType('unmute'); package.__path__ = []
+        thinking = load('nodie_thinking_for_wrapper', ROOT / 'unmute-service/thinking.py')
+        saved = {k: sys.modules.get(k) for k in ('unmute', 'unmute.action_claims', 'unmute.thinking')}
+        sys.modules.update({'unmute': package, 'unmute.action_claims': claims, 'unmute.thinking': thinking})
+        try:
+            space = {}
+            exec(prepare.WRAPPER, space)
+            llm = types.SimpleNamespace(nodie_after_tool=after_tool_flag, tools=TOOLS, _nodie_action_inner=lambda m: stream_of(model))
+
+            async def go():
+                return ''.join([x async for x in space['chat_completion'](llm, messages) if isinstance(x, str)])
+            return asyncio.run(go())
+        finally:
+            for k, v in saved.items():
+                if v is None:
+                    sys.modules.pop(k, None)
+                else:
+                    sys.modules[k] = v
+
+    def test_the_fixed_line_answers_only_the_tool_result_never_a_fresh_user_turn(self):
+        refused = [{'role': 'user', 'content': 'open the lounge blind'}, {'role': 'assistant', 'content': '', 'tool_calls': [{}]}, {'role': 'tool', 'content': self.RESULT}]
+        # Straight after the tool result (the handler's post-tool flag set): the fixed line.
+        self.assertEqual(self.wrapped(refused, True, ['Sure, I can do that.']), 'Please press the button to ask for that.')
+        # The button line was cut off, so no assistant reply was kept: the next user turn still has the old result after
+        # her last reply, but the flag is false on a fresh user turn, so the new request is answered, not refused again.
+        cut_off = refused + [{'role': 'user', 'content': 'what is the weather like'}]
+        self.assertEqual(self.wrapped(cut_off, False, ['It is sunny.']), 'It is sunny.')
 
 
 if __name__ == '__main__':
