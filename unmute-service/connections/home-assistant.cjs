@@ -22,6 +22,8 @@ module.exports = defineConnection({
         // Settings is used before the private setup file; the intent model follows the AI switch.
         create: ctx => new (require('../../lib/home-assistant-skill').HomeAssistantSkill)({
             logger: ctx.logger, allowRemote: ctx.allowRemote, allowRemoteModel: ctx.allowRemoteAi,
+            // Home Assistant's own matcher for addressed requests (lib/home-assist.js): on unless HA_ASSIST=0; no lock control by voice.
+            assistEnabled: () => String(ctx.getConfig?.('HA_ASSIST', '1') ?? '1') !== '0',
             load: file => ctx.saved('home-assistant') || require('../home-assistant.cjs').loadHomeAssistantConfig(file)
         }),
         // A home-control request is planned with thinking first (lib/thinking.js), as before manifests.

@@ -1,0 +1,649 @@
+{
+  "_note": "Synthesised, not captured from a real Home Assistant: written in the shapes Home Assistant core returns (conversation/http.py websocket_hass_agent_debug and ConversationProcessView; default_agent.py async_debug_recognize). preview is the WebSocket result of conversation/agent/homeassistant/debug, process the body of POST /api/conversation/process. Synthetic devices and rooms.",
+  "states": [
+    {
+      "entity_id": "light.sofa",
+      "state": "on",
+      "attributes": {
+        "friendly_name": "Sofa"
+      },
+      "area": "Living Room"
+    },
+    {
+      "entity_id": "light.corner",
+      "state": "on",
+      "attributes": {
+        "friendly_name": "Corner"
+      },
+      "area": "Living Room"
+    },
+    {
+      "entity_id": "lock.front_door",
+      "state": "locked",
+      "attributes": {
+        "friendly_name": "Front door"
+      },
+      "area": "Hall"
+    },
+    {
+      "entity_id": "media_player.tv",
+      "state": "playing",
+      "attributes": {
+        "friendly_name": "TV"
+      },
+      "area": "Living Room"
+    },
+    {
+      "entity_id": "cover.lounge_blind",
+      "state": "closed",
+      "attributes": {
+        "friendly_name": "Blind",
+        "device_class": "blind"
+      },
+      "area": "Living Room"
+    },
+    {
+      "entity_id": "climate.heating",
+      "state": "heat",
+      "attributes": {
+        "friendly_name": "Heating",
+        "current_temperature": 20
+      },
+      "area": "Living Room"
+    }
+  ],
+  "cases": {
+    "turn off the lights in the lounge": {
+      "preview": {
+        "results": [
+          {
+            "intent": {
+              "name": "HassTurnOff"
+            },
+            "slots": {
+              "area": "lounge",
+              "domain": "light"
+            },
+            "details": {
+              "area": {
+                "name": "area",
+                "value": "living_room",
+                "text": "lounge"
+              },
+              "domain": {
+                "name": "domain",
+                "value": "light",
+                "text": ""
+              }
+            },
+            "targets": {
+              "light.sofa": {
+                "matched": true
+              },
+              "light.corner": {
+                "matched": true
+              }
+            },
+            "match": true,
+            "sentence_template": "turn off [the] {area} lights",
+            "unmatched_slots": {},
+            "source": "builtin"
+          }
+        ]
+      },
+      "process": {
+        "response": {
+          "speech": {
+            "plain": {
+              "speech": "Turned off the lights",
+              "extra_data": null
+            }
+          },
+          "card": {},
+          "language": "en",
+          "response_type": "action_done",
+          "data": {
+            "targets": [],
+            "success": [
+              {
+                "name": "Living Room",
+                "type": "area",
+                "id": "living_room"
+              },
+              {
+                "name": "Sofa",
+                "type": "entity",
+                "id": "light.sofa"
+              },
+              {
+                "name": "Corner",
+                "type": "entity",
+                "id": "light.corner"
+              }
+            ],
+            "failed": []
+          }
+        },
+        "conversation_id": "01JSYNTHETIC0000000000000",
+        "continue_conversation": false
+      }
+    },
+    "turn off the lights in the lounge (no alias)": {
+      "preview": {
+        "results": [
+          null
+        ]
+      },
+      "process": {
+        "response": {
+          "speech": {
+            "plain": {
+              "speech": "Sorry, I am not aware of any area called lounge",
+              "extra_data": null
+            }
+          },
+          "card": {},
+          "language": "en",
+          "response_type": "error",
+          "data": {
+            "code": "no_valid_targets"
+          }
+        },
+        "conversation_id": null
+      }
+    },
+    "what is the temperature in the lounge": {
+      "preview": {
+        "results": [
+          {
+            "intent": {
+              "name": "HassClimateGetTemperature"
+            },
+            "slots": {
+              "area": "lounge"
+            },
+            "details": {
+              "area": {
+                "name": "area",
+                "value": "living_room",
+                "text": "lounge"
+              }
+            },
+            "targets": {
+              "climate.heating": {
+                "matched": true
+              }
+            },
+            "match": true,
+            "source": "builtin"
+          }
+        ]
+      },
+      "process": {
+        "response": {
+          "speech": {
+            "plain": {
+              "speech": "20 °C",
+              "extra_data": null
+            }
+          },
+          "card": {},
+          "language": "en",
+          "response_type": "query_answer",
+          "data": {
+            "targets": [],
+            "success": [
+              {
+                "name": "Heating",
+                "type": "entity",
+                "id": "climate.heating"
+              }
+            ],
+            "failed": []
+          }
+        },
+        "conversation_id": null
+      }
+    },
+    "tell me a joke": {
+      "preview": {
+        "results": [
+          null
+        ]
+      },
+      "process": {
+        "response": {
+          "speech": {
+            "plain": {
+              "speech": "Sorry, I couldn't understand that",
+              "extra_data": null
+            }
+          },
+          "card": {},
+          "language": "en",
+          "response_type": "error",
+          "data": {
+            "code": "no_intent_match"
+          }
+        },
+        "conversation_id": null
+      }
+    },
+    "turn on the kettle": {
+      "preview": {
+        "results": [
+          {
+            "intent": {
+              "name": "HassTurnOn"
+            },
+            "slots": {
+              "name": "kettle"
+            },
+            "details": {},
+            "targets": {
+              "light.sofa": {
+                "matched": true
+              }
+            },
+            "match": true,
+            "source": "builtin"
+          }
+        ]
+      },
+      "process": {
+        "response": {
+          "speech": {
+            "plain": {
+              "speech": "Sorry, no device called kettle",
+              "extra_data": null
+            }
+          },
+          "card": {},
+          "language": "en",
+          "response_type": "error",
+          "data": {
+            "code": "no_valid_targets"
+          }
+        },
+        "conversation_id": null
+      }
+    },
+    "lock the front door": {
+      "preview": {
+        "results": [
+          {
+            "intent": {
+              "name": "HassTurnOn"
+            },
+            "slots": {
+              "name": "Front door",
+              "domain": "lock"
+            },
+            "details": {},
+            "targets": {
+              "lock.front_door": {
+                "matched": true
+              }
+            },
+            "match": true,
+            "source": "builtin"
+          }
+        ]
+      },
+      "process": {
+        "response": {
+          "speech": {
+            "plain": {
+              "speech": "Locked",
+              "extra_data": null
+            }
+          },
+          "card": {},
+          "language": "en",
+          "response_type": "action_done",
+          "data": {
+            "targets": [],
+            "success": [
+              {
+                "name": "Front door",
+                "type": "entity",
+                "id": "lock.front_door"
+              }
+            ],
+            "failed": []
+          }
+        },
+        "conversation_id": null
+      }
+    },
+    "unlock the front door": {
+      "preview": {
+        "results": [
+          {
+            "intent": {
+              "name": "HassTurnOff"
+            },
+            "slots": {
+              "name": "Front door",
+              "domain": "lock"
+            },
+            "details": {},
+            "targets": {
+              "lock.front_door": {
+                "matched": true
+              }
+            },
+            "match": true,
+            "source": "builtin"
+          }
+        ]
+      },
+      "process": {
+        "response": {
+          "speech": {
+            "plain": {
+              "speech": "Unlocked",
+              "extra_data": null
+            }
+          },
+          "card": {},
+          "language": "en",
+          "response_type": "action_done",
+          "data": {
+            "targets": [],
+            "success": [
+              {
+                "name": "Front door",
+                "type": "entity",
+                "id": "lock.front_door"
+              }
+            ],
+            "failed": []
+          }
+        },
+        "conversation_id": null
+      }
+    },
+    "open the blind": {
+      "preview": {
+        "results": [
+          {
+            "intent": {
+              "name": "HassTurnOn"
+            },
+            "slots": {
+              "name": "Blind",
+              "domain": "cover"
+            },
+            "details": {},
+            "targets": {
+              "cover.lounge_blind": {
+                "matched": true
+              }
+            },
+            "match": true,
+            "source": "builtin"
+          }
+        ]
+      },
+      "process": {
+        "response": {
+          "speech": {
+            "plain": {
+              "speech": "Opened",
+              "extra_data": null
+            }
+          },
+          "card": {},
+          "language": "en",
+          "response_type": "action_done",
+          "data": {
+            "targets": [],
+            "success": [
+              {
+                "name": "Blind",
+                "type": "entity",
+                "id": "cover.lounge_blind"
+              }
+            ],
+            "failed": []
+          }
+        },
+        "conversation_id": null
+      }
+    },
+    "turn off the tv": {
+      "preview": {
+        "results": [
+          {
+            "intent": {
+              "name": "HassTurnOff"
+            },
+            "slots": {
+              "name": "TV"
+            },
+            "details": {},
+            "targets": {
+              "media_player.tv": {
+                "matched": true
+              }
+            },
+            "match": true,
+            "source": "builtin"
+          }
+        ]
+      },
+      "process": {
+        "response": {
+          "speech": {
+            "plain": {
+              "speech": "Turned off the TV",
+              "extra_data": null
+            }
+          },
+          "card": {},
+          "language": "en",
+          "response_type": "action_done",
+          "data": {
+            "targets": [],
+            "success": [
+              {
+                "name": "TV",
+                "type": "entity",
+                "id": "media_player.tv"
+              }
+            ],
+            "failed": []
+          }
+        },
+        "conversation_id": null
+      }
+    },
+    "turn off everything in the lounge": {
+      "preview": {
+        "results": [
+          {
+            "intent": {
+              "name": "HassTurnOff"
+            },
+            "slots": {
+              "area": "lounge"
+            },
+            "details": {},
+            "targets": {
+              "light.sofa": {
+                "matched": true
+              },
+              "media_player.tv": {
+                "matched": false
+              }
+            },
+            "match": true,
+            "source": "builtin"
+          }
+        ]
+      },
+      "process": {
+        "response": {
+          "speech": {
+            "plain": {
+              "speech": "Turned off the devices",
+              "extra_data": null
+            }
+          },
+          "card": {},
+          "language": "en",
+          "response_type": "action_done",
+          "data": {
+            "targets": [],
+            "success": [
+              {
+                "name": "Sofa",
+                "type": "entity",
+                "id": "light.sofa"
+              }
+            ],
+            "failed": []
+          }
+        },
+        "conversation_id": null
+      }
+    },
+    "lights off": {
+      "preview": {
+        "results": [
+          {
+            "intent": {
+              "name": "HassTurnOff"
+            },
+            "slots": {
+              "domain": "light"
+            },
+            "details": {
+              "domain": {
+                "name": "domain",
+                "value": "light",
+                "text": ""
+              }
+            },
+            "targets": {
+              "light.sofa": {
+                "matched": true
+              },
+              "light.corner": {
+                "matched": true
+              }
+            },
+            "match": true,
+            "source": "builtin"
+          }
+        ]
+      },
+      "process": {
+        "response": {
+          "speech": {
+            "plain": {
+              "speech": "Turned off the lights",
+              "extra_data": null
+            }
+          },
+          "card": {},
+          "language": "en",
+          "response_type": "action_done",
+          "data": {
+            "targets": [],
+            "success": [
+              {
+                "name": "Sofa",
+                "type": "entity",
+                "id": "light.sofa"
+              },
+              {
+                "name": "Corner",
+                "type": "entity",
+                "id": "light.corner"
+              }
+            ],
+            "failed": []
+          }
+        },
+        "conversation_id": null
+      }
+    },
+    "lights off in the Living Room": {
+      "preview": {
+        "results": [
+          {
+            "intent": {
+              "name": "HassTurnOff"
+            },
+            "slots": {
+              "area": "Living Room",
+              "domain": "light"
+            },
+            "details": {
+              "area": {
+                "name": "area",
+                "value": "living_room",
+                "text": "lounge"
+              },
+              "domain": {
+                "name": "domain",
+                "value": "light",
+                "text": ""
+              }
+            },
+            "targets": {
+              "light.sofa": {
+                "matched": true
+              },
+              "light.corner": {
+                "matched": true
+              }
+            },
+            "match": true,
+            "sentence_template": "turn off [the] {area} lights",
+            "unmatched_slots": {},
+            "source": "builtin"
+          }
+        ]
+      },
+      "process": {
+        "response": {
+          "speech": {
+            "plain": {
+              "speech": "Turned off the lights",
+              "extra_data": null
+            }
+          },
+          "card": {},
+          "language": "en",
+          "response_type": "action_done",
+          "data": {
+            "targets": [],
+            "success": [
+              {
+                "name": "Living Room",
+                "type": "area",
+                "id": "living_room"
+              },
+              {
+                "name": "Sofa",
+                "type": "entity",
+                "id": "light.sofa"
+              },
+              {
+                "name": "Corner",
+                "type": "entity",
+                "id": "light.corner"
+              }
+            ],
+            "failed": []
+          }
+        },
+        "conversation_id": "01JSYNTHETIC0000000000000",
+        "continue_conversation": false
+      }
+    }
+  }
+}
