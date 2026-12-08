@@ -31,10 +31,18 @@ jobs:
         if: runner.os == 'Windows'
         run: |
           set +e
-          for f in tests/unit/*.test.js tests/conformance/*.test.js; do
-            start=$(date +%s); timeout 120 node --test "$f" > /tmp/out.txt 2>&1; code=$?
-            if [ $code -ne 0 ]; then echo "::warning::$f exit $code after $(( $(date +%s) - start ))s"; tail -5 /tmp/out.txt; fi
-          done
+          node --test tests/unit/*.test.js tests/conformance/*.test.js > /tmp/full.txt 2>&1 &
+          pid=$!
+          for i in $(seq 1 48); do sleep 10; kill -0 $pid 2>/dev/null || break; done
+          if kill -0 $pid 2>/dev/null; then
+            echo "::warning::still running after 8 minutes; live node and shell processes:"
+            powershell -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { \$_.Name -match 'node|powershell|pwsh|openssl|cmd' } | ForEach-Object { '{0} {1} {2}' -f \$_.ProcessId, \$_.ParentProcessId, \$_.CommandLine }"
+            echo "--- last output"; tail -15 /tmp/full.txt
+            taskkill //F //T //PID $(cat /proc/$pid/winpid 2>/dev/null || echo 0) >/dev/null 2>&1
+            kill $pid 2>/dev/null
+          else
+            wait $pid; echo "finished with $?"; tail -12 /tmp/full.txt
+          fi
           exit 0
       - run: npm test
       - name: Recognition audio-clock regressions
