@@ -417,3 +417,14 @@ test('a light setting readPreview drops (an object colour, an odd slot name) sti
         assert.equal(a.sent.processed.length, 0); assert.equal(a.intents.length, 0);
     }
 });
+
+test('a temperature in Fahrenheit (or any unit but Celsius) is never set through Assist: the 5-35 degree check is in Celsius', async () => {
+    const setTo = (extra = {}) => ({ results: [{ intent: { name: 'HassClimateSetTemperature' }, slots: { area: 'Living Room', temperature: 30, ...extra.slots }, details: { temperature: { value: 30 }, ...extra.details }, targets: { 'climate.heating': { matched: true } }, match: true }] });
+    for (const [text, extra] of [['set the lounge to 30 degrees fahrenheit', { details: { temperature_unit: { value: 'F', text: 'fahrenheit' } } }], ['set the lounge to 30°F', { slots: { temperature_unit: 'F' } }], ['set the lounge to 30 degrees fahrenheit', {}]]) {
+        const a = assistant({ preview: () => setTo(extra) });
+        assert.equal(await a.ask(text), null, `${text} ${JSON.stringify(extra)}`);
+        assert.equal(a.sent.processed.length, 0); assert.equal(a.intents.length, 0);
+        assert.ok(a.logs.some(l => l.code === 'fallback' && l.outcome === 'temperature-unit'));
+    }
+    assert.equal(readPreview(setTo({ details: { temperature_unit: { value: 'C' } } })).unit, 'C');
+});
