@@ -52,6 +52,8 @@ function start() {
     const nodeClients={bitcoin:()=>{const c=savedConfig('bitcoin');return c?nodeConnections.bitcoinClient(c,{allowRemote:remoteConnections()}):null;},lnd:()=>nodeConnections.savedLndClient({saved:()=>{try{return connectionStore.saved('lnd');}catch{return false;}},config:()=>savedConfig('lnd'),allowRemote:remoteConnections()})};
     const nodePublisher=new(require('./lib/node-status-publisher').NodeStatusPublisher)(path.join(require('node:os').homedir(),'.config/nodie/events/node-status.json'),{snapshot:()=>require('./lib/node-snapshot').nodeSnapshot({clients:nodeClients})});
     nodePublisher.start();app.on('before-quit',()=>nodePublisher.stop());
+    // Reverie's MCP servers (lib/reverie-connection.js) stop with Nodie; each also ends itself if Nodie dies (lib/reverie-helper.cjs).
+    app.on('will-quit',()=>{void require('./lib/reverie-connection').closeReverieHelpers();});
     const speakerRecognition = new (require('./lib/speaker-recognition').SpeakerRecognition)();
     // Sofa Launcher's control socket is in this user's runtime dir; only this process opens it.
     // SOFA_SEARCH_ENABLED=false/0/no/off turns off app search on the TV (both voice modes).
