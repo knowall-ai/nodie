@@ -51,10 +51,14 @@ def emit(message):
 
 
 def _conf(word):
-    """A word's confidence when it is a finite number from 0 to 1, else None (missing, NaN, out of range)."""
+    """A word's confidence when it is an int or float (never a bool or a string) that is finite and from 0 to 1, else
+    None (missing, NaN, out of range, a huge int, or the wrong type)."""
+    conf = word.get('conf')
+    if isinstance(conf, bool) or not isinstance(conf, (int, float)):
+        return None
     try:
-        conf = float(word.get('conf'))
-    except (TypeError, ValueError):
+        conf = float(conf)
+    except OverflowError:
         return None
     return conf if math.isfinite(conf) and 0.0 <= conf <= 1.0 else None
 
@@ -150,7 +154,9 @@ class OpenWakeWordEngine:
         if score < self.threshold:
             return None
         self.model.reset()
-        return (max(0, position - self.PHRASE_SAMPLES), position, float(score))
+        # Never a score: the model's output is not a calibrated confidence, so an openWakeWord wake is never sure
+        # enough to change or confirm a cover (as a Vosk partial hit).
+        return (max(0, position - self.PHRASE_SAMPLES), position, None)
 
 
 def run(engine, stream, refractory_samples=RATE):

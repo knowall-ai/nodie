@@ -226,3 +226,33 @@ def test_a_score_just_below_the_cover_bar_is_never_rounded_up():
     final = [(False, [])] * 3 + [(True, timed(('hey', 0.2, 0.45, 0.95), ('noddy', 0.45, 0.9, 0.7996)))]
     events = wake_events(scripted_engine(final), 2)
     assert len(events) == 1 and events[0]['score'] < 0.8
+
+
+def test_a_confidence_of_the_wrong_type_or_a_huge_int_counts_as_missing_and_never_crashes():
+    for bad in (True, False, '0.95', '1', 10 ** 400):
+        span = [{'word': 'hey', 'start': 0.0, 'end': 0.25, 'conf': 0.9}, {'word': 'noddy', 'start': 0.3, 'end': 0.55, 'conf': bad}]
+        assert ww.wake_span(span, 0.5) == (0.0, 0.55, None), repr(bad)[:20]
+        final = [(False, [])] * 3 + [(True, [{**w, 'start': w['start'] + 0.2, 'end': w['end'] + 0.2} for w in span])]
+        events = wake_events(scripted_engine(final), 2)
+        assert len(events) == 1 and events[0]['score'] is None, repr(bad)[:20]
+
+
+def test_an_openwakeword_hit_never_has_a_score():
+    class FakeModel:
+        def predict(self, frame):
+            return {'hey_nodie': 0.99}
+
+        def reset(self):
+            pass
+
+    class FakeNp:
+        int16 = 'int16'
+
+        @staticmethod
+        def frombuffer(pcm, dtype=None):
+            return pcm
+
+    engine = object.__new__(ww.OpenWakeWordEngine)
+    engine.np, engine.model, engine.threshold = FakeNp, FakeModel(), 0.5
+    hit = engine.feed(b'\0' * ww.CHUNK * 2, ww.RATE * 2)
+    assert hit is not None and hit[2] is None

@@ -2133,5 +2133,5 @@ test('the wake detector\'s score reaches Assist with the woken turn (null when i
     // Only a bucket is logged, never the score itself.
     const heard = logs.filter(l => l.event === 'wake-word.heard').map(l => l.score);
     assert.ok(heard.includes('sure') && heard.includes('unsure') && heard.includes('none'), JSON.stringify(heard));
-    assert.ok(logs.filter(l => l.event === 'wake-word.heard').every(l => !Object.values(l).some(v => typeof v === 'number' && v > 0 && v < 1)), 'no raw score');
+    assert.ok(logs.filter(l => l.event === 'wake-word.heard').every(l => typeof l.score === 'string' && !Object.entries(l).some(([k, v]) => k !== 'durationMs' && typeof v === 'number')), 'no raw score, not even 0 or 1');
 });
