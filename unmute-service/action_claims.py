@@ -351,9 +351,10 @@ def _cover(result):
 
 
 def _stuck(result):
-    """The cover devices in a result's own list that the tool did not confirm (a mixed result: one blind moved, another
-    failed)."""
-    return [item for item in result.get('results') or [] if isinstance(item, dict) and item.get('outcome') != 'confirmed'
+    """The cover devices in a result's own list that the tool did not confirm and that are not on their way (a mixed
+    result: one blind moved, another failed). A pending device (Home Assistant accepted it; still opening or closing) is
+    not stuck: she says it is on its way, in her own words."""
+    return [item for item in result.get('results') or [] if isinstance(item, dict) and item.get('outcome') not in ('confirmed', 'pending')
             and (item.get('domain') == 'cover' or str(item.get('id') or '').startswith('cover.'))]
 
 
@@ -372,7 +373,8 @@ def _cover_line(result):
 def turn_line(messages):
     """The fixed line that is the whole reply to the turn's tool results, or None to let the model's reply through.
     Read only from the tool results of the turn, never the user's words: when any cover result of the turn (from
-    control_home_device, or a tool whose name is unknown) was not confirmed, the last such result decides the line
+    control_home_device, or a tool whose name is unknown) was neither confirmed nor pending (on its way: the reply
+    passes and she says so in her own words), the last such result decides the line
     (PRESS_BUTTON, a refusal's own text, or "I couldn't move the <device> from here."), whatever else the turn confirmed,
     so the model says nothing of its own about a cover it did not move."""
     line = None
@@ -382,8 +384,10 @@ def turn_line(messages):
             result = {'status': 'press-button'} if _PRESS_STATUS.search(text) else None
         if result is None or (name is not None and _tool(name) != 'control_home_device'):
             continue
-        if _cover(result) and (not _confirmed(name, result) or _stuck(result)):
-            line = _cover_line(result)
+        moving = _confirmed(name, result) or result.get('status') == 'pending'
+        if _cover(result) and (not moving or _stuck(result)):
+            # The button line wins over any other cover line, so she always says the button is needed.
+            line = PRESS_BUTTON if PRESS_BUTTON in (line, _cover_line(result)) else _cover_line(result)
     return line
 
 

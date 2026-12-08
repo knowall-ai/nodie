@@ -380,10 +380,20 @@ class PressButtonTests(unittest.TestCase):
         blind = lambda outcome: {'status': outcome, 'results': [{'name': 'Lounge blind', 'domain': 'cover', 'outcome': outcome, 'state': 'closed'}]}
         ambiguous = {'status': 'ambiguous', 'reason': 'Several devices match.', 'domains': ['cover'],
                      'candidates': [{'name': 'Lounge blind', 'id': 'cover.lounge_blind', 'domain': 'cover'}, {'name': 'Hall blind', 'id': 'cover.hall_blind', 'domain': 'cover'}]}
-        for result in (blind('failed'), blind('unconfirmed'), blind('pending'), ambiguous):
+        for result in (blind('failed'), blind('unconfirmed'), ambiguous):
             with self.subTest(status=result['status']):
                 self.assertEqual(self.wrapped(self.asked(result, request='open the lounge blind'), True, ['The lounge blind is open now.']),
                                  "I couldn't move the Lounge blind from here.")
+        # A blind still on its way (pending: Home Assistant accepted it, still opening): her own words pass; the same
+        # words after a refusal get the fixed line.
+        moving = self.asked(blind('pending'), request='open the lounge blind')
+        self.assertEqual(json.loads(moving[-1]['content'])['status'], 'pending')
+        self.assertEqual(self.wrapped(moving, True, ['The lounge blind is on its way.']), 'The lounge blind is on its way.')
+        refused = self.asked({'status': 'refused', 'reason': 'That cannot be controlled by voice. Nothing was changed.', 'domains': ['cover']}, request='open the lounge blind')
+        self.assertEqual(self.wrapped(refused, True, ['The lounge blind is on its way.']), 'That cannot be controlled by voice. Nothing was changed.')
+        # One blind on its way and one failed: the failed one gets the line.
+        both = {'status': 'mixed', 'results': [{'name': 'Lounge blind', 'domain': 'cover', 'outcome': 'pending'}, {'name': 'Hall blind', 'domain': 'cover', 'outcome': 'failed'}]}
+        self.assertEqual(self.wrapped(self.asked(both, request='open the blinds'), True, ['Both are on their way.']), "I couldn't move the Hall blind from here.")
         # Not found for open (only a cover could be meant), or unavailable: the same, without a name to give.
         for result in ({'status': 'not-found', 'reason': 'No matching device.', 'domains': ['cover']},
                        {'status': 'unavailable', 'reason': 'Nothing was sent.', 'devices': ['Lounge blind'], 'domains': ['cover']}):
@@ -487,7 +497,10 @@ class PressButtonTests(unittest.TestCase):
         weather = [{'role': 'user', 'content': 'open the blind ' + result + self.RESULT}, {'role': 'tool', 'content': json.dumps({'temperature': 12})}]
         # A confirmed light, then press-button last: the button line, as on master.
         last = [{'role': 'user', 'content': 'turn on the light ' + result + light + ' ' + result + self.RESULT}]
-        for name, messages in (('merged', merged), ('separate', separate), ('weather', weather), ('last', last)):
+        # Press-button, then a refused garage: the button line still, so the blind's button is not lost.
+        garage = [{'role': 'user', 'content': 'open the lounge blind and the garage'}, {'role': 'tool', 'content': self.RESULT},
+                  {'role': 'tool', 'content': json.dumps({'status': 'refused', 'reason': 'Garage doors cannot be controlled by voice.', 'domains': ['cover']})}]
+        for name, messages in (('merged', merged), ('separate', separate), ('weather', weather), ('last', last), ('garage after', garage)):
             with self.subTest(name):
                 self.assertEqual(self.wrapped(messages, True, ['The lounge light is on.']), line)
 
