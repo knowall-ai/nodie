@@ -82,7 +82,7 @@ class AvatarControls {
         });
         this.update();
     }
-    /** auto: Nod.ie's own on-screen camera (recognition only); otherwise the person's (full vision). */
+    /** auto: Nod.ie's own on-screen camera (started by camera-default.js); otherwise the person's. Both send scene pictures. */
     startCamera(auto) {
         if (!this.cameraSource || this.cameraSource.active || this.cameraSource.starting) return;
         this.cameraAuto = Boolean(auto);

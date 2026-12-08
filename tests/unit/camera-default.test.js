@@ -208,9 +208,9 @@ test('avatar controls: her camera sends scene pictures as the person\'s does; on
     const controls = new window.AvatarControls(renderer);
     const frame = () => ({ image: new Blob([jpeg]), capturedAt: new Date().toISOString(), signal: new AbortController().signal });
     controls.startCamera(true);
-    assert.match(calls.at(-1), /^setActive:true/);
+    assert.equal(calls.at(-1), 'setActive:true:undefined', 'the camera is on, with no recognition-only flag');
     assert.equal(elements['control-camera'].dataset.on, 'true'); assert.equal(elements['control-camera'].dataset.mode, 'faces');
-    assert.doesNotMatch(elements['control-camera'].title, /recognising faces only/);
+    assert.match(elements['control-camera'].title, /^Camera on/);
     calls.length = 0; await options.onFrame(frame()); await new Promise(r => setTimeout(r, 10));
     assert.deepEqual(calls.sort(), ['faces', 'scene']);
     controls.cameraSource.stop(); controls.startCamera(false);
@@ -237,6 +237,16 @@ test('a default camera whose stream ended is reopened while she is on screen, a 
     def.leave(); cam.on = false; def.streamLost(); assert.equal(world.later.length, 0);
     // A new visit starts the count again.
     world.here = true; def.arrive(); cam.on = false; def.streamLost(); assert.equal(world.later.length, 1);
+});
+
+test('a reopen waiting for its stream is cancelled when the person takes the camera', () => {
+    const { def, cam, world, person } = rig();
+    def.arrive();
+    cam.on = false; def.streamLost(); assert.equal(world.later.length, 1);
+    person(true);              // the person turns the camera on during the wait
+    cam.on = false;            // and its stream ends again
+    world.later.shift()();     // the old retry fires: it must do nothing
+    assert.deepEqual(cam.starts.slice(-1), ['person'], 'the person\'s camera is not taken over as the default');
 });
 
 test('the camera button has no extra live dot: the live preview itself shows the camera is on', () => {

@@ -18,12 +18,12 @@
  * until then either.
  *
  * target: { enabled(), here(), corner(), cameraOn(), cameraAuto(), startAuto(), stop() }
- *   cameraOn(): open or opening; cameraAuto(): the open camera was started here (recognition only).
+ *   cameraOn(): open or opening; cameraAuto(): the open camera was started here, by her, not by the person.
  */
 class CameraDefault {
     /** Reopens after its stream ends in one visit, so a device reset does not leave her without a camera. */
     static MAX_REOPENS = 3;
-    constructor(target) { this.target = target; this.visiting = false; this.userOff = false; this.offWhileAway = false; this.failed = false; this.reopens = 0; }
+    constructor(target) { this.target = target; this.visiting = false; this.userOff = false; this.offWhileAway = false; this.failed = false; this.reopens = 0; this.generation = 0; }
     /** Should the camera be on now, by default? */
     get wanted() {
         const t = this.target;
@@ -46,9 +46,10 @@ class CameraDefault {
         return this.evaluate();
     }
     /** She is off screen: the visit is over. PresenceState has already turned the camera off. */
-    leave() { this.visiting = false; this.offWhileAway = false; }
+    leave() { this.visiting = false; this.offWhileAway = false; this.generation++; }
     /** The person switched the camera on or off (button, remote or shortcut). */
     userSwitched(on) {
+        this.generation++; // a reopen already waiting is cancelled: the person has taken over the camera
         if (!this.visiting) { this.offWhileAway = !on; return; }
         this.userOff = !on;
     }
@@ -56,7 +57,8 @@ class CameraDefault {
     streamLost() {
         if (!this.wanted || this.reopens >= CameraDefault.MAX_REOPENS) return;
         this.reopens++;
-        this.target.retryLater(() => this.evaluate());
+        const generation = this.generation;
+        this.target.retryLater(() => { if (generation === this.generation) this.evaluate(); });
     }
     /** The default camera could not be opened (no camera, in use, refused): not retried this visit. */
     startFailed() { this.failed = true; }

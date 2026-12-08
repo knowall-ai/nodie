@@ -78,7 +78,7 @@ class VisionCamera {
             if (!choice) return;
             this.requested = false;
             const { fitSize, encodeWithin, SCENE_MAX, FACE_MAX } = VisionCamera;
-            // Recognition only (wantsScene false): no scene frame is drawn or encoded at all.
+            // wantsScene false: no scene frame is drawn or encoded (face frames only).
             const wantsScene = this.wantsScene(), face = this.wantsFaces() && fitSize(this.video.videoWidth, this.video.videoHeight, FACE_MAX);
             if (!wantsScene && !face) return;
             const scene = fitSize(this.video.videoWidth, this.video.videoHeight, SCENE_MAX);
