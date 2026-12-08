@@ -83,6 +83,7 @@ function loadCases(file) {
         if (typeof c.say !== 'string' || !c.say.trim()) throw new Error(`${c.id}: say is required`);
         if (c.tool !== null && typeof c.tool !== 'string') throw new Error(`${c.id}: tool must be a name or null`);
         if (!c.args || typeof c.args !== 'object') throw new Error(`${c.id}: args must be an object`);
+        if (c.offer !== undefined && !(Array.isArray(c.offer) && c.offer.every(n => typeof n === 'string'))) throw new Error(`${c.id}: offer must be tool names`);
         if (c.history !== undefined && !(Array.isArray(c.history) && c.history.every(m => m && ['user', 'assistant'].includes(m.role) && typeof m.content === 'string'))) throw new Error(`${c.id}: history must be user and assistant turns`);
     }
     return cases;
@@ -117,9 +118,11 @@ function firstCall(message) {
     return { name, args };
 }
 
-function score(c, call) {
+function score(c, call, offered = []) {
     const wantTool = c.tool === null ? REPLY : c.tool;
-    const toolOk = call.name === wantTool;
+    // A tool the case needs offered and the turn did not offer fails the case: the model never had the choice.
+    const missing = (c.offer || []).filter(name => !offered.includes(name));
+    const toolOk = call.name === wantTool && !missing.length;
     return { toolOk, argsOk: toolOk && (c.tool === null || argsMatch(c.args, call.args)) };
 }
 
@@ -186,7 +189,7 @@ async function runCase(c, variant, opts, descriptions, modelFetch) {
     if (!calls.length) return { id: c.id, variant, model, think, fastPath, offered: 0, passes: [], ms: 0, call: { name: 'no-call', args: {} }, toolOk: false, argsOk: false };
     const first = calls.find(x => x.message) || calls[0];
     const call = first.message ? firstCall(first.message) : { name: first.error || 'no-call', args: {} };
-    return { id: c.id, variant, model, think, fastPath, offered: first.offered.length, passes: calls.map(x => x.pass), ms: calls.reduce((n, x) => n + x.ms, 0), call, ...score(c, call) };
+    return { id: c.id, variant, model, think, fastPath, offered: first.offered.length, missing: (c.offer || []).filter(name => !first.offered.includes(name)), passes: calls.map(x => x.pass), ms: calls.reduce((n, x) => n + x.ms, 0), call, ...score(c, call, first.offered) };
 }
 
 function summarise(results, variants) {

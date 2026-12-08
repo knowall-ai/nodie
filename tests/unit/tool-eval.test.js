@@ -7,9 +7,9 @@ const { main, runCase, parseArgs, loadCases, argsMatch, firstCall } = require('.
 
 const CASES = path.join(__dirname, '..', '..', 'scripts', 'tool-eval', 'cases.json');
 
-test('tool eval: 20-30 valid cases covering lights, scenes, media counts, play, time and no-tool turns', () => {
+test('tool eval: 20-35 valid cases covering lights, scenes, media counts, play, time and no-tool turns', () => {
     const cases = loadCases(CASES);
-    assert.ok(cases.length >= 20 && cases.length <= 30, String(cases.length));
+    assert.ok(cases.length >= 20 && cases.length <= 35, String(cases.length));
     for (const id of ['scene-sunset', 'count-films', 'play-film', 'time', 'dont-turn-off']) assert.ok(cases.some(c => c.id === id), id);
     assert.ok(cases.some(c => c.say === 'Hey Nodie, how many films are in jellyfin?'), "Ben's exact wake sentence");
 });
@@ -121,4 +121,16 @@ test('tool eval: the Jellyfin film-count phrasings and the follow-up after a def
         assert.equal((await runCase({ id: 'chat', say: 'Hey Nodie, who made you?', tool: null, args: {} }, 'baseline', opts, {}, async () => answer)).toolOk, false);
     }
     assert.equal(firstCall({ role: 'assistant', content: 'You have 214 films.' }).name, 'respond_to_user');
+});
+
+test('tool eval: a case that needs a tool offered fails when the turn does not offer it', async () => {
+    const c = loadCases(CASES).find(x => x.say === 'Hey, Nodie, how many films do I have in Jellyfin?');
+    assert.ok(c); assert.deepEqual(c.offer, ['search_library']); assert.equal(c.tool, 'search_library');
+    const opts = parseArgs(['--model', 'qwen3.5:9b', '--think', 'never']);
+    const calls = { role: 'assistant', content: '', tool_calls: [{ function: { name: 'search_library', arguments: { type: 'movie' } } }] };
+    const offered = await runCase(c, 'baseline', opts, {}, async () => calls);
+    assert.equal(offered.argsOk, true); assert.deepEqual(offered.missing, []);
+    // Offered nothing from Jellyfin (as the app's voice.tools trace showed): the case fails even if the answer names the tool.
+    const notOffered = await runCase(c, 'baseline', opts, {}, async body => { body.tools = body.tools.filter(t => t.function.name !== 'search_library'); return calls; });
+    assert.equal(notOffered.toolOk, false); assert.deepEqual(notOffered.missing, ['search_library']);
 });
