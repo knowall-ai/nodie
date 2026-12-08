@@ -373,3 +373,12 @@ test('a floor ("the lights downstairs") is a place of its own: never narrowed to
         assert.equal(a.sent.processed[0].text, 'turn off the lights downstairs');
     }
 });
+
+test('a question that lists no entity is never processed: there is nothing for the readable check to check', async () => {
+    for (const intent of ['HassGetState', 'HassClimateGetTemperature']) {
+        const a = assistant({ preview: () => ({ results: [{ intent: { name: intent }, slots: {}, details: {}, targets: {}, match: true }] }) });
+        assert.equal(await a.ask('is anything on'), null, intent);
+        assert.equal(a.sent.processed.length, 0, intent);
+        assert.ok(a.logs.some(l => l.code === 'refused' && l.outcome === 'query-no-entities'));
+    }
+});

@@ -2,7 +2,7 @@
 require('../../unmute-service/kit/testing.cjs');
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { wakeLeads, nameLed } = require('../../lib/home-command');
+const { wakeLeads, nameLed, wakeReading } = require('../../lib/home-command');
 const { LocalVoice } = require('../../lib/local-voice');
 
 test('wake leads: a misheard wake phrase is offered dropped; never a question word, article, negation or prohibition', () => {
@@ -137,4 +137,37 @@ test('every model call, the thinking pass too, logs the tools it was offered and
         assert.deepEqual(line.called, ['respond_to_user']);
     }
     assert.doesNotMatch(JSON.stringify(traced), /films|412/i, 'names only, never the words');
+});
+
+test('the trace logs a called tool only by an offered name: a made-up name is "?"', async () => {
+    const logs = [];
+    const config = { LOCAL_STT_URL: 'http://stt', LOCAL_TTS_URL: 'http://tts', OLLAMA_URL: 'http://127.0.0.1:11434', LOCAL_LLM_MODEL: 'test-model', THINK_MODE: 'never' };
+    let first = true;
+    const voice = new LocalVoice({ config: (k, d) => config[k] ?? d, homeAssistant: fakeSkill(null), logger: { write: (level, event, fields = {}) => logs.push({ event, ...fields }) }, fetchImpl: async url => {
+        if (!url.includes('/api/chat')) return new Response(wav());
+        if (first) { first = false; return Response.json({ message: { tool_calls: [{ function: { name: 'secret_birthday_plans', arguments: {} } }, { function: { name: 'respond_to_user', arguments: { reply: 'Hello.' } } }] } }); }
+        return say('Hello.');
+    } });
+    // The turn itself may fail on the made-up tool; only the trace matters here.
+    await voice.converse(null, { text: 'hello there', pushToTalk: true, persist: false, speak: false, controls: false, history: [] }).catch(() => {});
+    const traced = logs.filter(l => l.event === 'voice.model-tools');
+    assert.ok(traced.length >= 1);
+    assert.deepEqual(traced[0].called, ['?', 'respond_to_user']);
+    assert.doesNotMatch(JSON.stringify(logs.filter(l => l.event === 'voice.model-tools')), /secret|birthday/);
+});
+
+test('wake reading: a word the voice service dropped that is not her name stays as heard, and never takes this TV\'s room', async () => {
+    assert.deepEqual(wakeReading('lights off', 'Hey north, lights off'), { text: 'north, lights off', leads: ['lights off'], nameLed: false });
+    assert.deepEqual(wakeReading('lights off', 'Hey Nodie, lights off'), { text: 'lights off', leads: ['lights off'], nameLed: true });
+    assert.deepEqual(wakeReading('lights off', 'Hey naughty, lights off'), { text: 'lights off', leads: ['lights off'], nameLed: true });
+    // Both ways through LocalVoice and the real Assist checks: only her own name lets the room-less words take the room.
+    const { HomeAssistantSkill } = require('../../lib/home-assistant-skill');
+    const asked = [];
+    const skill = { ...fakeSkill(null), assist: async (text, ctx) => { asked.push({ text, leads: ctx.leads, nameLed: ctx.nameLed, room: ctx.room }); return null; } };
+    const v = localVoice({ homeAssistant: skill, values: { NODIE_ROOM: 'Lounge' } });
+    await v.push('lights off', { woken: true, heard: 'Hey north, lights off' });
+    assert.deepEqual(asked.at(-1), { text: 'north, lights off', leads: ['lights off'], nameLed: false, room: 'Lounge' });
+    await v.push('Hey Nodie, lights off', { woken: true, heard: 'Hey Nodie, lights off' });
+    assert.deepEqual(asked.at(-1), { text: 'lights off', leads: ['lights off'], nameLed: true, room: 'Lounge' });
+    assert.ok(HomeAssistantSkill);
 });
