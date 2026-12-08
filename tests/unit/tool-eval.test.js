@@ -66,7 +66,7 @@ test('tool eval: argument matching is a case-insensitive substring for text, exa
     assert.deepEqual(firstCall({ tool_calls: [{ function: { name: 'x', arguments: '{"a":1}' } }] }), { name: 'x', args: { a: 1 } });
     assert.deepEqual(firstCall({ content: 'hi' }), { name: 'respond_to_user', args: {} });
     // Silence is not a reply: empty, thinking only, or respond_to_user with nothing to say.
-    for (const message of [{ content: '' }, { content: '<think>hmm</think>' }, { content: '', thinking: 'long thoughts' }, null, { tool_calls: [{ function: { name: 'respond_to_user', arguments: { reply: '  ' } } }] }]) assert.equal(firstCall(message).name, 'empty', JSON.stringify(message));
+    for (const message of [{ content: '' }, { content: '<think>hmm</think>' }, { content: '<think>ran out of tokens mid-thought' }, { content: '<THINKING>x</THINKING>' }, { content: '', thinking: 'long thoughts' }, null, { tool_calls: [{ function: { name: 'respond_to_user', arguments: { reply: '  ' } } }] }]) assert.equal(firstCall(message).name, 'empty', JSON.stringify(message));
 });
 
 test('tool eval: a weather case never reaches the weather service or any host in a dry run', async () => {

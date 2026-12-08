@@ -38,6 +38,7 @@ const { stripWoken } = require(path.join(ROOT, 'lib', 'voice-service'));
 const haCore = require(path.join(ROOT, 'unmute-service', 'home-assistant.cjs'));
 const jellyfinCore = require(path.join(ROOT, 'unmute-service', 'jellyfin-core.cjs'));
 const { requiresMedia } = require(path.join(ROOT, 'lib', 'jellyfin'));
+const { stripThinking } = require(path.join(ROOT, 'lib', 'thinking'));
 
 const HOME_TOPIC = /\b(lights?|lamps?|scenes?|sunset|relax|heating|thermostat|temperature|degrees|blinds?|curtains?|door|doorbell|plugs?|switch(?:ed)?|turn(?:ed)?|dim|brighten)\b/i;
 const REPLY = 'respond_to_user';
@@ -99,7 +100,8 @@ function argsMatch(expected, actual) {
  */
 function firstCall(message) {
     const call = Array.isArray(message?.tool_calls) ? message.tool_calls[0] : null;
-    const spoken = text => typeof text === 'string' && text.replace(/<think>[\s\S]*?<\/think>/g, '').trim().length > 0;
+    // The app's own stripper (unclosed blocks, other tag names and casing), so reasoning is never scored as speech.
+    const spoken = text => typeof text === 'string' && stripThinking(text).trim().length > 0;
     if (!call) return spoken(message?.content) ? { name: REPLY, args: {} } : { name: 'empty', args: {} };
     let args = call.function?.arguments;
     if (typeof args === 'string') { try { args = JSON.parse(args); } catch { args = {}; } }
