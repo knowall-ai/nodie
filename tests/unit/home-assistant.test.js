@@ -136,7 +136,7 @@ test('unsupported actions, invalid arguments and security devices change nothing
     assert.equal((await h.control({ action: 'turn_on', target: 'coffee plug', entity_id: 'lock.front_door' }, { authorize: allow })).status, 'invalid');
     for (const target of ['front door', 'garage', 'garage door', 'lock.front_door']) {
         const action = target === 'garage' ? 'open' : 'turn_on';
-        assert.equal((await h.control({ action, target }, { authorize: allow })).status, 'refused', target);
+        assert.equal((await h.control({ action, target }, { authorize: allow, how: 'push-to-talk' })).status, 'refused', target);
     }
     assert.equal(fake.services().length, 0);
 });
@@ -154,7 +154,7 @@ test('only verified states are confirmed; transitions are pending and unobserved
     let fake = fakeHomeAssistant();
     const warmer = await client(fake).control({ action: 'set_temperature', target: 'hall thermostat', value: 21 }, { authorize: allow });
     assert.equal(warmer.status, 'confirmed'); assert.deepEqual(fake.services()[0], { method: 'POST', path: '/api/services/climate/set_temperature', body: { entity_id: 'climate.hall', temperature: 21 } });
-    assert.equal((await client(fake).control({ action: 'open', target: 'lounge blind' }, { authorize: allow })).status, 'pending');
+    assert.equal((await client(fake).control({ action: 'open', target: 'lounge blind' }, { authorize: allow, how: 'push-to-talk' })).status, 'pending');
     const mode = await client(fake).control({ action: 'set_hvac_mode', target: 'hall thermostat', mode: 'off' }, { authorize: allow });
     assert.equal(mode.status, 'unconfirmed'); assert.deepEqual(fake.services().at(-1).body, { entity_id: 'climate.hall', hvac_mode: 'off' });
     fake = fakeHomeAssistant({ behaviour: { 'switch.turn_on': 'ignore' } });
@@ -332,7 +332,7 @@ test('B1: doors, gates, latches, window covers, risky scenes and essential switc
     ];
     for (const [state, args] of cases) {
         const p = probe([state, S('light.hall', 'off', { friendly_name: 'Hall' })]);
-        const result = await ha.runTool(p.ha, 'control_home_device', args, { authorize: allow });
+        const result = await ha.runTool(p.ha, 'control_home_device', args, { authorize: allow, how: 'push-to-talk' });
         assert.equal(result.status, 'refused', state.entity_id); assert.deepEqual(p.calls, [], state.entity_id);
     }
     // Benign look-alikes still work: outdoor lights, blinds, and scenes of ordinary devices.
@@ -342,7 +342,7 @@ test('B1: doors, gates, latches, window covers, risky scenes and essential switc
         [S('scene.film', ago(60), { friendly_name: 'Film night', entity_id: ['light.hall', 'media_player.tv'] }), { action: 'activate', target: 'film night' }, [S('media_player.tv', 'off', { friendly_name: 'TV' })]]
     ]) {
         const p = probe([state, S('light.hall', 'off', { friendly_name: 'Hall' }), ...(extra || [])]);
-        await ha.runTool(p.ha, 'control_home_device', args, { authorize: allow });
+        await ha.runTool(p.ha, 'control_home_device', args, { authorize: allow, how: 'push-to-talk' });
         assert.equal(p.calls.length, 1, state.entity_id);
     }
 });
@@ -364,7 +364,7 @@ test('B3: one shared deadline covers sending and verifying every device', async 
         clock = NOW;
         const states = Array.from({ length: n }, (_, i) => S('cover.blind_' + i, 'closed', { friendly_name: 'Lounge Blind ' + i, device_class: 'blind' }));
         const p = probe(states, { serviceMs: 150, onService: (_b, s) => { s.state = 'opening'; } });
-        const result = await p.ha.control({ action: 'open', target: 'lounge blind', all: true }, { authorize: async () => { clock += 1500; return true; } });
+        const result = await p.ha.control({ action: 'open', target: 'lounge blind', all: true }, { authorize: async () => { clock += 1500; return true; }, how: 'push-to-talk' });
         assert.equal(result.status, 'pending'); assert.ok(clock - NOW < 9000, `${n} blinds took ${clock - NOW} ms`);
     }
     clock = NOW;
@@ -509,7 +509,7 @@ test('B4: benign parts are removed only at the start of a word', async () => {
         assert.deepEqual(p.calls, []);
     }
     let p = probe([S('cover.maindoor', 'closed', { friendly_name: 'Maindoor', device_class: 'blind' })]);
-    assert.equal((await p.ha.control({ action: 'open', target: 'cover.maindoor' }, { authorize: allow })).status, 'refused');
+    assert.equal((await p.ha.control({ action: 'open', target: 'cover.maindoor' }, { authorize: allow, how: 'push-to-talk' })).status, 'refused');
     p = probe([S('scene.open_maindoor', ago(60), { friendly_name: 'Open maindoor', entity_id: ['light.hall'] }), S('light.hall', 'off', { friendly_name: 'Hall' })]);
     assert.equal((await p.ha.control({ action: 'activate', target: 'open maindoor' }, { authorize: allow })).status, 'refused');
     assert.deepEqual(p.calls, []);
@@ -635,4 +635,47 @@ test('kit intent check: push-to-talk and wake turns count as address by name; no
     const at = Date.now() / 1000;
     const turn = kit.requestTurn({ params: { _meta: { nodieTurn: JSON.stringify({ utterance: 'lights off', at, how: 'push-to-talk' }) } } }, {}, Date.now());
     assert.equal(turn.how, 'push-to-talk');
+});
+
+test('a cover is opened or closed by the model only from the push-to-talk button; other turns are refused before Home Assistant is asked', async () => {
+    const blind = () => [S('cover.lounge_blind', 'closed', { friendly_name: 'Lounge blind', device_class: 'blind' }), S('light.hall', 'off', { friendly_name: 'Hall' })];
+    for (const action of ['open', 'close']) {
+        // Push-to-talk: the change is sent.
+        const pushed = probe(blind(), { onService: (_b, s) => { s.state = action === 'open' ? 'opening' : 'closing'; } });
+        const sent = await ha.runTool(pushed.ha, 'control_home_device', { action, target: 'lounge blind' }, { authorize: allow, how: 'push-to-talk' });
+        assert.deepEqual(pushed.calls, [`cover/${action}_cover:cover.lounge_blind`], action); assert.notEqual(sent.status, 'press-button');
+        // Wake, named (no how) and anything else: refused before any request to Home Assistant, the intent check never asked.
+        for (const how of ['wake', null, undefined, 'other']) {
+            const requests = [];
+            let asked = 0;
+            const h = new ha.HomeAssistant({ url: 'http://192.168.1.21:8123', token: TOKEN, fetchImpl: async url => { requests.push(url); throw new Error('never asked'); } });
+            const out = await ha.runTool(h, 'control_home_device', { action, target: 'lounge blind' }, { authorize: async () => { asked++; return true; }, how });
+            assert.equal(out.status, 'press-button', `${action} ${how}`);
+            assert.deepEqual(requests, [], `${action} ${how}: Home Assistant never asked`); assert.equal(asked, 0);
+        }
+    }
+    // Setting a position, stopping a blind, or a scene that moves one: the same, with no write.
+    for (const [args, extra] of [[{ action: 'set_position', target: 'lounge blind', value: 50 }], [{ action: 'stop', target: 'lounge blind' }], [{ action: 'activate', target: 'evening' }, [S('scene.evening', ago(60), { friendly_name: 'Evening', entity_id: ['light.hall', 'cover.lounge_blind'] })]]]) {
+        const p = probe([...blind(), ...(extra || [])]);
+        assert.equal((await ha.runTool(p.ha, 'control_home_device', args, { authorize: allow, how: 'wake' })).status, 'press-button', args.action);
+        assert.deepEqual(p.calls, [], args.action);
+    }
+    // A light on a wake turn is unchanged.
+    const light = probe(blind(), { onService: (_b, s) => { s.state = 'on'; } });
+    await ha.runTool(light.ha, 'control_home_device', { action: 'turn_on', target: 'hall' }, { authorize: allow, how: 'wake' });
+    assert.deepEqual(light.calls, ['light/turn_on:light.hall']);
+    // A garage door stays refused, even from the button.
+    const garage = probe([S('cover.garage', 'closed', { friendly_name: 'Garage', device_class: 'garage' })]);
+    assert.equal((await ha.runTool(garage.ha, 'control_home_device', { action: 'open', target: 'garage' }, { authorize: allow, how: 'push-to-talk' })).status, 'refused');
+    assert.deepEqual(garage.calls, []);
+});
+
+test('the skill passes the turn\'s trusted how to the tool: a wake turn\'s cover call is refused, a push-to-talk one is not', async () => {
+    const { HomeAssistantSkill } = require('../../lib/home-assistant-skill');
+    const requests = [];
+    const skill = new HomeAssistantSkill({ load: () => ({ url: 'http://127.0.0.1:8123', token: TOKEN, exclude: [] }), fetchImpl: async url => { requests.push(String(url)); throw new Error('offline'); }, intent: async () => true, logger: { write: () => {} } });
+    const wake = JSON.parse(await skill.call('control_home_device', { action: 'open', target: 'lounge blind' }, { turn: { utterance: 'open the lounge blind', how: 'wake' } }));
+    assert.equal(wake.status, 'press-button'); assert.deepEqual(requests, []);
+    const pushed = JSON.parse(await skill.call('control_home_device', { action: 'open', target: 'lounge blind' }, { turn: { utterance: 'open the lounge blind', how: 'push-to-talk' } }));
+    assert.notEqual(pushed.status, 'press-button'); assert.ok(requests.length > 0, 'push-to-talk goes on to Home Assistant');
 });
