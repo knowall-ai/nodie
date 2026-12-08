@@ -6,6 +6,7 @@ const fs = require('node:fs/promises');
 const fsSync = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { assertPrivateFile, privateTempDir } = require('../helpers/private-file.cjs');
 const { RoomLights, snapshot, restoreCall, brightenCall, MAX_LIGHTS } = require('../../lib/enrolment-lights');
 const { HomeAssistant } = require('../../unmute-service/home-assistant.cjs');
 const { Enrolment, assessFace, LIMITS } = require('../../lib/enrolment');
@@ -48,7 +49,7 @@ function fakeHome({ fail = () => false } = {}) {
     return { ha, states, calls, state: id => { const s = states.find(s => s.entity_id === id); return { state: s.state, brightness: s.attributes.brightness, mode: s.attributes.color_mode, kelvin: s.attributes.color_temp_kelvin, xy: s.attributes.xy_color }; } };
 }
 async function setup(t, { room = 'lounge', home = fakeHome() } = {}) {
-    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'nodie-lights-')); t.after(() => fs.rm(dir, { recursive: true, force: true }));
+    const dir = privateTempDir(path.join(os.tmpdir(), 'nodie-lights-')); t.after(() => fs.rm(dir, { recursive: true, force: true }));
     const file = path.join(dir, 'events', 'enrolment-lights.json');
     const options = { room, client: () => home.ha };
     const lights = new RoomLights({ client: () => options.client(), room: () => options.room, file });
@@ -67,7 +68,7 @@ test('room lights: brighten touches only the chosen room\'s safe lights, then re
     assert.deepEqual(c.home.calls.find(call => call.entity_id === 'light.lounge_lamp'), { domain: 'light', service: 'turn_on', entity_id: 'light.lounge_lamp', brightness: 255, color_temp_kelvin: 4000 });
     assert.deepEqual(c.home.calls.find(call => call.entity_id === 'light.lounge_plug_lamp'), { domain: 'light', service: 'turn_on', entity_id: 'light.lounge_plug_lamp' }, 'an on/off light is only switched on');
     assert.equal(c.home.state('light.lounge_ceiling').state, 'on');
-    assert.equal(fsSync.statSync(c.file).mode & 0o777, 0o600, 'the way back is on disk, owner-only');
+    assertPrivateFile(c.file); // the way back is on disk, owner-only
     assert.doesNotMatch(await fs.readFile(c.file, 'utf8'), new RegExp(TOKEN));
     assert.equal(await c.lights.brighten(), 'brightened', 'asking twice does not snapshot the brightened state');
     assert.equal(c.home.calls.length, 4);

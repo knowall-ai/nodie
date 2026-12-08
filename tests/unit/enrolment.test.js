@@ -5,6 +5,7 @@ const fsSync = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const vm = require('node:vm');
+const { assertPrivateFile, privateTempDir } = require('../helpers/private-file.cjs');
 const { pathToFileURL } = require('node:url');
 const { Enrolment, assessFace, assessVoice, headTurn, FACE_TARGET, VOICE_TARGET, POSES, POSE_SIGN, LIMITS } = require('../../lib/enrolment');
 const { FaceStore, MODEL: FACE_MODEL } = require('../../lib/face-recognition');
@@ -141,7 +142,7 @@ test('voice guidance: silence, two people, too little speech, someone else, acce
 });
 
 async function setup(t, options = {}) {
-    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'nodie-enrol-')); t.after(() => fs.rm(dir, { recursive: true, force: true }));
+    const dir = privateTempDir(path.join(os.tmpdir(), 'nodie-enrol-')); t.after(() => fs.rm(dir, { recursive: true, force: true }));
     const faceStore = new FaceStore(path.join(dir, 'faces.json')), speakerStore = new SpeakerStore(path.join(dir, 'speakers.json')), people = new PersonRegistry(path.join(dir, 'links.json'));
     const state = { now: 1000, frames: [], clips: [], closed: 0, recorded: [] };
     const enrolment = new Enrolment({
@@ -202,7 +203,7 @@ test('a full run saves a named face and voice, switches recognition on and links
     assert.deepEqual(registry.people.map(p => [p.name, p.faces, p.voices, p.memory]), [['Ben', [faces.profiles[0].id], [voices.profiles[0].id], null]]);
     assert.deepEqual(c.state.recorded.map(e => [e.source, e.kind, e.subject]), [['face', 'name-confirmed', 'Ben'], ['voice', 'name-confirmed', 'Ben']]);
     await assert.rejects(c.enrolment.commit(token, 'Ben'), /not finished|already/, 'one save per run');
-    for (const file of ['faces.json', 'speakers.json', 'links.json']) assert.equal(fsSync.statSync(path.join(c.dir, file)).mode & 0o777, 0o600);
+    for (const file of ['faces.json', 'speakers.json', 'links.json']) assertPrivateFile(path.join(c.dir, file));
 });
 
 test('Back discards everything: no file is written and the token stops working', async t => {
