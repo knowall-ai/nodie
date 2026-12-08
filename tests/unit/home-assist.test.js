@@ -3,7 +3,7 @@ require('../../unmute-service/kit/testing.cjs');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
-const { decide, readPreview, YES } = require('../../lib/home-assist');
+const { HomeAssist, decide, readPreview, YES } = require('../../lib/home-assist');
 const { HomeAssistantSkill } = require('../../lib/home-assistant-skill');
 const recorded = require('../fixtures/home-assist.json');
 
@@ -11,7 +11,9 @@ const recorded = require('../fixtures/home-assist.json');
  * Home Assistant as recorded (tests/fixtures/home-assist.json): states and areas over REST, Assist's debug preview over
  * the WebSocket, and /api/conversation/process. `alias: false` answers the lounge sentence as before the area alias.
  */
-function fakeHome({ alias = true, process: override } = {}) {
+// previewMode (preview failures): 'silent' never answers, 'fail' answers success: false, 'close' closes the socket.
+// preview: text => the debug result to answer instead of the recorded one.
+function fakeHome({ alias = true, process: override, previewMode = null, preview: previewOverride = null } = {}) {
     const sent = { previews: [], processed: [], services: [] };
     const caseFor = text => recorded.cases[!alias && text === 'turn off the lights in the lounge' ? 'turn off the lights in the lounge (no alias)' : text] || recorded.cases['tell me a joke'];
     const fetchImpl = async (url, options = {}) => {
@@ -34,16 +36,22 @@ function fakeHome({ alias = true, process: override } = {}) {
             const msg = JSON.parse(raw);
             const reply = value => setImmediate(() => this.emit('message', Buffer.from(JSON.stringify(value))));
             if (msg.type === 'auth') return reply(msg.access_token === TOKEN ? { type: 'auth_ok' } : { type: 'auth_invalid' });
-            if (msg.type === 'conversation/agent/homeassistant/debug') { sent.previews.push(msg); reply({ id: msg.id, type: 'result', success: true, result: caseFor(msg.sentences[0]).preview }); }
+            if (msg.type === 'conversation/agent/homeassistant/debug') {
+                sent.previews.push(msg);
+                if (previewMode === 'silent') return;
+                if (previewMode === 'close') return setImmediate(() => this.emit('close'));
+                if (previewMode === 'fail') return reply({ id: msg.id, type: 'result', success: false, error: { code: 'unknown_error' } });
+                reply({ id: msg.id, type: 'result', success: true, result: previewOverride ? previewOverride(msg.sentences[0]) : caseFor(msg.sentences[0]).preview });
+            }
         }
         terminate() { this.emit('close'); }
     }
     return { fetchImpl, FakeSocket, sent };
 }
 const TOKEN = 'synthetic-token-abcdefghijklmnopqrstuvwxyz';
-function assistant({ alias, allowed = true, process } = {}) {
-    const home = fakeHome({ alias, process }), intents = [], logs = [];
-    const skill = new HomeAssistantSkill({ load: () => ({ url: 'http://127.0.0.1:8123', token: TOKEN, exclude: [] }), fetchImpl: home.fetchImpl, WebSocketImpl: home.FakeSocket, sleep: async () => {},
+function assistant({ alias, allowed = true, process, exclude = [], previewMode, preview } = {}) {
+    const home = fakeHome({ alias, process, previewMode, preview }), intents = [], logs = [];
+    const skill = new HomeAssistantSkill({ load: () => ({ url: 'http://127.0.0.1:8123', token: TOKEN, exclude }), fetchImpl: home.fetchImpl, WebSocketImpl: home.FakeSocket, sleep: async () => {},
         intent: async options => { intents.push(options); return typeof allowed === 'function' ? allowed(options) : allowed; }, logger: { write: (level, event, fields = {}) => logs.push({ event, ...fields }) } });
     const ask = (text, extra = {}) => skill.assist(text, { how: 'push-to-talk', turn: { utterance: text, how: extra.how || 'push-to-talk' }, ollamaUrl: 'http://127.0.0.1:11434', model: 'test-model', ...extra });
     return { skill, ask, intents, logs, sent: home.sent };
@@ -293,4 +301,65 @@ test('"lights off" with no room: this TV\'s room (NODIE_ROOM), never the whole h
     const unknown = assistant();
     assert.equal(await unknown.ask('lights off', { room: 'Attic' }), null);
     assert.equal(unknown.sent.processed.length, 0);
+});
+
+test('a lock excluded from Nod.ie, or named with no room, is still refused aloud as lock-disabled, never left to the model', async () => {
+    const excluded = assistant({ exclude: ['lock.front_door'] });
+    for (const text of ['lock the front door', 'unlock the front door']) {
+        const out = await excluded.ask(text, { how: 'named' });
+        assert.match(out?.say || '', /don't control locks/, text);
+    }
+    assert.equal(excluded.sent.processed.length, 0); assert.equal(excluded.intents.length, 0);
+    assert.ok(excluded.logs.some(l => l.code === 'refused' && l.outcome === 'lock-disabled'));
+    // "Lock the doors": no room and no name, so it would otherwise go to the model (no-room); a lock is refused first.
+    const doors = { results: [{ intent: { name: 'HassTurnOn' }, slots: { domain: 'lock' }, details: {}, targets: { 'lock.front_door': { matched: true } }, match: true }] };
+    const roomless = assistant({ preview: () => doors });
+    assert.match((await roomless.ask('lock the doors', { how: 'wake', wakeScore: 0.95 }))?.say || '', /don't control locks/);
+    assert.equal(roomless.sent.processed.length, 0); assert.equal(roomless.intents.length, 0);
+});
+
+test('weather, time and date: never sent to Home Assistant; the existing routes (Met Office, her clock) answer', async () => {
+    const a = assistant();
+    for (const text of ["what's the weather tomorrow", 'will it rain today', 'what time is it', "what's the date"]) assert.equal(await a.ask(text), null, text);
+    assert.equal(a.sent.previews.length, 0, 'not even previewed'); assert.equal(a.sent.processed.length, 0);
+    assert.ok(a.logs.some(l => l.code === 'fallback' && l.outcome === 'own-route'));
+    // Worded otherwise, Assist still matches one of them: the model's turn, and Assist is never asked to answer it.
+    for (const intent of ['HassGetWeather', 'HassGetCurrentTime', 'HassGetCurrentDate']) {
+        const b = assistant({ preview: () => ({ results: [{ intent: { name: intent }, slots: {}, details: {}, targets: {}, match: true }] }) });
+        assert.equal(await b.ask('how is it looking out there'), null, intent);
+        assert.equal(b.sent.previews.length, 1); assert.equal(b.sent.processed.length, 0, intent);
+    }
+});
+
+test('readPreview: only an explicit match counts; action_done naming no device is never spoken as done', async () => {
+    const result = match => ({ results: [{ intent: { name: 'HassTurnOff' }, slots: { area: 'Living Room' }, targets: { 'light.sofa': { matched: true } }, ...(match === undefined ? {} : { match }) }] });
+    assert.equal(readPreview(result(undefined)).match, false, 'no match field');
+    assert.equal(readPreview(result('true')).match, false, 'not the boolean true');
+    assert.equal(readPreview(result(true)).match, true);
+    // Home Assistant reports done, listing only an area (no entity): unconfirmed, whatever its speech says.
+    const areaOnly = assistant({ process: () => ({ response: { response_type: 'action_done', speech: { plain: { speech: 'Turned off the lights' } }, data: { success: [{ type: 'area', id: 'living_room' }], failed: [] } } }) });
+    const out = await areaOnly.ask('turn off the lights in the lounge');
+    assert.match(out.say, /couldn't confirm whether/);
+    assert.ok(areaOnly.logs.some(l => l.code === 'failed' && l.outcome === 'no-entities'));
+    const none = assistant({ process: () => ({ response: { response_type: 'action_done', speech: { plain: { speech: 'Done' } }, data: {} } }) });
+    assert.match((await none.ask('turn off the lights in the lounge')).say, /couldn't confirm whether/);
+});
+
+test('preview failures (timeout, auth_invalid, success false, socket closed): the model answers and nothing is processed', async () => {
+    const run = async ({ previewMode, token = TOKEN }) => {
+        const home = fakeHome({ previewMode }), logs = [], checks = [];
+        const skill = new HomeAssistantSkill({ load: () => ({ url: 'http://127.0.0.1:8123', token, exclude: [] }), fetchImpl: home.fetchImpl, WebSocketImpl: home.FakeSocket, sleep: async () => {} });
+        const assist = new HomeAssist({ ha: skill.client(), WebSocketImpl: home.FakeSocket, previewMs: 50, logger: { write: (level, event, fields = {}) => logs.push({ event, ...fields }) } });
+        const out = await assist.handle('turn off the lights in the lounge', { how: 'push-to-talk', authorize: async () => { checks.push(1); return true; } });
+        return { out, home, logs, checks };
+    };
+    const cases = { timeout: { previewMode: 'silent' }, 'auth_invalid': { token: 'synthetic-wrong-token-abcdefghijklmnopqrstuvwxyz' }, 'success false': { previewMode: 'fail' }, 'socket closed': { previewMode: 'close' } };
+    for (const [name, options] of Object.entries(cases)) {
+        const { out, home, logs, checks } = await run(options);
+        assert.equal(out, null, name);
+        assert.equal(home.sent.processed.length, 0, `${name}: no process call`);
+        assert.equal(checks.length, 0, `${name}: no intent check`);
+        if (name === 'timeout') assert.ok(logs.some(l => l.code === 'preview-timeout'));
+        if (name === 'auth_invalid') assert.ok(logs.some(l => l.code === 'preview-unauthorized'));
+    }
 });

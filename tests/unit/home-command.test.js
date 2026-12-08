@@ -115,3 +115,26 @@ test('local voice: a skipped Assist says why, codes only', async () => {
     assert.ok(!other.logs.some(l => l.event === 'home-fast.skipped'), 'unaddressed speech is not logged');
     assert.doesNotMatch(JSON.stringify(none.logs.filter(l => l.event === 'home-fast.skipped')), /lights|lounge/);
 });
+
+test('every model call, the thinking pass too, logs the tools it was offered and called: names only, never words', async () => {
+    const logs = [], requests = [];
+    const config = { LOCAL_STT_URL: 'http://stt', LOCAL_TTS_URL: 'http://tts', OLLAMA_URL: 'http://127.0.0.1:11434', LOCAL_LLM_MODEL: 'qwen3.5:9b', THINK_MODE: 'always' };
+    const library = { name: 'jellyfin_library_counts', description: 'Count the films in the library.', parameters: { type: 'object', properties: {} } };
+    const jellyfin = { tools: () => [{ type: 'function', function: library }], handles: name => name === library.name, call: async () => '{}' };
+    const voice = new LocalVoice({ config: (k, d) => config[k] ?? d, jellyfin, homeAssistant: fakeSkill(null), logger: { write: (level, event, fields = {}) => logs.push({ event, ...fields }) }, fetchImpl: async (url, options) => {
+        if (url.includes('/api/chat')) { requests.push(JSON.parse(options.body)); return say('You have 412 films.'); }
+        return new Response(wav());
+    } });
+    await voice.converse(null, { text: 'how many films are in Jellyfin?', pushToTalk: true, woken: true, persist: false, speak: false, controls: false, history: [] });
+    const traced = logs.filter(l => l.event === 'voice.model-tools');
+    assert.deepEqual(traced.map(l => l.pass), requests.map(r => r.think ? 'think' : 'fast'), 'one line per model call');
+    assert.ok(traced.some(l => l.pass === 'think'), 'the thinking pass is traced');
+    for (const line of traced) {
+        assert.equal(line.source, 'wake');
+        assert.ok(line.offered.includes('jellyfin_library_counts'), JSON.stringify(line.offered));
+        assert.equal(line.count, line.offered.length);
+        assert.ok(line.skills.includes('jellyfin'), JSON.stringify(line.skills));
+        assert.deepEqual(line.called, ['respond_to_user']);
+    }
+    assert.doesNotMatch(JSON.stringify(traced), /films|412/i, 'names only, never the words');
+});
