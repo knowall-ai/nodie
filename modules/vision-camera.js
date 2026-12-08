@@ -21,7 +21,7 @@ class VisionCamera {
     }
     constructor({ onFrame, wantsFaces = () => false, wantsScene = () => true, canAnalyse = () => true, mayStart = () => true, onError = () => {}, onState = () => {}, onEnded = () => {}, preview = null, mediaDevices = navigator.mediaDevices, document = globalThis.document, clock = () => performance.now(), startupTimeoutMs = 10000, selector = new window.VisionFrameSelector() } = {}) {
         if (typeof onFrame !== 'function') throw new Error('An analysis callback is required');
-        Object.assign(this, { onFrame, wantsFaces, wantsScene, canAnalyse, mayStart, onError, onState, preview, mediaDevices, document, clock, selector, startupTimeoutMs });
+        Object.assign(this, { onFrame, wantsFaces, wantsScene, canAnalyse, mayStart, onError, onState, onEnded, preview, mediaDevices, document, clock, selector, startupTimeoutMs });
         this.generation = 0; this.active = false; this.starting = false;
     }
     async start() {

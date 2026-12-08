@@ -210,7 +210,7 @@ test('avatar controls: her camera sends scene pictures as the person\'s does; on
     controls.startCamera(true);
     assert.equal(calls.at(-1), 'setActive:true:undefined', 'the camera is on, with no recognition-only flag');
     assert.equal(elements['control-camera'].dataset.on, 'true'); assert.equal(elements['control-camera'].dataset.mode, 'faces');
-    assert.match(elements['control-camera'].title, /^Camera on/);
+    assert.equal(elements['control-camera'].title, 'Camera on — awaiting a camera image');
     calls.length = 0; await options.onFrame(frame()); await new Promise(r => setTimeout(r, 10));
     assert.deepEqual(calls.sort(), ['faces', 'scene']);
     controls.cameraSource.stop(); controls.startCamera(false);
