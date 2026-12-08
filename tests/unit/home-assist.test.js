@@ -686,3 +686,46 @@ test('the three-word negation window starts after her name, not inside it', asyn
         await neverActs(heard, 'wake');
     }
 });
+
+test('a wake yes split by punctuation confirms like "Yes please.", and an unsure wake still changes nothing', async () => {
+    for (const heard of ['Yes, please.', 'Yes, yes.', 'Yes. Yes.', 'Yes, please']) {
+        for (const score of [0.95, 0.5]) {
+            const a = assistant();
+            assert.match((await a.ask('open the blind', { how: 'named' })).say, /are you sure/);
+            const pending = a.skill.takePending();
+            const out = await a.ask(heard, { how: 'wake', wakeScore: score, heard, pending });
+            if (score >= 0.8) {
+                assert.doesNotMatch(out?.say || '', /are you sure|wasn't sure/, heard);
+                assert.equal(a.sent.processed.length, 1, `${heard}: the waiting change is sent once`);
+                assert.equal(a.sent.processed[0].text, 'open the blind');
+            } else {
+                assert.match(out?.say || '', /wasn't sure that yes was for me/, `${heard} at ${score}`);
+                assert.equal(a.sent.processed.length, 0, `${heard} at ${score}: nothing changes`);
+            }
+        }
+    }
+});
+
+test('a trailing "thanks" or "thank you" is a courtesy: the command still acts', async () => {
+    for (const heard of ['Hey Nodie, turn off the lights in the lounge thanks', 'Hey Nodie, turn off the lights in the lounge, thank you']) {
+        const a = assistant();
+        const text = heard.replace(/^Hey Nodie, /, '');
+        await a.ask(text, { how: 'wake', wakeScore: 0.95, nameLed: true, heard });
+        // Reaches Home Assistant's own matcher as the words were said (whether Assist matches the courtesy word is its call).
+        assert.deepEqual(a.sent.previews.map(p => p.sentences[0]), [text], heard);
+        assert.ok(!a.logs.some(l => ['prohibited', 'unknown-lead'].includes(l.outcome)), `${heard}: not refused`);
+    }
+    const { wakeRefusal } = require('../../lib/home-command');
+    assert.equal(wakeRefusal('lights off thanks', 'Hey Nodie, lights off thanks'), null);
+    assert.equal(wakeRefusal('lights off, thank you', 'Hey Nodie, lights off, thank you'), null);
+});
+
+test('a bare "No." goes to the model without a preview, like "No, lights off."', async () => {
+    for (const heard of ['No.', 'Hey, no.', 'No, lights off.']) {
+        const a = assistant();
+        const text = heard.replace(/^Hey, /, '');
+        assert.equal(await a.ask(text, { how: 'wake', wakeScore: 0.95, heard }), null, heard);
+        assert.equal(a.sent.previews.length, 0, `${heard}: never previewed`);
+        assert.ok(a.logs.some(l => l.code === 'fallback' && l.outcome === 'unknown-lead'), heard);
+    }
+});
