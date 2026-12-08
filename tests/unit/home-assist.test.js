@@ -187,13 +187,13 @@ test('the intent check refusing, or Home Assistant acting on something not check
     assert.ok(lost.logs.some(l => l.code === 'failed' && l.outcome === 'lost'));
 });
 
-test('a woken turn: a misheard lead is tried only when the words as heard do not match, and only when the readings agree', async () => {
+test('a woken turn led by her misheard name acts on the words after it; any other lead is never previewed', async () => {
     const a = assistant();
-    assert.deepEqual(await a.ask('no dear turn off the lights in the lounge', { how: 'wake', wakeScore: null, leads: ['turn off the lights in the lounge'] }), { say: 'Turned off the lights' });
+    assert.deepEqual(await a.ask('turn off the lights in the lounge', { how: 'wake', wakeScore: null, heard: 'Hey no dear turn off the lights in the lounge' }), { say: 'Turned off the lights' });
     assert.equal(a.sent.processed[0].text, 'turn off the lights in the lounge');
-    const split = assistant();
-    assert.equal(await split.ask('no dear something', { how: 'wake', leads: ['turn off the lights in the lounge', 'turn off the tv'] }), null, 'readings disagree: the model answers');
-    assert.equal(split.sent.processed.length, 0);
+    const other = assistant();
+    assert.equal(await other.ask('something, turn off the lights in the lounge', { how: 'wake', heard: 'Hey something, turn off the lights in the lounge' }), null);
+    assert.equal(other.sent.previews.length, 0);
 });
 
 test('switched off (HA_ASSIST=0) or not set up: never asked', async () => {
@@ -292,16 +292,16 @@ test('"lights off" with no room: this TV\'s room (NODIE_ROOM), never the whole h
     assert.deepEqual(await here.ask('lights off', { room: 'Living Room' }), { say: 'Turned off the lights' });
     assert.deepEqual(here.sent.previews.map(p => p.sentences[0]), ['lights off', 'lights off in the Living Room']);
     assert.equal(here.sent.processed[0].text, 'lights off in the Living Room');
-    // A dropped lead that was not her name may have been the room ("Hey kitchen, lights off"): never this TV's room,
-    // room set or not; her own name in front ("Hey Nodie, lights off") still means this TV's room.
+    // A lead that was not her name may have been the room ("Hey kitchen, lights off"): never this TV's room, room set or
+    // not (never previewed at all); her own name in front ("Hey Nodie, lights off") still means this TV's room.
     for (const room of ['Living Room', '']) {
         const lead = assistant();
-        assert.equal(await lead.ask('Hey kitchen, lights off', { how: 'wake', wakeScore: 0.9, room, leads: ['lights off'] }), null, `room "${room}"`);
-        assert.equal(lead.sent.processed.length, 0); assert.equal(lead.intents.length, 0);
-        assert.ok(lead.logs.some(l => l.code === 'fallback' && l.outcome === 'lead-no-room'));
+        assert.equal(await lead.ask('kitchen, lights off', { how: 'wake', wakeScore: 0.9, room, heard: 'Hey kitchen, lights off' }), null, `room "${room}"`);
+        assert.equal(lead.sent.previews.length, 0); assert.equal(lead.sent.processed.length, 0); assert.equal(lead.intents.length, 0);
+        assert.ok(lead.logs.some(l => l.code === 'fallback' && l.outcome === 'unknown-lead'));
     }
     const named = assistant();
-    assert.deepEqual(await named.ask('Hey Nodie, lights off', { how: 'wake', wakeScore: 0.9, room: 'Living Room', leads: ['lights off'], nameLed: true }), { say: 'Turned off the lights' });
+    assert.deepEqual(await named.ask('lights off', { how: 'wake', wakeScore: 0.9, room: 'Living Room', nameLed: true, heard: 'Hey Nodie, lights off' }), { say: 'Turned off the lights' });
     assert.equal(named.sent.processed[0].text, 'lights off in the Living Room');
     // A room that Assist does not know: nothing is sent.
     const unknown = assistant();
@@ -407,10 +407,10 @@ test('a word the voice service dropped ("Hey north, lights off"): even when the 
     // Assist matches "north, lights off" itself, with no area or name: the reading as heard, yet still never the Lounge.
     const roomless = { results: [{ intent: { name: 'HassTurnOff' }, slots: { domain: 'light' }, details: {}, targets: { 'light.sofa': { matched: true } }, match: true }] };
     const a = assistant({ preview: () => roomless });
-    assert.equal(await a.ask('north, lights off', { how: 'wake', wakeScore: 0.95, room: 'Living Room', leads: ['lights off'], nameLed: false, droppedWord: true }), null);
-    assert.equal(a.sent.previews.length, 1, 'never re-asked "in the" room');
+    assert.equal(await a.ask('lights off', { how: 'wake', wakeScore: 0.95, room: 'Living Room', nameLed: false, heard: 'Hey north, lights off' }), null);
+    assert.equal(a.sent.previews.length, 0, 'never previewed');
     assert.equal(a.sent.processed.length, 0); assert.equal(a.intents.length, 0);
-    assert.ok(a.logs.some(l => l.code === 'fallback' && l.outcome === 'lead-no-room'));
+    assert.ok(a.logs.some(l => l.code === 'fallback' && l.outcome === 'unknown-lead'));
     // Without the dropped word the same room-less match takes the room.
     const b = assistant({ preview: text => /in the Living Room$/.test(text) ? { results: [{ ...roomless.results[0], slots: { domain: 'light', area: 'Living Room' } }] } : roomless, process: () => ({ response: { response_type: 'action_done', speech: { plain: { speech: 'Turned off the lights' } }, data: { success: [{ type: 'entity', id: 'light.sofa' }], failed: [] } } }) });
     assert.deepEqual(await b.ask('lights off', { room: 'Living Room' }), { say: 'Turned off the lights' });
@@ -455,9 +455,8 @@ test('a prohibition, also behind a misheard lead, never reaches the Home Assista
     // As the voice turn would hand them over: the command after the wake strip, with the words as heard.
     for (const heard of ["Hey north, don't turn the lights off", "Nodie, don't turn the lounge lights off", 'Hey Nadia, never turn the lounge lights off', 'Hey north, don’t turn the lights off']) {
         const reading = wakeReading(stripWoken(heard), heard);
-        assert.ok(reading.leads.every(lead => !/don.t|never/i.test(lead)), `${heard}: no prohibited lead ${JSON.stringify(reading.leads)}`);
         const a = assistant();
-        assert.equal(await a.ask(reading.text, { how: 'wake', wakeScore: 0.95, room: 'Living Room', leads: reading.leads, nameLed: reading.nameLed, droppedWord: reading.dropped }), null, heard);
+        assert.equal(await a.ask(reading.text, { how: 'wake', wakeScore: 0.95, room: 'Living Room', nameLed: reading.nameLed, heard }), null, heard);
         assert.equal(a.sent.previews.length, 0, `${heard}: never previewed`);
         assert.equal(a.sent.processed.length, 0, `${heard}: never processed`);
         assert.ok(a.logs.some(l => l.code === 'fallback' && l.outcome === 'prohibited'), heard);
@@ -467,9 +466,6 @@ test('a prohibition, also behind a misheard lead, never reaches the Home Assista
         const b = assistant();
         assert.equal(await b.ask(text), null, text); assert.equal(b.sent.previews.length, 0, text);
     }
-    const c = assistant();
-    assert.equal(await c.ask('something', { how: 'wake', wakeScore: 0.95, leads: ["don't turn off the lights in the lounge"] }), null);
-    assert.ok(!c.sent.previews.some(p => /don't/.test(p.sentences[0])), 'a prohibited reading is never previewed');
 });
 
 test('time and date questions, curly apostrophes too, never reach the Home Assistant preview', async () => {
@@ -503,9 +499,9 @@ test('a negation anywhere in the words or a reading of them goes to the model: n
             assert.equal(a.sent.processed.length, 0, `${text}: never processed`);
         }
     }
-    // A negation in any reading (lead) stops the turn too.
+    // A negation in the words as heard stops the turn too.
     const lead = assistant();
-    assert.equal(await lead.ask('something', { how: 'wake', wakeScore: 0.95, leads: ['turn off the lights in the lounge', "don't, turn the lights off"] }), null);
+    assert.equal(await lead.ask('turn off the lights in the lounge', { how: 'wake', wakeScore: 0.95, heard: "Hey Nodie, don't, turn the lights off" }), null);
     assert.equal(lead.sent.previews.length, 0);
     // Valid commands are unchanged.
     const ok = assistant();
@@ -525,9 +521,9 @@ async function neverActs(heard, how) {
     const { wakeReading } = require('../../lib/home-command');
     const { stripWoken } = require('../../lib/voice-service');
     const { addressRest } = require('../../modules/name-variants');
-    const reading = how === 'wake' ? wakeReading(stripWoken(heard), heard) : { text: addressRest(heard) || heard, leads: [], nameLed: false, dropped: false };
+    const reading = how === 'wake' ? wakeReading(stripWoken(heard), heard) : { text: addressRest(heard) || heard, nameLed: false };
     const a = assistant();
-    const out = await a.ask(reading.text, { how, wakeScore: 0.95, room: 'Living Room', leads: reading.leads, nameLed: reading.nameLed, droppedWord: reading.dropped, heard: how === 'wake' ? heard : reading.text });
+    const out = await a.ask(reading.text, { how, wakeScore: 0.95, room: 'Living Room', nameLed: reading.nameLed, heard: how === 'wake' ? heard : reading.text });
     assert.equal(out, null, `${how}: ${JSON.stringify(heard)}`);
     assert.equal(a.sent.previews.length, 0, `${how}: ${JSON.stringify(heard)} never previewed`);
     assert.equal(a.sent.processed.length, 0, `${how}: ${JSON.stringify(heard)} never processed`);
@@ -635,7 +631,7 @@ test('a wake lead that is not her name goes to the model: never previewed, never
     const heard = 'Hey, no dear, turn off the lights in the lounge';
     const reading = wakeReading(stripWoken(heard), heard);
     const a = assistant();
-    assert.deepEqual(await a.ask(reading.text, { how: 'wake', wakeScore: 0.95, room: 'Living Room', leads: reading.leads, nameLed: reading.nameLed, heard }), { say: 'Turned off the lights' });
+    assert.deepEqual(await a.ask(reading.text, { how: 'wake', wakeScore: 0.95, room: 'Living Room', nameLed: reading.nameLed, heard }), { say: 'Turned off the lights' });
 });
 
 test('the lock refusal is only for locking a door, gate or lock; other "lock" words go to the model', async () => {
@@ -666,4 +662,27 @@ test('still more time and weather phrasings never reach the preview', async () =
     const room = assistant();
     await room.ask('is it hot in the lounge');
     assert.equal(room.sent.previews.length, 1);
+});
+
+test('a short wake sentence ending in a full stop is not a lead: it acts, and "Yes." confirms', async () => {
+    const { wakeRefusal } = require('../../lib/home-command');
+    for (const heard of ['Lights off.', 'Hey, lights off.', 'Open the blind.', 'Yes.', 'Hey, yes.', 'Yes please.', 'Hey Nodie, yes']) assert.equal(wakeRefusal(heard.replace(/^Hey,?\s*(?:Nodie,\s*)?/, ''), heard), null, heard);
+    const lights = assistant();
+    assert.deepEqual(await lights.ask('turn off the lights in the lounge', { how: 'wake', wakeScore: 0.95, heard: 'Hey, turn off the lights in the lounge.' }), { say: 'Turned off the lights' });
+    for (const [text, heard] of [['Yes.', 'Yes.'], ['yes.', 'Hey, yes.'], ['Yes please.', 'Yes please.'], ['yes', 'Hey Nodie, yes']]) {
+        const a = assistant();
+        assert.match((await a.ask('open the blind', { how: 'named' })).say, /are you sure/);
+        const pending = a.skill.takePending();
+        const out = await a.ask(text, { how: 'wake', wakeScore: 0.95, heard, pending });
+        assert.doesNotMatch(out?.say || '', /are you sure|wasn't sure/, heard);
+        assert.equal(a.sent.processed.length, 1, `${heard}: the confirmed change is sent`);
+    }
+});
+
+test('the three-word negation window starts after her name, not inside it', async () => {
+    const { wakeRefusal } = require('../../lib/home-command');
+    for (const heard of ['Hey no dear, no thanks, lights off', 'Hey Nodie, oh no thanks, turn off the lights in the lounge']) {
+        assert.equal(wakeRefusal('lights off', heard), 'negated-lead', heard);
+        await neverActs(heard, 'wake');
+    }
 });
