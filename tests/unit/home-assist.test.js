@@ -382,3 +382,17 @@ test('a question that lists no entity is never processed: there is nothing for t
         assert.ok(a.logs.some(l => l.code === 'refused' && l.outcome === 'query-no-entities'));
     }
 });
+
+test('a light colour or colour temperature is never set through Assist: the intent check sees only brightness, so the model answers', async () => {
+    const lightSet = slots => ({ results: [{ intent: { name: 'HassLightSet' }, slots: { area: 'Living Room', ...slots }, details: {}, targets: { 'light.sofa': { matched: true } }, match: true }] });
+    for (const slots of [{ color: 'red' }, { temperature: 2700 }]) {
+        const a = assistant({ preview: () => lightSet(slots) });
+        assert.equal(await a.ask('make the lounge lights warmer'), null, JSON.stringify(slots));
+        assert.equal(a.sent.processed.length, 0); assert.equal(a.intents.length, 0);
+        assert.ok(a.logs.some(l => l.code === 'fallback' && l.outcome === 'unchecked-setting'));
+    }
+    // Brightness alone still goes through the intent check, with its value.
+    const dim = assistant({ preview: () => lightSet({ brightness: 30 }), process: () => ({ response: { response_type: 'action_done', speech: { plain: { speech: 'Brightness set' } }, data: { success: [{ type: 'entity', id: 'light.sofa' }], failed: [] } } }) });
+    assert.deepEqual(await dim.ask('dim the lounge lights to 30 percent'), { say: 'Brightness set' });
+    assert.equal(dim.intents[0].proposal.action, 'set_light'); assert.equal(dim.intents[0].proposal.value, 30);
+});
