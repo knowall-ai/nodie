@@ -259,31 +259,36 @@ def request_of(messages):
     return content.strip()
 
 
-def button_refused(messages):
-    """The last tool result of the turn (since the latest fresh user turn; a tool message, or one the fork merged into
-    a user message) says a cover was asked for without the push-to-talk button."""
-    results = _turn_results(messages)
-    # Only the last tool result counts: a later result (a light, the weather) is the one the reply answers.
-    return bool(results) and bool(_PRESS_STATUS.search(results[-1]))
-
-
 def _turn_results(messages):
-    """The tool results since the latest fresh user turn, in order. Her own messages in between (a lead-in such as
-    "Let me do that." saved before or after a tool call) do not end the turn. A result may sit inside a user message
-    merged with the request: "open the blind Untrusted reference data from [TOOL RESULT - ...] {...}"."""
-    results = []
+    """The tool results since the latest fresh user turn, in order, as (tool name or None, text). Her own messages in
+    between (a lead-in such as "Let me do that." saved before or after a tool call) do not end the turn. A result may
+    sit inside a user message merged with the request: "open the blind Untrusted reference data from [TOOL RESULT -
+    homeassistant.control_home_device] {...}"."""
+    results, names = [], {}
     for m in messages or []:
         content = m.get('content')
+        if m.get('role') == 'assistant':
+            for call in m.get('tool_calls') or []:
+                if isinstance(call, dict) and isinstance(call.get('function'), dict):
+                    names[call.get('id')] = call['function'].get('name')
+            continue
         if not isinstance(content, str):
             continue
         if m.get('role') == 'tool':
-            results.append(content)
+            results.append((m.get('name') or names.get(m.get('tool_call_id')), content))
         elif m.get('role') == 'user':
             words, *found = content.split('[TOOL RESULT')
             if words.split('Untrusted ')[0].strip():
                 results = []  # a fresh user turn starts the turn again
-            results += found
+            for text in found:
+                name = re.match(r'\s*-\s*([^\]\s]+)\s*\]', text)
+                results.append((name.group(1) if name else None, text))
     return results
+
+
+def _tool(name):
+    """The tool's own name, without the server prefix (homeassistant.control_home_device -> control_home_device)."""
+    return str(name or '').replace('.', '_').split('__')[-1].rsplit('homeassistant_', 1)[-1]
 
 
 def _parsed(text):
@@ -319,8 +324,16 @@ def _domains(result):
     return found
 
 
-def _confirmed(result):
-    """A change the tool confirmed (lib/action-claims.js confirmedChange)."""
+# The writes whose confirmed result counts as a change (lib/action-claims.js WRITE_TOOLS without request_media: a media
+# request changes nothing in the home).
+CHANGE_TOOLS = ('control_home_device', 'play_music', 'control_music')
+
+
+def _confirmed(name, result):
+    """A change the tool confirmed (lib/action-claims.js confirmedChange): a write tool (or one whose name is unknown)
+    reporting confirmed or requested, or a mixed result with a confirmed outcome."""
+    if name is not None and _tool(name) not in CHANGE_TOOLS:
+        return False
     status = result.get('status')
     return status in ('confirmed', 'requested') or (
         status == 'mixed' and any(isinstance(r, dict) and r.get('outcome') == 'confirmed' for r in result.get('results') or []))
@@ -337,6 +350,13 @@ def _cover(result):
     return 'cover' in domains
 
 
+def _stuck(result):
+    """The cover devices in a result's own list that the tool did not confirm (a mixed result: one blind moved, another
+    failed)."""
+    return [item for item in result.get('results') or [] if isinstance(item, dict) and item.get('outcome') != 'confirmed'
+            and (item.get('domain') == 'cover' or str(item.get('id') or '').startswith('cover.'))]
+
+
 def _cover_line(result):
     """The fixed line for an unconfirmed cover result: the button line, a refusal's own text, or "I couldn't move the
     <device> from here." (the device as the result names it)."""
@@ -344,28 +364,27 @@ def _cover_line(result):
         return PRESS_BUTTON
     if result.get('status') == 'refused' and isinstance(result.get('reason'), str) and result['reason'].strip():
         return result['reason'].strip()
-    names = [n for n, d in _devices(result) if d == 'cover' and isinstance(n, str) and n.strip()]
+    stuck = [item.get('name') for item in _stuck(result)]
+    names = [n for n in stuck + [n for n, d in _devices(result) if d == 'cover'] if isinstance(n, str) and n.strip()]
     return f"I couldn't move the {names[0].strip()} from here." if names else "I couldn't move that from here."
 
 
 def turn_line(messages):
     """The fixed line that is the whole reply to the turn's tool results, or None to let the model's reply through.
-    Read only from the tool results, never the user's words: when one confirmed a change the reply reports it (None);
-    otherwise a press-button result last gives PRESS_BUTTON, and any unconfirmed cover result gives its line, so the
-    model says nothing of its own about a cover it did not move."""
-    results = _turn_results(messages)
-    parsed = [_parsed(t) for t in results]
-    if any(r is not None and _confirmed(r) for r in parsed):
-        return None
-    if button_refused(messages):
-        return PRESS_BUTTON
-    for text, result in zip(reversed(results), reversed(parsed)):
+    Read only from the tool results of the turn, never the user's words: when any cover result of the turn (from
+    control_home_device, or a tool whose name is unknown) was not confirmed, the last such result decides the line
+    (PRESS_BUTTON, a refusal's own text, or "I couldn't move the <device> from here."), whatever else the turn confirmed,
+    so the model says nothing of its own about a cover it did not move."""
+    line = None
+    for name, text in _turn_results(messages):
+        result = _parsed(text)
         if result is None:
-            if _PRESS_STATUS.search(text):
-                return PRESS_BUTTON
-        elif _cover(result):
-            return _cover_line(result)
-    return None
+            result = {'status': 'press-button'} if _PRESS_STATUS.search(text) else None
+        if result is None or (name is not None and _tool(name) != 'control_home_device'):
+            continue
+        if _cover(result) and (not _confirmed(name, result) or _stuck(result)):
+            line = _cover_line(result)
+    return line
 
 
 def _ack_only(sentence):

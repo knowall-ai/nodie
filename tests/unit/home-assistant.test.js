@@ -714,4 +714,13 @@ test('a control result names the domains it touched, so the Unmute reply after a
     assert.equal(missing.status, 'not-found'); assert.deepEqual(missing.domains, ['cover']);
     const lamp = await client(fake).control({ action: 'turn_on', target: 'reading lamp' }, { authorize: allow });
     assert.equal(lamp.status, 'unavailable'); assert.deepEqual(lamp.domains, ['light']);
+    // A blind position out of range, a malformed open, and Home Assistant unreachable on "open the blind": all cover.
+    const far = await client(fake).control({ action: 'set_position', target: 'lounge blind', value: 150 }, { authorize: allow, how: 'push-to-talk' });
+    assert.equal(far.status, 'invalid'); assert.deepEqual(far.domains, ['cover']);
+    const malformed = await client(fake).control({ action: 'open', target: '' }, { authorize: allow });
+    assert.equal(malformed.status, 'invalid'); assert.deepEqual(malformed.domains, ['cover']);
+    const down = await ha.runTool(client(fakeHomeAssistant({ fail: true })), 'control_home_device', { action: 'open', target: 'lounge blind' }, { authorize: allow, how: 'push-to-talk' });
+    assert.equal(down.status, 'unavailable'); assert.deepEqual(down.domains, ['cover']);
+    const plugDown = await ha.runTool(client(fakeHomeAssistant({ fail: true })), 'control_home_device', { action: 'turn_on', target: 'coffee plug' }, { authorize: allow });
+    assert.equal(plugDown.domains, undefined, 'a light or plug action names no cover');
 });

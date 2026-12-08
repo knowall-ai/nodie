@@ -306,7 +306,7 @@ class HomeAssistant {
      */
     async control(args, { authorize, domain: onlyDomain, signal, how = null }) {
         const problem = validateControl(args);
-        if (problem) return { status: 'invalid', reason: problem };
+        if (problem) return { status: 'invalid', reason: problem, ...coverOnly(args) };
         const pushed = how === 'push-to-talk';
         const deadline = this.now() + this.budgetMs, left = () => deadline - this.now();
         const { action, target, area, all } = args, value = action === 'set_hvac_mode' ? args.mode : args.value;
@@ -471,6 +471,13 @@ function coerce(args) {
     if (out.all === 'true' || out.all === 'false') out.all = out.all === 'true';
     return out;
 }
+/** The domains a control request can only mean before any device is read: ["cover"] for open, close or set_position, so
+ * an invalid or unreachable result still reaches the Unmute cover rule (action_claims.turn_line). */
+function coverOnly(args) {
+    const actions = args && typeof args === 'object' && Object.hasOwn(ACTIONS, args.action) ? Object.keys(ACTIONS[args.action]) : [];
+    return actions.length === 1 && actions[0] === 'cover' ? { domains: ['cover'] } : {};
+}
+
 async function runTool(ha, name, rawArgs, { authorize, signal, how = null }) {
     const args = coerce(rawArgs);
     try {
@@ -481,7 +488,7 @@ async function runTool(ha, name, rawArgs, { authorize, signal, how = null }) {
         return { status: 'invalid', reason: 'Unknown tool.' };
     } catch (error) {
         const code = error instanceof HomeAssistantError ? error.code : 'unavailable';
-        return { status: 'unavailable', reason: code === 'unauthorized' ? 'Home Assistant rejected the access token.' : code === 'remote-host' ? 'Home Assistant is not on the local network, so it was not contacted.' : code === 'insecure-remote' ? 'Home Assistant is outside the home network and its address is not https, so it was not contacted.' : 'Home Assistant could not be reached.', ...(name === 'control_home_device' || name === 'play_music' || name === 'control_music' ? { note: 'The change was not confirmed; do not say it happened.' } : {}) };
+        return { status: 'unavailable', reason: code === 'unauthorized' ? 'Home Assistant rejected the access token.' : code === 'remote-host' ? 'Home Assistant is not on the local network, so it was not contacted.' : code === 'insecure-remote' ? 'Home Assistant is outside the home network and its address is not https, so it was not contacted.' : 'Home Assistant could not be reached.', ...(name === 'control_home_device' || name === 'play_music' || name === 'control_music' ? { note: 'The change was not confirmed; do not say it happened.' } : {}), ...(name === 'control_home_device' ? coverOnly(args) : {}) };
     }
 }
 

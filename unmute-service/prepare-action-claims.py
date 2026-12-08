@@ -5,10 +5,11 @@
                  planner) becomes _nodie_action_inner; the new chat_completion returns honest_stream() over it,
                  told whether the reply answers a tool result (thinking.after_tool, from the handler's own
                  nodie_after_tool flag), whether tools were offered and whether
-                 the user's words looked like a request. A reply to the turn's tool results (the handler's flag;
-                 without it, the messages) is replaced by action_claims.turn_line when a cover result was not
-                 confirmed and nothing else was: PRESS_BUTTON, a refusal's own text, or "I couldn't move the
-                 <device> from here.", said as it is.
+                 the user's words looked like a request. Whenever the turn holds a cover result that was not
+                 confirmed, the reply is replaced by action_claims.turn_line (PRESS_BUTTON, a refusal's own
+                 text, or "I couldn't move the <device> from here."), read from the turn's tool results whatever
+                 the follow-up flag says; only a fresh user turn (the handler's flag false) skips it, so a
+                 cut-off line never swallows the next request.
 Run by prepare-backend.py right after prepare-thinking.py; rerun prepare-backend.py rather than this script.
 """
 import ast
@@ -20,10 +21,11 @@ def chat_completion(self, messages, *args, **kwargs):
     from unmute.thinking import after_tool
     inner = self._nodie_action_inner(messages, *args, **kwargs)
     request = request_of(messages)
-    follow_up = after_tool(messages, getattr(self, 'nodie_after_tool', None))
+    flag = getattr(self, 'nodie_after_tool', None)
+    follow_up = after_tool(messages, flag)
     return honest_stream(inner, follow_up=follow_up, tools=getattr(self, 'tools', None),
                          requested=looks_like_request(request), request=request,
-                         fixed=turn_line(messages) if follow_up else None)
+                         fixed=None if flag is False else turn_line(messages))
 '''
 
 
