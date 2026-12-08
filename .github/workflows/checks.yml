@@ -28,6 +28,38 @@ jobs:
           python-version: '3.12'
       - run: npm ci
       - run: npm test
+        if: runner.os != 'Windows'
+      # TEMP (draft PR only): trace which test keeps the Windows run from ending; printed by the next step.
+      - name: npm test (Windows, traced)
+        if: runner.os == 'Windows'
+        timeout-minutes: 12
+        env:
+          NODE_OPTIONS: --require ./tests/temp-trace-hang.cjs
+          NODIE_TRACE_FILE: ${{ runner.temp }}/nodie-test-trace.txt
+        run: npm test
+      - name: TEMP print the hang trace
+        if: always() && runner.os == 'Windows'
+        env:
+          NODIE_TRACE_FILE: ${{ runner.temp }}/nodie-test-trace.txt
+        run: |
+          node -e '
+            const fs = require("fs"), f = process.env.NODIE_TRACE_FILE;
+            if (!fs.existsSync(f)) { console.log("no trace"); process.exit(0); }
+            const lines = fs.readFileSync(f, "utf8").split("\n").filter(Boolean), procs = new Map(), open = new Map();
+            for (const l of lines) {
+              const [, pid, file, ...rest] = l.split(" "), what = rest.join(" ");
+              const p = procs.get(pid) || { file, exited: false, alive: [] }; procs.set(pid, p);
+              if (what.startsWith("exit")) p.exited = true;
+              else if (what.startsWith("alive;")) p.alive.push(l);
+              else if (what.startsWith("start ")) open.set(pid + " " + what.slice(6), l);
+              else if (what.startsWith("end ")) open.delete(pid + " " + what.slice(4));
+            }
+            console.log("== test files that never exited ==");
+            for (const [pid, p] of procs) if (!p.exited) { console.log(pid, p.file); p.alive.slice(-3).forEach(a => console.log("  " + a)); }
+            console.log("== tests started but never ended ==");
+            for (const l of open.values()) console.log(l);
+          '
+          powershell -NoProfile -Command "Get-CimInstance Win32_Process -Filter \"Name='node.exe' or Name='openssl.exe'\" | Select-Object ProcessId,Name | Format-Table" || true
       - name: Recognition audio-clock regressions
         run: |
           python -m pip install numpy==2.4.3
