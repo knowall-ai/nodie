@@ -163,6 +163,8 @@ async function runCase(c, variant, opts, descriptions, modelFetch) {
     };
     const fastCalls = [];
     const voice = new LocalVoice({ config: (k, d) => config[k] ?? d, logger: { write: () => {} }, fetchImpl, homeAssistant: { ...stubSkill(haCore.openAiTools('', { music: false }), fastCalls), assist: async () => null, takePending: () => null }, jellyfin: stubSkill(jellyfinCore.createJellyfinHost({ call: async () => ({}) }).localTools), sofaScreen: inert(), volume: inert(), nodeSnapshot: async () => ({ status: 'unavailable' }), dockerStatus: async () => ({ status: 'unavailable' }), nowPlaying: async () => ({ status: 'nothing' }), serverHealth: async () => ({ status: 'unavailable' }) });
+    // The weather prefetch does not use fetchImpl: stubbed, so a weather case never reaches the Met Office.
+    voice.weather = async () => ({ status: 'unavailable', note: 'tool-selection eval' });
     if (variant === 'think-long') voice.thinkBudgetMs = opts.thinkBudgetMs;
     if (text) await voice.converse(null, { text, heard, pushToTalk: true, woken: true, persist: false, speak: false, controls: false, history: [], commandTried: true, recall: false }).catch(() => {});
     // fastPath: in the app, LocalVoice's own light fast path would have answered this turn; here it fell through to the model.
@@ -184,9 +186,17 @@ async function main(argv = process.argv.slice(2), { log = console.log } = {}) {
     const opts = parseArgs(argv);
     const cases = loadCases(opts.cases);
     const descriptions = fs.existsSync(opts.descriptions) ? JSON.parse(fs.readFileSync(opts.descriptions, 'utf8')).tools || {} : {};
+    // While the eval runs, the global fetch refuses everything, so nothing in LocalVoice can reach a host by another way;
+    // with --run only the model request below uses the saved one.
+    const realFetch = global.fetch;
+    global.fetch = async () => { throw new Error('blocked by the tool-selection eval'); };
+    try { return await evaluate(opts, cases, descriptions, realFetch, log); } finally { global.fetch = realFetch; }
+}
+
+async function evaluate(opts, cases, descriptions, realFetch, log) {
     const modelFetch = opts.run
         ? async (body, signal) => {
-            const response = await fetch(new URL('/api/chat', opts.ollama), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.any([AbortSignal.timeout(opts.timeoutMs), ...(signal ? [signal] : [])]) });
+            const response = await realFetch(new URL('/api/chat', opts.ollama), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.any([AbortSignal.timeout(opts.timeoutMs), ...(signal ? [signal] : [])]) });
             if (!response.ok) throw new Error(`HTTP ${response.status}`);
             return (await response.json()).message || null;
         }

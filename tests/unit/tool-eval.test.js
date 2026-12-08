@@ -68,3 +68,18 @@ test('tool eval: argument matching is a case-insensitive substring for text, exa
     // Silence is not a reply: empty, thinking only, or respond_to_user with nothing to say.
     for (const message of [{ content: '' }, { content: '<think>hmm</think>' }, { content: '', thinking: 'long thoughts' }, null, { tool_calls: [{ function: { name: 'respond_to_user', arguments: { reply: '  ' } } }] }]) assert.equal(firstCall(message).name, 'empty', JSON.stringify(message));
 });
+
+test('tool eval: a weather case never reaches the weather service or any host in a dry run', async () => {
+    const fs = require('node:fs'), os = require('node:os');
+    const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'tool-eval-')), 'cases.json');
+    fs.writeFileSync(file, JSON.stringify({ cases: [{ id: 'weather', say: 'Hey Nodie, will it rain tomorrow?', tool: null, args: {} }] }));
+    const saved = global.fetch, https = require('node:https'), http = require('node:http');
+    const savedHttps = https.request, savedHttp = http.request; let reached = 0;
+    global.fetch = async () => { reached++; throw new Error('no network'); };
+    https.request = (...a) => { reached++; return savedHttps(...a); }; http.request = (...a) => { reached++; return savedHttp(...a); };
+    try {
+        const { results } = await main(['--cases', file, '--variants', 'baseline'], { log: () => {} });
+        assert.equal(results.length, 1);
+        assert.equal(reached, 0, 'no request left the process');
+    } finally { global.fetch = saved; https.request = savedHttps; http.request = savedHttp; fs.rmSync(path.dirname(file), { recursive: true, force: true }); }
+});
