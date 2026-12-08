@@ -1483,6 +1483,38 @@ test('wake: Home Assistant\'s Assist gets the command and the misheard lead as h
     assert.deepEqual(assisted.at(-1), { text: 'lights off', leads: ['lights off'], nameLed: true, how: 'wake', room: 'Lounge' });
 });
 
+test('a Home Assistant change waiting for "yes" is taken at the start of every turn, so a fast path in between leaves nothing to confirm', { skip: socketSkip }, async () => {
+    let pending = { text: 'open the blind in the lounge', intent: 'HassTurnOn', ids: ['cover.lounge_blind'], value: null, at: Date.now() };
+    const taken = [], assisted = [];
+    const homeAssistant = { tools: () => [], handles: () => false, call: async () => '{}', takePending: () => { const p = pending; pending = null; taken.push(p); return p; }, assist: async (text, ctx) => { assisted.push({ text, pending: ctx.pending }); return { say: 'Handled.' }; } };
+    const config = { LOCAL_STT_URL: 'http://stt', LOCAL_TTS_URL: 'http://tts', OLLAMA_URL: 'http://127.0.0.1:11434', LOCAL_LLM_MODEL: 'test-model', THINK_MODE: 'never' };
+    const local = new LocalVoice({ config: (k, d) => config[k] ?? d, logger: { write: () => {} }, homeAssistant, fetchImpl: async () => { throw new Error('no model or speech in this test'); } });
+    let transcript = 'volume down';
+    const volume = { voiceCommand: async text => text === 'volume down' ? { handled: true, intent: 'down', status: 'done', say: 'Volume 30%' } : { handled: false } };
+    // As in the app, VoiceService's voice is the LocalVoice: it takes the waiting change, and converse() is handed it.
+    const s = await service({ service: { volume }, fakes: { transcribe: async () => transcript, converse: (audioIn, options) => { assert.ok('assistPending' in options, 'handed the taken change'); return local.converse(audioIn, options); } } });
+    s.svc.voice.takeAssistPending = () => local.takeAssistPending();
+    try {
+        // "Volume down" is the volume fast path: LocalVoice never runs, and the waiting blind is gone all the same.
+        assert.equal((await client(s.file, [header('ask'), ...audio(0.5), END])).final.reply, 'Volume 30%');
+        assert.equal(taken.length, 1); assert.equal(pending, null);
+        // The yes after it reaches Assist with nothing waiting.
+        transcript = 'yes';
+        await client(s.file, [header('ask'), ...audio(0.5), END]);
+        assert.equal(assisted.at(-1).text, 'yes'); assert.equal(assisted.at(-1).pending, null);
+    } finally { await s.svc.close(); }
+    // The immediate answer still gets it: taken by VoiceService once, and handed to Assist.
+    pending = { text: 'open the blind in the lounge', intent: 'HassTurnOn', ids: ['cover.lounge_blind'], value: null, at: Date.now() };
+    const local2 = new LocalVoice({ config: (k, d) => config[k] ?? d, logger: { write: () => {} }, homeAssistant, fetchImpl: async () => { throw new Error('no model'); } });
+    const s2 = await service({ service: { volume }, fakes: { transcribe: async () => 'yes', converse: (audioIn, options) => local2.converse(audioIn, options) } });
+    s2.svc.voice.takeAssistPending = () => local2.takeAssistPending();
+    try {
+        await client(s2.file, [header('ask'), ...audio(0.5), END]);
+        assert.equal(assisted.at(-1).pending?.ids?.[0], 'cover.lounge_blind');
+        assert.equal(pending, null, 'taken once');
+    } finally { await s2.svc.close(); }
+});
+
 test('wake: "hey noddy open youtube" in one breath, reported late with the command folded into the wake phrase, still runs the command', { skip: socketSkip }, async () => {
     // 1 s quiet, "hey noddy" 1.0-1.6 s, "open youtube" 1.6-2.6 s, then quiet. The detector reports only after the
     // utterance (at 3.4 s) and its span runs to the end of the command (1.0-2.6 s), so the endpointer hears no
