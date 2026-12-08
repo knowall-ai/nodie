@@ -259,6 +259,16 @@ def request_of(messages):
     return content.strip()
 
 
+def _text(content):
+    """A message's text: a string as it is, or the text parts of a list of content parts ({"type": "text", ...})."""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return ' '.join(p if isinstance(p, str) else p.get('text', '') if isinstance(p, dict) and isinstance(p.get('text'), str) else ''
+                        for p in content).strip()
+    return ''
+
+
 def _turn_results(messages):
     """The tool results since the latest fresh user turn, in order, as (tool name or None, text). Her own messages in
     between (a lead-in such as "Let me do that." saved before or after a tool call) do not end the turn. A result may
@@ -272,14 +282,16 @@ def _turn_results(messages):
                 if isinstance(call, dict) and isinstance(call.get('function'), dict):
                     names[call.get('id')] = call['function'].get('name')
             continue
-        if not isinstance(content, str):
-            continue
+        text = _text(content)
         if m.get('role') == 'tool':
-            results.append((m.get('name') or names.get(m.get('tool_call_id')), content))
+            if text:
+                results.append((m.get('name') or names.get(m.get('tool_call_id')), text))
         elif m.get('role') == 'user':
-            words, *found = content.split('[TOOL RESULT')
-            if words.split('Untrusted ')[0].strip():
-                results = []  # a fresh user turn starts the turn again
+            words, *found = text.split('[TOOL RESULT')
+            # A fresh user turn starts the turn again: words of their own, or content that is not plain text (an image
+            # or other part with no words is still the user speaking, never a tool result).
+            if words.split('Untrusted ')[0].strip() or (not isinstance(content, str) and not found):
+                results = []
             for text in found:
                 name = re.match(r'\s*-\s*([^\]\s]+)\s*\]', text)
                 results.append((name.group(1) if name else None, text))
