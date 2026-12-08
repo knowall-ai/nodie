@@ -576,3 +576,51 @@ test('the hour, the day, outside and the day ahead never reach the preview', asy
         assert.equal(a.sent.previews.length, 0, `${text}: never previewed`);
     }
 });
+
+test('a wake lead that is a negation, a refusal or a "no thanks" never acts and is never previewed', async () => {
+    const { negated } = require('../../lib/home-command');
+    const words = ['isn′t', 'isn t', "isn't", 'isnt', 'aren′t', "aren't", 'arent', 'wasn′t', 'wasnt', "weren't", "hasn't", 'hasnt', "haven't", "hadn't", "ain't", 'aint', "oughtn't", "mightn't", "daren't", 'darent', 'no more', 'no thanks', 'thank you', 'no longer', 'no no', 'nothing', 'none', 'neither', 'nor', 'nevermind', 'never mind', 'nope', 'nah', 'nowt'];
+    for (const word of words) for (const rest of ['turn off the lights in the lounge', 'open the blind']) await neverActs(`Hey ${word}, ${rest}`, 'wake');
+    // The whole-sentence check stays narrow: "thank you" or "nothing" after a command is not a negation.
+    assert.equal(negated('turn off the lights in the lounge, thank you'), false);
+    // Her misheard name and a bare "no" still act.
+    const lights = assistant();
+    assert.deepEqual(await lights.ask('turn off the lights in the lounge', { how: 'wake', wakeScore: 0.95, heard: 'Hey, no dear, turn off the lights in the lounge' }), { say: 'Turned off the lights' });
+    const correction = assistant();
+    await correction.ask('no, turn off the lights in the lounge', { how: 'wake', wakeScore: 0.95, heard: 'no, turn off the lights in the lounge' });
+    assert.ok(correction.sent.previews.length > 0 && !correction.logs.some(l => l.outcome === 'prohibited'), 'a bare "no" is not a negation');
+    const front = assistant();
+    await front.ask('front, turn off the lights in the lounge', { how: 'wake', wakeScore: 0.95, heard: 'Hey front, turn off the lights in the lounge' });
+    assert.ok(front.sent.previews.length > 0, 'a word ending in -nt is not a contraction');
+});
+
+test('more time and weather phrasings, extra spaces too, never reach the preview', async () => {
+    for (const text of ['what hour is it', 'is today Monday', 'is it cold out', 'how is today looking', "what's the temp outside", 'how hot is it outdoors', 'is it drizzling', 'is it icy', 'will it be wet tomorrow', "what's it like outside", 'what is the  time', 'what  is\tthe time']) {
+        const a = assistant();
+        assert.equal(await a.ask(text), null, text);
+        assert.equal(a.sent.previews.length, 0, `${text}: never previewed`);
+    }
+});
+
+test('"stop" before a noun is a command, not a negation', async () => {
+    const { negated } = require('../../lib/home-command');
+    for (const text of ['stop living room blind', 'stop ceiling fan', 'stop the blind']) assert.equal(negated(text), false, text);
+    for (const text of ['stop turning the lights off', 'stop opening the blind', 'stop switching the lamp on']) assert.equal(negated(text), true, text);
+    const a = assistant();
+    await a.ask('stop living room blind');
+    assert.equal(a.sent.previews.length, 1, 'previewed like any command');
+});
+
+test('a negated lock request hears the lock refusal, on named and wake turns; nothing is previewed', async () => {
+    for (const text of ["can't you unlock the front door", 'why not unlock the front door', "don't lock the back door"]) {
+        for (const [how, heard] of [['named', text], ['wake', `Hey Nodie, ${text}`]]) {
+            const a = assistant();
+            const out = await a.ask(text, { how, wakeScore: 0.95, heard });
+            assert.equal(out?.say, "I don't control locks by voice. Nothing was changed.", `${how}: ${text}`);
+            assert.equal(a.sent.previews.length, 0); assert.equal(a.sent.processed.length, 0);
+        }
+    }
+    // A question about a lock is not a lock request.
+    const q = assistant();
+    assert.equal(await q.ask("isn't the front door locked"), null);
+});
