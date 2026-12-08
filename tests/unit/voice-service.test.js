@@ -10,6 +10,8 @@ const { parseCommand, SofaScreen } = require('../../lib/sofa-screen');
 const { LocalVoice } = require('../../lib/local-voice');
 const audioOut = require('../../lib/audio-out');
 const launchFlags = require('../../lib/launch-flags');
+// On Windows a socket path is not a named pipe, so listen fails with EACCES.
+const socketSkip = process.platform === 'win32' ? "the voice service listens on a Unix socket ($XDG_RUNTIME_DIR/nodie/voice.sock), Linux only" : false;
 
 // ---- Helpers: a fake Sofa client over the real Unix socket ---------------------------------
 const tempDir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'nvs-'));
@@ -79,14 +81,14 @@ test('frames decode across arbitrary chunk boundaries; bad kinds, odd audio and 
     assert.throws(() => new FrameDecoder().push(Buffer.from([KIND.audio, 0xff, 0xff, 0xff, 0xfe])), { code: 'too-long' });
 });
 
-test('socket path is $XDG_RUNTIME_DIR/nodie/voice.sock', () => {
+test('socket path is $XDG_RUNTIME_DIR/nodie/voice.sock', { skip: socketSkip }, () => {
     const saved = process.env.XDG_RUNTIME_DIR;
     process.env.XDG_RUNTIME_DIR = '/run/user/1234';
     try { assert.equal(voiceSocketPath(), '/run/user/1234/nodie/voice.sock'); } finally { if (saved === undefined) delete process.env.XDG_RUNTIME_DIR; else process.env.XDG_RUNTIME_DIR = saved; }
 });
 
 // ---- Permissions and lifecycle ---------------------------------------------------------------
-test('directory 0700 and socket 0600; a loose directory is tightened; close removes the socket', async () => {
+test('directory 0700 and socket 0600; a loose directory is tightened; close removes the socket', { skip: socketSkip }, async () => {
     const dir = tempDir(), file = path.join(dir, 'nodie', 'voice.sock');
     fs.mkdirSync(path.join(dir, 'nodie'), { mode: 0o755 }); fs.chmodSync(path.join(dir, 'nodie'), 0o755);
     const svc = new VoiceService({ file, ...fakes() });
@@ -98,7 +100,7 @@ test('directory 0700 and socket 0600; a loose directory is tightened; close remo
     assert.equal(fs.existsSync(file), false);
 });
 
-test('a stale socket is replaced, a live one is refused, and a symlinked or foreign path is refused', async () => {
+test('a stale socket is replaced, a live one is refused, and a symlinked or foreign path is refused', { skip: socketSkip }, async () => {
     const dir = tempDir(), file = path.join(dir, 'nodie', 'voice.sock');
     const first = new VoiceService({ file, ...fakes() }); await first.start();
     await assert.rejects(new VoiceService({ file, ...fakes() }).start(), { code: 'EADDRINUSE' });
@@ -122,7 +124,7 @@ test('a stale socket is replaced, a live one is refused, and a symlinked or fore
 });
 
 // ---- Header, busy, ping ----------------------------------------------------------------------
-test('header: v1 only, unknown fields and other audio formats refused; ping answers', async () => {
+test('header: v1 only, unknown fields and other audio formats refused; ping answers', { skip: socketSkip }, async () => {
     const s = await service();
     try {
         assert.equal((await client(s.file, [jsonFrame({ v: 2, type: 'ask' })])).final.code, 'invalid');
@@ -136,7 +138,7 @@ test('header: v1 only, unknown fields and other audio formats refused; ping answ
     } finally { await s.svc.close(); }
 });
 
-test('one request at a time: a second request is busy, ping reports busy; her own conversation is in-conversation', async () => {
+test('one request at a time: a second request is busy, ping reports busy; her own conversation is in-conversation', { skip: socketSkip }, async () => {
     let conversation = null;
     const s = await service({ service: { isBusy: () => conversation } });
     try {
@@ -156,7 +158,7 @@ test('one request at a time: a second request is busy, ping reports busy; her ow
 });
 
 // ---- Limits and timeouts ---------------------------------------------------------------------
-test('limits: listening ends at the 15 s endpoint cap even without a pause; under 0.2 s is no-speech without calling the services', async () => {
+test('limits: listening ends at the 15 s endpoint cap even without a pause; under 0.2 s is no-speech without calling the services', { skip: socketSkip }, async () => {
     const s = await service();
     try {
         // 31 s of speech with only short gaps between syllables: the server ends listening at the 15 s cap (audio time)
@@ -174,7 +176,7 @@ test('limits: listening ends at the 15 s endpoint cap even without a pause; unde
     } finally { await s.svc.close(); }
 });
 
-test('timeouts: no header, a stalled stream and a hung service each end with an error and free the slot', async () => {
+test('timeouts: no header, a stalled stream and a hung service each end with an error and free the slot', { skip: socketSkip }, async () => {
     let aborted = false;
     const s = await service({
         service: { timeouts: { headerMs: 50, idleMs: 100, transcribeMs: 120, askMs: 120 } },
@@ -190,7 +192,7 @@ test('timeouts: no header, a stalled stream and a hung service each end with an 
 });
 
 // ---- transcribe ------------------------------------------------------------------------------
-test('transcribe: 16 kHz mono PCM goes to Whisper as WAV; text comes back with no actions, speech or debug', async () => {
+test('transcribe: 16 kHz mono PCM goes to Whisper as WAV; text comes back with no actions, speech or debug', { skip: socketSkip }, async () => {
     const s = await service({ fakes: { transcript: 'stranger things' } });
     try {
         const r = await client(s.file, [header('transcribe'), ...audio(1.2), END]);
@@ -206,7 +208,7 @@ test('transcribe: 16 kHz mono PCM goes to Whisper as WAV; text comes back with n
 });
 
 // ---- ask -------------------------------------------------------------------------------------
-test('ask → Sofa action: push-to-talk needs no name; Nod.ie speaks the verified line; no model turn', async () => {
+test('ask → Sofa action: push-to-talk needs no name; Nod.ie speaks the verified line; no model turn', { skip: socketSkip }, async () => {
     const s = await service({ fakes: { transcript: 'open Netflix', sofa: { handled: true, action: 'open', status: 'done', say: 'Opening Netflix.' } } });
     try {
         const r = await client(s.file, [header('ask'), ...audio(0.8), END]);
@@ -217,7 +219,7 @@ test('ask → Sofa action: push-to-talk needs no name; Nod.ie speaks the verifie
     } finally { await s.svc.close(); }
 });
 
-test('ask → camera picture-in-picture: a done change is a quiet line on the voice bar; a question is spoken', async () => {
+test('ask → camera picture-in-picture: a done change is a quiet line on the voice bar; a question is spoken', { skip: socketSkip }, async () => {
     let result = { handled: true, action: 'pip', status: 'done', say: 'Cot camera on.' };
     const s = await service({ fakes: { transcript: 'show the cot camera in the corner', sofa: () => result } });
     try {
@@ -233,7 +235,7 @@ test('ask → camera picture-in-picture: a done change is a quiet line on the vo
     } finally { await s.svc.close(); }
 });
 
-test('ask → answer: not a screen command, so the local voice pipeline answers without saving history or its own TTS', async () => {
+test('ask → answer: not a screen command, so the local voice pipeline answers without saving history or its own TTS', { skip: socketSkip }, async () => {
     const s = await service();
     try {
         const r = await client(s.file, [header('ask'), ...audio(0.8), END]);
@@ -243,7 +245,7 @@ test('ask → answer: not a screen command, so the local voice pipeline answers 
     } finally { await s.svc.close(); }
 });
 
-test('ask with the real SofaScreen parser: push-to-talk commands act; negation, quotes and reported speech fall through', async () => {
+test('ask with the real SofaScreen parser: push-to-talk commands act; negation, quotes and reported speech fall through', { skip: socketSkip }, async () => {
     const sent = [];
     const screen = new SofaScreen({ file: '/unused' });
     screen.execute = async args => { sent.push(args); return { status: 'done', say: 'Opening Netflix.' }; };
@@ -259,7 +261,7 @@ test('ask with the real SofaScreen parser: push-to-talk commands act; negation, 
     assert.equal(sent.length, 2);
 });
 
-test('ask with the real SofaScreen parser: a push-to-talk background request is changed by the app, no model turn', async () => {
+test('ask with the real SofaScreen parser: a push-to-talk background request is changed by the app, no model turn', { skip: socketSkip }, async () => {
     const screen = new SofaScreen({ file: '/unused' });
     const asked = [];
     screen.backgrounds = async () => ({ value: 'midnight', options: [{ id: 'midnight', name: 'Midnight' }, { id: 'snowy-night', name: 'Snowy night' }] });
@@ -277,7 +279,7 @@ test('ask with the real SofaScreen parser: a push-to-talk background request is 
     assert.deepEqual(asked, ['snowy-night']);
 });
 
-test('status stream: listening at ~30 Hz with mic level, thinking with the transcript, speaking with the reply and level, then idle', async () => {
+test('status stream: listening at ~30 Hz with mic level, thinking with the transcript, speaking with the reply and level, then idle', { skip: socketSkip }, async () => {
     const s = await service({ fakes: { transcript: 'tell me a joke', reply: 'Why did the TV blush?' } });
     try {
         const frames = [header('ask'), ...audio(0.3), ...audio(0.3)];
@@ -293,7 +295,7 @@ test('status stream: listening at ~30 Hz with mic level, thinking with the trans
     } finally { await s.svc.close(); }
 });
 
-test('closing the connection cancels: the answer is aborted, speech stops and the slot is free', async () => {
+test('closing the connection cancels: the answer is aborted, speech stops and the slot is free', { skip: socketSkip }, async () => {
     let started;
     const s = await service({ fakes: { converse: () => new Promise((_resolve, reject) => { started = true; s.voice.cancel = () => { s.calls.cancel++; reject(Object.assign(Error('cancelled'), { code: 'cancelled' })); }; }) } });
     try {
@@ -305,7 +307,7 @@ test('closing the connection cancels: the answer is aborted, speech stops and th
     } finally { await s.svc.close(); }
 });
 
-test('failures are honest: transcription down is unavailable, speech failure still returns the reply with spoken false', async () => {
+test('failures are honest: transcription down is unavailable, speech failure still returns the reply with spoken false', { skip: socketSkip }, async () => {
     const s = await service({ fakes: { transcribe: async () => { throw Error('ECONNREFUSED http://127.0.0.1:8100'); } } });
     try {
         const r = await client(s.file, [header('ask'), ...audio(0.5), END]);
@@ -319,7 +321,7 @@ test('failures are honest: transcription down is unavailable, speech failure sti
     } finally { await t.svc.close(); }
 });
 
-test('privacy: no file is written during a request and logs carry codes and timings only', async () => {
+test('privacy: no file is written during a request and logs carry codes and timings only', { skip: socketSkip }, async () => {
     const s = await service({ fakes: { transcript: 'my secret phrase', reply: 'A private reply.' } });
     const writes = [], originals = {};
     const spy = (object, name) => { originals[name + (object === fsp ? 'P' : '')] = object[name]; object[name] = function (...args) { writes.push([name, String(args[0])]); return originals[name + (object === fsp ? 'P' : '')].apply(this, args); }; };
@@ -416,7 +418,7 @@ test('--background is a launch flag; a second launch without it shows Nod.ie, wi
 });
 
 // ---- Review of #118: cancel while working, lingering clients, mute, context, search confirmation ----
-test('a cancel frame stops the request while thinking (model aborted) and while speaking (speech aborted)', async () => {
+test('a cancel frame stops the request while thinking (model aborted) and while speaking (speech aborted)', { skip: socketSkip }, async () => {
     let speakAborted = false;
     const s = await service({ fakes: { converse: () => new Promise((_resolve, reject) => { s.voice.cancel = () => { s.calls.cancel++; reject(Object.assign(Error('cancelled'), { code: 'cancelled' })); }; }) } });
     try {
@@ -441,7 +443,7 @@ test('a cancel frame stops the request while thinking (model aborted) and while 
     } finally { await s.svc.close(); }
 });
 
-test('a client that never closes its side is dropped shortly after the final frame, so slots are not exhausted', async () => {
+test('a client that never closes its side is dropped shortly after the final frame, so slots are not exhausted', { skip: socketSkip }, async () => {
     const s = await service({ service: { timeouts: { lingerMs: 50 } } });
     try {
         const socket = net.createConnection({ path: s.file, allowHalfOpen: true });
@@ -454,7 +456,7 @@ test('a client that never closes its side is dropped shortly after the final fra
     } finally { await s.svc.close(); }
 });
 
-test('her speaker mute is honoured: the reply comes back but is not spoken', async () => {
+test('her speaker mute is honoured: the reply comes back but is not spoken', { skip: socketSkip }, async () => {
     const s = await service({ service: { speakerMuted: () => true } });
     try {
         const r = await client(s.file, [header('ask'), ...audio(0.5), END]);
@@ -463,7 +465,7 @@ test('her speaker mute is honoured: the reply comes back but is not spoken', asy
     } finally { await s.svc.close(); }
 });
 
-test('push-to-talk keeps two minutes of in-memory context so the next press can answer her question', async () => {
+test('push-to-talk keeps two minutes of in-memory context so the next press can answer her question', { skip: socketSkip }, async () => {
     let now = 1000;
     const s = await service({ service: { now: () => now }, fakes: { reply: 'Which room, the lounge or the kitchen?' } });
     try {
@@ -479,7 +481,7 @@ test('push-to-talk keeps two minutes of in-memory context so the next press can 
     } finally { await s.svc.close(); }
 });
 
-test('search over push-to-talk: a confirmation question is answered by the next press within 15 s', async () => {
+test('search over push-to-talk: a confirmation question is answered by the next press within 15 s', { skip: socketSkip }, async () => {
     let clock = 0;
     const screen = new SofaScreen({ file: '/unused', now: () => clock, searchEnabled: () => true, nowPlaying: async () => ({ state: 'playing' }) });
     const sent = [];
@@ -527,7 +529,7 @@ test('main: in-conversation only while her window is visible with a live mic; sp
     assert.match(source, /speakerMuted: \(\) => store\.get\('speakerMuted'\) === true/);
 });
 
-test('watch history over push-to-talk: no name needed, the next press can pick from the list, guards still apply', async () => {
+test('watch history over push-to-talk: no name needed, the next press can pick from the list, guards still apply', { skip: socketSkip }, async () => {
     const { validateReply } = require('../../lib/sofa-screen');
     const NOW = new Date(2026, 11, 7, 20, 0).getTime(), at = (h, m = 0) => new Date(2026, 11, 7, h, m).toISOString();
     const items = [
@@ -636,7 +638,7 @@ test('main: away is never in-conversation, and the voice service is not gated on
 });
 
 // ---- Review of 8602b63: titles never reach the push-to-talk context; partial playback ---------------
-test('push-to-talk context stores the title-free note, never watch-history titles (injection-style title)', async () => {
+test('push-to-talk context stores the title-free note, never watch-history titles (injection-style title)', { skip: socketSkip }, async () => {
     const { validateReply } = require('../../lib/sofa-screen');
     const NOW = new Date(2026, 11, 7, 20, 0).getTime(), at = h => new Date(2026, 11, 7, h).toISOString();
     const items = [
@@ -700,7 +702,7 @@ function mainPresence({ hiddenWindow = false } = {}) {
     return { gate: context.presenceGate, sent, logs, presence: { get: () => context.presenceGate.value, set: context.applyPresence } };
 }
 
-test('presence over voice.sock: applied like a --presence launch, renderer told, no window; repeats are no-ops; pong reports it', async () => {
+test('presence over voice.sock: applied like a --presence launch, renderer told, no window; repeats are no-ops; pong reports it', { skip: socketSkip }, async () => {
     const m = mainPresence();
     const s = await service({ service: { presence: m.presence } });
     try {
@@ -718,7 +720,7 @@ test('presence over voice.sock: applied like a --presence launch, renderer told,
     } finally { await s.svc.close(); }
 });
 
-test('presence over voice.sock: here while no window is visible is held, not applied; the reply says away', async () => {
+test('presence over voice.sock: here while no window is visible is held, not applied; the reply says away', { skip: socketSkip }, async () => {
     const m = mainPresence({ hiddenWindow: true });
     const s = await service({ service: { presence: m.presence } });
     try {
@@ -732,7 +734,7 @@ test('presence over voice.sock: here while no window is visible is held, not app
     } finally { await s.svc.close(); }
 });
 
-test('presence over voice.sock: invalid values and extra fields are refused; without a presence handler it is unavailable', async () => {
+test('presence over voice.sock: invalid values and extra fields are refused; without a presence handler it is unavailable', { skip: socketSkip }, async () => {
     const m = mainPresence();
     const s = await service({ service: { presence: m.presence } });
     try {
@@ -746,7 +748,7 @@ test('presence over voice.sock: invalid values and extra fields are refused; wit
     finally { await bare.svc.close(); }
 });
 
-test('presence over voice.sock is allowed while an ask is in progress and does not disturb it', async () => {
+test('presence over voice.sock is allowed while an ask is in progress and does not disturb it', { skip: socketSkip }, async () => {
     const m = mainPresence();
     const s = await service({ service: { presence: m.presence } });
     try {
@@ -763,7 +765,7 @@ test('presence over voice.sock is allowed while an ask is in progress and does n
 });
 
 // ---- v2: source, endpointing, caps, speaking bound, partials, endpoint guard ------------------------
-test('(a) source: push is the default and needs no name; wake needs her name and keeps every room guard', async () => {
+test('(a) source: push is the default and needs no name; wake needs her name and keeps every room guard', { skip: socketSkip }, async () => {
     const s = await service({ fakes: { transcript: 'open Netflix', sofa: (text, options) => options.addressed || /^nodie/i.test(text) ? { handled: true, action: 'open', status: 'done', say: 'Opening Netflix.' } : { handled: false } } });
     try {
         const push = await client(s.file, [header('ask'), ...audio(0.5), END]);
@@ -786,7 +788,7 @@ test('(a) source: push is the default and needs no name; wake needs her name and
     } finally { await s.svc.close(); }
 });
 
-test('(a) wake audio passes the audio-gate hook first (for #121); push audio never does', async () => {
+test('(a) wake audio passes the audio-gate hook first (for #121); push audio never does', { skip: socketSkip }, async () => {
     const gated = [];
     const s = await service({ fakes: { transcript: 'Nodie, open Netflix' }, service: { audioGate: async (pcm, options) => { gated.push({ bytes: pcm.length, ...options }); return { allowed: false, code: 'tv-audio' }; } } });
     try {
@@ -799,7 +801,7 @@ test('(a) wake audio passes the audio-gate hook first (for #121); push audio nev
     } finally { await s.svc.close(); }
 });
 
-test('(b) endpointing: speech then 0.8 s of quiet ends listening without end; later end and audio are ignored', async () => {
+test('(b) endpointing: speech then 0.8 s of quiet ends listening without end; later end and audio are ignored', { skip: socketSkip }, async () => {
     const s = await service();
     try {
         // 0.6 s of speech, then 1 s of silence, then a late end and more audio, all sent at once.
@@ -820,7 +822,7 @@ test('(b) endpointing: speech then 0.8 s of quiet ends listening without end; la
     } finally { await s.svc.close(); }
 });
 
-test('(c) pong lists only the capabilities this build has: wake only with an audio gate, partials only when enabled', async () => {
+test('(c) pong lists only the capabilities this build has: wake only with an audio gate, partials only when enabled', { skip: socketSkip }, async () => {
     const off = await service();
     const on = await service({ service: { partials: true, audioGate: async () => ({ allowed: true }) } });
     try {
@@ -829,7 +831,7 @@ test('(c) pong lists only the capabilities this build has: wake only with an aud
     } finally { await off.svc.close(); await on.svc.close(); }
 });
 
-test('(d) the 60 s cap covers listening and thinking; speaking has its own bound by reply length', async () => {
+test('(d) the 60 s cap covers listening and thinking; speaking has its own bound by reply length', { skip: socketSkip }, async () => {
     let aborted = false;
     const s = await service({ service: { timeouts: { askMs: 150, speakBaseMs: 60, speakCharsPerSec: 1000 } } });
     try {
@@ -852,7 +854,7 @@ test('(d) the 60 s cap covers listening and thinking; speaking has its own bound
     assert.equal(Math.min(TIMEOUTS.speakMaxMs, TIMEOUTS.speakBaseMs + 5000 / TIMEOUTS.speakCharsPerSec * 1000), 120000, 'capped at 120 s');
 });
 
-test('(e) partial captions: re-transcribed while listening, marked partial, superseded by the final', async () => {
+test('(e) partial captions: re-transcribed while listening, marked partial, superseded by the final', { skip: socketSkip }, async () => {
     let calls = 0;
     const s = await service({ service: { partials: true, timeouts: { partialMs: 60, partialMinNewMs: 0 } }, fakes: { transcribe: async (wav, { signal }) => { calls++; await new Promise(r => setTimeout(r, 10)); if (signal.aborted) throw Error('aborted'); return `heard ${Buffer.from(wav).readUInt32LE(40)} bytes`; } } });
     try {
@@ -872,7 +874,7 @@ test('(e) partial captions: re-transcribed while listening, marked partial, supe
     } finally { await off.svc.close(); }
 });
 
-test('(f) endpoint guard: loopback and home-network services only, unless NODIE_ALLOW_REMOTE_AI=1', async () => {
+test('(f) endpoint guard: loopback and home-network services only, unless NODIE_ALLOW_REMOTE_AI=1', { skip: socketSkip }, async () => {
     const { endpointRefusal, allowRemoteAi } = require('../../lib/ai-endpoints');
     const lookup = async host => ({ whisper: [{ address: '192.168.1.20' }], 'gpu.local': [{ address: 'fd12:3456::1' }], mixed: [{ address: '10.0.0.2' }, { address: '8.8.8.8' }] })[host] || Promise.reject(Error('ENOTFOUND'));
     for (const url of ['http://127.0.0.1:8100', 'http://localhost:11434', 'http://[::1]:8100', 'http://10.1.2.3', 'http://172.16.0.1', 'http://172.31.255.255', 'http://192.168.0.10:8089', 'ws://192.168.0.10:8089', 'http://[fd00::5]:80', 'http://[::ffff:10.0.0.1]', 'http://whisper:8100', 'http://gpu.local:11434'])
@@ -899,7 +901,7 @@ test('(f) main checks the STT URL for transcribe and STT, Ollama and TTS for ask
 });
 
 // ---- v2 follow-ups ----------------------------------------------------------------------------
-test('endpointing: 1.0 s of trailing quiet by default; a 0.9 s mid-sentence pause does not end listening', async () => {
+test('endpointing: 1.0 s of trailing quiet by default; a 0.9 s mid-sentence pause does not end listening', { skip: socketSkip }, async () => {
     const { TIMEOUTS } = require('../../lib/voice-service');
     assert.equal(TIMEOUTS.endpointSilenceMs, 1000); assert.equal(TIMEOUTS.endpointNoSpeechMs, 4000);
     const s = await service();
@@ -922,7 +924,7 @@ test('endpointing: 1.0 s of trailing quiet by default; a 0.9 s mid-sentence paus
     } finally { await plain.svc.close(); }
 });
 
-test('endpointing: silence or a short blip ends listening after about 4 s with no-speech, without transcribing', async () => {
+test('endpointing: silence or a short blip ends listening after about 4 s with no-speech, without transcribing', { skip: socketSkip }, async () => {
     const s = await service();
     try {
         const silence = await client(s.file, [header('ask'), ...audio(6, 0)]);
@@ -937,7 +939,7 @@ test('endpointing: silence or a short blip ends listening after about 4 s with n
     } finally { await s.svc.close(); }
 });
 
-test('no partial captions for wake audio, even when partials are on', async () => {
+test('no partial captions for wake audio, even when partials are on', { skip: socketSkip }, async () => {
     const s = await service({ fakes: { transcript: 'Nodie, open Netflix' }, service: { partials: true, timeouts: { partialMs: 40 }, audioGate: async () => ({ allowed: true }) } });
     try {
         const r = await client(s.file, [header('ask', { source: 'wake' }), ...audio(0.3), ...audio(0.3), ...audio(0.3), END], { pause: 100 });
@@ -948,7 +950,7 @@ test('no partial captions for wake audio, even when partials are on', async () =
     } finally { await s.svc.close(); }
 });
 
-test('memory recall is skipped (not the whole ask) when Reverie is not local; only the code is logged', async () => {
+test('memory recall is skipped (not the whole ask) when Reverie is not local; only the code is logged', { skip: socketSkip }, async () => {
     const s = await service({ service: { recallCheck: async () => 'remote-host' } });
     try {
         s.svc.sofaScreen = { voiceCommand: async () => ({ handled: false }) };
@@ -1016,7 +1018,7 @@ function pcm(...sections) {
 }
 const seconds = wav => Buffer.from(wav).readUInt32LE(40) / 32000;
 
-test('no-speech: soft speech (about -39 dBFS) is not cut off at 4 s; it is transcribed once quiet', async () => {
+test('no-speech: soft speech (about -39 dBFS) is not cut off at 4 s; it is transcribed once quiet', { skip: socketSkip }, async () => {
     const s = await service();
     try {
         // Amplitude 500: RMS about 0.0108, below the endpointer's 0.012 voiced threshold, in syllables with
@@ -1028,7 +1030,7 @@ test('no-speech: soft speech (about -39 dBFS) is not cut off at 4 s; it is trans
     } finally { await s.svc.close(); }
 });
 
-test('no-speech: bursty speech (200 ms on, 60 ms gaps) counts as speech', async () => {
+test('no-speech: bursty speech (200 ms on, 60 ms gaps) counts as speech', { skip: socketSkip }, async () => {
     const s = await service();
     try {
         const r = await client(s.file, [header('transcribe'), ...pcm([6, 4000, 200, 60], [1.5, 0])]);
@@ -1041,7 +1043,7 @@ test('no-speech: bursty speech (200 ms on, 60 ms gaps) counts as speech', async 
     assert.equal(run(100), true); assert.equal(run(0), false, 'the window keeps its old behaviour by default');
 });
 
-test('no-speech: speech starting at 3.9 s is kept; silence or a 200 ms blip still ends at 4 s', async () => {
+test('no-speech: speech starting at 3.9 s is kept; silence or a 200 ms blip still ends at 4 s', { skip: socketSkip }, async () => {
     const s = await service();
     try {
         const late = await client(s.file, [header('transcribe'), ...pcm([3.9, 0], [1.2, 4000], [1.5, 0])]);
@@ -1056,7 +1058,7 @@ test('no-speech: speech starting at 3.9 s is kept; silence or a 200 ms blip stil
     } finally { await s.svc.close(); }
 });
 
-test('steady noise or a hum ends by 8 s (never the 15 s cap); speech over noise is still transcribed', async () => {
+test('steady noise or a hum ends by 8 s (never the 15 s cap); speech over noise is still transcribed', { skip: socketSkip }, async () => {
     const { TIMEOUTS } = require('../../lib/voice-service');
     assert.equal(TIMEOUTS.endpointUnclearCapMs, 8000);
     // A steady tone at RMS 0.01 (below the voiced threshold) and 0.02 (above it, so the endpointer calls it speech).
@@ -1082,7 +1084,7 @@ test('steady noise or a hum ends by 8 s (never the 15 s cap); speech over noise 
     } finally { await s.svc.close(); }
 });
 
-test('a short request over a steady hum is transcribed at the 8 s stop, not discarded', async () => {
+test('a short request over a steady hum is transcribed at the 8 s stop, not discarded', { skip: socketSkip }, async () => {
     // Hum: steady tone at RMS 0.02. Speech: syllables (200 ms on, 60 ms off) at RMS 0.05 on top.
     const hum = 926, speech = 2317;
     const audioOver = (startS, lengthS, totalS = 10) => {
@@ -1105,7 +1107,7 @@ test('a short request over a steady hum is transcribed at the 8 s stop, not disc
     }
 });
 
-test('at the 8 s stop, a talker with recent sound keeps listening: far-field speech and talking over a crowd-type TV', async () => {
+test('at the 8 s stop, a talker with recent sound keeps listening: far-field speech and talking over a crowd-type TV', { skip: socketSkip }, async () => {
     const build = (secs, sample) => { const n = Math.round(16000 * secs), buf = Buffer.alloc(n * 2); for (let i = 0; i < n; i++) buf.writeInt16LE(Math.max(-32768, Math.min(32767, Math.round(sample(i)))), i * 2); return buf; };
     const frames = buf => { const out = []; for (let at = 0; at < buf.length; at += 32000) out.push(encodeFrame(KIND.audio, buf.subarray(at, at + 32000))); return out; };
     const syllable = i => (i / 16) % 260 < 200;
@@ -1125,7 +1127,7 @@ test('at the 8 s stop, a talker with recent sound keeps listening: far-field spe
     }
 });
 
-test('partials are on by default in the app (NODIE_VOICE_PARTIALS=0 turns them off) and listed in caps', async () => {
+test('partials are on by default in the app (NODIE_VOICE_PARTIALS=0 turns them off) and listed in caps', { skip: socketSkip }, async () => {
     const { partialsEnabled } = require('../../lib/voice-service');
     for (const value of [undefined, null, '', '1', 'true', 'yes', 'on']) assert.equal(partialsEnabled(value), true, String(value));
     for (const value of ['0', 'false', 'no', 'off', ' OFF ']) assert.equal(partialsEnabled(value), false, value);
@@ -1140,7 +1142,7 @@ test('partials are on by default in the app (NODIE_VOICE_PARTIALS=0 turns them o
     } finally { await on.svc.close(); await off.svc.close(); }
 });
 
-test('partial cost limits: at least partialMinNewMs of new audio between partials, and none after the first 10 s', async () => {
+test('partial cost limits: at least partialMinNewMs of new audio between partials, and none after the first 10 s', { skip: socketSkip }, async () => {
     const sizes = [];
     const s = await service({ service: { partials: true, timeouts: { partialMs: 20 } }, fakes: { transcribe: async wav => { sizes.push(seconds(wav)); return 'so far'; } } });
     try {
@@ -1160,7 +1162,7 @@ test('partial cost limits: at least partialMinNewMs of new audio between partial
     } finally { await s.svc.close(); }
 });
 
-test('no partial once the line has gone quiet (300 ms); aborted partials are logged too', async () => {
+test('no partial once the line has gone quiet (300 ms); aborted partials are logged too', { skip: socketSkip }, async () => {
     const sizes = [];
     const s = await service({ service: { partials: true, timeouts: { partialMs: 20, partialMinNewMs: 0 } }, fakes: { transcribe: async wav => { sizes.push(seconds(wav)); return 'so far'; } } });
     try {
@@ -1223,7 +1225,7 @@ test('capMessage: every frame fits 4096 bytes, shrinking the largest text even f
     assert.equal(capMessage({ type: 'pong', v: 1 }), JSON.stringify({ type: 'pong', v: 1 }), 'small frames unchanged');
 });
 
-test('a huge multi-byte transcript and reply reach the client in frames Sofa accepts (≤4096 bytes)', async () => {
+test('a huge multi-byte transcript and reply reach the client in frames Sofa accepts (≤4096 bytes)', { skip: socketSkip }, async () => {
     const transcript = '請打開網飛，'.repeat(800), reply = 'Here you go 😀🎬 '.repeat(800);
     const s = await service({ fakes: { transcript, reply } });
     try {
@@ -1239,7 +1241,7 @@ test('a huge multi-byte transcript and reply reach the client in frames Sofa acc
     } finally { await s.svc.close(); }
 });
 
-test('the status ticker keeps running through slow transcription, thinking and speaking (no gap over 1 s)', async () => {
+test('the status ticker keeps running through slow transcription, thinking and speaking (no gap over 1 s)', { skip: socketSkip }, async () => {
     const slow = ms => new Promise(r => setTimeout(r, ms));
     const s = await service({ fakes: { transcribe: async () => { await slow(1500); return 'what is the weather'; }, converse: async () => { await slow(1500); return { reply: 'Sunny.' }; } } });
     s.svc.speak = async (text, { level }) => { level(0.4); await slow(1500); };
@@ -1316,7 +1318,7 @@ function armedClient(file, frames = []) {
     return { socket, messages, closed, send: f => socket.write(f), until: async test => { for (let i = 0; i < 200 && !test(messages); i++) await new Promise(r => setTimeout(r, 10)); } };
 }
 
-test('screen: Sofa reports its home screen or an app for the wake word', async () => {
+test('screen: Sofa reports its home screen or an app for the wake word', { skip: socketSkip }, async () => {
     const wake = fakeWake();
     const s = await service({ service: { wake } });
     try {
@@ -1335,7 +1337,7 @@ test('screen: Sofa reports its home screen or an app for the wake word', async (
     } finally { await plain.svc.close(); }
 });
 
-test('wake: armed once and then a heartbeat every 5 s (no 30 Hz stream); end or close disarms with woke:false and drops the buffer', async () => {
+test('wake: armed once and then a heartbeat every 5 s (no 30 Hz stream); end or close disarms with woke:false and drops the buffer', { skip: socketSkip }, async () => {
     const wake = fakeWake();
     const s = await service({ service: { wake, timeouts: { heartbeatMs: 40 } } });
     try {
@@ -1363,7 +1365,7 @@ test('wake: armed once and then a heartbeat every 5 s (no 30 Hz stream); end or 
     } finally { await s.svc.close(); }
 });
 
-test('wake: refused with woke:false when Settings or the screen do not allow it, and disarmed when that changes', async () => {
+test('wake: refused with woke:false when Settings or the screen do not allow it, and disarmed when that changes', { skip: socketSkip }, async () => {
     const wake = fakeWake({ refusal: 'not-home' });
     const s = await service({ service: { wake } });
     try {
@@ -1392,7 +1394,7 @@ test('wake: refused with woke:false when Settings or the screen do not allow it,
     } finally { await s.svc.close(); }
 });
 
-test('wake: wake-unavailable without a detector (and no wake cap), when it fails, and busy for a second wake request', async () => {
+test('wake: wake-unavailable without a detector (and no wake cap), when it fails, and busy for a second wake request', { skip: socketSkip }, async () => {
     const missing = await service({ service: { wake: fakeWake({ available: false }) } });
     try {
         assert.equal((await client(missing.file, [jsonFrame({ v: 1, type: 'wake' })])).final.code, 'wake-unavailable');
@@ -1412,7 +1414,7 @@ test('wake: wake-unavailable without a detector (and no wake cap), when it fails
     } finally { await s.svc.close(); }
 });
 
-test('wake: on "Hey Nodie" the same connection becomes an addressed ask; the wake phrase is stripped; one result with source wake', async () => {
+test('wake: on "Hey Nodie" the same connection becomes an addressed ask; the wake phrase is stripped; one result with source wake', { skip: socketSkip }, async () => {
     // 1 s of quiet, 0.6 s "Hey Nodie" (1.0–1.6 s), the command, then quiet.
     const wake = fakeWake({ wakeAt: { start: 16000, end: 25600, after: 32000 } });
     const s = await service({ service: { wake }, fakes: { transcript: 'Hey naughty, open Netflix', sofa: (text, options) => options.addressed ? { handled: true, action: 'open', status: 'done', say: 'Opening Netflix.' } : { handled: false } } });
@@ -1437,7 +1439,7 @@ test('wake: on "Hey Nodie" the same connection becomes an addressed ask; the wak
     } finally { await s.svc.close(); }
 });
 
-test('wake: a woken request that reaches the model is addressed (pushToTalk) and marked woken', async () => {
+test('wake: a woken request that reaches the model is addressed (pushToTalk) and marked woken', { skip: socketSkip }, async () => {
     const wake = fakeWake({ wakeAt: { start: 16000, end: 25600, after: 32000 } });
     const s = await service({ service: { wake }, fakes: { transcript: 'Hey Nodie, turn the lounge lights off' } });
     try {
@@ -1452,7 +1454,7 @@ test('wake: a woken request that reaches the model is addressed (pushToTalk) and
     } finally { await s.svc.close(); }
 });
 
-test('wake: "hey noddy open youtube" in one breath, reported late with the command folded into the wake phrase, still runs the command', async () => {
+test('wake: "hey noddy open youtube" in one breath, reported late with the command folded into the wake phrase, still runs the command', { skip: socketSkip }, async () => {
     // 1 s quiet, "hey noddy" 1.0-1.6 s, "open youtube" 1.6-2.6 s, then quiet. The detector reports only after the
     // utterance (at 3.4 s) and its span runs to the end of the command (1.0-2.6 s), so the endpointer hears no
     // speech after it. Before this fix that was a no-speech error ~3 s after the wake.
@@ -1477,7 +1479,7 @@ test('wake: "hey noddy open youtube" in one breath, reported late with the comma
     } finally { await s.svc.close(); }
 });
 
-test('wake: the command is taken from the wake phrase end onwards, from an 8 s in-memory buffer, even when the report is 5 s late', async () => {
+test('wake: the command is taken from the wake phrase end onwards, from an 8 s in-memory buffer, even when the report is 5 s late', { skip: socketSkip }, async () => {
     // "Hey Nodie" 1.0-1.6 s and the command 1.6-2.6 s; the detector reports at 6.6 s. A 3 s buffer would have lost it.
     const wake = fakeWake({ wakeAt: { start: 16000, end: 25600, after: 105600 } });
     const s = await service({ service: { wake }, fakes: { transcript: 'Hey Nodie, open YouTube', sofa: (text, options) => options.addressed ? { handled: true, action: 'open', status: 'done', say: 'Opening YouTube.' } : { handled: false } } });
@@ -1495,7 +1497,7 @@ test('wake: the command is taken from the wake phrase end onwards, from an 8 s i
     } finally { await s.svc.close(); }
 });
 
-test('wake: the wake phrase counts at most wakeSpanMaxMs; a longer reported span leaves the rest to the endpointer', async () => {
+test('wake: the wake phrase counts at most wakeSpanMaxMs; a longer reported span leaves the rest to the endpointer', { skip: socketSkip }, async () => {
     // Reported span 1.0-4.0 s (3 s): capped at 2 s, so the command at 3.0-4.0 s is heard by the endpointer.
     const wake = fakeWake({ wakeAt: { start: 16000, end: 64000, after: 64000 } });
     const s = await service({ service: { wake }, fakes: { transcript: 'Hey Nodie, open YouTube', sofa: { handled: true, action: 'open', status: 'done', say: 'Opening YouTube.' } } });
@@ -1508,7 +1510,7 @@ test('wake: the wake phrase counts at most wakeSpanMaxMs; a longer reported span
     } finally { await s.svc.close(); }
 });
 
-test('wake: "Hey Nodie" and nothing else gets a quiet "Yes?" prompt after 6 s, never a no-speech error', async () => {
+test('wake: "Hey Nodie" and nothing else gets a quiet "Yes?" prompt after 6 s, never a no-speech error', { skip: socketSkip }, async () => {
     for (const transcript of ['Hey Nodie.', 'Hey naughty?', '']) {
         const wake = fakeWake({ wakeAt: { start: 16000, end: 25600, after: 32000 } });
         const s = await service({ service: { wake }, fakes: { transcript } });
@@ -1528,7 +1530,7 @@ test('wake: "Hey Nodie" and nothing else gets a quiet "Yes?" prompt after 6 s, n
     }
 });
 
-test('wake: every name spelling, with or without a greeting, alone gets "Yes?" and with a request runs it', async () => {
+test('wake: every name spelling, with or without a greeting, alone gets "Yes?" and with a request runs it', { skip: socketSkip }, async () => {
     const NodieNames = require('../../modules/name-variants');
     // One concrete spelling per pattern in modules/name-variants.js, plus the real-word soundalikes stripWake removes.
     const names = [...NodieNames.NAME_WORDS, 'Nod.ie', 'Nod-ie', 'Nod ie', 'no dee', 'no-dee', 'node e', 'node-e', 'naughty', 'nerdy', 'nodding', 'nadia', 'knotty', 'no d'];
@@ -1567,7 +1569,7 @@ const lengthTranscriber = needs => {
 };
 const openYouTube = (text, options) => options.addressed && /open youtube/i.test(text) ? { handled: true, action: 'open', status: 'done', say: 'Opening YouTube.' } : { handled: false };
 
-test('wake: "Hey Nodie, open YouTube" in one breath at a constant level (no quiet gap) runs the command, at room and echo-cancelled levels', async () => {
+test('wake: "Hey Nodie, open YouTube" in one breath at a constant level (no quiet gap) runs the command, at room and echo-cancelled levels', { skip: socketSkip }, async () => {
     // A faint line (1 s), then the wake phrase (1.0-1.6 s) running straight into the command (to 2.8 s) at one level,
     // then the line again. The detector reports at 2.0 s, mid-command; the rest of the command arrives after the wake.
     // Before the fix, at the echo-cancelled level nothing after the phrase counted as speech (and a first second of
@@ -1589,7 +1591,7 @@ test('wake: "Hey Nodie, open YouTube" in one breath at a constant level (no quie
     }
 });
 
-test('wake: "Hey Nodie" … a 1.5 s pause … then quieter speech: "Yes?" is shown while she keeps listening, and the command runs', async () => {
+test('wake: "Hey Nodie" … a 1.5 s pause … then quieter speech: "Yes?" is shown while she keeps listening, and the command runs', { skip: socketSkip }, async () => {
     // The wake phrase at 0.017 (full scale), the command at 0.0054: under the room-mic sound level (0.006), the level
     // Sofa's echo-cancelled mic gave at 15:14 when no partial ever ran.
     const wake = fakeWake({ wakeAt: { start: 16000, end: 25600, after: 32000 } });
@@ -1613,7 +1615,7 @@ test('wake: "Hey Nodie" … a 1.5 s pause … then quieter speech: "Yes?" is sho
     } finally { await s.svc.close(); }
 });
 
-test('wake: a partial caption heard the command, then no-command: the final transcript still includes it', async () => {
+test('wake: a partial caption heard the command, then no-command: the final transcript still includes it', { skip: socketSkip }, async () => {
     // A 0.2 s burst after the wake (too short for the endpointer), which a partial caption hears as the command; then
     // quiet until the wake window ends. Before the fix no-command transcribed only the held audio: "Yes?".
     const wake = fakeWake({ wakeAt: { start: 16000, end: 25600, after: 32000 } });
@@ -1647,7 +1649,7 @@ test('noCommand: transcribes at least the audio a worded partial covered, else h
     assert.equal(Buffer.concat(sound.audio).length, sound.bytes);
 });
 
-test('wake: "Hey Nodie" over a faint line, then nothing, is still the "Yes?" prompt (the lower woken levels do not hear the line)', async () => {
+test('wake: "Hey Nodie" over a faint line, then nothing, is still the "Yes?" prompt (the lower woken levels do not hear the line)', { skip: socketSkip }, async () => {
     const wake = fakeWake({ wakeAt: { start: 16000, end: 25600, after: 32000 } });
     const stt = lengthTranscriber(99);
     const s = await service({ service: { wake }, fakes: { transcribe: stt.transcribe } });
@@ -1671,7 +1673,7 @@ test('wakeOnly: only the wake phrase (or nothing) counts as no command', () => {
     for (const t of ['Hey Nodie, open YouTube', 'open YouTube', 'Hey nobody', 'pause']) assert.ok(!wakeOnly(t), t);
 });
 
-test('wake: a wake while another request is running is ignored and it stays armed', async () => {
+test('wake: a wake while another request is running is ignored and it stays armed', { skip: socketSkip }, async () => {
     const wake = fakeWake({ wakeAt: { start: 0, end: 8000, after: 16000 } });
     const s = await service({ service: { wake, isBusy: () => 'busy' } });
     try {
@@ -1684,7 +1686,7 @@ test('wake: a wake while another request is running is ignored and it stays arme
     } finally { await s.svc.close(); }
 });
 
-test('"Hey Nodie, pause" and "play" are fast play/pause commands: no model turn, never spoken over the programme', async () => {
+test('"Hey Nodie, pause" and "play" are fast play/pause commands: no model turn, never spoken over the programme', { skip: socketSkip }, async () => {
     const media = [];
     const s = await service({ fakes: { transcript: 'Hey Nodie, pause.' } });
     s.svc.sofaScreen.media = async action => { media.push(action); return { status: 'done', say: action === 'pause' ? 'Paused.' : 'Playing.' }; };
@@ -1713,7 +1715,7 @@ test('"Hey Nodie, pause" and "play" are fast play/pause commands: no model turn,
     } finally { await s.svc.close(); }
 });
 
-test('pause/play fast path keeps watch-history follow-ups: a pending list or offer goes first; "play it" is never media; no_base falls through', async () => {
+test('pause/play fast path keeps watch-history follow-ups: a pending list or offer goes first; "play it" is never media; no_base falls through', { skip: socketSkip }, async () => {
     const media = [];
     let pending = true;
     const s = await service({ fakes: { transcript: 'play', sofa: text => /play/.test(text) && pending ? { handled: true, action: 'resume', status: 'done', say: 'Putting Bluey back on.' } : { handled: false } } });
@@ -1759,7 +1761,7 @@ test('stripWake removes only the wake phrase or a known soundalike, never "greet
     ]) assert.equal(stripWake(heard), kept, heard);
 });
 
-test('wake: Off refuses with woke:false even without a detector; a stale home report disarms through VoiceService', async () => {
+test('wake: Off refuses with woke:false even without a detector; a stale home report disarms through VoiceService', { skip: socketSkip }, async () => {
     const { WakeWord } = require('../../lib/wake-word');
     const off = await service({ service: { wake: new WakeWord({ mode: () => 'off', detector: () => null }) } });
     try { assert.deepEqual((await client(off.file, [jsonFrame({ v: 1, type: 'wake' })])).messages, [{ type: 'result', woke: false }]); } finally { await off.svc.close(); }
@@ -1782,7 +1784,7 @@ test('wake: Off refuses with woke:false even without a detector; a stale home re
     } finally { await s.svc.close(); }
 });
 
-test('wake: the split is measured from the first kept sample, and the ask duration excludes the armed time', async () => {
+test('wake: the split is measured from the first kept sample, and the ask duration excludes the armed time', { skip: socketSkip }, async () => {
     // A 1 s ring, and the wake reported for audio that has partly left it: start 0, end 1.4 s, heard after 2 s.
     const wake = fakeWake({ wakeAt: { start: 0, end: 22400, after: 32000 } });
     const s = await service({ service: { wake, timeouts: { wakeRingMs: 1000 } }, fakes: { transcript: 'Hey Nodie, what time is it' } });
@@ -1816,7 +1818,7 @@ function timedTranscriber({ delay = 0, text = () => 'so far' } = {}) {
     return state;
 }
 
-test('live words: partials are due every 400 ms by default (not 1.2 s), only one in flight, configurable', async () => {
+test('live words: partials are due every 400 ms by default (not 1.2 s), only one in flight, configurable', { skip: socketSkip }, async () => {
     const { partialInterval } = require('../../lib/voice-service');
     assert.equal(TIMEOUTS.partialMs, 400);
     assert.ok(TIMEOUTS.partialMinNewMs <= TIMEOUTS.partialMs, 'a partial is not held back waiting for audio at the default cadence');
@@ -1848,7 +1850,7 @@ test('live words: partials are due every 400 ms by default (not 1.2 s), only one
     } finally { await s.svc.close(); }
 });
 
-test('live words: a slow STT never has two partials in flight; the next starts as soon as the last returns', async () => {
+test('live words: a slow STT never has two partials in flight; the next starts as soon as the last returns', { skip: socketSkip }, async () => {
     const stt = timedTranscriber({ delay: 250 });
     const s = await service({ service: { partials: true, timeouts: { partialMs: 100, partialMinNewMs: 0 } }, fakes: { transcribe: stt.transcribe } });
     try {
@@ -1865,7 +1867,7 @@ test('live words: a slow STT never has two partials in flight; the next starts a
     } finally { await s.svc.close(); }
 });
 
-test('live words: a Record ask that opens with a soundalike of her name reads "Hey Nodie, …"; other words are left alone', async () => {
+test('live words: a Record ask that opens with a soundalike of her name reads "Hey Nodie, …"; other words are left alone', { skip: socketSkip }, async () => {
     const { wakeCaption } = require('../../lib/voice-service');
     assert.equal(wakeCaption('hey naughty, open YouTube', false), 'Hey Nodie, open YouTube');
     assert.equal(wakeCaption('Hey nody open YouTube', false), 'Hey Nodie, open YouTube');
@@ -1887,7 +1889,7 @@ test('live words: a Record ask that opens with a soundalike of her name reads "H
     } finally { await s.svc.close(); }
 });
 
-test('live words: a wake-word ask sends partials from the wake phrase on, never the audio before it', async () => {
+test('live words: a wake-word ask sends partials from the wake phrase on, never the audio before it', { skip: socketSkip }, async () => {
     // 1.5 s of other speech before the wake (TV dialogue), "Hey Nodie" at 1.5–2.1 s, the command, then quiet.
     const wake = fakeWake({ wakeAt: { start: 24000, end: 33600, after: 40000 } });
     const stt = timedTranscriber({ text: () => 'hey naughty open YouTube' });
@@ -1916,7 +1918,7 @@ test('live words: a wake-word ask sends partials from the wake phrase on, never 
     } finally { await s.svc.close(); }
 });
 
-test('live words: talking straight away (a first second of solid speech) still gets partials', async () => {
+test('live words: talking straight away (a first second of solid speech) still gets partials', { skip: socketSkip }, async () => {
     // A first second with no quiet in it sets the endpointer's noise floor at the speech level; partials must not wait
     // for a quieter second to come along.
     const stt = timedTranscriber();
@@ -1969,7 +1971,7 @@ test('stripWoken: a misheard wake lead is removed on a woken turn; a real "no" a
     assert.equal(stripWoken('no dear, go home', { words: at(['no', 0.3, 0.5], ['dear,', 0.5, 0.85], ['go', 1.1, 1.3], ['home', 1.3, 1.6]), spanEnd: 0.9 }), 'go home');
 });
 
-test('wake: "no dear, go home" / "Hey noted, go home." / "nadia open YouTube" reach the fast Sofa path as the command; the model is never asked', async () => {
+test('wake: "no dear, go home" / "Hey noted, go home." / "nadia open YouTube" reach the fast Sofa path as the command; the model is never asked', { skip: socketSkip }, async () => {
     const { parseCommand } = require('../../lib/sofa-screen');
     const wake = fakeWake({ wakeAt: { start: 16000, end: 25600, after: 32000 } });
     const sofa = (text, options) => { const command = parseCommand(text, options); return command ? { handled: true, action: command.action, status: 'done', say: 'Done.' } : { handled: false }; };
@@ -1986,7 +1988,7 @@ test('wake: "no dear, go home" / "Hey noted, go home." / "nadia open YouTube" re
     } finally { await s.svc.close(); }
 });
 
-test('wake: the voice\'s word timings are used for the wake lead when it offers them', async () => {
+test('wake: the voice\'s word timings are used for the wake lead when it offers them', { skip: socketSkip }, async () => {
     const wake = fakeWake({ wakeAt: { start: 16000, end: 25600, after: 32000 } });
     const s = await service({ service: { wake }, fakes: { sofa: (text, options) => options.addressed && text === 'go home.' ? { handled: true, action: 'home', status: 'done', say: 'Home.' } : { handled: false } } });
     const asked = [];
@@ -2002,7 +2004,7 @@ test('wake: the voice\'s word timings are used for the wake lead when it offers 
     } finally { await s.svc.close(); }
 });
 
-test('not woken: "no, don\'t go home" stays negated (push-to-talk), and the wake lead is never fuzzily stripped', async () => {
+test('not woken: "no, don\'t go home" stays negated (push-to-talk), and the wake lead is never fuzzily stripped', { skip: socketSkip }, async () => {
     const { parseCommand } = require('../../lib/sofa-screen');
     assert.equal(parseCommand("no, don't go home", { addressed: true }), null);
     assert.equal(parseCommand("Nodie, no, don't go home"), null);
