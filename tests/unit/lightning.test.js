@@ -124,7 +124,7 @@ async function fakeLnd({ honourFilters = true } = {}) {
     fs.writeFileSync(path.join(dir, 'admin.macaroon'), ADMIN, { mode: 0o600 });
     fs.writeFileSync(path.join(dir, 'tls.cert'), tls.cert);
     const config = { url: `https://127.0.0.1:${server.address().port}`, macaroonPath: path.join(dir, 'nodie-readonly.macaroon'), certificatePath: path.join(dir, 'tls.cert') };
-    return { server, requests, dir, config, close: () => { server.close(); fs.rmSync(dir, { recursive: true, force: true }); } };
+    return { server, requests, dir, config, close: () => { if (server.listening) server.close(); fs.rmSync(dir, { recursive: true, force: true }); } };
 }
 
 const turn = utterance => ({ utterance, previousUser: '', previousAssistant: '', at: NOW / 1000 });
@@ -517,8 +517,9 @@ for (const [label, guestChunk] of [
         rig.queue.push(rig.ready([SAM_HEARD]));
         await rig.live.analyse(rig.chunk, { start: 9.5, end: 12.6 });        // the owner, recognised moments ago
         await guestChunk(rig);
-        const ep = await endpoint(lnd, { context: turn => rig.context(turn.audio) });
+        let ep;
         try {
+            ep = await endpoint(lnd, { context: turn => rig.context(turn.audio) });
             const started = Date.now();
             const out = await askNodie({ dir: ep.dir, args: { topic: 'balance' }, turn: { ...freshTurn('And what is the balance now?'), audio: GUEST_Q } });
             assert.equal(out.status, 'withheld', label);
@@ -526,7 +527,7 @@ for (const [label, guestChunk] of [
             assert.doesNotMatch(JSON.stringify(out), /\d/);
             assert.equal(lnd.requests.length, 0);
             assert.ok(Date.now() - started < 4000, 'bounded wait');
-        } finally { await ep.close(); lnd.close(); rig.live.cancel(); }
+        } finally { await ep?.close(); lnd.close(); rig.live.cancel(); }
     });
 }
 
@@ -552,7 +553,9 @@ test('window token: fresh per connection, well-formed only, and an older one sto
 async function windowRig({ desktop = true } = {}) {
     const lnd = await fakeLnd(), rig = liveRig(), token = createWindowToken();
     const state = { desktop };
-    const ep = await endpoint(lnd, { context: createTurnContext({ desktopActive: () => state.desktop, token, read: () => ({ observations: rig.live.observations, gaps: rig.live.gaps }) }) });
+    let ep;
+    try { ep = await endpoint(lnd, { context: createTurnContext({ desktopActive: () => state.desktop, token, read: () => ({ observations: rig.live.observations, gaps: rig.live.gaps }) }) }); }
+    catch (error) { rig.live.cancel(); throw error; }
     const bridge = createLightningBridgeHost({ ask: request => askNodie({ ...request, dir: ep.dir }) });
     const ask = async turn => JSON.parse(JSON.stringify(await bridge.call('lightning_summary', { topic: 'balance' }, { turn: { ...freshTurn('What is my balance?'), ...turn } })));
     return { lnd, rig, token, state, ep, ask, close: async () => { await ep.close(); lnd.close(); rig.live.cancel(); } };
@@ -624,7 +627,10 @@ async function endpoint(lnd, { context = async () => ({}), logs = [], people = [
     const logger = { write: (level, event, fields) => logs.push({ level, event, fields }) };
     const lightningCore = lightning.createLightning({ client: signal => nodes.lndClient(lnd.config, { signal }), people: async () => ({ people }), timeZone: () => TZ, logger });
     const server = new LightningEndpoint({ dir, lightning: lightningCore, context, logger });
-    await server.start();
+    // An endpoint that cannot start (on Windows a socket path is not a named pipe) must not leave the fake LND's HTTPS
+    // server listening: it would keep the whole test run from ending.
+    try { await server.start(); }
+    catch (error) { lnd.close(); fs.rmSync(path.dirname(dir), { recursive: true, force: true }); throw error; }
     return { dir, server, close: async () => { await server.stop(); fs.rmSync(path.dirname(dir), { recursive: true, force: true }); } };
 }
 const freshTurn = utterance => ({ utterance, at: Date.now() / 1000 });
