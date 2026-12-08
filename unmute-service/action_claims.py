@@ -9,15 +9,17 @@ one, speaks the real result in place of this reply. So when this reply claims an
 no tool, the claim was not true: it is replaced with an honest line before anything is spoken.
 
 honest_stream() wraps the reply stream (prepare-action-claims.py installs it around VLLMStream.chat_completion):
-  - a reply to a tool result passes through untouched (the tool's result is what it reports);
-  - a tool call passes through with anything held before it;
+  - a reply to a tool result passes through untouched (the tool's result is what it reports), unless a cover result
+    of the turn was not confirmed and nothing else was (turn_line): then a fixed line is the whole reply;
+  - a tool call passes through with anything held before it (a claim before a tool call can be spoken);
   - every sentence is checked: one that ends without a claim is released at once (an acknowledgement waits
     for the sentence after it); a claim holds the rest of the reply to its end, and if no tool call follows,
     it is replaced with NOT_DONE (tools were offered) or CANT_YET (none were). Sentences already spoken stay.
 Patterns and the shared corpus (tests/fixtures/action-claims.json) are identical to lib/action-claims.js.
-The only log line is the code-only `nodie.action_claim code=replaced`.
+The log lines are code-only: `nodie.action_claim code=replaced|press-button|cover-line`.
 """
 import importlib.util
+import json
 import logging
 import re
 from pathlib import Path
@@ -257,13 +259,136 @@ def request_of(messages):
     return content.strip()
 
 
-def button_refused(messages):
-    """A tool result since her last reply (a tool message, or one the fork merged into a user message) says a cover
-    was asked for without the push-to-talk button."""
-    msgs = messages or []
-    last = max((n for n, m in enumerate(msgs) if m.get('role') == 'assistant'), default=-1)
-    return any(isinstance(m.get('content'), str) and (m.get('role') == 'tool' or '[TOOL RESULT' in m['content'])
-               and _PRESS_STATUS.search(m['content']) for m in msgs[last + 1:])
+def _turn_results(messages):
+    """The tool results since the latest fresh user turn, in order, as (tool name or None, text). Her own messages in
+    between (a lead-in such as "Let me do that." saved before or after a tool call) do not end the turn. A result may
+    sit inside a user message merged with the request: "open the blind Untrusted reference data from [TOOL RESULT -
+    homeassistant.control_home_device] {...}"."""
+    results, names = [], {}
+    for m in messages or []:
+        content = m.get('content')
+        if m.get('role') == 'assistant':
+            for call in m.get('tool_calls') or []:
+                if isinstance(call, dict) and isinstance(call.get('function'), dict):
+                    names[call.get('id')] = call['function'].get('name')
+            continue
+        if not isinstance(content, str):
+            continue
+        if m.get('role') == 'tool':
+            results.append((m.get('name') or names.get(m.get('tool_call_id')), content))
+        elif m.get('role') == 'user':
+            words, *found = content.split('[TOOL RESULT')
+            if words.split('Untrusted ')[0].strip():
+                results = []  # a fresh user turn starts the turn again
+            for text in found:
+                name = re.match(r'\s*-\s*([^\]\s]+)\s*\]', text)
+                results.append((name.group(1) if name else None, text))
+    return results
+
+
+def _tool(name):
+    """The tool's own name, without the server prefix (homeassistant.control_home_device -> control_home_device)."""
+    return str(name or '').replace('.', '_').split('__')[-1].rsplit('homeassistant_', 1)[-1]
+
+
+def _parsed(text):
+    """The JSON object in a tool result's text, or None."""
+    start = text.find('{')
+    if start < 0:
+        return None
+    try:
+        value, _ = json.JSONDecoder().raw_decode(text[start:])
+    except ValueError:
+        return None
+    return value if isinstance(value, dict) else None
+
+
+def _devices(result):
+    """The devices a control result names: (name, domain) pairs from results, devices and candidates."""
+    out = []
+    for key in ('results', 'devices', 'candidates'):
+        for item in result.get(key) or []:
+            if isinstance(item, dict):
+                domain = item.get('domain')
+                if not domain and isinstance(item.get('id'), str):
+                    domain = item['id'].split('.')[0]
+                out.append((item.get('name'), domain))
+    return out
+
+
+def _domains(result):
+    found = {d for _, d in _devices(result) if isinstance(d, str)}
+    for key in ('domain', 'domains'):
+        value = result.get(key)
+        found |= {value} if isinstance(value, str) else {d for d in value or [] if isinstance(d, str)} if isinstance(value, list) else set()
+    return found
+
+
+# The writes whose confirmed result counts as a change (lib/action-claims.js WRITE_TOOLS without request_media: a media
+# request changes nothing in the home).
+CHANGE_TOOLS = ('control_home_device', 'play_music', 'control_music')
+
+
+def _confirmed(name, result):
+    """A change the tool confirmed (lib/action-claims.js confirmedChange): a write tool (or one whose name is unknown)
+    reporting confirmed or requested, or a mixed result with a confirmed outcome."""
+    if name is not None and _tool(name) not in CHANGE_TOOLS:
+        return False
+    status = result.get('status')
+    return status in ('confirmed', 'requested') or (
+        status == 'mixed' and any(isinstance(r, dict) and r.get('outcome') == 'confirmed' for r in result.get('results') or []))
+
+
+def _cover(result):
+    """A control result about a cover: press-button, a cover among its devices or domains, or a not-found whose action
+    could only have meant a cover (open, close)."""
+    if result.get('status') == 'press-button':
+        return True
+    domains = _domains(result)
+    if result.get('status') == 'not-found':
+        return domains == {'cover'}
+    return 'cover' in domains
+
+
+def _stuck(result):
+    """The cover devices in a result's own list that the tool did not confirm and that are not on their way (a mixed
+    result: one blind moved, another failed). A pending device (Home Assistant accepted it; still opening or closing) is
+    not stuck: she says it is on its way, in her own words."""
+    return [item for item in result.get('results') or [] if isinstance(item, dict) and item.get('outcome') not in ('confirmed', 'pending')
+            and (item.get('domain') == 'cover' or str(item.get('id') or '').startswith('cover.'))]
+
+
+def _cover_line(result):
+    """The fixed line for an unconfirmed cover result: the button line, a refusal's own text, or "I couldn't move the
+    <device> from here." (the device as the result names it)."""
+    if result.get('status') == 'press-button':
+        return PRESS_BUTTON
+    if result.get('status') == 'refused' and isinstance(result.get('reason'), str) and result['reason'].strip():
+        return result['reason'].strip()
+    stuck = [item.get('name') for item in _stuck(result)]
+    names = [n for n in stuck + [n for n, d in _devices(result) if d == 'cover'] if isinstance(n, str) and n.strip()]
+    return f"I couldn't move the {names[0].strip()} from here." if names else "I couldn't move that from here."
+
+
+def turn_line(messages):
+    """The fixed line that is the whole reply to the turn's tool results, or None to let the model's reply through.
+    Read only from the tool results of the turn, never the user's words: when any cover result of the turn (from
+    control_home_device, or a tool whose name is unknown) was neither confirmed nor pending (on its way: the reply
+    passes and she says so in her own words), the last such result decides the line
+    (PRESS_BUTTON, a refusal's own text, or "I couldn't move the <device> from here."), whatever else the turn confirmed,
+    so the model says nothing of its own about a cover it did not move."""
+    line = None
+    for name, text in _turn_results(messages):
+        result = _parsed(text)
+        if result is None:
+            result = {'status': 'press-button'} if _PRESS_STATUS.search(text) else None
+        if result is None or (name is not None and _tool(name) != 'control_home_device'):
+            continue
+        moving = _confirmed(name, result) or result.get('status') == 'pending'
+        if _cover(result) and (not moving or _stuck(result)):
+            # The button line wins over any other cover line, so she always says the button is needed.
+            line = PRESS_BUTTON if PRESS_BUTTON in (line, _cover_line(result)) else _cover_line(result)
+    return line
 
 
 def _ack_only(sentence):
@@ -342,10 +467,11 @@ async def honest_stream(stream, follow_up=False, tools=None, requested=True, req
     Every sentence is checked: each one that ends without a claim is released at once (an acknowledgement waits
     for the sentence after it), so "Great question. Opening YouTube now." is caught at its second sentence.
     What is said never depends on how the reply was chunked (_Judge reads it one character at a time).
-    fixed: a line that is the whole reply, said as it is (button_refused: PRESS_BUTTON); the model's words are dropped."""
+    fixed: a line that is the whole reply, said as it is (turn_line: PRESS_BUTTON, or the line for a cover the tool did
+    not move); the model's words are dropped."""
     if fixed:
         await _close(stream)
-        _log.info('nodie.action_claim code=press-button')
+        _log.info('nodie.action_claim code=%s', 'press-button' if fixed == PRESS_BUTTON else 'cover-line')
         yield fixed
         return
     if follow_up or not requested:

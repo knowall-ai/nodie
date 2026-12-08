@@ -5,8 +5,11 @@
                  planner) becomes _nodie_action_inner; the new chat_completion returns honest_stream() over it,
                  told whether the reply answers a tool result (thinking.after_tool, from the handler's own
                  nodie_after_tool flag), whether tools were offered and whether
-                 the user's words looked like a request; after a press-button tool result (a cover asked
-                 for without the push-to-talk button) the reply is PRESS_BUTTON, said as it is.
+                 the user's words looked like a request. Whenever the turn holds a cover result that was not
+                 confirmed, the reply is replaced by action_claims.turn_line (PRESS_BUTTON, a refusal's own
+                 text, or "I couldn't move the <device> from here."), read from the turn's tool results whatever
+                 the follow-up flag says; only a fresh user turn (the handler's flag false) skips it, so a
+                 cut-off line never swallows the next request.
 Run by prepare-backend.py right after prepare-thinking.py; rerun prepare-backend.py rather than this script.
 """
 import ast
@@ -14,13 +17,15 @@ from pathlib import Path
 
 WRAPPER = '''
 def chat_completion(self, messages, *args, **kwargs):
-    from unmute.action_claims import PRESS_BUTTON, button_refused, honest_stream, looks_like_request, request_of
+    from unmute.action_claims import honest_stream, looks_like_request, request_of, turn_line
     from unmute.thinking import after_tool
     inner = self._nodie_action_inner(messages, *args, **kwargs)
     request = request_of(messages)
-    return honest_stream(inner, follow_up=after_tool(messages, getattr(self, 'nodie_after_tool', None)),
-                         tools=getattr(self, 'tools', None), requested=looks_like_request(request), request=request,
-                         fixed=PRESS_BUTTON if button_refused(messages) else None)
+    flag = getattr(self, 'nodie_after_tool', None)
+    follow_up = after_tool(messages, flag)
+    return honest_stream(inner, follow_up=follow_up, tools=getattr(self, 'tools', None),
+                         requested=looks_like_request(request), request=request,
+                         fixed=None if flag is False else turn_line(messages))
 '''
 
 
