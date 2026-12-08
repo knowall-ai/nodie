@@ -168,7 +168,7 @@ def run(engine, stream, refractory_samples=RATE):
         hit = engine.feed(pcm, position)
         if hit and hit[0] - last >= refractory_samples:
             last = hit[1]
-            emit({'type': 'wake', 'start': hit[0], 'end': hit[1], 'score': None if hit[2] is None else round(hit[2], 3)})
+            emit({'type': 'wake', 'start': hit[0], 'end': hit[1], 'score': hit[2]})  # unrounded: rounding could lift 0.7996 over the 0.8 cover bar
 
 
 def main(argv=None):

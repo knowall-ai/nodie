@@ -220,3 +220,9 @@ def test_a_confidence_that_is_not_a_number_from_0_to_1_counts_as_missing():
     for bad in (float('nan'), float('inf'), -0.2, 1.5, 'high', None):
         span = [{'word': 'hey', 'start': 0.0, 'end': 0.25, 'conf': 0.9}, {'word': 'noddy', 'start': 0.3, 'end': 0.55, 'conf': bad}]
         assert ww.wake_span(span, 0.5) == (0.0, 0.55, None), bad
+
+
+def test_a_score_just_below_the_cover_bar_is_never_rounded_up():
+    final = [(False, [])] * 3 + [(True, timed(('hey', 0.2, 0.45, 0.95), ('noddy', 0.45, 0.9, 0.7996)))]
+    events = wake_events(scripted_engine(final), 2)
+    assert len(events) == 1 and events[0]['score'] < 0.8
