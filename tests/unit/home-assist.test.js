@@ -448,3 +448,45 @@ test('a temperature with no unit is in Home Assistant\'s own unit: set only when
         assert.ok(a.logs.some(l => l.code === 'fallback' && l.outcome === 'temperature-unit'));
     }
 });
+
+test('a prohibition, also behind a misheard lead, never reaches the Home Assistant preview or process call', async () => {
+    const { wakeReading } = require('../../lib/home-command');
+    const { stripWoken } = require('../../lib/voice-service');
+    // As the voice turn would hand them over: the command after the wake strip, with the words as heard.
+    for (const heard of ["Hey north, don't turn the lights off", "Nodie, don't turn the lounge lights off", 'Hey Nadia, never turn the lounge lights off', 'Hey north, don’t turn the lights off']) {
+        const reading = wakeReading(stripWoken(heard), heard);
+        assert.ok(reading.leads.every(lead => !/don.t|never/i.test(lead)), `${heard}: no prohibited lead ${JSON.stringify(reading.leads)}`);
+        const a = assistant();
+        assert.equal(await a.ask(reading.text, { how: 'wake', wakeScore: 0.95, room: 'Living Room', leads: reading.leads, nameLed: reading.nameLed, droppedWord: reading.dropped }), null, heard);
+        assert.equal(a.sent.previews.length, 0, `${heard}: never previewed`);
+        assert.equal(a.sent.processed.length, 0, `${heard}: never processed`);
+        assert.ok(a.logs.some(l => l.code === 'fallback' && l.outcome === 'prohibited'), heard);
+    }
+    // Nor as the words alone on a push-to-talk turn, nor as a reading offered by the caller.
+    for (const text of ["don't turn the lounge lights off", 'never switch the lamp on']) {
+        const b = assistant();
+        assert.equal(await b.ask(text), null, text); assert.equal(b.sent.previews.length, 0, text);
+    }
+    const c = assistant();
+    assert.equal(await c.ask('something', { how: 'wake', wakeScore: 0.95, leads: ["don't turn off the lights in the lounge"] }), null);
+    assert.ok(!c.sent.previews.some(p => /don't/.test(p.sentences[0])), 'a prohibited reading is never previewed');
+});
+
+test('time and date questions, curly apostrophes too, never reach the Home Assistant preview', async () => {
+    for (const text of ['What’s the time?', 'what date is it', 'tell me the time', "what's the date", 'What’s the weather like?', 'what day is it']) {
+        const a = assistant();
+        assert.equal(await a.ask(text), null, text);
+        assert.equal(a.sent.previews.length, 0, text);
+    }
+});
+
+test('"that’s right" with a curly apostrophe confirms like "that\'s right"', async () => {
+    for (const yes of ['that’s right', "that's right"]) {
+        const a = assistant();
+        assert.match((await a.ask('open the blind', { how: 'named' })).say, /are you sure/);
+        const pending = a.skill.takePending();
+        const out = await a.ask(yes, { how: 'named', pending });
+        assert.doesNotMatch(out?.say || '', /are you sure/, yes);
+        assert.equal(a.sent.processed.length, 1, `${yes}: the confirmed change is sent`);
+    }
+});
