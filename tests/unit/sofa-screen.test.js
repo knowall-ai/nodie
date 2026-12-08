@@ -386,11 +386,14 @@ test('search: after "Search Netflix for what?", a question or filler is not the 
     const sofa = await searchSofa();
     try {
         const screen = new SofaScreen({ file: sofa.file });
-        for (const reply of ['what time is it', 'um', 'hang on a second', 'yes']) {
+        for (const reply of ['what time is it', 'um', 'hang on a second', 'yes', 'hold on', 'pardon', 'let me think', 'actually what time is it', 'Nodie, what time is it']) {
             await screen.voiceCommand('Nodie, search Netflix for');
             assert.deepEqual(await screen.voiceCommand(reply), { handled: false }, reply);
         }
         assert.equal(sofa.requests.filter(r => r.cmd === 'search').length, 0, 'none of them sent a search');
+        const named = await screen.voiceCommand('Nodie, search Netflix for');
+        assert.equal(named.say, 'Search Netflix for what?');
+        assert.match((await screen.voiceCommand('Nodie, Star Wars')).say, /Searching Netflix for Star Wars/i, 'a named answer searches');
     } finally { await sofa.close(); }
 });
 
