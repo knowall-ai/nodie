@@ -110,6 +110,10 @@ test('tool eval: the Jellyfin film-count phrasings and the follow-up after a def
     const right = await runCase(follow, 'baseline', opts, {}, async body => { seen.push(body); return { role: 'assistant', content: '', tool_calls: [{ function: { name: 'search_library', arguments: { type: 'movie' } } }] }; });
     assert.ok(seen[0].messages.some(m => m.role === 'assistant' && /when you ask me directly/.test(m.content)), 'the deferral is in the history sent');
     assert.equal(right.argsOk, true);
+    // Scoping reads the history too, so the follow-up is still offered the Jellyfin tools.
+    const scoped = [];
+    await runCase(follow, 'scoped', opts, {}, async body => { scoped.push(body); return {}; });
+    assert.ok(scoped[0].tools.some(t => t.function.name === 'search_library'), 'scoped follow-up keeps search_library');
     // A deferral, as text or as the spoken-reply tool, fails even a no-tool case.
     for (const answer of [{ role: 'assistant', content: 'I can check our Jellyfin library for you when you ask me directly.' }, { role: 'assistant', content: '', tool_calls: [{ function: { name: 'respond_to_user', arguments: { reply: 'I can check our Jellyfin library for you when you ask me directly.' } } }] }]) {
         assert.equal(firstCall(answer).name, 'deferral');

@@ -130,8 +130,8 @@ function describe(variant, descriptions) {
         return tools.map(t => descriptions[t.function?.name] ? { ...t, function: { ...t.function, description: descriptions[t.function.name] } } : t);
     };
 }
-function scope(text) {
-    const media = requiresMedia(text, []), home = HOME_TOPIC.test(text);
+function scope(text, history = []) {
+    const media = requiresMedia(text, history), home = HOME_TOPIC.test(text);
     return tools => Array.isArray(tools) ? tools.filter(t => {
         const name = t.function?.name;
         if (name === REPLY) return true;
@@ -154,7 +154,7 @@ async function runCase(c, variant, opts, descriptions, modelFetch) {
     const config = { LOCAL_STT_URL: 'http://stt.invalid', LOCAL_TTS_URL: 'http://tts.invalid', OLLAMA_URL: 'http://ollama.invalid', LOCAL_LLM_MODEL: model, THINK_MODE: think, NODIE_ROOM: 'Lounge' };
     const heard = c.say, text = stripWoken(heard);
     const calls = [];
-    const shape = [describe(variant, descriptions), variant === 'scoped' ? scope(text) : tools => tools];
+    const shape = [describe(variant, descriptions), variant === 'scoped' ? scope(text, c.history || []) : tools => tools];
     const fetchImpl = async (url, options = {}) => {
         if (!String(url).endsWith('/api/chat') || (options.method || 'GET') !== 'POST') throw new Error('blocked by the eval');
         const body = JSON.parse(options.body);
