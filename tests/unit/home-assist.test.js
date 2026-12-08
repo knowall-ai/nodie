@@ -13,11 +13,13 @@ const recorded = require('../fixtures/home-assist.json');
  */
 // previewMode (preview failures): 'silent' never answers, 'fail' answers success: false, 'close' closes the socket.
 // preview: text => the debug result to answer instead of the recorded one.
-function fakeHome({ alias = true, process: override, previewMode = null, preview: previewOverride = null } = {}) {
+// unit: Home Assistant's own temperature unit (GET /api/config); null answers nothing.
+function fakeHome({ alias = true, process: override, previewMode = null, preview: previewOverride = null, unit = '°C' } = {}) {
     const sent = { previews: [], processed: [], services: [] };
     const caseFor = text => recorded.cases[!alias && text === 'turn off the lights in the lounge' ? 'turn off the lights in the lounge (no alias)' : text] || recorded.cases['tell me a joke'];
     const fetchImpl = async (url, options = {}) => {
         const p = new URL(url).pathname;
+        if (p === '/api/config') return unit === null ? new Response('', { status: 500 }) : Response.json({ unit_system: { temperature: unit } });
         if (p === '/api/states') return Response.json(recorded.states.map(({ area, ...s }) => s));
         if (p === '/api/template') return Response.json(recorded.states.map(s => [s.entity_id, s.area]));
         if (p === '/api/conversation/process') {
@@ -49,8 +51,8 @@ function fakeHome({ alias = true, process: override, previewMode = null, preview
     return { fetchImpl, FakeSocket, sent };
 }
 const TOKEN = 'synthetic-token-abcdefghijklmnopqrstuvwxyz';
-function assistant({ alias, allowed = true, process, exclude = [], previewMode, preview } = {}) {
-    const home = fakeHome({ alias, process, previewMode, preview }), intents = [], logs = [];
+function assistant({ alias, allowed = true, process, exclude = [], previewMode, preview, unit } = {}) {
+    const home = fakeHome({ alias, process, previewMode, preview, unit }), intents = [], logs = [];
     const skill = new HomeAssistantSkill({ load: () => ({ url: 'http://127.0.0.1:8123', token: TOKEN, exclude }), fetchImpl: home.fetchImpl, WebSocketImpl: home.FakeSocket, sleep: async () => {},
         intent: async options => { intents.push(options); return typeof allowed === 'function' ? allowed(options) : allowed; }, logger: { write: (level, event, fields = {}) => logs.push({ event, ...fields }) } });
     const ask = (text, extra = {}) => skill.assist(text, { how: 'push-to-talk', turn: { utterance: text, how: extra.how || 'push-to-talk' }, ollamaUrl: 'http://127.0.0.1:11434', model: 'test-model', ...extra });
@@ -427,4 +429,18 @@ test('a temperature in Fahrenheit (or any unit but Celsius) is never set through
         assert.ok(a.logs.some(l => l.code === 'fallback' && l.outcome === 'temperature-unit'));
     }
     assert.equal(readPreview(setTo({ details: { temperature_unit: { value: 'C' } } })).unit, 'C');
+});
+
+test('a temperature with no unit is in Home Assistant\'s own unit: set only when that is Celsius', async () => {
+    const setTo = () => ({ results: [{ intent: { name: 'HassClimateSetTemperature' }, slots: { area: 'Living Room', temperature: 21 }, details: { temperature: { value: 21 } }, targets: { 'climate.heating': { matched: true } }, match: true }] });
+    const done = () => ({ response: { response_type: 'action_done', speech: { plain: { speech: 'Temperature set' } }, data: { success: [{ type: 'entity', id: 'climate.heating' }], failed: [] } } });
+    const celsius = assistant({ preview: setTo, process: done });
+    assert.deepEqual(await celsius.ask('set the lounge to 21'), { say: 'Temperature set' });
+    assert.equal(celsius.intents[0].proposal.value, 21);
+    for (const unit of ['°F', 'K', null]) {
+        const a = assistant({ preview: setTo, process: done, unit });
+        assert.equal(await a.ask('set the lounge to 21'), null, String(unit));
+        assert.equal(a.sent.processed.length, 0, String(unit)); assert.equal(a.intents.length, 0, String(unit));
+        assert.ok(a.logs.some(l => l.code === 'fallback' && l.outcome === 'temperature-unit'));
+    }
 });
