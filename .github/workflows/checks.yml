@@ -31,17 +31,18 @@ jobs:
         if: runner.os == 'Windows'
         run: |
           set +e
-          node --test tests/unit/*.test.js tests/conformance/*.test.js > /tmp/full.txt 2>&1 &
+          node --test --test-timeout=60000 tests/unit/*.test.js tests/conformance/*.test.js > /tmp/full.txt 2>&1 &
           pid=$!
           for i in $(seq 1 48); do sleep 10; kill -0 $pid 2>/dev/null || break; done
           if kill -0 $pid 2>/dev/null; then
             echo "::warning::still running after 8 minutes; live node and shell processes:"
-            powershell -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { \$_.Name -match 'node|powershell|pwsh|openssl|cmd' } | ForEach-Object { '{0} {1} {2}' -f \$_.ProcessId, \$_.ParentProcessId, \$_.CommandLine }"
+            powershell -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { \$_.Name -match 'node|powershell|pwsh|openssl|cmd' } | ForEach-Object { \$c = \$_.CommandLine; '{0} {1} ...{2}' -f \$_.ProcessId, \$_.ParentProcessId, \$c.Substring([Math]::Max(0, \$c.Length - 160)) }"
+            echo "--- timeouts and failures"; grep -n "timed out\|✖\|cancelled" /tmp/full.txt | head -30
             echo "--- last output"; tail -15 /tmp/full.txt
             taskkill //F //T //PID $(cat /proc/$pid/winpid 2>/dev/null || echo 0) >/dev/null 2>&1
             kill $pid 2>/dev/null
           else
-            wait $pid; echo "finished with $?"; tail -12 /tmp/full.txt
+            wait $pid; echo "finished with $?"; grep -n "timed out\|✖" /tmp/full.txt | head -30; tail -12 /tmp/full.txt
           fi
           exit 0
       - run: npm test
