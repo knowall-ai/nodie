@@ -4,7 +4,7 @@ Nod.ie (lib/wake-word.js) pipes the audio Sofa streams on a `wake` request to th
 16 kHz, mono, signed 16-bit little-endian. It writes one JSON object per line on stdout:
 
     {"type":"ready","engine":"vosk"}
-    {"type":"wake","start":<sample>,"end":<sample>,"score":<0..1>}
+    {"type":"wake","start":<sample>,"end":<sample>,"score":<0..1 or null>}
 
 `start` and `end` count samples from the first byte read, so the caller can cut the wake phrase and
 what follows out of its own short in-memory buffer. The event is sent as soon as the phrase shows up in
@@ -23,6 +23,7 @@ Engines:
 """
 import argparse
 import json
+import math
 import sys
 
 RATE = 16000
@@ -49,8 +50,24 @@ def emit(message):
     sys.stdout.flush()
 
 
+def _conf(word):
+    """A word's confidence when it is an int or float (never a bool or a string) that is finite and from 0 to 1, else
+    None (missing, NaN, out of range, a huge int, or the wrong type)."""
+    conf = word.get('conf')
+    if isinstance(conf, bool) or not isinstance(conf, (int, float)):
+        return None
+    try:
+        conf = float(conf)
+    except OverflowError:
+        return None
+    return conf if math.isfinite(conf) and 0.0 <= conf <= 1.0 else None
+
+
 def wake_span(words, min_conf, names=NAMES):
-    """Find a wake phrase in Vosk's word list ([{word, start, end, conf}], seconds). Returns (start, end, score) or None."""
+    """Find a wake phrase in Vosk's word list ([{word, start, end, conf}], seconds). Returns (start, end, score) or None.
+
+    score is the lowest word confidence in the phrase, or None when a word has none, or one that is not a number from
+    0 to 1: an unknown confidence is never reported as certain. Words that have a confidence must still reach min_conf."""
     tokens = [w.get('word', '') for w in words]
     for i in range(len(tokens) - 1):
         if tokens[i] not in GREETINGS:
@@ -59,10 +76,10 @@ def wake_span(words, min_conf, names=NAMES):
             parts = name.split(' ')
             if tokens[i + 1:i + 1 + len(parts)] == parts:
                 span = words[i:i + 1 + len(parts)]
-                score = min(float(w.get('conf', 1.0)) for w in span)
-                if score >= min_conf:
+                confs = [c for c in (_conf(w) for w in span) if c is not None]
+                if not confs or min(confs) >= min_conf:
                     end = min(span[-1]['end'], span[-1]['start'] + NAME_MAX_S)
-                    return span[0]['start'], end, score
+                    return span[0]['start'], end, (min(confs) if len(confs) == len(span) else None)
     return None
 
 
@@ -94,7 +111,9 @@ class VoskEngine:
 
         Partial results count as soon as the phrase appears in them (same confidence threshold and decoys as a
         final result): waiting for the final would mean waiting for the end of the whole utterance and the
-        endpoint silence after it."""
+        endpoint silence after it. A hit from a partial result always has no score (None), whatever confidences it
+        shows: only a final result's word confidences are a score, so a partial-only wake is never sure enough for a
+        cover."""
         final = self.rec.AcceptWaveform(pcm)
         result = json.loads(self.rec.Result() if final else self.rec.PartialResult())
         words = result.get('result') if final else result.get('partial_result')
@@ -106,6 +125,8 @@ class VoskEngine:
         if not hit:
             return None
         start, end, score = hit
+        if not final:
+            score = None
         span = (self.offset + int(start * RATE), min(position, self.offset + int(end * RATE)), score)
         self.reset(position)
         return span
@@ -133,7 +154,9 @@ class OpenWakeWordEngine:
         if score < self.threshold:
             return None
         self.model.reset()
-        return (max(0, position - self.PHRASE_SAMPLES), position, float(score))
+        # Never a score: the model's output is not a calibrated confidence, so an openWakeWord wake is never sure
+        # enough to change or confirm a cover (as a Vosk partial hit).
+        return (max(0, position - self.PHRASE_SAMPLES), position, None)
 
 
 def run(engine, stream, refractory_samples=RATE):
@@ -151,7 +174,7 @@ def run(engine, stream, refractory_samples=RATE):
         hit = engine.feed(pcm, position)
         if hit and hit[0] - last >= refractory_samples:
             last = hit[1]
-            emit({'type': 'wake', 'start': hit[0], 'end': hit[1], 'score': round(hit[2], 3)})
+            emit({'type': 'wake', 'start': hit[0], 'end': hit[1], 'score': hit[2]})  # unrounded: rounding could lift 0.7996 over the 0.8 cover bar
 
 
 def main(argv=None):

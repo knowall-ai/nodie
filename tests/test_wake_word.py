@@ -136,7 +136,7 @@ def test_one_breath_wake_is_reported_from_the_partial_while_the_command_is_still
     assert len(events) == 1
     # Reported at the first partial that holds the phrase with enough confidence (0.8 s in), not at the final
     # (1.8 s), so the command after "noddy" (0.9 s) is still ahead of the caller.
-    assert events[0] == {'type': 'wake', 'start': int(0.2 * ww.RATE), 'end': min(int(0.9 * ww.RATE), 8 * ww.CHUNK), 'score': 0.5}
+    assert events[0] == {'type': 'wake', 'start': int(0.2 * ww.RATE), 'end': min(int(0.9 * ww.RATE), 8 * ww.CHUNK), 'score': None}
     assert events[0]['end'] <= int(0.9 * ww.RATE)
 
 
@@ -161,7 +161,7 @@ def test_offsets_are_counted_from_the_first_byte_across_recogniser_resets():
     first = [(False, [])] * 9 + [(True, timed(('[unk]', 0.1, 0.8, 1.0)))]
     second = [(False, [])] * 4 + [(False, timed(('hey', 0.1, 0.3, 0.9), ('noddy', 0.3, 0.5, 0.9)))]
     events = wake_events(scripted_engine(first, second), 3)
-    assert events == [{'type': 'wake', 'start': ww.RATE + int(0.1 * ww.RATE), 'end': ww.RATE + int(0.5 * ww.RATE), 'score': 0.9}]
+    assert events == [{'type': 'wake', 'start': ww.RATE + int(0.1 * ww.RATE), 'end': ww.RATE + int(0.5 * ww.RATE), 'score': None}]  # a partial hit: no score
 
 
 def test_wake_span_caps_a_stretched_name_but_keeps_a_normal_one():
@@ -183,3 +183,76 @@ def test_vosk_engine_stays_quiet_on_silence():
     pytest.importorskip('vosk')
     engine = ww.VoskEngine(str(MODEL), 0.5)
     assert [e for e in run_events(engine, 3) if e['type'] == 'wake'] == []
+
+
+def test_a_word_without_a_confidence_gives_no_score_never_a_certain_one():
+    # A word with no confidence: the phrase still wakes her, but its score is unknown (None), never 1.0.
+    partial = [{'word': 'hey', 'start': 0.0, 'end': 0.25}, {'word': 'noddy', 'start': 0.3, 'end': 0.55}]
+    assert ww.wake_span(partial, 0.5) == (0.0, 0.55, None)
+    mixed = [{'word': 'hey', 'start': 0.0, 'end': 0.25, 'conf': 0.9}, {'word': 'noddy', 'start': 0.3, 'end': 0.55}]
+    assert ww.wake_span(mixed, 0.5) == (0.0, 0.55, None)
+    # A known confidence below the threshold still refuses the phrase.
+    low = [{'word': 'hey', 'start': 0.0, 'end': 0.25, 'conf': 0.3}, {'word': 'noddy', 'start': 0.3, 'end': 0.55}]
+    assert ww.wake_span(low, 0.5) is None
+
+
+def test_a_wake_with_no_score_is_emitted_as_null():
+    engine = scripted_engine([(False, [{'word': 'hey', 'start': 0.2, 'end': 0.45}, {'word': 'noddy', 'start': 0.45, 'end': 0.9}])] * 10)
+    events = wake_events(engine, 2)
+    assert len(events) == 1 and events[0]['score'] is None
+    assert json.loads(json.dumps(events[0]))['score'] is None
+
+
+def test_a_partial_result_hit_never_has_a_score_even_with_confident_words():
+    # Real-shaped partial: Vosk's partial_result words, here with conf 1.0. Still no score: a partial is never sure.
+    partial = [(False, timed(('hey', 0.2, 0.45, 1.0), ('noddy', 0.45, 0.9, 1.0)))] * 10
+    events = wake_events(scripted_engine(partial), 2)
+    assert len(events) == 1 and events[0]['score'] is None
+
+
+def test_a_final_result_with_confident_words_keeps_its_score():
+    final = [(False, [])] * 3 + [(True, timed(('hey', 0.2, 0.45, 0.95), ('noddy', 0.45, 0.9, 0.92)))]
+    events = wake_events(scripted_engine(final), 2)
+    assert len(events) == 1 and events[0]['score'] == 0.92
+
+
+def test_a_confidence_that_is_not_a_number_from_0_to_1_counts_as_missing():
+    for bad in (float('nan'), float('inf'), -0.2, 1.5, 'high', None):
+        span = [{'word': 'hey', 'start': 0.0, 'end': 0.25, 'conf': 0.9}, {'word': 'noddy', 'start': 0.3, 'end': 0.55, 'conf': bad}]
+        assert ww.wake_span(span, 0.5) == (0.0, 0.55, None), bad
+
+
+def test_a_score_just_below_the_cover_bar_is_never_rounded_up():
+    final = [(False, [])] * 3 + [(True, timed(('hey', 0.2, 0.45, 0.95), ('noddy', 0.45, 0.9, 0.7996)))]
+    events = wake_events(scripted_engine(final), 2)
+    assert len(events) == 1 and events[0]['score'] < 0.8
+
+
+def test_a_confidence_of_the_wrong_type_or_a_huge_int_counts_as_missing_and_never_crashes():
+    for bad in (True, False, '0.95', '1', 10 ** 400):
+        span = [{'word': 'hey', 'start': 0.0, 'end': 0.25, 'conf': 0.9}, {'word': 'noddy', 'start': 0.3, 'end': 0.55, 'conf': bad}]
+        assert ww.wake_span(span, 0.5) == (0.0, 0.55, None), repr(bad)[:20]
+        final = [(False, [])] * 3 + [(True, [{**w, 'start': w['start'] + 0.2, 'end': w['end'] + 0.2} for w in span])]
+        events = wake_events(scripted_engine(final), 2)
+        assert len(events) == 1 and events[0]['score'] is None, repr(bad)[:20]
+
+
+def test_an_openwakeword_hit_never_has_a_score():
+    class FakeModel:
+        def predict(self, frame):
+            return {'hey_nodie': 0.99}
+
+        def reset(self):
+            pass
+
+    class FakeNp:
+        int16 = 'int16'
+
+        @staticmethod
+        def frombuffer(pcm, dtype=None):
+            return pcm
+
+    engine = object.__new__(ww.OpenWakeWordEngine)
+    engine.np, engine.model, engine.threshold = FakeNp, FakeModel(), 0.5
+    hit = engine.feed(b'\0' * ww.CHUNK * 2, ww.RATE * 2)
+    assert hit is not None and hit[2] is None
