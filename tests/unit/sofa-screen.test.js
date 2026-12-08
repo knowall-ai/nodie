@@ -367,6 +367,21 @@ const REAL_TILES = ['jellyfin:Jellyfin', 'jellyseerr:Jellyseerr', 'netflix:Netfl
     .concat([{ appId: 'camera-front-door', name: 'Front door', type: 'camera', running: false }]);
 const searchSofa = (handlers = {}) => fakeSofa(sofaWith({ list: () => ({ ok: true, tiles: REAL_TILES, screen: 'home', pip: null }), ...handlers }));
 
+test('search: "Search Netflix for" with no title asks what to search for, and the answer is the search', { skip: socketSkip }, async () => {
+    const sofa = await searchSofa();
+    try {
+        const screen = new SofaScreen({ file: sofa.file });
+        const asked = await screen.voiceCommand('Nodie, search Netflix for');
+        assert.equal(asked.handled, true);
+        assert.equal(asked.say, 'Search Netflix for what?', 'a question, so the follow-up window opens for the answer');
+        assert.equal(sofa.requests.filter(r => r.cmd === 'search').length, 0, 'nothing is sent to Sofa without a query');
+        const answer = await screen.voiceCommand('Star Wars');
+        assert.match(answer.say, /Searching Netflix for star wars/i);
+        assert.equal((await screen.voiceCommand('Nodie, search YouTube for please')).say, 'Search YouTube for what?', 'a polite cut-off asks too');
+        assert.equal(sofa.requests.filter(r => r.cmd === 'search').length, 1);
+    } finally { await sofa.close(); }
+});
+
 test('search: spoken requests send the user\'s own words to Sofa and confirm them', { skip: socketSkip }, async () => {
     const sofa = await searchSofa();
     try {
@@ -390,7 +405,7 @@ test('search: unaddressed, negated, reported, non-search apps and Jellyfin reach
     const sofa = await searchSofa();
     try {
         const screen = new SofaScreen({ file: sofa.file });
-        for (const text of ['search YouTube for peppa pig', 'She said Nodie search YouTube for peppa pig', "Nodie, don't search YouTube for peppa pig", 'Nodie, if I said search YouTube for x', 'Nodie, "search YouTube for x"', 'Nodie, find peppa pig on Jellyfin', 'Nodie, search Steam for portal', 'Nodie, search Tidal for Adele', 'Nodie, search YoTube for cats', 'Nodie, search YouTube for please', 'Nodie, find my keys'])
+        for (const text of ['search YouTube for peppa pig', 'She said Nodie search YouTube for peppa pig', "Nodie, don't search YouTube for peppa pig", 'Nodie, if I said search YouTube for x', 'Nodie, "search YouTube for x"', 'Nodie, find peppa pig on Jellyfin', 'Nodie, search Steam for portal', 'Nodie, search Tidal for Adele', 'Nodie, search YoTube for cats', 'Nodie, find my keys'])
             assert.deepEqual(await screen.voiceCommand(text), { handled: false }, text);
         assert.equal(sofa.requests.filter(r => r.cmd === 'search').length, 0);
     } finally { await sofa.close(); }

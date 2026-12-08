@@ -6,6 +6,12 @@
  * speaker level is known, such as Sofa's echo-cancelled mic after the wake phrase). noiseFloor: a starting floor
  * measured before listening began (the ambient line), instead of a guess.
  */
+/** Words a request is not finished on ("search Netflix for", "play the"): a pause after one is not the end. */
+const DANGLING = new Set(['for', 'to', 'about', 'with', 'called', 'named', 'the', 'a', 'an', 'my', 'and', 'or', 'of', 'from', 'search', 'find']);
+function endsDangling(text) {
+    const words = String(text || '').toLowerCase().replace(/[^\p{L}\p{N}'\s]+/gu, ' ').trim().split(/\s+/).filter(Boolean);
+    return words.length > 0 && DANGLING.has(words[words.length - 1]);
+}
 class EndOfSpeech {
     constructor(startedAt, { trailingMs = 900, noSpeechMs = 10000, gapMs = 0, minVoiced = 0.012, noiseFloor = 0.003 } = {}) {
         this.trailingMs = trailingMs; this.noSpeechMs = noSpeechMs; this.gapMs = gapMs; this.minVoiced = minVoiced;
@@ -33,5 +39,5 @@ class EndOfSpeech {
         return null;
     }
 }
-if (typeof module !== 'undefined') module.exports = { EndOfSpeech };
+if (typeof module !== 'undefined') module.exports = { EndOfSpeech, endsDangling };
 if (typeof window !== 'undefined') window.EndOfSpeech = EndOfSpeech;

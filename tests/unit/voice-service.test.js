@@ -132,7 +132,7 @@ test('header: v1 only, unknown fields and other audio formats refused; ping answ
         assert.equal((await client(s.file, [header('ask', { rate: 48000 })])).final.code, 'invalid');
         assert.equal((await client(s.file, [header('ask', { format: 'f32le' })])).final.code, 'invalid');
         assert.equal((await client(s.file, audio(0.1))).final.code, 'invalid', 'audio before a header');
-        assert.deepEqual((await client(s.file, [header('ping')])).final, { type: 'pong', v: 1, busy: false, caps: ['ask', 'transcribe', 'presence', 'endpoint'] });
+        assert.deepEqual((await client(s.file, [header('ping')])).final, { type: 'pong', v: 1, busy: false, caps: ['ask', 'transcribe', 'presence', 'endpoint', 'expectsReply'] });
         const bad = await client(s.file, [header('ask'), jsonFrame({ type: 'hello' })]);
         assert.equal(bad.final.type, 'error'); assert.equal(bad.final.code, 'invalid'); assert.equal(typeof bad.final.message, 'string');
     } finally { await s.svc.close(); }
@@ -714,7 +714,7 @@ test('presence over voice.sock: applied like a --presence launch, renderer told,
         assert.deepEqual((await client(s.file, [jsonFrame({ v: 1, type: 'presence', value: 'away' })])).final, { type: 'ok', presence: 'away' });
         assert.deepEqual(m.sent, [['presence', 'away']]);
         assert.equal(m.logs.filter(l => l[1] === 'presence.away').length, 1);
-        assert.deepEqual((await client(s.file, [header('ping')])).final, { type: 'pong', v: 1, busy: false, presence: 'away', caps: ['ask', 'transcribe', 'presence', 'endpoint'] });
+        assert.deepEqual((await client(s.file, [header('ping')])).final, { type: 'pong', v: 1, busy: false, presence: 'away', caps: ['ask', 'transcribe', 'presence', 'endpoint', 'expectsReply'] });
         assert.deepEqual((await client(s.file, [jsonFrame({ v: 1, type: 'presence', value: 'here' })])).final, { type: 'ok', presence: 'here' });
         assert.deepEqual(m.sent, [['presence', 'away'], ['presence', 'here']]);
     } finally { await s.svc.close(); }
@@ -826,8 +826,8 @@ test('(c) pong lists only the capabilities this build has: wake only with an aud
     const off = await service();
     const on = await service({ service: { partials: true, audioGate: async () => ({ allowed: true }) } });
     try {
-        assert.deepEqual((await client(off.file, [header('ping')])).final.caps, ['ask', 'transcribe', 'presence', 'endpoint']);
-        assert.deepEqual((await client(on.file, [header('ping')])).final.caps, ['ask', 'transcribe', 'presence', 'endpoint', 'wake', 'partials']);
+        assert.deepEqual((await client(off.file, [header('ping')])).final.caps, ['ask', 'transcribe', 'presence', 'endpoint', 'expectsReply']);
+        assert.deepEqual((await client(on.file, [header('ping')])).final.caps, ['ask', 'transcribe', 'presence', 'endpoint', 'expectsReply', 'wake', 'partials']);
     } finally { await off.svc.close(); await on.svc.close(); }
 });
 
@@ -1581,7 +1581,7 @@ test('wake: "Hey Nodie" and nothing else gets a quiet "Yes?" prompt after 6 s, n
             for (const f of audioFrames(tone(6.5, 0))) c.send(f);
             await c.closed;
             assert.ok(!c.messages.some(m => m.type === 'error'), JSON.stringify(c.messages.at(-1)));
-            assert.deepEqual(c.messages.at(-1), { type: 'result', transcript: '', reply: 'Yes?', spoken: false, quiet: true, prompt: true, source: 'wake' });
+            assert.deepEqual(c.messages.at(-1), { type: 'result', transcript: '', reply: 'Yes?', spoken: false, quiet: true, prompt: true, expectsReply: true, source: 'wake' });
             assert.equal(s.calls.speak.length, 0); assert.equal(s.calls.converse.length, 0); assert.equal(s.calls.sofa.length, 0);
             // Only the held audio (pre-roll, phrase, the 0.4 s after) went to speech-to-text, never the 6 s of quiet.
             assert.ok(s.calls.transcribe.at(-1).wav.length - 44 <= 1.4 * 32000);
@@ -1612,7 +1612,7 @@ test('wake: every name spelling, with or without a greeting, alone gets "Yes?" a
     try {
         for (const name of names) for (const greeting of ['', 'Hey ', 'Okay, ']) {
             const alone = `${greeting}${name}`;
-            assert.deepEqual(await run(alone), { type: 'result', transcript: '', reply: 'Yes?', spoken: false, quiet: true, prompt: true, source: 'wake' }, alone);
+            assert.deepEqual(await run(alone), { type: 'result', transcript: '', reply: 'Yes?', spoken: false, quiet: true, prompt: true, expectsReply: true, source: 'wake' }, alone);
             const request = `${greeting}${name}, open YouTube`;
             const result = await run(request);
             assert.equal(result.reply, 'Opening YouTube.', `${request}: ${JSON.stringify(result)}`);
@@ -1719,7 +1719,7 @@ test('wake: "Hey Nodie" over a faint line, then nothing, is still the "Yes?" pro
         await c.until(m => m.some(x => x.state === 'wake'));
         for (const f of audioFrames(tone(6.5, 20))) c.send(f);
         await c.closed;
-        assert.deepEqual(c.messages.at(-1), { type: 'result', transcript: '', reply: 'Yes?', spoken: false, quiet: true, prompt: true, source: 'wake' });
+        assert.deepEqual(c.messages.at(-1), { type: 'result', transcript: '', reply: 'Yes?', spoken: false, quiet: true, prompt: true, expectsReply: true, source: 'wake' });
         assert.ok(s.calls.logs.some(l => l.event === 'wake-word.no-command' && l.code === 'held'));
         assert.ok(stt.runs.at(-1) <= 1.3 + 1e-9, `only the held audio: ${stt.runs.at(-1)} s`);
     } finally { await s.svc.close(); }
