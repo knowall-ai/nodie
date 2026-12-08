@@ -83,3 +83,15 @@ test('tool eval: a weather case never reaches the weather service or any host in
         assert.equal(reached, 0, 'no request left the process');
     } finally { global.fetch = saved; https.request = savedHttps; http.request = savedHttp; fs.rmSync(path.dirname(file), { recursive: true, force: true }); }
 });
+
+test('tool eval: a thinking pass over budget falls back to the fast pass as in the app, and that answer is scored', async () => {
+    const opts = parseArgs(['--model', 'qwen3.5:9b', '--think', 'always']);
+    const c = { id: 'count-films', say: 'Hey Nodie, how many films are in jellyfin?', tool: 'search_library', args: { type: 'movie' } };
+    const model = async body => {
+        if (body.think) { const e = new Error('over budget'); e.name = 'TimeoutError'; throw e; }
+        return { role: 'assistant', content: '', tool_calls: [{ function: { name: 'search_library', arguments: { type: 'movie' } } }] };
+    };
+    const r = await runCase(c, 'baseline', opts, {}, model);
+    assert.deepEqual(r.passes, ['think', 'fast'], 'the fast pass ran after the thinking pass timed out');
+    assert.equal(r.toolOk, true); assert.equal(r.argsOk, true);
+});

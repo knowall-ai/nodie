@@ -155,9 +155,15 @@ async function runCase(c, variant, opts, descriptions, modelFetch) {
         for (const f of shape) body.tools = f(body.tools);
         if (!body.tools?.length) delete body.tools;
         const started = Date.now();
-        let message = null, error = null;
-        try { message = await modelFetch(body, options.signal); } catch (e) { error = e?.name === 'AbortError' || e?.name === 'TimeoutError' ? 'timeout' : 'failed'; }
-        calls.push({ pass: body.think ? 'think' : 'fast', offered: (body.tools || []).map(t => t.function?.name), ms: Date.now() - started, message, error });
+        let message = null;
+        try { message = await modelFetch(body, options.signal); }
+        catch (e) {
+            // Recorded, then passed on: LocalVoice's own fallback (a thinking pass over budget falls back to the fast pass)
+            // runs as in the app, and that answer is the one scored.
+            calls.push({ pass: body.think ? 'think' : 'fast', offered: (body.tools || []).map(t => t.function?.name), ms: Date.now() - started, message: null, error: e?.name === 'AbortError' || e?.name === 'TimeoutError' ? 'timeout' : 'failed' });
+            throw e;
+        }
+        calls.push({ pass: body.think ? 'think' : 'fast', offered: (body.tools || []).map(t => t.function?.name), ms: Date.now() - started, message, error: null });
         // LocalVoice gets a fixed spoken reply whatever the model said: no tool call is ever run.
         return Response.json({ message: { role: 'assistant', content: '', tool_calls: [{ function: { name: REPLY, arguments: { reply: 'OK.' } } }] } });
     };
