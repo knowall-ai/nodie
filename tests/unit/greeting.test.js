@@ -30,10 +30,8 @@ async function rig(t, overrides = {}) {
     return { store, engine, greeter, state, offered, logs, see };
 }
 
-test('a recognised, enrolled face is greeted once, on the second confirming frame, then not again', async t => {
+test('a recognised, enrolled face is greeted on its first confident frame, then not again while in the cooldown', async t => {
     const r = await rig(t);
-    await r.see(0);
-    assert.deepEqual(r.offered, [], 'one frame is not enough to greet');
     await r.see(0);
     assert.deepEqual(r.offered, ['Hello Ben']);
     await r.see(0); r.state.now += 60000; await r.see(0);
@@ -49,16 +47,16 @@ test('an unknown face is never greeted, however many frames it appears in', asyn
 
 test('an unknown face in the same frame as Ben does not stop Ben being greeted, and is not named', async t => {
     const r = await rig(t);
-    await r.see(0, 5); await r.see(0, 5);
+    await r.see(0, 5);
     assert.deepEqual(r.offered, ['Hello Ben']);
 });
 
 test('the cooldown is per person: once it runs out the same person is greeted again on a new arrival', async t => {
     const r = await rig(t);
-    await r.see(0); await r.see(0);
+    await r.see(0);
     r.state.now += COOLDOWN_MS - 1000; await r.see(0);
     assert.deepEqual(r.offered, ['Hello Ben'], 'still inside the cooldown');
-    r.state.now += 2000; await r.see(0); await r.see(0);
+    r.state.now += 2000; await r.see(0);
     assert.deepEqual(r.offered, ['Hello Ben', 'Hello Ben'], 'greeted again after thirty minutes');
 });
 
@@ -82,14 +80,14 @@ test('off screen, the face analysis never runs (presence guard) and nothing is g
 
 test('with greetings switched off the setting stays silent, whatever she sees', async t => {
     const r = await rig(t, { enabled: false });
-    await r.see(0); await r.see(0); await r.see(0);
+    await r.see(0); await r.see(0);
     assert.deepEqual(r.offered, []);
     assert.deepEqual(r.logs, []);
 });
 
 test('the greeting uses only the stored name, in fixed wording', async t => {
     const r = await rig(t);
-    await r.see(0); await r.see(0);
+    await r.see(0);
     assert.deepEqual(r.offered, [greeting('Ben')]);
     assert.equal(greeting('Ben'), 'Hello Ben');
     assert.doesNotMatch(await read('lib/greeting.js'), /home-assistant|homeAssistant|doorbell|require\('\.\/home/i, 'greeting.js must not read Home Assistant');
@@ -97,7 +95,7 @@ test('the greeting uses only the stored name, in fixed wording', async t => {
 
 test('muted, busy, listening, announcements off or media playing: not spoken now, and due again once clear', async t => {
     const r = await rig(t, { muted: true });
-    await r.see(0); await r.see(0);
+    await r.see(0);
     assert.deepEqual(r.offered, []);
     r.state.muted = false; r.state.busy = 'busy'; await r.see(0);
     r.state.busy = 'listening'; await r.see(0);
@@ -112,14 +110,14 @@ test('muted, busy, listening, announcements off or media playing: not spoken now
 test('a media check that fails is treated as playing (fails closed)', async t => {
     const r = await rig(t);
     r.greeter.mediaPlaying = async () => { throw new Error('no report'); };
-    await r.see(0); await r.see(0);
+    await r.see(0);
     assert.deepEqual(r.offered, []);
     assert.equal(r.logs.at(-1)[1].code, 'media-playing');
 });
 
 test('a greeting the speech queue refuses is not counted as given', async t => {
     const r = await rig(t, { accept: false });
-    await r.see(0); await r.see(0);
+    await r.see(0);
     assert.deepEqual(r.offered, ['Hello Ben']);
     assert.equal(r.logs.at(-1)[1].code, 'not-queued');
     r.state.accept = true; await r.see(0);
@@ -128,7 +126,7 @@ test('a greeting the speech queue refuses is not counted as given', async t => {
 
 test('logs carry event names and reason codes only: no name, face numbers or images', async t => {
     const r = await rig(t, { busy: 'busy' });
-    await r.see(0); await r.see(0);
+    await r.see(0);
     r.state.busy = null; await r.see(0);
     const text = JSON.stringify(r.logs);
     assert.doesNotMatch(text, /Ben|vector|\d\.\d/);
