@@ -11,14 +11,12 @@ no tool, the claim was not true: it is replaced with an honest line before anyth
 honest_stream() wraps the reply stream (prepare-action-claims.py installs it around VLLMStream.chat_completion):
   - a reply to a tool result passes through untouched (the tool's result is what it reports), unless that result
     touched a cover (cover_called): then it is checked like any reply; a press-button result gets PRESS_BUTTON;
-  - with tools offered the reply is held until a tool call or its end: the words before each tool call (and
-    after the last, before its result) are voiced only when they are a filler (`code=held-pretool` otherwise);
-    the tool call itself passes through. With no tool call the reply is checked as below;
+  - a tool call passes through with anything held before it (a claim before a tool call can be spoken);
   - every sentence is checked: one that ends without a claim is released at once (an acknowledgement waits
     for the sentence after it); a claim holds the rest of the reply to its end, and if no tool call follows,
     it is replaced with NOT_DONE (tools were offered) or CANT_YET (none were). Sentences already spoken stay.
 Patterns and the shared corpus (tests/fixtures/action-claims.json) are identical to lib/action-claims.js.
-The log lines are code-only: `nodie.action_claim code=replaced|held-pretool|press-button`.
+The log lines are code-only: `nodie.action_claim code=replaced|press-button`.
 """
 import importlib.util
 import logging
@@ -306,26 +304,6 @@ def cover_called(messages):
             and not any(_CONFIRMED.search(t) for t in results))
 
 
-# Before a tool call nothing is known yet: the tool may refuse (press-button, the security line) or fail, so the model's
-# words before it are voiced only when they are a filler; everything else is dropped (held-pretool). The reply after
-# the tool says what happened.
-_FILLER = re.compile(r"(?:(?:ok(?:ay)?|right|sure|alright|yes|yep)\W+)?"
-                     r"(?:let me (?:check|see|look)(?: (?:that|this|on that|for you))?|one (?:moment|sec(?:ond)?)"
-                     r"|just a (?:moment|sec(?:ond)?)|give me a (?:moment|sec(?:ond)?)|hold on|bear with me|checking(?: now)?)"
-                     r"[.!…\s]*", re.I)
-
-
-def _filler_only(text):
-    """Every sentence of the text is on the filler allowlist ("Let me check. One moment.")."""
-    parts = [p for p in re.split(r'(?<=[.!?…])\s+', text.strip()) if p]
-    return bool(parts) and all(_FILLER.fullmatch(p) for p in parts)
-
-
-async def _replay(items):
-    for item in items:
-        yield item
-
-
 def _ack_only(sentence):
     """Nothing but an acknowledgement ("Sure!", "Okay.")."""
     return not _LEAD.sub('', straight(sentence), count=1).strip(' .!,')
@@ -395,17 +373,6 @@ class _Judge:
             self.claimed = True
 
 
-def _pretool(held):
-    """The words held before a tool call (or after one, before its result): said only when they are a filler."""
-    text = ''.join(held)
-    if not text.strip():
-        return []
-    if _filler_only(text):
-        return [text]
-    _log.info('nodie.action_claim code=held-pretool')
-    return []
-
-
 async def honest_stream(stream, follow_up=False, tools=None, requested=True, request='', fixed=None, cover=False):
     """The reply stream with an action claim made without a tool replaced by an honest line (see module doc).
     requested: the user's turn looked like a request (looks_like_request); otherwise nothing is checked.
@@ -414,30 +381,12 @@ async def honest_stream(stream, follow_up=False, tools=None, requested=True, req
     for the sentence after it), so "Great question. Opening YouTube now." is caught at its second sentence.
     What is said never depends on how the reply was chunked (_Judge reads it one character at a time).
     fixed: a line that is the whole reply, said as it is (button_refused: PRESS_BUTTON); the model's words are dropped.
-    tools offered: words before a tool call are voiced only when they are a filler (_pretool), whatever the request.
     cover: the reply answers a tool result that touched a cover (cover_called), so it is judged, not passed through."""
     if fixed:
         await _close(stream)
         _log.info('nodie.action_claim code=press-button')
         yield fixed
         return
-    if tools and not follow_up:
-        # Tools offered: every word is held until a tool call or the end. Before each tool call (also a second one in
-        # the same stream) and after the last, only a filler is voiced; with no tool call the reply is judged as usual.
-        held, called = [], False
-        async for item in stream:
-            if isinstance(item, str):
-                held.append(item)
-                continue
-            for out in _pretool(held):
-                yield out
-            held, called = [], True
-            yield item
-        if called:
-            for out in _pretool(held):
-                yield out
-            return
-        stream = _replay(held)
     if (follow_up and not cover) or not requested:
         async for item in stream:
             yield item
@@ -445,7 +394,7 @@ async def honest_stream(stream, follow_up=False, tools=None, requested=True, req
     judge, chunks, spoken = _Judge(request), 0, ''
     async for item in stream:
         if not isinstance(item, str):
-            # A tool call with no tools offered (not expected): whatever was held goes with it.
+            # A tool call: whatever was held (a lead-in, even a claim) goes with it.
             if judge.pending:
                 yield judge.pending
             yield item
