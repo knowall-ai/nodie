@@ -153,6 +153,24 @@ test('logs carry event names and reason codes only: no name, face numbers or ima
     }
 });
 
+test('a queued greeting is dropped at hand-over if its gate has closed since it was offered', async () => {
+    const { Announcements } = require('../../lib/announcements');
+    const logs = [];
+    let allowed = true, media = false, clock = 0;
+    const queue = new Announcements({ enabled: () => true, synthesize: async () => new Uint8Array(44), away: () => false, now: () => clock, log: code => logs.push(code) });
+    assert.equal(queue.offer('Hello Ben', { eligible: async () => allowed && !media }), true);
+    media = true;
+    assert.equal(await queue.take(false), null, 'TV started while it waited');
+    assert.deepEqual(logs, ['not-eligible']);
+    media = false; clock += 6000;
+    assert.equal(queue.offer('Hello Ben', { eligible: async () => allowed }), true);
+    allowed = false;
+    assert.equal(await queue.take(false), null, 'switched off while it waited');
+    allowed = true; clock += 6000;
+    assert.equal(queue.offer('Hello Ben', { eligible: () => true }), true);
+    assert.ok(await queue.take(false), 'eligible greetings are still spoken');
+});
+
 test('the setting defaults on, can be switched off, and rejects non-booleans', () => {
     assert.equal(NodieConfigSchema.normalize({}).GREETINGS_ENABLED, true);
     assert.equal(NodieConfigSchema.normalize({ greetingsEnabled: false }).GREETINGS_ENABLED, false);

@@ -313,7 +313,7 @@ function start() {
         away: () => presenceGate.away,
         busy: () => voice?.busy || rendererTurnActive || llmCalls.active() > 0 ? 'busy' : conversationActive ? 'listening' : null,
         mediaPlaying: async () => require('./lib/now-playing').somethingPlaying(await require('./lib/now-playing').nowPlaying()),
-        offer: text => announcements.offer(text),
+        offer: (text, options) => announcements.offer(text, options),
         log: (event, fields) => logger.write('info', event, fields)
     });
     handle('face-analyse',presenceGate.guard('face-analyse',OFF_SCREEN.faces,image=>recorder.capture(()=>faces.analyse(image),result=>{faceDebug(result.state==='ready'?result.faces.map(f=>f.name?`Possible match: ${f.name}`:'Unknown person').join('; ')||`No usable face: ${result.reason||'no face detected'}`:result.state);return result.state==='ready'?result.faces.map(f=>({source:'face',kind:f.name?'recognised':'observed',subject:f.name||'Unknown person',uncertain:true})):[];}).then(result=>{void greeter.consider(result).catch(()=>{});return result;})));
