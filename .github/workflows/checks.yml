@@ -12,6 +12,8 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
+    # A test that never ends fails the job in 20 minutes instead of GitHub's 6-hour limit.
+    timeout-minutes: 20
     defaults:
       run:
         shell: bash
@@ -25,6 +27,14 @@ jobs:
         with:
           python-version: '3.12'
       - run: npm ci
+      - name: TEMP diagnose a hanging test file (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          for f in tests/unit/*.test.js tests/conformance/*.test.js; do
+            start=$(date +%s); timeout 120 node --test "$f" > /tmp/out.txt 2>&1; code=$?
+            [ $code -ne 0 ] && { echo "::warning::$f exit $code after $(( $(date +%s) - start ))s"; tail -5 /tmp/out.txt; }
+          done
+          exit 0
       - run: npm test
       - name: Recognition audio-clock regressions
         run: |
