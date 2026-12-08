@@ -322,7 +322,7 @@ class HomeAssistant {
         if (!pushed && found.some(e => e.domain === 'cover' || (Array.isArray(e.attributes?.entity_id) && e.attributes.entity_id.some(id => typeof id === 'string' && id.startsWith('cover.'))))) return PRESS_BUTTON;
         const label = e => ({ name: e.name, ...(e.area ? { area: e.area } : {}), id: e.id });
         if (!found.length) {
-            if (risks.includes('security')) return { status: 'refused', reason: 'Locks, alarms, doors, gates, garage doors, windows and scenes that could affect them cannot be controlled by voice. Nothing was changed.' };
+            if (risks.includes('security')) return { status: 'refused', reason: 'Locks, alarms, doors, gates, garage doors, windows and scenes that could affect them cannot be controlled by voice. Nothing was changed.', domains: [...new Set(named.filter((e, i) => risks[i]).map(e => e.domain))] };
             if (risks.includes('essential')) return { status: 'refused', reason: 'Cameras, detection, fridges, freezers, network and other essential equipment cannot be switched by voice. Nothing was changed.' };
             if (named.length) return { status: 'unsupported', reason: `That device does not support ${action.replace(/_/g, ' ')}.`, devices: named.slice(0, 5).map(e => ({ name: e.name, area: e.area, domain: e.domain })) };
             const domains = Object.keys(ACTIONS[action]);
@@ -386,7 +386,7 @@ class HomeAssistant {
                 waiting = waiting.filter(plan => !results.has(plan));
             }
             this.cache = null;
-            const list = plans.map(plan => ({ name: plan.e.name, ...(plan.e.area ? { area: plan.e.area } : {}), ...(results.get(plan) || { outcome: 'unconfirmed' }), state: latest.get(plan).state }));
+            const list = plans.map(plan => ({ name: plan.e.name, ...(plan.e.area ? { area: plan.e.area } : {}), domain: plan.e.domain, ...(results.get(plan) || { outcome: 'unconfirmed' }), state: latest.get(plan).state }));
             unavailable.forEach(e => list.push({ name: e.name, outcome: 'unavailable' }));
             const outcomes = new Set(list.map(r => r.outcome));
             const capped = plans.some(plan => plan.capped);

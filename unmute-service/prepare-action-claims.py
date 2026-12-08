@@ -16,14 +16,15 @@ from pathlib import Path
 
 WRAPPER = '''
 def chat_completion(self, messages, *args, **kwargs):
-    from unmute.action_claims import PRESS_BUTTON, button_refused, honest_stream, looks_like_request, request_of
+    from unmute.action_claims import PRESS_BUTTON, button_refused, cover_called, honest_stream, looks_like_request, request_of
     from unmute.thinking import after_tool
     inner = self._nodie_action_inner(messages, *args, **kwargs)
     request = request_of(messages)
     follow_up = after_tool(messages, getattr(self, 'nodie_after_tool', None))
     return honest_stream(inner, follow_up=follow_up, tools=getattr(self, 'tools', None),
                          requested=looks_like_request(request), request=request,
-                         fixed=PRESS_BUTTON if follow_up and button_refused(messages) else None)
+                         fixed=PRESS_BUTTON if follow_up and button_refused(messages) else None,
+                         cover=follow_up and cover_called(messages))
 '''
 
 

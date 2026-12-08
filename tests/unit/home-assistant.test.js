@@ -700,3 +700,13 @@ test('a garage, gate or door cover on a wake turn is refused as such, never offe
         }
     }
 });
+
+test('a control result names the domains it touched, so the Unmute reply after a cover is judged', async () => {
+    const fake = fakeHomeAssistant();
+    const garage = await client(fake).control({ action: 'open', target: 'garage' }, { authorize: allow, how: 'push-to-talk' });
+    assert.equal(garage.status, 'refused'); assert.deepEqual(garage.domains, ['cover']);
+    const blind = await client(fake).control({ action: 'open', target: 'lounge blind' }, { authorize: allow, how: 'push-to-talk' });
+    assert.equal(blind.results[0].domain, 'cover');
+    const warmer = await client(fake).control({ action: 'set_temperature', target: 'hall thermostat', value: 21 }, { authorize: allow });
+    assert.equal(warmer.results[0].domain, 'climate');
+});

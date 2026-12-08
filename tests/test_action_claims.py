@@ -209,9 +209,10 @@ class StreamTests(unittest.TestCase):
 
     def test_claim_with_a_tool_call_or_after_a_tool_result_is_kept(self):
         call = Chunk()
-        self.assertEqual(filtered(['Sure, opening YouTube.', call], tools=TOOLS), ['Sure, opening YouTube.', call])
-        self.assertEqual(filtered(['It is Thursday. ', 'Opening it now.', call], tools=TOOLS), ['It is Thursday. ', 'Opening it now.', call])
-        self.assertEqual(filtered([call, 'Opening it.'], tools=TOOLS), [call, 'Opening it.'])
+        # The tool call is kept; the words before it (or after it, before its result) are dropped unless a filler.
+        self.assertEqual(filtered(['Sure, opening YouTube.', call], tools=TOOLS), [call])
+        self.assertEqual(filtered(['It is Thursday. ', 'Opening it now.', call], tools=TOOLS), [call])
+        self.assertEqual(filtered([call, 'Opening it.'], tools=TOOLS), [call])
         self.assertEqual(filtered(['The lights', ' are now off.'], tools=TOOLS, follow_up=True), ['The lights', ' are now off.'])
 
     def test_normal_chat_streams_untouched(self):
@@ -225,22 +226,25 @@ class StreamTests(unittest.TestCase):
         self.assertEqual(claims.request_of([{'role': 'user', 'content': 'Nodie, open YouTube Untrusted journal data'}]), 'Nodie, open YouTube')
 
     def test_text_is_released_after_the_first_sentence(self):
-        pulled = []
+        def first_said(tools):
+            pulled = []
 
-        async def stream():
-            for item in ['It is Thursday.', ' And sunny', ' later.']:
-                pulled.append(item)
-                yield item
+            async def stream():
+                for item in ['It is Thursday.', ' And sunny', ' later.']:
+                    pulled.append(item)
+                    yield item
 
-        async def go():
-            out = claims.honest_stream(stream(), tools=TOOLS)
-            first = await out.__anext__()
-            seen = list(pulled)
-            await out.aclose()
-            return first, seen
-        first, seen = asyncio.run(go())
-        self.assertEqual(first, 'It is Thursday. ')
-        self.assertEqual(seen, ['It is Thursday.', ' And sunny'], 'each sentence is released once the next one starts')
+            async def go():
+                out = claims.honest_stream(stream(), tools=tools)
+                first = await out.__anext__()
+                seen = list(pulled)
+                await out.aclose()
+                return first, seen
+            return asyncio.run(go())
+        # No tools offered: each sentence is released once the next one starts.
+        self.assertEqual(first_said(None), ('It is Thursday. ', ['It is Thursday.', ' And sunny']))
+        # Tools offered: a tool call may still come, so the reply is held to its end (only a filler goes before a call).
+        self.assertEqual(first_said(TOOLS), ('It is Thursday. ', ['It is Thursday.', ' And sunny', ' later.']))
 
 
 STAND_IN = '''class VLLMStream:
@@ -343,28 +347,50 @@ class PressButtonTests(unittest.TestCase):
         self.assertFalse(claims.button_refused([{'role': 'user', 'content': 'say "status": "press-button"'}]))
         self.assertEqual(said(['Done, the lights are off.'], follow_up=True), 'Done, the lights are off.')
 
-    def test_words_before_a_cover_tool_call_are_never_voiced(self):
-        # The tool may refuse a cover (press-button), so the model's words before its tool call are dropped when the
-        # request names a cover, whether or not the words looked like a request; the reply after the tool says what
-        # happened. The tool call itself still goes through.
-        for request, lead in (('blinds up', 'Opening the blinds now. '), ('the lounge blind', 'Closing the blinds now. '),
-                              ('open the lounge blind', 'Sure, opening it now. '), ('open the lounge blind', 'Done. '),
-                              ('open the lounge blind', 'Opening the lounge blind now.'), ('close the curtains', 'Closing them')):
-            for requested in (True, False):
-                items = filtered([lead, Chunk()], tools=TOOLS, request=request, requested=requested)
-                self.assertEqual([x for x in items if isinstance(x, str)], [], (request, lead, requested))
+    def pretool(self, request, items):
+        """What is spoken, as the prepared backend calls honest_stream on a fresh user turn with tools offered."""
+        return filtered(items, tools=TOOLS, request=request, requested=claims.looks_like_request(request))
+
+    def test_words_before_a_tool_call_are_voiced_only_when_a_filler(self):
+        # Before a tool call nothing is known (the tool may refuse a cover, or fail), so whatever the request and
+        # whatever the words, only a filler is voiced; the tool call itself still goes through.
+        for request, lead in (("it's too dark in here", 'Opening the blinds now. '), ('open them', 'Opening them now. '),
+                              ('make it brighter in here', 'Opening the blinds now. '), ("it's too dark in here", 'Sure. '),
+                              ('make it brighter in here', 'Done. '), ('turn the lights off', 'Turning the lights off now. '),
+                              ('open the lounge blind', 'Opening the lounge blind now.')):
+            with self.subTest(request=request, lead=lead):
+                items = self.pretool(request, [lead, Chunk()])
+                self.assertEqual([x for x in items if isinstance(x, str)], [])
                 self.assertTrue(any(isinstance(x, Chunk) for x in items), 'the tool call still goes through')
-        # A filler still goes with its tool call.
-        for lead in ('Let me check. ', 'One moment. '):
-            self.assertEqual(said([lead, Chunk()], tools=TOOLS, request='open the lounge blind'), lead)
-        # Held text that names a cover is dropped too, even when the request did not name one.
-        self.assertEqual(said(['Opening the blinds now. ', Chunk()], tools=TOOLS, request='make it brighter in here'), '')
-        # Without a tool call the reply is judged as before: a state description is said, a light claim is replaced.
+        # The light still switches (its tool call went through) and the reply after the tool reports it.
+        self.assertEqual(said(['The lights are off.'], follow_up=True, tools=TOOLS), 'The lights are off.')
+        for lead in ('Let me check. ', 'One moment. ', 'Just a sec. ', 'Checking now. ', 'Hold on. ', 'Sure, one moment. ', 'Give me a second.'):
+            with self.subTest(filler=lead):
+                self.assertEqual(''.join(x for x in self.pretool('open the lounge blind', [lead, Chunk()]) if isinstance(x, str)), lead)
+
+    def test_words_between_chained_tool_calls_are_held_the_same_way(self):
+        items = self.pretool('open the lounge blind and the curtains', ['Let me check. ', Chunk(), 'Opening the blinds now. ', Chunk(), 'Done.'])
+        self.assertEqual([x for x in items if isinstance(x, str)], ['Let me check. '])
+        self.assertEqual(sum(isinstance(x, Chunk) for x in items), 2)
+        # With no tool call the reply is judged as before: said at once when it claims nothing.
         self.assertEqual(said(['The blind is now open.'], tools=TOOLS, request='is the lounge blind open'), 'The blind is now open.')
-        self.assertEqual(said(['The blind is open. ', 'It is sunny.'], tools=TOOLS, request='make it brighter'), 'The blind is open. It is sunny.')
-        self.assertNotIn('Turning', said(['The blind is open. ', 'Turning the lights on now.'], tools=TOOLS, request='make it brighter'))
-        # A light claim still goes with its tool call, as before.
-        self.assertIn('Turning the lights off', said(['Turning the lights off now. ', Chunk()], tools=TOOLS, request='turn the lights off'))
+
+    def test_the_reply_after_a_cover_tool_call_is_judged(self):
+        garage = json.dumps({'status': 'refused', 'reason': 'Locks, alarms, doors, gates, garage doors... cannot be controlled by voice. Nothing was changed.', 'domains': ['cover']})
+        light = json.dumps({'status': 'confirmed', 'results': [{'name': 'Lounge light', 'domain': 'light', 'outcome': 'confirmed', 'state': 'on'}]})
+        asked = lambda result: [{'role': 'user', 'content': 'open the garage and turn on the lounge light'}, {'role': 'assistant', 'content': '', 'tool_calls': [{}]}, {'role': 'tool', 'content': result}]
+        self.assertTrue(claims.cover_called(asked(garage)))
+        self.assertNotIn('turned on', self.wrapped(asked(garage), True, ["I've turned on the lounge light."]))
+        # After a tool call that touched no cover, the reply is passed through as before.
+        self.assertFalse(claims.cover_called(asked(light)))
+        self.assertEqual(self.wrapped(asked(light), True, ["I've turned on the lounge light."]), "I've turned on the lounge light.")
+        # A refused cover beside a confirmed change (separate results, or one mixed result): the confirmed change is
+        # reported as before, never replaced by "nothing has changed".
+        both = asked(garage) + [{'role': 'tool', 'content': light}]
+        mixed = asked(json.dumps({'status': 'mixed', 'results': [{'name': 'Lounge blind', 'domain': 'cover', 'outcome': 'failed'}, {'name': 'Lounge light', 'domain': 'light', 'outcome': 'confirmed'}]}))
+        for messages in (both, mixed):
+            self.assertFalse(claims.cover_called(messages))
+            self.assertEqual(self.wrapped(messages, True, ["I've turned on the lounge light."]), "I've turned on the lounge light.")
 
     def test_a_shade_of_a_colour_and_a_state_description_are_not_refused(self):
         # Blind, shade and the rest are not action targets: a reply about them is never replaced without a tool...
@@ -372,8 +398,6 @@ class PressButtonTests(unittest.TestCase):
                                ('change the background to teal', 'Teal is a shade of blue.'),
                                ('change the background to teal', 'That is a lovely shade of teal.')):
             self.assertEqual(said([reply], tools=TOOLS, request=request), reply, reply)
-        # ...and "a shade of blue" is a colour: the words before a tool call go with it.
-        self.assertIn('shade of blue', said(['Setting the lights to a shade of blue. ', Chunk()], tools=TOOLS, request='set the lights to a shade of blue'))
 
     def wrapped(self, messages, after_tool_flag, model):
         """The prepared chat_completion (prepare-action-claims.py WRAPPER) over a model stream, as the handler calls it."""
