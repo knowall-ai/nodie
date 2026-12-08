@@ -519,3 +519,60 @@ test('more time, date and weather phrasings never reach the preview; "for the ti
         assert.equal(a.sent.previews.length, 0, `${text}: never previewed`);
     }
 });
+
+// As LocalVoice hands a turn over: on a wake turn the command after the wake strip, its readings and the words as heard.
+async function neverActs(heard, how) {
+    const { wakeReading } = require('../../lib/home-command');
+    const { stripWoken } = require('../../lib/voice-service');
+    const { addressRest } = require('../../modules/name-variants');
+    const reading = how === 'wake' ? wakeReading(stripWoken(heard), heard) : { text: addressRest(heard) || heard, leads: [], nameLed: false, dropped: false };
+    const a = assistant();
+    const out = await a.ask(reading.text, { how, wakeScore: 0.95, room: 'Living Room', leads: reading.leads, nameLed: reading.nameLed, droppedWord: reading.dropped, heard: how === 'wake' ? heard : reading.text });
+    assert.equal(out, null, `${how}: ${JSON.stringify(heard)}`);
+    assert.equal(a.sent.previews.length, 0, `${how}: ${JSON.stringify(heard)} never previewed`);
+    assert.equal(a.sent.processed.length, 0, `${how}: ${JSON.stringify(heard)} never processed`);
+}
+
+test('a negation counts with any apostrophe glyph, a space, a hyphen or none in its place', async () => {
+    for (const glyph of ['′', '‛', '＇', 'ʹ', ' ', '-']) {
+        await neverActs(`don${glyph}t turn the lounge lights off`, 'named');
+        await neverActs(`Hey Nodie, don${glyph}t turn the lounge lights off`, 'wake');
+    }
+    for (const text of ["do n't turn the lounge lights off", 'mustn′t open the blind', 'won t open the blind']) { await neverActs(text, 'named'); await neverActs(`Hey Nodie, ${text}`, 'wake'); }
+    for (const heard of ['Hey mustn′t, turn off the lights in the lounge', 'Hey mustn t, turn off the lights in the lounge', 'Hey don t, turn off the lights in the lounge', 'Hey won t, turn off the lights in the lounge']) await neverActs(heard, 'wake');
+});
+
+test('a negation split by punctuation, extra spaces, a line break or a non-breaking space still counts', async () => {
+    for (const text of ['Do. Not. Open the blind.', 'Nodie, do, not turn the lounge lights off', 'do - not open the blind', 'do... not open the blind', 'no need, to open the blind', 'you must, not open the blind', 'do  not turn the lounge lights off', 'do\nnot turn the lounge lights off', 'do not open the blind', 'no need to open the blind', 'you must not open the blind']) await neverActs(text, 'named');
+    await neverActs('Hey Nodie. Do. Not. Turn the lounge lights off.', 'wake');
+});
+
+test('the wider negation family never acts, on named and wake turns', async () => {
+    for (const phrase of ['you should not turn the lounge lights off', "you shouldn't turn the lounge lights off", "you can't turn the lounge lights off", 'you cannot turn the lounge lights off', "you needn't turn the lounge lights off", 'you need not turn the lounge lights off', "let's not turn the lounge lights off", "you didn't turn the lounge lights off", "you're not to turn the lounge lights off", 'please not turn the lounge lights off', 'under no circumstances turn the lounge lights off', 'avoid turning the lounge lights off', 'stop turning the lounge lights off', "you shan't open the blind", 'nobody turn the lounge lights off', 'no need to open the blind']) {
+        await neverActs(phrase, 'named');
+        await neverActs(`Hey Nodie, ${phrase}`, 'wake');
+    }
+});
+
+test('a negated wake lead is never dropped into a command', async () => {
+    const { wakeLeads } = require('../../lib/home-command');
+    for (const lead of ["needn't", "shan't", 'never', "don't", 'not now', 'nobody', 'no need', 'mustn′t']) {
+        const heard = `Hey ${lead}, turn off the lights in the lounge`;
+        assert.deepEqual(wakeLeads(heard), [], heard);
+        await neverActs(heard, 'wake');
+    }
+    // Bare "no" and "stop" stay out of the check: a valid command still acts.
+    const ok = assistant();
+    assert.deepEqual(await ok.ask('stop the blind'), null);
+    assert.equal(ok.sent.previews.length, 1, '"stop the blind" is previewed like any command');
+    const lights = assistant();
+    assert.deepEqual(await lights.ask('turn off the lights in the lounge', { how: 'wake', wakeScore: 0.95, heard: 'Hey, no dear, turn off the lights in the lounge' }), { say: 'Turned off the lights' });
+});
+
+test('the hour, the day, outside and the day ahead never reach the preview', async () => {
+    for (const text of ["what's the hour", 'what’s the hour', 'is it Monday', 'is it wet outside', "what's the temperature outside", "how's the day looking"]) {
+        const a = assistant();
+        assert.equal(await a.ask(text), null, text);
+        assert.equal(a.sent.previews.length, 0, `${text}: never previewed`);
+    }
+});

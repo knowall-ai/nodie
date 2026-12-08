@@ -1457,7 +1457,7 @@ test('wake: a woken request that reaches the model is addressed (pushToTalk) and
 test('wake: Home Assistant\'s Assist gets the command and the misheard lead as heard, through VoiceService and LocalVoice', { skip: socketSkip }, async () => {
     // A real LocalVoice behind VoiceService; only Home Assistant is a fake that records what assist() is given.
     const assisted = [];
-    const homeAssistant = { tools: () => [], handles: () => false, call: async () => '{}', assist: async (text, ctx) => { assisted.push({ text, leads: ctx.leads, nameLed: ctx.nameLed, how: ctx.how, room: ctx.room }); return { say: 'Turned off the lights' }; } };
+    const homeAssistant = { tools: () => [], handles: () => false, call: async () => '{}', assist: async (text, ctx) => { assisted.push({ text, leads: ctx.leads, nameLed: ctx.nameLed, how: ctx.how, room: ctx.room, heard: ctx.heard }); return { say: 'Turned off the lights' }; } };
     const config = { LOCAL_STT_URL: 'http://stt', LOCAL_TTS_URL: 'http://tts', OLLAMA_URL: 'http://127.0.0.1:11434', LOCAL_LLM_MODEL: 'test-model', THINK_MODE: 'never', NODIE_ROOM: 'Lounge' };
     const local = new LocalVoice({ config: (k, d) => config[k] ?? d, logger: { write: () => {} }, homeAssistant, fetchImpl: async () => { throw new Error('no model or speech in this test'); } });
     const turn = async transcript => {
@@ -1474,13 +1474,13 @@ test('wake: Home Assistant\'s Assist gets the command and the misheard lead as h
     // "No dear" is her name misheard: VoiceService leaves it (it may be a real "no"); Assist gets the reading without it.
     let result = await turn('Hey, no dear, turn off the lights in the lounge.');
     assert.equal(result?.reply, 'Turned off the lights', JSON.stringify(result));
-    assert.deepEqual(assisted.at(-1), { text: 'no dear, turn off the lights in the lounge.', leads: ['turn off the lights in the lounge.'], nameLed: false, how: 'wake', room: 'Lounge' });
+    assert.deepEqual(assisted.at(-1), { text: 'no dear, turn off the lights in the lounge.', leads: ['turn off the lights in the lounge.'], nameLed: false, how: 'wake', room: 'Lounge', heard: 'Hey, no dear, turn off the lights in the lounge.' });
     // An unknown word in front may be the room: the reading without it goes with nameLed false, so it never takes the Lounge.
     await turn('Hey kitchen, lights off');
-    assert.deepEqual(assisted.at(-1), { text: 'kitchen, lights off', leads: ['lights off'], nameLed: false, how: 'wake', room: 'Lounge' });
+    assert.deepEqual(assisted.at(-1), { text: 'kitchen, lights off', leads: ['lights off'], nameLed: false, how: 'wake', room: 'Lounge', heard: 'Hey kitchen, lights off' });
     // Her name (a known soundalike) in front: stripped by VoiceService, and marked as her name for Assist.
     await turn('Hey naughty, lights off');
-    assert.deepEqual(assisted.at(-1), { text: 'lights off', leads: ['lights off'], nameLed: true, how: 'wake', room: 'Lounge' });
+    assert.deepEqual(assisted.at(-1), { text: 'lights off', leads: ['lights off'], nameLed: true, how: 'wake', room: 'Lounge', heard: 'Hey naughty, lights off' });
 });
 
 test('a Home Assistant change waiting for "yes" is taken at the start of every turn, so a fast path in between leaves nothing to confirm', { skip: socketSkip }, async () => {
