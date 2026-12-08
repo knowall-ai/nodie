@@ -4,7 +4,7 @@ Nod.ie (lib/wake-word.js) pipes the audio Sofa streams on a `wake` request to th
 16 kHz, mono, signed 16-bit little-endian. It writes one JSON object per line on stdout:
 
     {"type":"ready","engine":"vosk"}
-    {"type":"wake","start":<sample>,"end":<sample>,"score":<0..1>}
+    {"type":"wake","start":<sample>,"end":<sample>,"score":<0..1 or null>}
 
 `start` and `end` count samples from the first byte read, so the caller can cut the wake phrase and
 what follows out of its own short in-memory buffer. The event is sent as soon as the phrase shows up in
@@ -50,7 +50,10 @@ def emit(message):
 
 
 def wake_span(words, min_conf, names=NAMES):
-    """Find a wake phrase in Vosk's word list ([{word, start, end, conf}], seconds). Returns (start, end, score) or None."""
+    """Find a wake phrase in Vosk's word list ([{word, start, end, conf}], seconds). Returns (start, end, score) or None.
+
+    score is the lowest word confidence in the phrase, or None when a word has none (Vosk's partial results carry no
+    conf): an unknown confidence is never reported as certain. Words that have a confidence must still reach min_conf."""
     tokens = [w.get('word', '') for w in words]
     for i in range(len(tokens) - 1):
         if tokens[i] not in GREETINGS:
@@ -59,10 +62,10 @@ def wake_span(words, min_conf, names=NAMES):
             parts = name.split(' ')
             if tokens[i + 1:i + 1 + len(parts)] == parts:
                 span = words[i:i + 1 + len(parts)]
-                score = min(float(w.get('conf', 1.0)) for w in span)
-                if score >= min_conf:
+                confs = [float(w['conf']) for w in span if w.get('conf') is not None]
+                if not confs or min(confs) >= min_conf:
                     end = min(span[-1]['end'], span[-1]['start'] + NAME_MAX_S)
-                    return span[0]['start'], end, score
+                    return span[0]['start'], end, (min(confs) if len(confs) == len(span) else None)
     return None
 
 
@@ -151,7 +154,7 @@ def run(engine, stream, refractory_samples=RATE):
         hit = engine.feed(pcm, position)
         if hit and hit[0] - last >= refractory_samples:
             last = hit[1]
-            emit({'type': 'wake', 'start': hit[0], 'end': hit[1], 'score': round(hit[2], 3)})
+            emit({'type': 'wake', 'start': hit[0], 'end': hit[1], 'score': None if hit[2] is None else round(hit[2], 3)})
 
 
 def main(argv=None):

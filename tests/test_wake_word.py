@@ -183,3 +183,21 @@ def test_vosk_engine_stays_quiet_on_silence():
     pytest.importorskip('vosk')
     engine = ww.VoskEngine(str(MODEL), 0.5)
     assert [e for e in run_events(engine, 3) if e['type'] == 'wake'] == []
+
+
+def test_a_word_without_a_confidence_gives_no_score_never_a_certain_one():
+    # Vosk's partial results carry no conf: the phrase still wakes her, but its score is unknown (None), not 1.0.
+    partial = [{'word': 'hey', 'start': 0.0, 'end': 0.25}, {'word': 'noddy', 'start': 0.3, 'end': 0.55}]
+    assert ww.wake_span(partial, 0.5) == (0.0, 0.55, None)
+    mixed = [{'word': 'hey', 'start': 0.0, 'end': 0.25, 'conf': 0.9}, {'word': 'noddy', 'start': 0.3, 'end': 0.55}]
+    assert ww.wake_span(mixed, 0.5) == (0.0, 0.55, None)
+    # A known confidence below the threshold still refuses the phrase.
+    low = [{'word': 'hey', 'start': 0.0, 'end': 0.25, 'conf': 0.3}, {'word': 'noddy', 'start': 0.3, 'end': 0.55}]
+    assert ww.wake_span(low, 0.5) is None
+
+
+def test_a_wake_with_no_score_is_emitted_as_null():
+    engine = scripted_engine([(False, [{'word': 'hey', 'start': 0.2, 'end': 0.45}, {'word': 'noddy', 'start': 0.45, 'end': 0.9}])] * 10)
+    events = wake_events(engine, 2)
+    assert len(events) == 1 and events[0]['score'] is None
+    assert json.loads(json.dumps(events[0]))['score'] is None

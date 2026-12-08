@@ -1300,7 +1300,7 @@ function fakeWake({ refusal = null, available = true, wakeAt = null, fail = null
             if (fail) { onError(fail); return { write() {}, close() {} }; }
             let fired = false;
             return {
-                write: pcm => { state.written += pcm.length / 2; if (wakeAt && !fired && state.written >= wakeAt.after) { fired = true; setImmediate(() => onWake(wakeAt.start, wakeAt.end)); } },
+                write: pcm => { state.written += pcm.length / 2; if (wakeAt && !fired && state.written >= wakeAt.after) { fired = true; setImmediate(() => onWake(wakeAt.start, wakeAt.end, wakeAt.score ?? null)); } },
                 close: () => { state.closed++; }
             };
         }
@@ -2106,4 +2106,32 @@ test('a wake-only turn ("Hey Nodie.") keeps a change waiting for "yes", so the a
     assert.ok(pending, 'the waiting change is kept for the answer');
     await turn('Hey Nodie, yes');
     assert.equal(assisted.at(-1).pending?.ids?.[0], 'cover.lounge_blind', 'the answer gets the waiting change');
+});
+
+test('the wake detector\'s score reaches Assist with the woken turn (null when it reported none), and only its bucket is logged', { skip: socketSkip }, async () => {
+    const logs = [];
+    const run = async (transcript, score, { pending = null } = {}) => {
+        const assisted = [];
+        let waiting = pending;
+        const homeAssistant = { tools: () => [], handles: () => false, call: async () => '{}', takePending: () => { const p = waiting; waiting = null; return p; }, assist: async (text, ctx) => { assisted.push({ text, wakeScore: ctx.wakeScore, pending: ctx.pending, how: ctx.how }); return { say: 'Done.' }; } };
+        const config = { LOCAL_STT_URL: 'http://stt', LOCAL_TTS_URL: 'http://tts', OLLAMA_URL: 'http://127.0.0.1:11434', LOCAL_LLM_MODEL: 'test-model', THINK_MODE: 'never' };
+        const local = new LocalVoice({ config: (k, d) => config[k] ?? d, logger: { write: () => {} }, homeAssistant, fetchImpl: async () => { throw new Error('no model or speech in this test'); } });
+        const wake = fakeWake({ wakeAt: { start: 16000, end: 25600, after: 32000, score } });
+        const s = await service({ service: { wake, logger: { write: (level, event, fields) => logs.push({ event, ...fields }) } }, fakes: { transcript, converse: (audioIn, options) => local.converse(audioIn, options) } });
+        s.svc.voice.takeAssistPending = () => local.takeAssistPending();
+        try {
+            const c = armedClient(s.file, audioFrames(Buffer.concat([tone(1, 0), tone(0.6), tone(0.4)])));
+            await c.until(m => m.some(x => x.state === 'wake'));
+            c.send(audioFrames(Buffer.concat([tone(0.3), tone(1.3, 0)]))[0]); c.send(audioFrames(Buffer.concat([tone(0.3), tone(1.3, 0)]))[1]);
+            await c.closed;
+        } finally { await s.svc.close(); }
+        return assisted.at(-1);
+    };
+    for (const score of [0.95, 0.5, null]) assert.equal((await run('Hey Nodie, yes', score)).wakeScore, score, String(score));
+    const pending = () => ({ text: 'open the blind in the lounge', intent: 'HassTurnOn', ids: ['cover.lounge_blind'], value: null, at: Date.now() });
+    assert.equal((await run('Hey Nodie, yes', 0.95, { pending: pending() })).pending?.ids?.[0], 'cover.lounge_blind');
+    // Only a bucket is logged, never the score itself.
+    const heard = logs.filter(l => l.event === 'wake-word.heard').map(l => l.score);
+    assert.ok(heard.includes('sure') && heard.includes('unsure') && heard.includes('none'), JSON.stringify(heard));
+    assert.ok(logs.filter(l => l.event === 'wake-word.heard').every(l => !Object.values(l).some(v => typeof v === 'number' && v > 0 && v < 1)), 'no raw score');
 });

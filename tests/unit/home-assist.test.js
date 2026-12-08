@@ -752,3 +752,28 @@ test('a punctuated wake yes outside the 30 s window is an unknown lead: nothing 
     assert.equal(a.sent.processed.length, 0);
     assert.ok(a.logs.some(l => l.code === 'fallback' && l.outcome === 'unknown-lead'));
 });
+
+test('a wake with no score (the detector reported none) never blocks a plain command, and never confirms a cover', async () => {
+    const lights = assistant();
+    assert.deepEqual(await lights.ask('turn off the lights in the lounge', { how: 'wake', wakeScore: null, heard: 'Hey Nodie, turn off the lights in the lounge' }), { say: 'Turned off the lights' });
+    // A "yes" with nothing waiting is not a home command either way: no change, and no refusal.
+    const idle = assistant();
+    assert.equal((await idle.ask('yes', { how: 'wake', wakeScore: null, heard: 'Hey Nodie, yes' }))?.say?.includes("wasn't sure") ?? false, false);
+    assert.equal(idle.sent.processed.length, 0);
+    // A cover waiting for yes: a sure wake confirms it once; an unsure or unknown one changes nothing.
+    for (const score of [0.95, 0.5, null]) {
+        const a = assistant();
+        assert.match((await a.ask('open the blind', { how: 'named' })).say, /are you sure/);
+        const pending = a.skill.takePending();
+        const out = await a.ask('yes', { how: 'wake', wakeScore: score, heard: 'Hey Nodie, yes', pending });
+        if (score === 0.95) assert.equal(a.sent.processed.length, 1, 'confirmed once');
+        else { assert.match(out?.say || '', /wasn't sure that yes was for me/, String(score)); assert.equal(a.sent.processed.length, 0, String(score)); }
+    }
+    // Opening a cover on a wake, sure or not, still asks first; locks are still refused.
+    for (const score of [0.95, null]) {
+        const a = assistant();
+        const out = await a.ask('open the blind', { how: 'wake', wakeScore: score, heard: 'Hey Nodie, open the blind' });
+        assert.equal(a.sent.processed.length, 0, String(score));
+        assert.ok((score === 0.95 ? /are you sure/ : /press the button/).test(out?.say || ''), `${score}: ${JSON.stringify(out)}`);
+    }
+});

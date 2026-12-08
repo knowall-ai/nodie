@@ -154,3 +154,16 @@ test('a detector that stops reading is stopped before audio piles up (bounded me
     assert.deepEqual(late, ['detector-stalled']);
     h2.close();
 });
+
+test('the detector\'s score reaches onWake when it is a number from 0 to 1; anything else is null', async () => {
+    const { wake, spawn } = make();
+    const wakes = [];
+    const handle = wake.start({ onWake: (s, e, score) => wakes.push(score), onError: () => {} });
+    const proc = spawn.procs[0];
+    line(proc, { type: 'ready', engine: 'vosk' });
+    await tick();
+    for (const score of [0.9, null, undefined, 'high', 1.5, -0.1, 0, 1]) line(proc, { type: 'wake', start: 0, end: 10, ...(score === undefined ? {} : { score }) });
+    await tick();
+    assert.deepEqual(wakes, [0.9, null, null, null, null, null, 0, 1]);
+    handle.close();
+});
