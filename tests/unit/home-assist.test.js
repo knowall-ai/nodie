@@ -706,7 +706,7 @@ test('a wake yes split by punctuation confirms like "Yes please.", and an unsure
     }
 });
 
-test('a trailing "thanks" or "thank you" is a courtesy: the command still acts', async () => {
+test('a trailing "thanks" or "thank you" is a courtesy: the command reaches the Home Assistant preview, not refused', async () => {
     for (const heard of ['Hey Nodie, turn off the lights in the lounge thanks', 'Hey Nodie, turn off the lights in the lounge, thank you']) {
         const a = assistant();
         const text = heard.replace(/^Hey Nodie, /, '');
@@ -726,6 +726,29 @@ test('a bare "No." goes to the model without a preview, like "No, lights off."',
         const text = heard.replace(/^Hey, /, '');
         assert.equal(await a.ask(text, { how: 'wake', wakeScore: 0.95, heard }), null, heard);
         assert.equal(a.sent.previews.length, 0, `${heard}: never previewed`);
-        assert.ok(a.logs.some(l => l.code === 'fallback' && l.outcome === 'unknown-lead'), heard);
+        assert.ok(a.logs.some(l => l.code === 'fallback' && l.outcome === (heard === 'No, lights off.' ? 'unknown-lead' : 'bare-no')), heard);
     }
+});
+
+test('a leading or standalone thanks is not a courtesy: never previewed, on wake and named turns', async () => {
+    for (const heard of ['Hey Nodie, thanks, unlock the front door', 'Hey Nodie, thanks, lights off', 'Hey Nodie, thanks but no thanks', 'Hey Nodie, thank you, no', 'Hey Nodie, thanks']) {
+        const text = heard.replace(/^Hey Nodie, /, '');
+        for (const [how, said] of [['wake', heard], ['named', `Nodie, ${text}`]]) {
+            const a = assistant();
+            const out = await a.ask(text, { how, wakeScore: 0.95, nameLed: true, heard: said });
+            assert.equal(a.sent.previews.length, 0, `${how}: ${heard} never previewed`);
+            assert.equal(a.sent.processed.length, 0, `${how}: ${heard} never processed`);
+            if (!/unlock/.test(heard)) assert.equal(out, null, `${how}: ${heard}`);
+        }
+    }
+});
+
+test('a punctuated wake yes outside the 30 s window is an unknown lead: nothing previewed', async () => {
+    const a = assistant();
+    assert.match((await a.ask('open the blind', { how: 'named' })).say, /are you sure/);
+    const pending = a.skill.takePending();
+    assert.equal(await a.ask('Yes, please.', { how: 'wake', wakeScore: 0.95, heard: 'Yes, please.', pending: { ...pending, at: Date.now() - 40000 } }), null);
+    assert.equal(a.sent.previews.length, 1, 'only the first request was previewed');
+    assert.equal(a.sent.processed.length, 0);
+    assert.ok(a.logs.some(l => l.code === 'fallback' && l.outcome === 'unknown-lead'));
 });
