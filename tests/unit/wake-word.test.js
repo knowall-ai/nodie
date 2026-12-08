@@ -167,3 +167,8 @@ test('the detector\'s score reaches onWake when it is a number from 0 to 1; anyt
     assert.deepEqual(wakes, [0.9, null, null, null, null, null, 0, 1]);
     handle.close();
 });
+
+test('wakeScore is the one validator: a finite number from 0 to 1, else null', () => {
+    const { wakeScore } = require('../../lib/wake-word');
+    assert.deepEqual([0.9, 0, 1, NaN, Infinity, -0.1, 1.5, '0.9', null, undefined].map(wakeScore), [0.9, 0, 1, null, null, null, null, null, null, null]);
+});

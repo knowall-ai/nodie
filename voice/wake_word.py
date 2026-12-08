@@ -23,6 +23,7 @@ Engines:
 """
 import argparse
 import json
+import math
 import sys
 
 RATE = 16000
@@ -49,11 +50,20 @@ def emit(message):
     sys.stdout.flush()
 
 
+def _conf(word):
+    """A word's confidence when it is a finite number from 0 to 1, else None (missing, NaN, out of range)."""
+    try:
+        conf = float(word.get('conf'))
+    except (TypeError, ValueError):
+        return None
+    return conf if math.isfinite(conf) and 0.0 <= conf <= 1.0 else None
+
+
 def wake_span(words, min_conf, names=NAMES):
     """Find a wake phrase in Vosk's word list ([{word, start, end, conf}], seconds). Returns (start, end, score) or None.
 
-    score is the lowest word confidence in the phrase, or None when a word has none (Vosk's partial results carry no
-    conf): an unknown confidence is never reported as certain. Words that have a confidence must still reach min_conf."""
+    score is the lowest word confidence in the phrase, or None when a word has none, or one that is not a number from
+    0 to 1: an unknown confidence is never reported as certain. Words that have a confidence must still reach min_conf."""
     tokens = [w.get('word', '') for w in words]
     for i in range(len(tokens) - 1):
         if tokens[i] not in GREETINGS:
@@ -62,7 +72,7 @@ def wake_span(words, min_conf, names=NAMES):
             parts = name.split(' ')
             if tokens[i + 1:i + 1 + len(parts)] == parts:
                 span = words[i:i + 1 + len(parts)]
-                confs = [float(w['conf']) for w in span if w.get('conf') is not None]
+                confs = [c for c in (_conf(w) for w in span) if c is not None]
                 if not confs or min(confs) >= min_conf:
                     end = min(span[-1]['end'], span[-1]['start'] + NAME_MAX_S)
                     return span[0]['start'], end, (min(confs) if len(confs) == len(span) else None)
@@ -97,7 +107,9 @@ class VoskEngine:
 
         Partial results count as soon as the phrase appears in them (same confidence threshold and decoys as a
         final result): waiting for the final would mean waiting for the end of the whole utterance and the
-        endpoint silence after it."""
+        endpoint silence after it. A hit from a partial result always has no score (None), whatever confidences it
+        shows: only a final result's word confidences are a score, so a partial-only wake is never sure enough for a
+        cover."""
         final = self.rec.AcceptWaveform(pcm)
         result = json.loads(self.rec.Result() if final else self.rec.PartialResult())
         words = result.get('result') if final else result.get('partial_result')
@@ -109,6 +121,8 @@ class VoskEngine:
         if not hit:
             return None
         start, end, score = hit
+        if not final:
+            score = None
         span = (self.offset + int(start * RATE), min(position, self.offset + int(end * RATE)), score)
         self.reset(position)
         return span
