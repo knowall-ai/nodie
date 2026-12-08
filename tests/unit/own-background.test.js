@@ -9,6 +9,8 @@ const { OwnBackground, parseTheme, resolveOwn, ownChoices } = require('../../lib
 const { LocalVoice } = require('../../lib/local-voice');
 const themes = require('../../lib/themes');
 const { validateSettingsPatch, normalize } = require('../../lib/config-schema');
+// On Windows a socket path is not a named pipe, so listen fails with EACCES.
+const socketSkip = process.platform === 'win32' ? "Sofa Launcher's control socket is a Unix socket ($XDG_RUNTIME_DIR/sofa-launcher/control.sock), Linux only" : false;
 // Never read a real Sofa now-playing report or socket from the developer's session.
 process.env.XDG_RUNTIME_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'sofa-runtime-'));
 
@@ -121,7 +123,7 @@ test('own background: setting it saves through the settings path; on Standard it
     assert.deepEqual(await broken.own.run({ kind: 'theme', value: 'christmas' }), { status: 'error', say: "I couldn't change my look just now.", note: 'I answered a request about my own background.' });
 });
 
-test('routing: "your" is hers, "Sofa\'s" / launcher / TV is Sofa\'s; a name only one has goes there without asking', async () => {
+test('routing: "your" is hers, "Sofa\'s" / launcher / TV is Sofa\'s; a name only one has goes there without asking', { skip: socketSkip }, async () => {
     const sofa = await fakeSofa({ screen: 'home' });
     try {
         const look = ownLook({ here: false });
@@ -143,7 +145,7 @@ test('routing: "your" is hers, "Sofa\'s" / launcher / TV is Sofa\'s; a name only
     } finally { await sofa.close(); }
 });
 
-test('routing: a name both have follows the screen (hers while on screen, Sofa\'s at home while away), else asks "Mine or Sofa\'s?"', async () => {
+test('routing: a name both have follows the screen (hers while on screen, Sofa\'s at home while away), else asks "Mine or Sofa\'s?"', { skip: socketSkip }, async () => {
     const sofa = await fakeSofa({ screen: 'home' });
     let clock = 1000;
     try {
@@ -229,7 +231,7 @@ test('main saves her look through the same settings path as the Settings page', 
     assert.match(main, /sofaScreen\.own = new \(require\('\.\/lib\/own-background'\)\.OwnBackground\)\(\{\n\s+settings: \(\) => config\(\),\n\s+save: patch => saveSettings\(patch\),/);
 });
 
-test('review: while "Mine or Sofa\'s?" waits, only a complete selection answers it; other speech runs nothing', async () => {
+test('review: while "Mine or Sofa\'s?" waits, only a complete selection answers it; other speech runs nothing', { skip: socketSkip }, async () => {
     for (const text of ['what do you mean', 'are you there', 'turn off the TV', 'yours is nice', 'sofa is comfy']) assert.deepEqual(ownerAnswer(text), {}, text);
     for (const text of ['mine', 'yours', 'your one', "Nodie's", 'Nodie, yours please', "it's mine", 'the first one']) assert.deepEqual(ownerAnswer(text), { owner: 'own' }, text);
     for (const text of ["Sofa's", 'Sofa', "the TV's", 'the launcher', 'the home screen', 'the second one', "Sofa's please"]) assert.deepEqual(ownerAnswer(text), { owner: 'sofa' }, text);
@@ -252,7 +254,7 @@ test('review: while "Mine or Sofa\'s?" waits, only a complete selection answers 
     } finally { await sofa.close(); }
 });
 
-test('review: owner questions ("does Sofa have", "have you got", "Sofa\'s background") parse before owner words are removed', async () => {
+test('review: owner questions ("does Sofa have", "have you got", "Sofa\'s background") parse before owner words are removed', { skip: socketSkip }, async () => {
     const parse = text => parseBackgroundRequest(text, { own: true });
     assert.deepEqual(parse('Nodie, what backgrounds does Sofa have?'), { owner: 'sofa', request: { kind: 'list' } });
     assert.deepEqual(parse('Nodie, what backgrounds has the launcher got?'), { owner: 'sofa', request: { kind: 'list' } });

@@ -443,7 +443,9 @@ test('only tests load kit/testing.cjs, and without it forwarded fakes are droppe
             if (entry.isDirectory()) walk(file);
             else if (/\.(c?js|mjs)$/.test(entry.name) && file !== path.join(root, 'unmute-service/kit/testing.cjs')) {
                 const text = fs.readFileSync(file, 'utf8');
-                if (/testing\.cjs|seams\.cjs['"]/.test(text) && !/^unmute-service\/kit\/(safe-fetch|hosts|index|seams)\.cjs$/.test(path.relative(root, file))) offenders.push(path.relative(root, file));
+                // Forward slashes on every platform, so the allowlist below matches on Windows too.
+                const relative = path.relative(root, file).split(path.sep).join('/');
+                if (/testing\.cjs|seams\.cjs['"]/.test(text) && !/^unmute-service\/kit\/(safe-fetch|hosts|index|seams)\.cjs$/.test(relative)) offenders.push(relative);
             }
         }
     };

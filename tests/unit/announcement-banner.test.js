@@ -9,6 +9,8 @@ const path = require('node:path');
 const { SofaScreen, notifyText, NOTIFY_MAX } = require('../../lib/sofa-screen');
 const { Announcements, BANNER_LIMITS, BANNER_MARGIN_MS, ABSENT_MS } = require('../../lib/announcements');
 const schema = require('../../lib/config-schema');
+// On Windows a socket path is not a named pipe, so listen fails with EACCES.
+const socketSkip = process.platform === 'win32' ? "Sofa Launcher's control socket is a Unix socket ($XDG_RUNTIME_DIR/sofa-launcher/control.sock), Linux only" : false;
 // Never touch a real Sofa socket from the developer's session.
 process.env.XDG_RUNTIME_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'sofa-runtime-'));
 
@@ -41,7 +43,7 @@ const REPLIES = {
     'needs-update': { ok: false, error: 'invalid', message: 'Unknown command' }
 };
 
-test('notify sends exactly the agreed request and maps every reply', async () => {
+test('notify sends exactly the agreed request and maps every reply', { skip: socketSkip }, async () => {
     for (const [code, reply] of Object.entries(REPLIES)) {
         const sofa = await fakeSofa(() => reply);
         const screen = new SofaScreen({ file: sofa.file });
@@ -55,7 +57,7 @@ test('notify sends exactly the agreed request and maps every reply', async () =>
     await assert.rejects(new SofaScreen({ file: path.join(process.env.XDG_RUNTIME_DIR, 'none', 'control.sock') }).notify('hi'), error => error.code === 'unavailable');
 });
 
-test('banner text is sanitised and shortened to at most 140 characters', async () => {
+test('banner text is sanitised and shortened to at most 140 characters', { skip: socketSkip }, async () => {
     assert.equal(notifyText('  Someone​ is\n at the\tdoor ‮ '), 'Someone is at the door');
     assert.equal(notifyText('\u0000​ '), '');
     const long = 'The washing machine has finished its cycle and the clothes are ready to be hung out to dry before the rain arrives later this afternoon, so be quick';
@@ -84,7 +86,7 @@ function wired(sofa, { mode = 'popup' } = {}) {
 }
 const settle = async q => { for (let i = 0; i < 50 && q.queue.some(item => item.sending); i++) await new Promise(resolve => setTimeout(resolve, 5)); };
 
-test('away + Sofa shows it: delivered as a pop-up and never spoken later', async () => {
+test('away + Sofa shows it: delivered as a pop-up and never spoken later', { skip: socketSkip }, async () => {
     const sofa = await fakeSofa();
     try {
         const h = wired(sofa);
@@ -96,7 +98,7 @@ test('away + Sofa shows it: delivered as a pop-up and never spoken later', async
     } finally { await sofa.close(); }
 });
 
-test('locked, rate limited, invalid and older Sofa keep holding; she says it when back', async () => {
+test('locked, rate limited, invalid and older Sofa keep holding; she says it when back', { skip: socketSkip }, async () => {
     for (const code of ['locked', 'rate_limited', 'invalid', 'needs-update']) {
         const sofa = await fakeSofa(() => REPLIES[code]);
         try {
@@ -115,7 +117,7 @@ test('no Sofa socket: unavailable, held as before', async () => {
     assert.deepEqual(h.banners, ['unavailable']); assert.equal(h.q.waiting(), 1);
 });
 
-test('"Wait until I\'m back" sends nothing to Sofa; on screen she speaks without a pop-up', async () => {
+test('"Wait until I\'m back" sends nothing to Sofa; on screen she speaks without a pop-up', { skip: socketSkip }, async () => {
     const sofa = await fakeSofa();
     try {
         const h = wired(sofa, { mode: 'wait' });

@@ -8,6 +8,8 @@ const { parse } = require('../../modules/settings-request');
 const { OwnSettings, LINES } = require('../../lib/own-settings');
 const { SofaScreen } = require('../../lib/sofa-screen');
 const { addressedIntent, SpokenControls } = require('../../modules/spoken-controls');
+// On Windows a socket path is not a named pipe, so listen fails with EACCES.
+const socketSkip = process.platform === 'win32' ? "Sofa Launcher's control socket is a Unix socket ($XDG_RUNTIME_DIR/sofa-launcher/control.sock), Linux only" : false;
 // Never read a real Sofa now-playing report or socket from the developer's session.
 process.env.XDG_RUNTIME_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'sofa-runtime-'));
 
@@ -91,7 +93,7 @@ test('on screen: the panel opens with no Sofa request and the reply is the real 
     assert.deepEqual(d.events, ['show:front']);
 });
 
-test('not in front: Sofa is asked to bring her forward first, then Settings opens once she is on screen', async () => {
+test('not in front: Sofa is asked to bring her forward first, then Settings opens once she is on screen', { skip: socketSkip }, async () => {
     const d = desktop({ front: false });
     const sofa = await fakeSofa(message => {
         // Sofa brings her app forward a moment after the request, as the real launcher does.
@@ -108,7 +110,7 @@ test('not in front: Sofa is asked to bring her forward first, then Settings open
     } finally { await sofa.close(); }
 });
 
-test('in Sofa\'s picture-in-picture corner: Settings waits until the corner has really ended', async () => {
+test('in Sofa\'s picture-in-picture corner: Settings waits until the corner has really ended', { skip: socketSkip }, async () => {
     const d = desktop({ front: true });
     let pip = { base: 'netflix', inset: 'nodie', focused: 'base' };
     const sofa = await fakeSofa(message => {
@@ -127,7 +129,7 @@ test('in Sofa\'s picture-in-picture corner: Settings waits until the corner has 
     } finally { await sofa.close(); }
 });
 
-test('no false success: still in the corner when the wait ends, so Settings is not opened', async () => {
+test('no false success: still in the corner when the wait ends, so Settings is not opened', { skip: socketSkip }, async () => {
     const d = desktop({ front: true });
     const sofa = await fakeSofa(message => message.cmd === 'list' ? listReply({ base: 'nodie', inset: 'garden', focused: 'inset' }) : { ok: true });
     try {
@@ -137,7 +139,7 @@ test('no false success: still in the corner when the wait ends, so Settings is n
     } finally { await sofa.close(); }
 });
 
-test('no false success: Sofa never brings her forward, so Settings is not opened and she says so', async () => {
+test('no false success: Sofa never brings her forward, so Settings is not opened and she says so', { skip: socketSkip }, async () => {
     const d = desktop({ front: false });
     const sofa = await fakeSofa(() => ({ ok: true }));
     try {
@@ -149,7 +151,7 @@ test('no false success: Sofa never brings her forward, so Settings is not opened
     } finally { await sofa.close(); }
 });
 
-test('no false success: Sofa refuses (locked), or the panel never appears', async () => {
+test('no false success: Sofa refuses (locked), or the panel never appears', { skip: socketSkip }, async () => {
     const d = desktop({ front: false });
     const sofa = await fakeSofa(message => message.cmd === 'open' ? { ok: false, error: 'locked' } : listReply());
     try {
@@ -174,7 +176,7 @@ test('without Sofa: opens only if she is already on screen, otherwise asks to be
     assert.equal((await new OwnSettings({ ...here.options, sofa: new SofaScreen({ file: missing }) }).run({ action: 'open', owner: 'own' })).status, 'done');
 });
 
-test("Sofa's settings are not opened and nothing is sent; close reports the real state", async () => {
+test("Sofa's settings are not opened and nothing is sent; close reports the real state", { skip: socketSkip }, async () => {
     const d = desktop({ front: true });
     const sofa = await fakeSofa(() => ({ ok: true }));
     try {
@@ -193,7 +195,7 @@ test("Sofa's settings are not opened and nothing is sent; close reports the real
     } finally { await sofa.close(); }
 });
 
-test('SofaScreen.voiceCommand handles settings before tiles, for Sofa\'s mic (no name) and by name', async () => {
+test('SofaScreen.voiceCommand handles settings before tiles, for Sofa\'s mic (no name) and by name', { skip: socketSkip }, async () => {
     const d = desktop({ front: true });
     const sofa = await fakeSofa(message => message.cmd === 'list' ? listReply() : { ok: true });
     try {
@@ -314,7 +316,7 @@ test('local voice mode: settings is a fast command in the voice turn (no model c
     } finally { delete global.window; }
 });
 
-test('a close while an open is waiting on Sofa overtakes it: "OK, I won\'t open them." and Settings never shows', async () => {
+test('a close while an open is waiting on Sofa overtakes it: "OK, I won\'t open them." and Settings never shows', { skip: socketSkip }, async () => {
     const d = desktop({ front: false });
     d.options.frontMs = 1000;
     // A slow Sofa: she comes forward only after the close has arrived.
@@ -337,7 +339,7 @@ test('a close while an open is waiting on Sofa overtakes it: "OK, I won\'t open 
     } finally { await sofa.close(); }
 });
 
-test('a newer open overtakes one still waiting: only the newer one shows and speaks the outcome', async () => {
+test('a newer open overtakes one still waiting: only the newer one shows and speaks the outcome', { skip: socketSkip }, async () => {
     const d = desktop({ front: false });
     d.options.frontMs = 1000;
     const sofa = await fakeSofa(message => { if (message.cmd === 'open') setTimeout(() => { d.state.front = true; }, 150); return message.cmd === 'list' ? listReply() : { ok: true }; });

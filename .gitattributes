@@ -1,0 +1,3 @@
+# Check text files out with LF on every platform. Tests read source files (main.js, renderer.js, ...)
+# and match or slice them on "\n"; a Windows checkout with CRLF breaks them, and the shell scripts need LF.
+* text=auto eol=lf

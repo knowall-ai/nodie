@@ -1,6 +1,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { Volume, parseVolume, parseNumber, validateVolumeArgs, volumeTool, wpctlBackend, pactlBackend, parseWpctl, parsePactl, maxSetting, stepSetting, LINES } = require('../../lib/volume');
+// On Windows a socket path is not a named pipe, so listen fails with EACCES.
+const socketSkip = process.platform === 'win32' ? "the voice service listens on a Unix socket ($XDG_RUNTIME_DIR/nodie/voice.sock), Linux only" : false;
 
 /**
  * A fake PipeWire sink behind a fake execFile runner: records every (file, args) call and answers like
@@ -249,7 +251,7 @@ test('set_volume tool arguments are validated', () => {
 });
 
 // ---- Wiring: Sofa's voice socket, her own screen (local voice) and the Unmute-mode note ------------------
-test('voice service: a volume request is a quiet fast command for Sofa\'s voice bar', async () => {
+test('voice service: a volume request is a quiet fast command for Sofa\'s voice bar', { skip: socketSkip }, async () => {
     const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
     const { VoiceService, jsonFrame, encodeFrame, KIND, FrameDecoder } = require('../../lib/voice-service');
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nvol-')), file = path.join(dir, 'nodie', 'voice.sock');
@@ -347,7 +349,7 @@ test('Unmute mode: the prompt note says the app, not the model, changes the volu
     assert.match(VOLUME_NOTE, /no volume tool/); assert.match(VOLUME_NOTE, /Never claim the volume changed/);
 });
 
-test('voice service + local voice: a set_volume tool result while media plays stays quiet on Sofa\'s voice bar', async () => {
+test('voice service + local voice: a set_volume tool result while media plays stays quiet on Sofa\'s voice bar', { skip: socketSkip }, async () => {
     const fs = require('node:fs'), os = require('node:os'), path = require('node:path'), net = require('node:net');
     const { VoiceService, jsonFrame, encodeFrame, KIND, FrameDecoder } = require('../../lib/voice-service');
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nvolq-')), file = path.join(dir, 'nodie', 'voice.sock');
