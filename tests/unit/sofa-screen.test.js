@@ -404,6 +404,7 @@ test('search: the model path cannot turn a bare reply into a search after the qu
         await screen.voiceCommand('Nodie, search Netflix for');
         const reply = await screen.execute({ action: 'search', target: 'Netflix', query: 'Star Wars' }, { utterance: 'Star Wars' });
         assert.equal(reply.code, 'reply-not-a-search');
+        assert.equal((await screen.execute({ action: 'search', target: 'Netflix', query: 'Star Wars' }, { utterance: 'Star Wars' })).code, 'reply-not-a-search', 'a repeated bare reply is refused too');
         assert.equal(sofa.requests.filter(r => r.cmd === 'search').length, 0, 'the model path sent no search');
         const full = await screen.execute({ action: 'search', target: 'Netflix', query: 'Star Wars' }, { utterance: 'Nodie, search Netflix for Star Wars' });
         assert.equal(full.status, 'done', 'a full request still searches');
