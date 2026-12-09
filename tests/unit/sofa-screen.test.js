@@ -397,6 +397,19 @@ test('search: a reply to "Search Netflix for what?" never searches; a full reque
     } finally { await sofa.close(); }
 });
 
+test('search: the model path cannot turn a bare reply into a search after the question', { skip: socketSkip }, async () => {
+    const sofa = await searchSofa();
+    try {
+        const screen = new SofaScreen({ file: sofa.file });
+        await screen.voiceCommand('Nodie, search Netflix for');
+        const reply = await screen.execute({ action: 'search', target: 'Netflix', query: 'Star Wars' }, { utterance: 'Star Wars' });
+        assert.equal(reply.code, 'reply-not-a-search');
+        assert.equal(sofa.requests.filter(r => r.cmd === 'search').length, 0, 'the model path sent no search');
+        const full = await screen.execute({ action: 'search', target: 'Netflix', query: 'Star Wars' }, { utterance: 'Nodie, search Netflix for Star Wars' });
+        assert.equal(full.status, 'done', 'a full request still searches');
+    } finally { await sofa.close(); }
+});
+
 test('search: spoken requests send the user\'s own words to Sofa and confirm them', { skip: socketSkip }, async () => {
     const sofa = await searchSofa();
     try {
