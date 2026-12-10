@@ -411,6 +411,31 @@ test('search: the model path cannot turn a bare reply into a search after the qu
     } finally { await sofa.close(); }
 });
 
+test('search: Sofa\'s searchable flag decides which tiles can be searched; without the flag the three original apps still can', { skip: socketSkip }, async () => {
+    const flagged = [
+        { appId: 'sofa-market', name: 'Sofa Market', type: 'app', running: false, searchable: true },
+        { appId: 'netflix', name: 'Netflix', type: 'app', running: false, searchable: true },
+        { appId: 'fountain', name: 'Fountain', type: 'app', running: false }
+    ];
+    const sofa = await fakeSofa(sofaWith({ list: () => ({ ok: true, tiles: flagged, screen: 'home', pip: null }) }));
+    try {
+        const screen = new SofaScreen({ file: sofa.file });
+        assert.match((await screen.voiceCommand('Nodie, search Sofa Market for lamps')).say, /Searching Sofa Market for lamps/i, 'a searchable tile searches');
+        assert.equal(sofa.requests.filter(r => r.cmd === 'search' && r.appId === 'sofa-market').length, 1);
+        const refused = await screen.execute({ action: 'search', target: 'Fountain', query: 'water' }, { utterance: 'Nodie, search Fountain for water' });
+        assert.equal(refused.status, 'not-for-screen', 'an unflagged tile is refused, even when its name is not one of the original three');
+        assert.equal(sofa.requests.filter(r => r.cmd === 'search' && r.appId === 'fountain').length, 0);
+    } finally { await sofa.close(); }
+    // An older Sofa sends no flag anywhere: the original three still search, and an unlisted app is refused.
+    const old = await fakeSofa(sofaWith({ list: () => ({ ok: true, tiles: REAL_TILES, screen: 'home', pip: null }) }));
+    try {
+        const screen = new SofaScreen({ file: old.file });
+        assert.match((await screen.voiceCommand('Nodie, search YouTube for cats')).say, /Searching YouTube for cats/i, 'the fallback keeps YouTube');
+        const refused = await screen.execute({ action: 'search', target: 'Tidal', query: 'jazz' }, { utterance: 'Nodie, search Tidal for jazz' });
+        assert.equal(refused.status, 'not-for-screen', 'an older Sofa still refuses an unlisted app');
+    } finally { await old.close(); }
+});
+
 test('search: spoken requests send the user\'s own words to Sofa and confirm them', { skip: socketSkip }, async () => {
     const sofa = await searchSofa();
     try {
